@@ -2,6 +2,14 @@
   "error": {
     "content": {
       "notice": {
+        "read": {
+          "unauthorized": "请登录后查看已发布公告"
+        },
+        "published": {
+          "read": {
+            "failed": "读取已发布公告失败"
+          }
+        },
         "delete": {
           "required": "请选择要删除的记录"
         },
@@ -12,4 +20,3 @@
     }
   }
 }
-

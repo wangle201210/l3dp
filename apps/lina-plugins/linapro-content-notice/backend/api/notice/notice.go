@@ -15,5 +15,7 @@ type INoticeV1 interface {
 	Delete(ctx context.Context, req *v1.DeleteReq) (res *v1.DeleteRes, err error)
 	Get(ctx context.Context, req *v1.GetReq) (res *v1.GetRes, err error)
 	List(ctx context.Context, req *v1.ListReq) (res *v1.ListRes, err error)
+	PublishedGet(ctx context.Context, req *v1.PublishedGetReq) (res *v1.PublishedGetRes, err error)
+	PublishedList(ctx context.Context, req *v1.PublishedListReq) (res *v1.PublishedListRes, err error)
 	Update(ctx context.Context, req *v1.UpdateReq) (res *v1.UpdateRes, err error)
 }

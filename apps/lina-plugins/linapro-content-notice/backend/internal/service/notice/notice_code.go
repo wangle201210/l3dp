@@ -10,6 +10,18 @@ import (
 )
 
 var (
+	// CodeNoticeReadUnauthorized refuses published-content reads without a valid host identity and tenant scope.
+	CodeNoticeReadUnauthorized = bizerr.MustDefine(
+		"CONTENT_NOTICE_READ_UNAUTHORIZED",
+		"Sign in to read published notices",
+		gcode.CodeNotAuthorized,
+	)
+	// CodeNoticePublishedReadFailed preserves database failures behind a stable content-read error.
+	CodeNoticePublishedReadFailed = bizerr.MustDefine(
+		"CONTENT_NOTICE_PUBLISHED_READ_FAILED",
+		"Unable to read published notices",
+		gcode.CodeDbOperationError,
+	)
 	// CodeNoticeNotFound reports that the requested notice record does not exist.
 	CodeNoticeNotFound = bizerr.MustDefine(
 		"CONTENT_NOTICE_NOT_FOUND",

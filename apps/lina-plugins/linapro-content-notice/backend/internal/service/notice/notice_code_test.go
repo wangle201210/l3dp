@@ -18,6 +18,18 @@ func TestNoticeBusinessErrorMetadata(t *testing.T) {
 		messageKey  string
 	}{
 		{
+			name:        "published authentication required",
+			code:        CodeNoticeReadUnauthorized,
+			runtimeCode: "CONTENT_NOTICE_READ_UNAUTHORIZED",
+			messageKey:  "error.content.notice.read.unauthorized",
+		},
+		{
+			name:        "published read failed",
+			code:        CodeNoticePublishedReadFailed,
+			runtimeCode: "CONTENT_NOTICE_PUBLISHED_READ_FAILED",
+			messageKey:  "error.content.notice.published.read.failed",
+		},
+		{
 			name:        "not found",
 			code:        CodeNoticeNotFound,
 			runtimeCode: "CONTENT_NOTICE_NOT_FOUND",

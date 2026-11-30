@@ -15,3 +15,13 @@ type NoticeItem struct {
 	CreatedAt *int64 `json:"createdAt" dc:"Creation time as Unix timestamp in milliseconds" eg:"1776756000000"`
 	UpdatedAt *int64 `json:"updatedAt" dc:"Last updated time as Unix timestamp in milliseconds" eg:"1776757800000"`
 }
+
+// PublishedNoticeItem is the authenticated content-only projection, independent of management DTOs.
+type PublishedNoticeItem struct {
+	Id        int64  `json:"id" dc:"Published notice ID" eg:"1"`
+	Title     string `json:"title" dc:"Published notice title" eg:"System maintenance notification"`
+	Type      int    `json:"type" dc:"Published content type: 1=Notice 2=Announcement" eg:"1"`
+	Content   string `json:"content" dc:"Published content in rich text HTML" eg:"<p>System maintenance starts tonight</p>"`
+	FileIds   string `json:"fileIds" dc:"Attachment file ID list, comma-separated; empty when no attachments are present" eg:""`
+	UpdatedAt *int64 `json:"updatedAt" dc:"Last updated time as Unix timestamp in milliseconds" eg:"1796006400000"`
+}

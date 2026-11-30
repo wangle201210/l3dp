@@ -2,6 +2,14 @@
   "error": {
     "content": {
       "notice": {
+        "read": {
+          "unauthorized": "Sign in to read published notices"
+        },
+        "published": {
+          "read": {
+            "failed": "Unable to read published notices"
+          }
+        },
         "delete": {
           "required": "Select at least one notice to delete"
         },
@@ -12,4 +20,3 @@
     }
   }
 }
-

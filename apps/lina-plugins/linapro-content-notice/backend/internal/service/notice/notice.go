@@ -6,6 +6,7 @@ package notice
 
 import (
 	"context"
+	"time"
 
 	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/notifycap"
@@ -33,6 +34,14 @@ type Service interface {
 	// GetById returns one tenant-visible notice by primary key with creator
 	// display metadata, or CodeNoticeNotFound when the row is outside scope or absent.
 	GetById(ctx context.Context, id int64) (*ListItem, error)
+	// ListPublished returns a bounded page of published, undeleted notices in
+	// the authenticated caller's exact tenant, including platform tenant zero.
+	// It requires no management grant and never exposes drafts or audit fields.
+	ListPublished(ctx context.Context, in PublishedListInput) (*PublishedListOutput, error)
+	// GetPublished reads one published notice in the authenticated caller's exact
+	// tenant. Missing, draft, deleted and out-of-tenant records all return
+	// CodeNoticeNotFound; platform administrative bypass does not broaden this feed.
+	GetPublished(ctx context.Context, id int64) (*PublishedNotice, error)
 	// Create creates a new notice and, when the status is published, fans the
 	// notice into the inbox pipeline through the host notify bridge. The row is
 	// owned by the current tenant and user from ctx; dispatch failures are logged
@@ -93,6 +102,28 @@ type ListItem struct {
 type ListOutput struct {
 	List  []*ListItem // List items
 	Total int         // Total count
+}
+
+// PublishedListInput bounds authenticated read-only feed queries without management filters.
+type PublishedListInput struct {
+	PageNum  int // Page number, normalized to at least one.
+	PageSize int // Page size, normalized to the range one through one hundred.
+}
+
+// PublishedNotice is a content-only projection; persistence and management metadata stay private.
+type PublishedNotice struct {
+	Id        int64      // Notice primary key.
+	Title     string     // Published title.
+	Type      int        // Dictionary value: one for notice, two for announcement.
+	Content   string     // Published rich-text HTML.
+	FileIds   string     // Comma-separated host file identifiers.
+	UpdatedAt *time.Time // Converted to Unix milliseconds at the HTTP boundary.
+}
+
+// PublishedListOutput contains only the requested page and its scoped published count.
+type PublishedListOutput struct {
+	List  []*PublishedNotice
+	Total int
 }
 
 // CreateInput defines input for Create function.

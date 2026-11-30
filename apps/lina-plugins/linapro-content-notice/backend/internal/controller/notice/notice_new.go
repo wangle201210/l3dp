@@ -18,6 +18,7 @@ type ControllerV1 struct {
 }
 
 // NewV1 creates and returns a new notice controller instance.
+// GoFrame CLI detection marker: func NewV1(). The real constructor injects dependencies below.
 func NewV1(noticeSvc noticesvc.Service) noticeapi.INoticeV1 {
 	return &ControllerV1{noticeSvc: noticeSvc}
 }

@@ -32,7 +32,8 @@ func TestContentNoticeAPIDTOsDoNotUseEntityNaming(t *testing.T) {
 // TestContentNoticeAPIDTOFilePlacement keeps shared DTOs in the API package main source file.
 func TestContentNoticeAPIDTOFilePlacement(t *testing.T) {
 	assertTypeDeclaredInFile(t, contentNoticePluginRoot(t), map[string]string{
-		"notice/v1/NoticeItem": "notice.go",
+		"notice/v1/NoticeItem":          "notice.go",
+		"notice/v1/PublishedNoticeItem": "notice.go",
 	})
 }
 
@@ -44,6 +45,65 @@ func TestContentNoticeAPIDTOFilesAvoidLegacyNames(t *testing.T) {
 // TestContentNoticeResponseDTOsHideInternalFields verifies implementation fields stay out of responses.
 func TestContentNoticeResponseDTOsHideInternalFields(t *testing.T) {
 	assertJSONFieldsAbsent(t, "notice.NoticeItem", reflect.TypeOf(noticev1.NoticeItem{}), internalResponseFields())
+}
+
+// TestPublishedNoticeDTOHidesManagementFields prevents consumer APIs from inheriting administrative metadata.
+func TestPublishedNoticeDTOHidesManagementFields(t *testing.T) {
+	assertJSONFieldsAbsent(t, "notice.PublishedNoticeItem", reflect.TypeFor[noticev1.PublishedNoticeItem](), []string{
+		"tenantId", "status", "remark", "createdBy", "updatedBy", "createdByName", "createdAt", "deletedAt",
+	})
+}
+
+// TestPublishedAPIDocTranslations covers the source metadata added by the authenticated reader contract.
+func TestPublishedAPIDocTranslations(t *testing.T) {
+	file := filepath.Join(contentNoticePluginRoot(t), "manifest", "i18n", "zh-CN", "apidoc", "plugin-api-main.json")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(content, &document); err != nil {
+		t.Fatal(err)
+	}
+	current := document
+	for _, key := range []string{"plugins", "linapro_content_notice", "api", "notice", "v1"} {
+		next, ok := current[key].(map[string]any)
+		if !ok {
+			t.Fatalf("missing apidoc namespace %s", key)
+		}
+		current = next
+	}
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[noticev1.PublishedNoticeItem](),
+		reflect.TypeFor[noticev1.PublishedListReq](),
+		reflect.TypeFor[noticev1.PublishedListRes](),
+		reflect.TypeFor[noticev1.PublishedGetReq](),
+		reflect.TypeFor[noticev1.PublishedGetRes](),
+	} {
+		entry, ok := current[typ.Name()].(map[string]any)
+		if !ok {
+			t.Fatalf("missing Chinese apidoc projection for %s", typ.Name())
+		}
+		fields, ok := entry["fields"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing translated fields for %s", typ.Name())
+		}
+		for field := range jsonFieldSet(typ) {
+			if field == "Meta" {
+				continue
+			}
+			metadata, ok := fields[field].(map[string]any)
+			if !ok || metadata["dc"] == "" || metadata["dc"] == nil {
+				t.Fatalf("missing Chinese description for %s.%s", typ.Name(), field)
+			}
+		}
+		if _, ok := typ.FieldByName("Meta"); ok {
+			metadata, ok := entry["meta"].(map[string]any)
+			if !ok || metadata["summary"] == "" || metadata["dc"] == "" || metadata["tags"] == "" {
+				t.Fatalf("missing Chinese operation metadata for %s", typ.Name())
+			}
+		}
+	}
 }
 
 // TestContentNoticeAPIDocI18NDoesNotReferenceRemovedDTOFields keeps apidoc translations aligned with DTOs.
