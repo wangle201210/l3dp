@@ -1,0 +1,198 @@
+{
+  "config": {
+    "field": {
+      "createdAt": "创建时间",
+      "key": "参数键名",
+      "name": "参数名称",
+      "remark": "备注",
+      "updatedAt": "修改时间",
+      "value": "参数键值",
+      "valueType": "参数类型",
+      "options": "选项列表"
+    },
+    "cron": {
+      "shell": {
+        "unsupportedReason": "当前平台不支持 Shell 模式"
+      }
+    },
+    "demo": {
+      "notice": {
+        "banner": {
+          "name": "演示-首页公告文案",
+          "remark": "仅用于演示自定义参数能力，不被宿主运行时直接消费。"
+        }
+      },
+      "support": {
+        "email": {
+          "name": "演示-支持邮箱",
+          "remark": "仅用于演示自定义参数能力，不被宿主运行时直接消费。"
+        }
+      }
+    },
+    "sys": {
+      "app": {
+        "logo": {
+          "name": "品牌展示-应用 Logo",
+          "remark": "控制登录页与工作台默认 Logo 图片地址，支持 http(s) 或站内绝对路径。"
+        },
+        "logoDark": {
+          "name": "品牌展示-深色 Logo",
+          "remark": "控制深色主题下的 Logo 图片地址，支持 http(s) 或站内绝对路径。"
+        },
+        "name": {
+          "name": "品牌展示-应用名称",
+          "remark": "控制浏览器标题、登录页品牌名称和工作台 Logo 文案展示，建议填写简洁的产品名称。"
+        }
+      },
+      "auth": {
+        "forgetPasswordEnabled": {
+          "name": "登录展示-忘记密码入口",
+          "remark": "控制登录页是否显示忘记密码入口，可选值：true、false。关闭后访问忘记密码路由会回退到登录页。"
+        },
+        "loginPanelLayout": {
+          "name": "登录展示-登录框位置",
+          "remark": "控制登录框默认布局，可选值：panel-left、panel-center、panel-right。",
+          "option": {
+            "panel-left": "左侧",
+            "panel-center": "居中",
+            "panel-right": "右侧"
+          }
+        },
+        "loginSubtitle": {
+          "name": "登录展示-登录副标题",
+          "remark": "控制登录表单上方的提示说明文案。"
+        },
+        "pageDesc": {
+          "name": "登录展示-页面说明",
+          "remark": "控制登录页顶部说明文案。"
+        },
+        "pageTitle": {
+          "name": "登录展示-页面标题",
+          "remark": "控制登录页顶部主标题文案。"
+        },
+        "sloganImage": {
+          "name": "登录展示-Slogan 插画",
+          "remark": "控制登录页侧栏 slogan 插画图片地址，支持 http(s) 或站内绝对路径；默认 /slogan.svg 为 Vben 内置插画，留空表示不使用插画。"
+        },
+        "privacyPolicy": {
+          "name": "登录展示-隐私政策正文",
+          "remark": "控制注册页“隐私政策”弹窗正文，支持多行文本。"
+        },
+        "registerEnabled": {
+          "name": "登录展示-创建账号入口",
+          "remark": "控制登录页是否显示创建账号入口，可选值：true、false。关闭后访问注册路由会回退到登录页。"
+        },
+        "termsOfService": {
+          "name": "登录展示-服务条款正文",
+          "remark": "控制注册页“服务条款”弹窗正文，支持多行文本。"
+        }
+      },
+      "cron": {
+        "log": {
+          "retention": {
+            "name": "定时任务-执行日志保留策略",
+            "remark": "控制定时任务执行日志默认保留策略，使用 JSON：{\"mode\":\"days|count|none\",\"value\":N}。"
+          }
+        },
+        "shell": {
+          "enabled": {
+            "name": "定时任务-Shell 模式全局开关",
+            "remark": "控制 Shell 类型任务是否允许创建、修改、触发与终止，可选值：true、false。"
+          }
+        }
+      },
+      "jwt": {
+        "expire": {
+          "name": "认证管理-JWT Token 有效期",
+          "remark": "控制新签发 JWT Token 的有效期，支持 Go duration 格式，如 12h、24h。"
+        }
+      },
+      "login": {
+        "blackIPList": {
+          "name": "用户登录-IP 黑名单列表",
+          "remark": "禁止登录的 IP 或 CIDR 网段，多个值以英文分号分隔，例如 127.0.0.1;10.0.0.0/8。"
+        }
+      },
+      "log": {
+        "retentionDays": {
+          "name": "系统日志-最长存储时间",
+          "remark": "控制系统日志最长存储时间，单位为天，必须为正整数；默认 90 天。"
+        }
+      },
+      "session": {
+        "timeout": {
+          "name": "在线用户-会话超时时间",
+          "remark": "控制在线会话无活动超时时长，支持 Go duration 格式，如 30m、24h。"
+        }
+      },
+      "ui": {
+        "layout": {
+          "name": "界面风格-工作台布局",
+          "remark": "控制后台默认布局，可选值：sidebar-nav、sidebar-mixed-nav、header-nav、header-sidebar-nav、header-mixed-nav、mixed-nav、full-content。",
+          "option": {
+            "sidebar-nav": "侧边导航",
+            "sidebar-mixed-nav": "侧边混合导航",
+            "header-nav": "顶部导航",
+            "header-sidebar-nav": "顶部侧边导航",
+            "header-mixed-nav": "顶部混合导航",
+            "mixed-nav": "混合导航",
+            "full-content": "全内容"
+          }
+        },
+        "theme": {
+          "mode": {
+            "name": "界面风格-主题模式",
+            "remark": "控制默认主题模式，可选值：light、dark、auto。",
+            "option": {
+              "light": "浅色",
+              "dark": "深色",
+              "auto": "跟随系统"
+            }
+          }
+        },
+        "watermark": {
+          "content": {
+            "name": "界面风格-水印文案",
+            "remark": "控制工作台水印文案内容。"
+          },
+          "enabled": {
+            "name": "界面风格-是否启用水印",
+            "remark": "控制工作台是否启用水印，可选值：true、false。"
+          }
+        }
+      },
+      "upload": {
+        "maxSize": {
+          "name": "文件管理-上传大小上限",
+          "remark": "控制单个上传文件大小上限，单位为 MB，必须为正整数。"
+        },
+        "directUrlTTL": {
+          "name": "文件管理-直传访问有效期",
+          "remark": "控制客户端直连云存储的临时上传/下载访问有效期，以及文件中心直传会话有效期。支持 Go duration 格式（如 30m、1h），必须为正且不超过 1h。"
+        },
+        "multipartEnabled": {
+          "name": "文件管理-自动分片开关",
+          "remark": "控制是否按文件大小阈值自动使用对象分片上传。可选值：true、false。"
+        },
+        "multipartThresholdMB": {
+          "name": "文件管理-自动分片阈值",
+          "remark": "控制自动对象分片上传的大小阈值，单位为 MB，必须为正整数，且应小于上传大小上限。"
+        },
+        "multipartPartSizeMB": {
+          "name": "文件管理-分片大小",
+          "remark": "控制对象分片上传的分片大小，单位为 MB，必须为正整数且不小于 5。"
+        },
+        "multipartMaxConcurrency": {
+          "name": "文件管理-分片并发数",
+          "remark": "控制客户端直传分片时的建议并行分片数，必须为正整数。"
+        }
+      },
+      "user": {
+        "defaultAvatar": {
+          "name": "用户管理-默认头像",
+          "remark": "控制用户未设置头像时的默认头像地址，支持 http(s) 或站内绝对路径。"
+        }
+      }
+    }
+  }
+}

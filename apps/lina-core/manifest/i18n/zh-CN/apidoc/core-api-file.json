@@ -1,0 +1,750 @@
+{
+  "core": {
+    "api": {
+      "file": {
+        "v1": {
+          "AccessReq": {
+            "fields": {
+              "path": {
+                "dc": "上传文件 URL 中返回的相对存储对象路径；必须匹配文件元数据记录，并通过已配置的存储后端解析"
+              }
+            },
+            "meta": {
+              "dc": "通过文件记录中的存储路径读取已上传文件，并返回文件二进制内容。该公开接口用于浏览器直接访问已上传的图片和文件，但仍要求匹配文件元数据记录，并且不会解析任意本地文件系统路径",
+              "summary": "访问已上传文件",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "通过文件记录中的存储路径读取已上传文件，并返回文件二进制内容。该公开接口用于浏览器直接访问已上传的图片和文件，但仍要求匹配文件元数据记录，并且不会解析任意本地文件系统路径"
+            }
+          },
+          "DeleteReq": {
+            "fields": {
+              "ids": {
+                "dc": "文件ID，多个用逗号分隔"
+              }
+            },
+            "meta": {
+              "dc": "根据文件ID删除文件，支持批量删除（逗号分隔多个ID）。同时删除物理文件和数据库记录",
+              "summary": "删除文件",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "根据文件ID删除文件，支持批量删除（逗号分隔多个ID）。同时删除物理文件和数据库记录"
+            }
+          },
+          "DetailReq": {
+            "fields": {
+              "id": {
+                "dc": "文件ID"
+              }
+            },
+            "meta": {
+              "dc": "根据文件ID查询文件完整详细信息，包括文件基本信息、上传者名称和使用场景",
+              "summary": "获取文件详情",
+              "tags": "文件管理"
+            },
+            "responses": {
+              "200": {
+                "content": {
+                  "application_json": {
+                    "fields": {
+                      "data": {
+                        "fields": {
+                          "createdBy": {
+                            "dc": "上传者用户ID"
+                          },
+                          "createdByName": {
+                            "dc": "上传者用户名"
+                          },
+                          "id": {
+                            "dc": "文件ID"
+                          },
+                          "name": {
+                            "dc": "存储文件名"
+                          },
+                          "original": {
+                            "dc": "原始文件名"
+                          },
+                          "scene": {
+                            "dc": "使用场景"
+                          },
+                          "sceneLabel": {
+                            "dc": "使用场景名称"
+                          },
+                          "size": {
+                            "dc": "文件大小（字节）"
+                          },
+                          "suffix": {
+                            "dc": "文件后缀"
+                          },
+                          "url": {
+                            "dc": "文件访问URL"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "schema": {
+              "dc": "根据文件ID查询文件完整详细信息，包括文件基本信息、上传者名称和使用场景"
+            }
+          },
+          "DetailRes": {
+            "fields": {
+              "createdBy": {
+                "dc": "上传者用户ID"
+              },
+              "createdByName": {
+                "dc": "上传者用户名"
+              },
+              "id": {
+                "dc": "文件ID"
+              },
+              "name": {
+                "dc": "存储文件名"
+              },
+              "original": {
+                "dc": "原始文件名"
+              },
+              "scene": {
+                "dc": "使用场景"
+              },
+              "sceneLabel": {
+                "dc": "使用场景名称"
+              },
+              "size": {
+                "dc": "文件大小（字节）"
+              },
+              "suffix": {
+                "dc": "文件后缀"
+              },
+              "url": {
+                "dc": "文件访问URL"
+              }
+            }
+          },
+          "DownloadReq": {
+            "fields": {
+              "id": {
+                "dc": "文件ID"
+              }
+            },
+            "meta": {
+              "dc": "根据文件ID下载文件，返回文件二进制内容",
+              "summary": "下载文件",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "根据文件ID下载文件，返回文件二进制内容"
+            }
+          },
+          "FileSuffixItem": {
+            "fields": {
+              "label": {
+                "dc": "文件后缀显示名"
+              },
+              "value": {
+                "dc": "文件后缀值"
+              }
+            }
+          },
+          "FileSuffixesReq": {
+            "meta": {
+              "dc": "查询数据库中已存在的文件后缀列表，用于前端下拉选择",
+              "summary": "获取文件类型列表",
+              "tags": "文件管理"
+            },
+            "responses": {
+              "200": {
+                "content": {
+                  "application_json": {
+                    "fields": {
+                      "data": {
+                        "fields": {
+                          "list": {
+                            "dc": "文件后缀列表"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "schema": {
+              "dc": "查询数据库中已存在的文件后缀列表，用于前端下拉选择"
+            }
+          },
+          "FileSuffixesRes": {
+            "fields": {
+              "list": {
+                "dc": "文件后缀列表"
+              }
+            }
+          },
+          "InfoByIdsReq": {
+            "fields": {
+              "ids": {
+                "dc": "文件ID，多个用逗号分隔"
+              }
+            },
+            "meta": {
+              "dc": "根据文件ID查询文件详细信息，支持批量查询（逗号分隔多个ID），用于文件回显",
+              "summary": "根据ID查询文件信息",
+              "tags": "文件管理"
+            },
+            "responses": {
+              "200": {
+                "content": {
+                  "application_json": {
+                    "fields": {
+                      "data": {
+                        "fields": {
+                          "list": {
+                            "dc": "文件信息列表"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "schema": {
+              "dc": "根据文件ID查询文件详细信息，支持批量查询（逗号分隔多个ID），用于文件回显"
+            }
+          },
+          "InfoByIdsRes": {
+            "fields": {
+              "list": {
+                "dc": "文件信息列表"
+              }
+            }
+          },
+          "ListItem": {
+            "fields": {
+              "createdBy": {
+                "dc": "上传者用户ID"
+              },
+              "createdByName": {
+                "dc": "上传者用户名"
+              },
+              "id": {
+                "dc": "文件ID"
+              },
+              "name": {
+                "dc": "存储文件名"
+              },
+              "original": {
+                "dc": "原始文件名"
+              },
+              "scene": {
+                "dc": "使用场景"
+              },
+              "size": {
+                "dc": "文件大小（字节）"
+              },
+              "suffix": {
+                "dc": "文件后缀"
+              },
+              "url": {
+                "dc": "文件访问URL"
+              }
+            }
+          },
+          "ListReq": {
+            "fields": {
+              "beginTime": {
+                "dc": "上传时间范围开始"
+              },
+              "endTime": {
+                "dc": "上传时间范围结束"
+              },
+              "name": {
+                "dc": "按存储文件名筛选（模糊匹配）"
+              },
+              "orderBy": {
+                "dc": "排序字段：size,createdAt"
+              },
+              "orderDirection": {
+                "dc": "排序方向：asc=升序 desc=降序"
+              },
+              "original": {
+                "dc": "按原始文件名筛选（模糊匹配）"
+              },
+              "scene": {
+                "dc": "按使用场景筛选：avatar=用户头像 notice_image=通知公告图片 notice_attachment=通知公告附件 other=其他，不传则查询全部"
+              },
+              "suffix": {
+                "dc": "按文件后缀精确筛选"
+              }
+            },
+            "meta": {
+              "dc": "分页查询文件列表，支持按文件名、原始名、后缀、上传时间范围筛选，支持按文件大小和上传时间排序",
+              "summary": "获取文件列表",
+              "tags": "文件管理"
+            },
+            "responses": {
+              "200": {
+                "content": {
+                  "application_json": {
+                    "fields": {
+                      "data": {
+                        "fields": {
+                          "list": {
+                            "dc": "文件列表"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "schema": {
+              "dc": "分页查询文件列表，支持按文件名、原始名、后缀、上传时间范围筛选，支持按文件大小和上传时间排序"
+            }
+          },
+          "ListRes": {
+            "fields": {
+              "list": {
+                "dc": "文件列表"
+              }
+            }
+          },
+          "UploadReq": {
+            "fields": {
+              "scene": {
+                "dc": "使用场景标识（必填）：avatar=用户头像 notice_image=通知公告图片 notice_attachment=通知公告附件 other=其他"
+              }
+            },
+            "meta": {
+              "dc": "上传单个文件到服务器，支持常见文件格式，文件信息自动记录到文件管理表中。scene为必填参数，系统会自动记录文件与使用场景的关联关系",
+              "summary": "上传文件",
+              "tags": "文件管理"
+            },
+            "responses": {
+              "200": {
+                "content": {
+                  "application_json": {
+                    "fields": {
+                      "data": {
+                        "fields": {
+                          "id": {
+                            "dc": "文件ID"
+                          },
+                          "name": {
+                            "dc": "存储文件名"
+                          },
+                          "original": {
+                            "dc": "原始文件名"
+                          },
+                          "size": {
+                            "dc": "文件大小（字节）"
+                          },
+                          "suffix": {
+                            "dc": "文件后缀"
+                          },
+                          "url": {
+                            "dc": "文件访问URL"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "schema": {
+              "dc": "上传单个文件到服务器，支持常见文件格式，文件信息自动记录到文件管理表中。scene为必填参数，系统会自动记录文件与使用场景的关联关系"
+            }
+          },
+          "UploadRes": {
+            "fields": {
+              "id": {
+                "dc": "文件ID"
+              },
+              "name": {
+                "dc": "存储文件名"
+              },
+              "original": {
+                "dc": "原始文件名"
+              },
+              "size": {
+                "dc": "文件大小（字节）"
+              },
+              "suffix": {
+                "dc": "文件后缀"
+              },
+              "url": {
+                "dc": "文件访问URL"
+              }
+            }
+          },
+          "UsageSceneItem": {
+            "fields": {
+              "label": {
+                "dc": "使用场景名称"
+              },
+              "value": {
+                "dc": "使用场景标识"
+              }
+            }
+          },
+          "UsageScenesReq": {
+            "meta": {
+              "dc": "查询所有已使用的文件使用场景标识列表，供管理工作台的筛选器、治理视图或文件表单复用",
+              "summary": "获取文件使用场景列表",
+              "tags": "文件管理"
+            },
+            "responses": {
+              "200": {
+                "content": {
+                  "application_json": {
+                    "fields": {
+                      "data": {
+                        "fields": {
+                          "list": {
+                            "dc": "使用场景列表"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "schema": {
+              "dc": "查询所有已使用的文件使用场景标识列表，供管理工作台的筛选器、治理视图或文件表单复用"
+            }
+          },
+          "UsageScenesRes": {
+            "fields": {
+              "list": {
+                "dc": "使用场景列表"
+              }
+            }
+          },
+          "DirectUploadInitReq": {
+            "fields": {
+              "scene": {
+                "dc": "使用场景标识（必填）"
+              },
+              "fileName": {
+                "dc": "原始文件名，用于后缀与存储名生成"
+              },
+              "size": {
+                "dc": "声明的文件大小（字节）"
+              },
+              "contentType": {
+                "dc": "可选的 MIME 类型约束"
+              },
+              "contentHash": {
+                "dc": "可选的文件内容 SHA-256 十六进制摘要，用于秒传复用"
+              }
+            },
+            "meta": {
+              "dc": "创建短时直传会话。当活动对象后端支持客户端直连时，响应包含中立传输描述（预签名 URL 或表单直传）。仅本地或不支持的后端时 mode 为 proxy，客户端应改用标准 multipart 上传。可选 contentHash 可复用已有相同文件。",
+              "summary": "初始化文件直传",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "创建短时直传会话。当活动对象后端支持客户端直连时，响应包含中立传输描述（预签名 URL 或表单直传）。仅本地或不支持的后端时 mode 为 proxy，客户端应改用标准 multipart 上传。可选 contentHash 可复用已有相同文件。"
+            }
+          },
+          "DirectUploadAccess": {
+            "fields": {
+              "mode": {
+                "dc": "传输模式：presigned_url、form_post、temporary_credentials 或 proxy"
+              },
+              "operation": {
+                "dc": "传输操作：put 或 get"
+              },
+              "method": {
+                "dc": "presigned_url 模式的 HTTP 方法"
+              },
+              "url": {
+                "dc": "presigned_url 或 form_post 的目标 URL"
+              },
+              "headers": {
+                "dc": "presigned_url 模式需要的请求头"
+              },
+              "formFields": {
+                "dc": "form_post 模式需要的表单字段"
+              },
+              "accessKeyId": {
+                "dc": "temporary_credentials 模式下的临时访问密钥 ID"
+              },
+              "secretAccessKey": {
+                "dc": "temporary_credentials 模式下的临时密钥"
+              },
+              "sessionToken": {
+                "dc": "temporary_credentials 模式下的会话令牌"
+              },
+              "expiresAt": {
+                "dc": "访问过期时间（Unix 毫秒）"
+              }
+            }
+          },
+          "DirectUploadInitRes": {
+            "fields": {
+              "instantReuse": {
+                "dc": "为 true 时表示已秒传复用已有文件，无需再上传"
+              },
+              "uploadSessionId": {
+                "dc": "用于 complete 或 abort 的直传会话 ID；秒传时为空"
+              },
+              "access": {
+                "dc": "需要上传时的客户端传输描述；mode 为 proxy 表示由宿主中转上传"
+              },
+              "strategy": {
+                "dc": "上传计划：channel 为 direct|proxy，encoding 为 single|multipart；秒传时省略"
+              },
+              "multipart": {
+                "dc": "当 strategy.encoding 为 multipart 时的分片大小与并发提示"
+              },
+              "file": {
+                "dc": "秒传成功时的已有文件元数据"
+              }
+            }
+          },
+          "UploadStrategy": {
+            "fields": {
+              "channel": {
+                "dc": "传输通道：direct 或 proxy"
+              },
+              "encoding": {
+                "dc": "传输编码：single 或 multipart"
+              }
+            }
+          },
+          "UploadMultipartPlan": {
+            "fields": {
+              "partSize": {
+                "dc": "建议分片大小（字节）"
+              },
+              "minPartSize": {
+                "dc": "中间分片的最小大小（字节）"
+              },
+              "maxParts": {
+                "dc": "分片数量的软上限"
+              },
+              "maxConcurrency": {
+                "dc": "建议的客户端并行分片上传数"
+              }
+            }
+          },
+          "MultipartPartItem": {
+            "fields": {
+              "partNumber": {
+                "dc": "从 1 开始的分片序号"
+              },
+              "etag": {
+                "dc": "存储后端返回的分片 ETag"
+              }
+            }
+          },
+          "DirectUploadCompleteReq": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "direct-upload init 返回的会话 ID"
+              },
+              "etag": {
+                "dc": "单对象 put 后云厂商可选返回的 ETag"
+              },
+              "parts": {
+                "dc": "直传分片会话必填：已完成分片的序号与 etag 列表"
+              }
+            },
+            "meta": {
+              "dc": "校验客户端写入的对象已存在于宿主分配的 key（或使用 parts 完成云端 Multipart），然后创建文件中心元数据。对已完成会话的 complete 幂等，返回同一文件元数据。",
+              "summary": "完成文件直传",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "校验客户端写入的对象已存在于宿主分配的 key（或使用 parts 完成云端 Multipart），然后创建文件中心元数据。对已完成会话的 complete 幂等，返回同一文件元数据。"
+            }
+          },
+          "DirectUploadAbortReq": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "direct-upload init 返回的会话 ID"
+              }
+            },
+            "meta": {
+              "dc": "丢弃进行中的直传会话。会话不存在时视为成功空操作。",
+              "summary": "中止文件直传",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "丢弃进行中的直传会话。会话不存在时视为成功空操作。"
+            }
+          },
+          "DirectUploadPartURLReq": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "direct-upload init 返回的会话 ID"
+              },
+              "partNumber": {
+                "dc": "从 1 开始的分片序号"
+              },
+              "size": {
+                "dc": "可选的声明分片大小（字节）"
+              }
+            },
+            "meta": {
+              "dc": "为直传会话的一个 Multipart 分片创建短时签名访问描述。分片序号从 1 开始。",
+              "summary": "签发直传分片访问",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "为直传会话的一个 Multipart 分片创建短时签名访问描述。分片序号从 1 开始。"
+            }
+          },
+          "DirectUploadPartURLRes": {
+            "fields": {
+              "access": {
+                "dc": "单个分片的中立客户端传输描述"
+              }
+            }
+          },
+          "ChunkedUploadInitReq": {
+            "fields": {
+              "scene": {
+                "dc": "使用场景标识（必填）"
+              },
+              "fileName": {
+                "dc": "原始文件名，用于后缀与存储名生成"
+              },
+              "size": {
+                "dc": "声明的文件大小（字节）"
+              },
+              "contentType": {
+                "dc": "可选的 MIME 类型约束"
+              },
+              "contentHash": {
+                "dc": "可选的文件内容 SHA-256 十六进制摘要"
+              }
+            },
+            "meta": {
+              "dc": "当自动分片规划选择 proxy multipart 时，为大型文件创建短时的宿主中转分片上传会话。可选 contentHash 主要在直传路径启用秒传；本接口聚焦分片传输会话建立。",
+              "summary": "初始化分片上传",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "当自动分片规划选择 proxy multipart 时，为大型文件创建短时的宿主中转分片上传会话。可选 contentHash 主要在直传路径启用秒传；本接口聚焦分片传输会话建立。"
+            }
+          },
+          "ChunkedUploadInitRes": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "用于 part、complete 或 abort 的分片上传会话 ID"
+              },
+              "strategy": {
+                "dc": "上传计划；channel 为 proxy，encoding 为 multipart"
+              },
+              "multipart": {
+                "dc": "分片大小与并发提示"
+              }
+            }
+          },
+          "ChunkedUploadPartReq": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "chunked init 返回的会话 ID"
+              },
+              "partNumber": {
+                "dc": "从 1 开始的分片序号"
+              },
+              "file": {
+                "dc": "分片载荷的文件字段"
+              }
+            },
+            "meta": {
+              "dc": "向宿主中转的分片上传会话追加一个有序分片。分片序号从 1 开始。",
+              "summary": "上传分片文件块",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "向宿主中转的分片上传会话追加一个有序分片。分片序号从 1 开始。"
+            }
+          },
+          "ChunkedUploadPartRes": {
+            "fields": {
+              "partNumber": {
+                "dc": "从 1 开始的分片序号"
+              },
+              "etag": {
+                "dc": "后端返回时的分片 ETag"
+              },
+              "receivedBytes": {
+                "dc": "该会话迄今已接受的总字节数"
+              }
+            }
+          },
+          "ChunkedUploadCompleteReq": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "chunked init 返回的会话 ID"
+              },
+              "parts": {
+                "dc": "云端 Multipart complete 的可选分片列表；宿主本地拼装会话可省略"
+              }
+            },
+            "meta": {
+              "dc": "将已上传分片组装为最终对象并创建 sys_file 元数据。对已完成会话的 complete 幂等。",
+              "summary": "完成分片上传",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "将已上传分片组装为最终对象并创建 sys_file 元数据。对已完成会话的 complete 幂等。"
+            }
+          },
+          "ChunkedUploadAbortReq": {
+            "fields": {
+              "uploadSessionId": {
+                "dc": "chunked init 返回的会话 ID"
+              }
+            },
+            "meta": {
+              "dc": "丢弃进行中的分片上传会话。会话不存在时视为成功空操作。",
+              "summary": "中止分片上传",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "丢弃进行中的分片上传会话。会话不存在时视为成功空操作。"
+            }
+          },
+          "DirectDownloadReq": {
+            "fields": {
+              "id": {
+                "dc": "文件 ID"
+              }
+            },
+            "meta": {
+              "dc": "当活动后端支持客户端 get 直连时返回短时只读访问描述。不支持时 mode 为 proxy，客户端应使用标准下载或公开访问 URL。",
+              "summary": "签发文件直链下载访问",
+              "tags": "文件管理"
+            },
+            "schema": {
+              "dc": "当活动后端支持客户端 get 直连时返回短时只读访问描述。不支持时 mode 为 proxy，客户端应使用标准下载或公开访问 URL。"
+            }
+          },
+          "DirectDownloadRes": {
+            "fields": {
+              "access": {
+                "dc": "get 操作的客户端传输描述；proxy 表示宿主中转下载"
+              },
+              "proxyUrl": {
+                "dc": "mode 为 proxy 时的宿主下载路径"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

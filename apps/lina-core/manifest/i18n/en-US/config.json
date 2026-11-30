@@ -1,0 +1,198 @@
+{
+  "config": {
+    "field": {
+      "createdAt": "Created At",
+      "key": "Parameter Key",
+      "name": "Parameter Name",
+      "remark": "Remark",
+      "updatedAt": "Updated At",
+      "value": "Parameter Value",
+      "valueType": "Value Type",
+      "options": "Options"
+    },
+    "cron": {
+      "shell": {
+        "unsupportedReason": "Current platform does not support shell mode"
+      }
+    },
+    "demo": {
+      "notice": {
+        "banner": {
+          "name": "Demo - Homepage Banner Copy",
+          "remark": "Used to demonstrate custom parameter management. It is not consumed directly by the host runtime."
+        }
+      },
+      "support": {
+        "email": {
+          "name": "Demo - Support Email",
+          "remark": "Used to demonstrate custom parameter management. It is not consumed directly by the host runtime."
+        }
+      }
+    },
+    "sys": {
+      "app": {
+        "logo": {
+          "name": "Branding - App Logo",
+          "remark": "Controls the default logo URL for the login page and workspace."
+        },
+        "logoDark": {
+          "name": "Branding - Dark Logo",
+          "remark": "Controls the dark-theme logo URL."
+        },
+        "name": {
+          "name": "Branding - App Name",
+          "remark": "Controls the browser title, login-page brand name, and workspace logo text."
+        }
+      },
+      "auth": {
+        "forgetPasswordEnabled": {
+          "name": "Login - Forget Password Entry",
+          "remark": "Controls whether the login page shows the forget-password entry. Allowed values: true, false. When false, visiting the forget-password route redirects to login."
+        },
+        "loginPanelLayout": {
+          "name": "Login - Panel Layout",
+          "remark": "Controls the default login panel layout: panel-left, panel-center, or panel-right.",
+          "option": {
+            "panel-left": "Left",
+            "panel-center": "Center",
+            "panel-right": "Right"
+          }
+        },
+        "loginSubtitle": {
+          "name": "Login - Form Subtitle",
+          "remark": "Controls the helper copy above the login form."
+        },
+        "pageDesc": {
+          "name": "Login - Page Description",
+          "remark": "Controls the description shown at the top of the login page."
+        },
+        "pageTitle": {
+          "name": "Login - Page Title",
+          "remark": "Controls the headline shown at the top of the login page."
+        },
+        "sloganImage": {
+          "name": "Login - Slogan Illustration",
+          "remark": "Controls the login side-slogan illustration image URL. Supports http(s) or site-absolute paths. Default /slogan.svg is the built-in Vben illustration. Leave empty to hide the illustration."
+        },
+        "privacyPolicy": {
+          "name": "Login - Privacy Policy Body",
+          "remark": "Controls the privacy-policy body shown in the registration consent dialog. Multi-line plain text is supported."
+        },
+        "registerEnabled": {
+          "name": "Login - Create Account Entry",
+          "remark": "Controls whether the login page shows the create-account entry. Allowed values: true, false. When false, visiting the register route redirects to login."
+        },
+        "termsOfService": {
+          "name": "Login - Terms of Service Body",
+          "remark": "Controls the terms-of-service body shown in the registration consent dialog. Multi-line plain text is supported."
+        }
+      },
+      "cron": {
+        "log": {
+          "retention": {
+            "name": "Scheduled Jobs - Execution Log Retention Policy",
+            "remark": "Controls the default retention policy for scheduled-job execution logs. Use JSON: {\"mode\":\"days|count|none\",\"value\":N}."
+          }
+        },
+        "shell": {
+          "enabled": {
+            "name": "Scheduled Jobs - Global Shell Mode Switch",
+            "remark": "Controls whether Shell-type jobs can be created, updated, triggered, and stopped. Supported values: true, false."
+          }
+        }
+      },
+      "jwt": {
+        "expire": {
+          "name": "Authentication - JWT Expiration",
+          "remark": "Controls the lifetime of newly issued JWT tokens using Go duration format such as 12h or 24h."
+        }
+      },
+      "login": {
+        "blackIPList": {
+          "name": "Login - IP Blacklist",
+          "remark": "Blocks login from IPs or CIDR ranges separated by semicolons."
+        }
+      },
+      "log": {
+        "retentionDays": {
+          "name": "System Logs - Maximum Retention Days",
+          "remark": "Controls the maximum storage period for system logs, in days. The value must be a positive integer. Default: 90 days."
+        }
+      },
+      "session": {
+        "timeout": {
+          "name": "Online User - Session Timeout",
+          "remark": "Controls the inactivity timeout for online sessions using Go duration format such as 30m or 24h."
+        }
+      },
+      "ui": {
+        "layout": {
+          "name": "UI - Workspace Layout",
+          "remark": "Controls the default workspace layout mode.",
+          "option": {
+            "sidebar-nav": "Sidebar Nav",
+            "sidebar-mixed-nav": "Sidebar Mixed Nav",
+            "header-nav": "Header Nav",
+            "header-sidebar-nav": "Header Sidebar Nav",
+            "header-mixed-nav": "Header Mixed Nav",
+            "mixed-nav": "Mixed Nav",
+            "full-content": "Full Content"
+          }
+        },
+        "theme": {
+          "mode": {
+            "name": "UI - Theme Mode",
+            "remark": "Controls the default theme mode: light, dark, or auto.",
+            "option": {
+              "light": "Light",
+              "dark": "Dark",
+              "auto": "Auto"
+            }
+          }
+        },
+        "watermark": {
+          "content": {
+            "name": "UI - Watermark Content",
+            "remark": "Controls the workspace watermark text."
+          },
+          "enabled": {
+            "name": "UI - Watermark Enabled",
+            "remark": "Controls whether the workspace watermark is enabled."
+          }
+        }
+      },
+      "upload": {
+        "maxSize": {
+          "name": "File Management - Upload Size Limit",
+          "remark": "Controls the maximum size of a single uploaded file in MB."
+        },
+        "directUrlTTL": {
+          "name": "File Management - Direct Access TTL",
+          "remark": "Controls the lifetime of temporary client direct upload/download access to object storage and the file-center direct-upload session. Uses Go duration format such as 30m or 1h; must be positive and at most 1h."
+        },
+        "multipartEnabled": {
+          "name": "File Management - Multipart Upload Switch",
+          "remark": "Controls whether automatic object multipart upload is enabled based on file size thresholds. Values: true or false."
+        },
+        "multipartThresholdMB": {
+          "name": "File Management - Multipart Threshold",
+          "remark": "Automatic multipart threshold in MB. Must be a positive integer and less than the upload size limit."
+        },
+        "multipartPartSizeMB": {
+          "name": "File Management - Multipart Part Size",
+          "remark": "Object multipart part size in MB. Must be a positive integer of at least 5."
+        },
+        "multipartMaxConcurrency": {
+          "name": "File Management - Multipart Concurrency",
+          "remark": "Suggested parallel part count for client direct multipart upload. Must be a positive integer."
+        }
+      },
+      "user": {
+        "defaultAvatar": {
+          "name": "User Management - Default Avatar",
+          "remark": "Controls the fallback avatar URL used when a user has not set an avatar."
+        }
+      }
+    }
+  }
+}
