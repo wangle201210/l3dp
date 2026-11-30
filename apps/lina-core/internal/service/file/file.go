@@ -41,6 +41,12 @@ type Service interface {
 	// by HTTP uploads. The reader is consumed during the call; nil readers or
 	// filenames return file upload business errors.
 	CreateFromReader(ctx context.Context, in *CreateFromReaderInput) (output *UploadOutput, err error)
+	// OpenMineByID reads an undeleted file by ID, current uploader and exact tenant
+	// in SQL. It requires a session, grants no management data scope and returns
+	// CodeFileNotFound for both absent and inaccessible files.
+	OpenMineByID(ctx context.Context, id int64) (*OpenOutput, error)
+	// EnsureMineVisible checks a bounded owned-file batch without reading storage.
+	EnsureMineVisible(ctx context.Context, ids []int64) error
 	// List returns paginated file records visible to the current data scope,
 	// with optional metadata filters, validated ordering, full URL projection,
 	// and uploader display names.

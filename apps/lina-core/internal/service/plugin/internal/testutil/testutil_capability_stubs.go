@@ -134,6 +134,16 @@ func (testNoopFiles) Open(context.Context, capabilityfilecap.FileID) (*capabilit
 	return nil, nil
 }
 
+// OpenMine is unused by registration-only capability fixtures.
+func (testNoopFiles) OpenMine(context.Context, capabilityfilecap.FileID) (*capabilityfilecap.FileContent, error) {
+	return nil, nil
+}
+
+// EnsureMineVisible is unused by registration-only capability fixtures.
+func (testNoopFiles) EnsureMineVisible(context.Context, []capabilityfilecap.FileID) error {
+	return nil
+}
+
 func (testNoopFiles) EnsureVisible(context.Context, []capabilityfilecap.FileID) error {
 	return nil
 }

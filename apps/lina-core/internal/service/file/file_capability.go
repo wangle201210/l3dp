@@ -267,6 +267,22 @@ func (a *fileCapabilityAdapter) Open(ctx context.Context, id capabilityfilecap.F
 	return a.open(ctx, id)
 }
 
+// OpenMine delegates the explicit current-user boundary to the file owner, never to generic EnsureVisible.
+func (a *fileCapabilityAdapter) OpenMine(ctx context.Context, id capabilityfilecap.FileID) (*capabilityfilecap.FileContent, error) {
+	if a == nil || a.owner == nil {
+		return nil, bizerr.NewCode(capmodel.CodeCapabilityUnavailable, bizerr.P("capability", "file-open-mine"))
+	}
+	parsedID, err := parseFileID(id)
+	if err != nil {
+		return nil, err
+	}
+	out, err := a.owner.OpenMineByID(ctx, parsedID)
+	if err != nil {
+		return nil, err
+	}
+	return &capabilityfilecap.FileContent{Reader: out.Reader, Filename: out.Original, ContentType: out.ContentType, SizeBytes: out.Size}, nil
+}
+
 // Upload creates one host file record from a plugin-provided content stream.
 func (a *fileCapabilityAdapter) Upload(ctx context.Context, input capabilityfilecap.UploadInput) (*capabilityfilecap.FileInfo, error) {
 	if a == nil || a.owner == nil {
@@ -472,4 +488,23 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// EnsureMineVisible decodes a bounded batch and delegates exact ownership to the file owner.
+func (a *fileCapabilityAdapter) EnsureMineVisible(ctx context.Context, ids []capabilityfilecap.FileID) error {
+	if a == nil || a.owner == nil {
+		return bizerr.NewCode(capmodel.CodeCapabilityUnavailable, bizerr.P("capability", "file-visible-mine"))
+	}
+	if len(ids) > capabilityfilecap.MaxEnsureVisibleFiles {
+		return bizerr.NewCode(capmodel.CodeCapabilityLimitExceeded, bizerr.P("limit", capabilityfilecap.MaxEnsureVisibleFiles))
+	}
+	parsed := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		value, err := parseFileID(id)
+		if err != nil {
+			return err
+		}
+		parsed = append(parsed, value)
+	}
+	return a.owner.EnsureMineVisible(ctx, parsed)
 }

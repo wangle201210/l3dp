@@ -289,6 +289,8 @@ var catalog = []ServiceDescriptor{
 			hostMethod(HostServiceMethodFilesList, "HostServiceMethodFilesList", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
 			hostMethod(HostServiceMethodFilesEnsureVisible, "HostServiceMethodFilesEnsureVisible", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
 			hostMethod(HostServiceMethodFilesUpload, "HostServiceMethodFilesUpload", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
+			hostMethod(HostServiceMethodFilesOpenMine, "HostServiceMethodFilesOpenMine", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
+			hostMethod(HostServiceMethodFilesEnsureMineVisible, "HostServiceMethodFilesEnsureMineVisible", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
 			hostMethod(HostServiceMethodFilesCreateFromStorage, "HostServiceMethodFilesCreateFromStorage", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
 			hostMethod(HostServiceMethodFilesUpdateMetadata, "HostServiceMethodFilesUpdateMetadata", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),
 			hostMethod(HostServiceMethodFilesDelete, "HostServiceMethodFilesDelete", "host:files", "HostServiceJSONRequest", "HostServiceJSONResponse"),

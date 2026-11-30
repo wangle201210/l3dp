@@ -242,7 +242,7 @@ hostServices:
 | `users` | 无 | `host:users` | `users.current.get`<br/>`users.batch_get`<br/>`users.resolve.batch`<br/>`users.list`<br/>`users.visible.ensure`<br/>`users.create`<br/>`users.create_from_external`<br/>`users.update`<br/>`users.delete`<br/>`users.status.set`<br/>`users.password.reset`<br/>`users.assignment.roles.replace` |
 | `bizctx` | 无 | `host:bizctx` | `current.get` |
 | `dict` | 无 | `host:dict` | `dict.refresh`<br/>`dict.type.get`<br/>`dict.type.batch_get`<br/>`dict.type.list`<br/>`dict.type.visible.ensure`<br/>`dict.type.keys.visible.ensure`<br/>`dict.type.create`<br/>`dict.type.update`<br/>`dict.type.delete`<br/>`dict.value.get`<br/>`dict.value.batch_get`<br/>`dict.value.labels.resolve`<br/>`dict.value.list`<br/>`dict.value.visible.ensure`<br/>`dict.value.values.visible.ensure`<br/>`dict.value.create`<br/>`dict.value.update`<br/>`dict.value.delete`<br/>`dict.value.by_type.delete` |
-| `files` | 无 | `host:files` | `files.batch_get`<br/>`files.list`<br/>`files.visible.ensure`<br/>`files.upload`<br/>`files.create_from_storage`<br/>`files.metadata.update`<br/>`files.delete`<br/>`files.delete_many` |
+| `files` | 无 | `host:files` | `files.batch_get`<br/>`files.list`<br/>`files.visible.ensure`<br/>`files.upload`<br/>`files.mine.open`<br/>`files.mine.visible.ensure`<br/>`files.create_from_storage`<br/>`files.metadata.update`<br/>`files.delete`<br/>`files.delete_many` |
 | `jobs` | 无 | `host:jobs` | `jobs.batch_get`<br/>`jobs.list`<br/>`jobs.visible.ensure`<br/>`jobs.create`<br/>`jobs.update`<br/>`jobs.delete`<br/>`jobs.run`<br/>`jobs.status.set`<br/>`jobs.register` |
 | `notifications` | 除`messages.send`使用`resources[].ref`外无需资源声明 | `host:notifications` | `messages.batch_get`<br/>`messages.list`<br/>`messages.by_source.batch_get`<br/>`messages.visible.ensure`<br/>`messages.send`<br/>`messages.delete`<br/>`messages.by_source.delete`<br/>`messages.mark_read`<br/>`messages.mark_unread` |
 | `plugins` | 无 | `host:plugins` | `plugins.current.get`<br/>`plugins.batch_get`<br/>`plugins.registry.list`<br/>`plugins.tenant.list`<br/>`config.get`<br/>`plugins.state.enabled.check`<br/>`plugins.state.provider_enabled.check`<br/>`plugins.state.enabled_authoritative.check`<br/>`plugins.lifecycle.tenant_plugin_disable.ensure`<br/>`plugins.lifecycle.tenant_plugin_disabled.notify`<br/>`plugins.lifecycle.tenant_delete.ensure`<br/>`plugins.lifecycle.tenant_deleted.notify` |
@@ -262,3 +262,10 @@ hostServices:
 - 存量 dedicated codec 方法集合已冻结；catalog 治理测试会拒绝名单外的 dedicated 扩张。
 - `service` / `method` 线值常量只维护在 `pluginbridge/protocol/hostservices/wire_constants.go`。catalog 必须引用这些常量（禁止重复写 wire 字符串字面量）；catalog 测试会校验。
 - WASM 分发侧新增 JSON 方法应优先复用 `decodeCapabilityJSONRequest` 与 `capabilityJSONResponse` helper。
+### 当前用户文件
+
+`Files().OpenMine`是必须登录的本人资源操作。客户上传可先校验登录，再复用现有`Files().Upload`；上传人与租户仍由宿主赋值。文件所有者赋值当前上传人和租户，读取在访问对象存储前必须满足`id + created_by + tenant_id`精确匹配。这些方法不授予管理权限、不接受平台租户绕过，也不扩大`Files().Open`、文件列表、更新和删除的数据范围。匿名、其他上传人、其他租户和软删除目标均拒绝。
+
+动态插件在`hostServices`声明`files.mine.open`，每次JSON字节传输上限为10 MiB。源码调用沿用宿主上传限制和流式读取；更大的动态文件必须另行审查流式协议，不能返回无界响应或原始存储键。
+
+`Files().EnsureMineVisible`和`files.mine.visible.ensure`在一次元数据查询内校验最多200个本人文件；任何隐藏ID都会拒绝整批，不读取内容。客户附件使用此契约；平台管理路径继续使用`EnsureVisible`。

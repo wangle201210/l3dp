@@ -19,10 +19,10 @@ import (
 	"lina-core/internal/model"
 	"lina-core/internal/model/do"
 	"lina-core/internal/model/entity"
-	storagesvc "lina-core/internal/service/storage"
 	internalbizctx "lina-core/internal/service/bizctx"
 	hostconfig "lina-core/internal/service/config"
 	"lina-core/internal/service/datascope"
+	storagesvc "lina-core/internal/service/storage"
 	"lina-core/pkg/bizerr"
 	_ "lina-core/pkg/dbdriver"
 	"lina-core/pkg/plugin/capability/bizctxcap"
@@ -304,7 +304,6 @@ func (s *fileCapabilityTestStorage) Get(_ context.Context, in storagesvc.GetInpu
 	}, nil
 }
 
-
 // fileCapabilityPluginStorage is a plugin-private storage source fake.
 type fileCapabilityPluginStorage struct {
 	content     string
@@ -443,6 +442,11 @@ func (o *fileCapabilityDetailOwner) OpenByID(context.Context, int64) (*OpenOutpu
 	return nil, nil
 }
 
+// OpenMineByID is unused by capability detail tests.
+func (o *fileCapabilityDetailOwner) OpenMineByID(context.Context, int64) (*OpenOutput, error) {
+	return nil, nil
+}
+
 // OpenByPath is unused by capability detail tests.
 func (o *fileCapabilityDetailOwner) OpenByPath(context.Context, string) (*OpenOutput, error) {
 	return nil, nil
@@ -566,3 +570,6 @@ func stringSliceContains(values []string, target string) bool {
 	}
 	return false
 }
+
+// EnsureMineVisible is unused by capability detail tests.
+func (o *fileCapabilityDetailOwner) EnsureMineVisible(context.Context, []int64) error { return nil }

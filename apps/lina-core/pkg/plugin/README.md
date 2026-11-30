@@ -273,7 +273,7 @@ catalog implementation and only lists core-owned services.
 | `users` | None | `host:users` | `users.current.get`<br/>`users.batch_get`<br/>`users.resolve.batch`<br/>`users.list`<br/>`users.visible.ensure`<br/>`users.create`<br/>`users.create_from_external`<br/>`users.update`<br/>`users.delete`<br/>`users.status.set`<br/>`users.password.reset`<br/>`users.assignment.roles.replace` |
 | `bizctx` | None | `host:bizctx` | `current.get` |
 | `dict` | None | `host:dict` | `dict.refresh`<br/>`dict.type.get`<br/>`dict.type.batch_get`<br/>`dict.type.list`<br/>`dict.type.visible.ensure`<br/>`dict.type.keys.visible.ensure`<br/>`dict.type.create`<br/>`dict.type.update`<br/>`dict.type.delete`<br/>`dict.value.get`<br/>`dict.value.batch_get`<br/>`dict.value.labels.resolve`<br/>`dict.value.list`<br/>`dict.value.visible.ensure`<br/>`dict.value.values.visible.ensure`<br/>`dict.value.create`<br/>`dict.value.update`<br/>`dict.value.delete`<br/>`dict.value.by_type.delete` |
-| `files` | None | `host:files` | `files.batch_get`<br/>`files.list`<br/>`files.visible.ensure`<br/>`files.upload`<br/>`files.create_from_storage`<br/>`files.metadata.update`<br/>`files.delete`<br/>`files.delete_many` |
+| `files` | None | `host:files` | `files.batch_get`<br/>`files.list`<br/>`files.visible.ensure`<br/>`files.upload`<br/>`files.mine.open`<br/>`files.mine.visible.ensure`<br/>`files.create_from_storage`<br/>`files.metadata.update`<br/>`files.delete`<br/>`files.delete_many` |
 | `jobs` | None | `host:jobs` | `jobs.batch_get`<br/>`jobs.list`<br/>`jobs.visible.ensure`<br/>`jobs.create`<br/>`jobs.update`<br/>`jobs.delete`<br/>`jobs.run`<br/>`jobs.status.set`<br/>`jobs.register` |
 | `notifications` | None except `messages.send`, which uses `resources[].ref` | `host:notifications` | `messages.batch_get`<br/>`messages.list`<br/>`messages.by_source.batch_get`<br/>`messages.visible.ensure`<br/>`messages.send`<br/>`messages.delete`<br/>`messages.by_source.delete`<br/>`messages.mark_read`<br/>`messages.mark_unread` |
 | `plugins` | None | `host:plugins` | `plugins.current.get`<br/>`plugins.batch_get`<br/>`plugins.registry.list`<br/>`plugins.tenant.list`<br/>`config.get`<br/>`plugins.state.enabled.check`<br/>`plugins.state.provider_enabled.check`<br/>`plugins.state.enabled_authoritative.check`<br/>`plugins.lifecycle.tenant_plugin_disable.ensure`<br/>`plugins.lifecycle.tenant_plugin_disabled.notify`<br/>`plugins.lifecycle.tenant_delete.ensure`<br/>`plugins.lifecycle.tenant_deleted.notify` |
@@ -293,3 +293,21 @@ When plugin public contracts or dynamic `host service` descriptors change, updat
 - Existing dedicated codec methods are frozen; catalog governance tests reject dedicated expansion outside that allowlist.
 - Service and method wire constants are maintained once in `pluginbridge/protocol/hostservices/wire_constants.go`. The catalog must reference those constants (not string literals); catalog tests enforce this.
 - New WASM JSON host-service methods should reuse the `decodeCapabilityJSONRequest` and `capabilityJSONResponse` helpers.
+
+### Current-user files
+
+`Files().OpenMine` is an authenticated self-resource operation. Plugins can expose
+customer uploads through existing `Files().Upload` after checking the caller is
+authenticated; uploader and tenant stay host-owned.
+The file owner assigns the current uploader and tenant, and reads require an exact
+`id + created_by + tenant_id` match before object storage is accessed. These methods
+never grant management permissions, honor no administrative tenant bypass, and do
+not widen `Files().Open`, file-center lists, updates, or deletions. Anonymous,
+other-uploader, other-tenant, and soft-deleted targets fail closed.
+
+Dynamic plugins declare `files.mine.open` in `hostServices`.
+JSON byte transport is limited to 10 MiB per call. Native source calls keep the
+host upload limit and stream reads; larger dynamic files need a separately reviewed
+streaming transport, not an unbounded response or raw storage keys.
+
+`Files().EnsureMineVisible` / `files.mine.visible.ensure` checks up to 200 current-user metadata IDs in one query and rejects the whole batch on any hidden ID; no file bytes are read. Customer attachments should use it; operator management paths retain `EnsureVisible`.

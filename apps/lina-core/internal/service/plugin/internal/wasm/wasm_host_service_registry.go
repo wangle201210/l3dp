@@ -390,6 +390,8 @@ func registerFilesHostService(registry *hostServiceDispatchRegistry) error {
 		bridgehostservice.HostServiceMethodFilesList,
 		bridgehostservice.HostServiceMethodFilesEnsureVisible,
 		bridgehostservice.HostServiceMethodFilesUpload,
+		bridgehostservice.HostServiceMethodFilesOpenMine,
+		bridgehostservice.HostServiceMethodFilesEnsureMineVisible,
 		bridgehostservice.HostServiceMethodFilesCreateFromStorage,
 		bridgehostservice.HostServiceMethodFilesUpdateMetadata,
 		bridgehostservice.HostServiceMethodFilesDelete,

@@ -6,6 +6,8 @@ package wasm
 import (
 	"bytes"
 	"context"
+	"io"
+	"lina-core/pkg/closeutil"
 	"strings"
 
 	"lina-core/pkg/bizerr"
@@ -56,6 +58,24 @@ func dispatchFilesHostService(
 		}
 		err := service.EnsureVisible(ctx, fileIDs(request.IDs))
 		return domainCapabilityResult(true, err)
+	case bridgehostservice.HostServiceMethodFilesEnsureMineVisible:
+		var request idsRequest
+		if err := decodeCapabilityJSONRequest(payload, &request); err != nil {
+			return invalidCapabilityRequest(err)
+		}
+		ids := make([]filecap.FileID, 0, len(request.IDs))
+		for _, id := range request.IDs {
+			ids = append(ids, filecap.FileID(id))
+		}
+		err := service.EnsureMineVisible(ctx, ids)
+		return domainCapabilityResult(true, err)
+	case bridgehostservice.HostServiceMethodFilesOpenMine:
+		var request fileIDRequest
+		if err := decodeCapabilityJSONRequest(payload, &request); err != nil {
+			return invalidCapabilityRequest(err)
+		}
+		result, err := openMineFilePayload(ctx, service, filecap.FileID(strings.TrimSpace(request.FileID)))
+		return domainCapabilityResult(result, err)
 	case bridgehostservice.HostServiceMethodFilesUpload:
 		var request filesUploadRequest
 		if err := decodeCapabilityJSONRequest(payload, &request); err != nil {
@@ -168,4 +188,34 @@ type filesCreateFromStorageRequest struct {
 
 type fileIDRequest struct {
 	FileID string `json:"fileId"`
+}
+
+// openMineFilePayload closes owner streams on every path and bounds dynamic transport before JSON encoding.
+func openMineFilePayload(ctx context.Context, service filecap.Service, id filecap.FileID) (out *bridgehostcall.HostServiceFileContentResponse, err error) {
+	source, err := service.OpenMine(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if source == nil || source.Reader == nil {
+		return nil, bizerr.NewCode(capmodel.CodeCapabilityDenied)
+	}
+	defer func() {
+		closeutil.Close(ctx, source.Reader, &err, "close owned file host-service stream failed")
+		if err != nil {
+			if _, structured := bizerr.As(err); !structured {
+				err = bizerr.WrapCode(err, capmodel.CodeCapabilityUnavailable, bizerr.P("capability", "file-open-mine"))
+			}
+		}
+	}()
+	if source.SizeBytes > filecap.MaxDirectOpenBytes {
+		return nil, bizerr.NewCode(capmodel.CodeCapabilityLimitExceeded, bizerr.P("limit", filecap.MaxDirectOpenBytes))
+	}
+	body, err := io.ReadAll(io.LimitReader(source.Reader, filecap.MaxDirectOpenBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > filecap.MaxDirectOpenBytes {
+		return nil, bizerr.NewCode(capmodel.CodeCapabilityLimitExceeded, bizerr.P("limit", filecap.MaxDirectOpenBytes))
+	}
+	return &bridgehostcall.HostServiceFileContentResponse{Body: body, Filename: source.Filename, ContentType: source.ContentType}, nil
 }

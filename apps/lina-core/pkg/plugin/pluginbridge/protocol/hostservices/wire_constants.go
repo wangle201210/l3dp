@@ -166,6 +166,10 @@ const (
 	HostServiceMethodFilesUpdateMetadata = "files.metadata.update"
 	// HostServiceMethodFilesUpload is the catalog wire value for method "files.upload".
 	HostServiceMethodFilesUpload = "files.upload"
+	// HostServiceMethodFilesOpenMine reads only current-user content through a bounded JSON payload.
+	HostServiceMethodFilesOpenMine = "files.mine.open"
+	// HostServiceMethodFilesEnsureMineVisible verifies exact current-user metadata ownership.
+	HostServiceMethodFilesEnsureMineVisible = "files.mine.visible.ensure"
 	// HostServiceMethodHostConfigGet is the catalog wire value for method "get".
 	HostServiceMethodHostConfigGet = "get"
 	// HostServiceMethodHostConfigSysConfigGet is the catalog wire value for method "sys_config.get".

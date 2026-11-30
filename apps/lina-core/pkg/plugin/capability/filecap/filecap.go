@@ -28,6 +28,16 @@ type Service interface {
 	ListSuffixes(ctx context.Context) ([]*Option, error)
 	// Open opens a visible file stream after target and tenant checks.
 	Open(ctx context.Context, id FileID) (*FileContent, error)
+	// OpenMine reads only a file uploaded by the authenticated current user in
+	// the exact current tenant. Role data scope and platform bypass never broaden
+	// this self-resource boundary. Missing, deleted and other-owner IDs fail alike.
+	// Source callers receive a stream; dynamic JSON transport is bounded by
+	// MaxDirectOpenBytes and requires files.mine.open host-service authorization.
+	OpenMine(ctx context.Context, id FileID) (*FileContent, error)
+	// EnsureMineVisible verifies at most MaxEnsureVisibleFiles metadata IDs in one
+	// query against the authenticated uploader and exact tenant. It never opens
+	// content and rejects the entire batch if any file is missing or not owned.
+	EnsureMineVisible(ctx context.Context, ids []FileID) error
 	// EnsureVisible rejects when any requested file is absent or invisible.
 	EnsureVisible(ctx context.Context, ids []FileID) error
 	// Upload creates one host file record from uploaded content.
@@ -53,6 +63,8 @@ const (
 	MaxListPageSize = 200
 	// MaxDirectUploadBytes bounds dynamic-plugin files.upload JSON payloads.
 	MaxDirectUploadBytes int64 = 10 * 1024 * 1024
+	// MaxDirectOpenBytes bounds dynamic files.mine.open JSON responses.
+	MaxDirectOpenBytes int64 = 10 * 1024 * 1024
 )
 
 // FileID identifies one governed file resource.

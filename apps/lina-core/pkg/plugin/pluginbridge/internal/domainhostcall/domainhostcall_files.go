@@ -73,6 +73,18 @@ func (s filesService) Open(context.Context, filecap.FileID) (*filecap.FileConten
 	return nil, unsupportedDynamicMethodError("files.open")
 }
 
+// OpenMine receives a bounded owned-content response and presents it as a closable reader.
+func (s filesService) OpenMine(_ context.Context, id filecap.FileID) (*filecap.FileContent, error) {
+	var out protocol.HostServiceFileContentResponse
+	if err := s.callJSONRequest(protocol.HostServiceFiles, protocol.HostServiceMethodFilesOpenMine, fileIDRequest{FileID: string(id)}, &out); err != nil {
+		return nil, err
+	}
+	if int64(len(out.Body)) > filecap.MaxDirectOpenBytes {
+		return nil, bizerr.NewCode(capmodel.CodeCapabilityLimitExceeded, bizerr.P("limit", filecap.MaxDirectOpenBytes))
+	}
+	return &filecap.FileContent{Reader: io.NopCloser(bytes.NewReader(out.Body)), Filename: out.Filename, ContentType: out.ContentType, SizeBytes: int64(len(out.Body))}, nil
+}
+
 // EnsureVisible rejects when any requested file is absent or invisible.
 func (s filesService) EnsureVisible(_ context.Context, ids []filecap.FileID) error {
 	return s.callJSONRequest(protocol.HostServiceFiles, protocol.HostServiceMethodFilesEnsureVisible, idsRequest{IDs: fileIDsToStrings(ids)}, nil)
@@ -179,3 +191,11 @@ func readDirectFileUploadBody(reader io.Reader) ([]byte, error) {
 }
 
 var _ filecap.Service = (*filesService)(nil)
+
+// EnsureMineVisible submits one metadata-only current-user batch to the governed owner.
+func (s filesService) EnsureMineVisible(_ context.Context, ids []filecap.FileID) error {
+	if len(ids) > filecap.MaxEnsureVisibleFiles {
+		return bizerr.NewCode(capmodel.CodeCapabilityLimitExceeded, bizerr.P("limit", filecap.MaxEnsureVisibleFiles))
+	}
+	return s.callJSONRequest(protocol.HostServiceFiles, protocol.HostServiceMethodFilesEnsureMineVisible, idsRequest{IDs: fileIDsToStrings(ids)}, nil)
+}

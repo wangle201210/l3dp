@@ -153,6 +153,8 @@ const (
 	HostServiceMethodFilesList                                        = hostservices.HostServiceMethodFilesList
 	HostServiceMethodFilesEnsureVisible                               = hostservices.HostServiceMethodFilesEnsureVisible
 	HostServiceMethodFilesUpload                                      = hostservices.HostServiceMethodFilesUpload
+	HostServiceMethodFilesOpenMine                                    = hostservices.HostServiceMethodFilesOpenMine
+	HostServiceMethodFilesEnsureMineVisible                           = hostservices.HostServiceMethodFilesEnsureMineVisible
 	HostServiceMethodFilesCreateFromStorage                           = hostservices.HostServiceMethodFilesCreateFromStorage
 	HostServiceMethodFilesUpdateMetadata                              = hostservices.HostServiceMethodFilesUpdateMetadata
 	HostServiceMethodFilesDelete                                      = hostservices.HostServiceMethodFilesDelete
