@@ -1,0 +1,162 @@
+// This file applies route-owned data scopes and assembles order pages in bounded set queries.
+
+package ordering
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/model/entity"
+)
+
+// scope never accepts customer/shop authority from a request-supplied filter.
+func (s *serviceImpl) scope(ctx context.Context, view View) (*gdb.Model, error) {
+	m := dao.Order.Ctx(ctx)
+	switch view {
+	case Customer:
+		id, err := s.access.Customer(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return m.Where(do.Order{CustomerId: id}), nil
+	case Merchant:
+		id, err := s.access.Shop(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return m.Where(do.Order{ShopId: id}), nil
+	case Platform:
+		if _, err := s.access.Operator(ctx, "l3dp:orders:read"); err != nil {
+			return nil, err
+		}
+		return m, nil
+	default:
+		return nil, domain.Denied()
+	}
+}
+
+// project returns no request hashes, internal keys or physical object locations.
+func project(r *entity.Order, view View) Order {
+	receiver := json.RawMessage(r.ReceiverSnapshot)
+	if view == Merchant {
+		receiver = json.RawMessage(`{}`)
+	}
+	return Order{ID: r.Id, OrderNo: r.OrderNo, CustomerID: r.CustomerId, ShopID: r.ShopId, FactoryID: r.FactoryId, Status: r.Status, ReviewStatus: r.ReviewStatus, ReviewNote: r.ReviewNote, GoodsAmountFen: r.GoodsAmountFen, PaidGoodsAmountFen: r.PaidGoodsAmountFen, ShippingAmountFen: r.ShippingAmountFen, TotalAmountFen: r.TotalAmountFen, PaidAmountFen: r.PaidAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen, Receiver: receiver, Version: r.Version, CreatedAt: domain.Milli(r.CreatedAt), PaidAt: domain.Milli(r.PaidAt), ReviewedAt: domain.Milli(r.ReviewedAt), AssignedAt: domain.Milli(r.AssignedAt), ProductionStartedAt: domain.Milli(r.ProductionStartedAt), ProductionFinishedAt: domain.Milli(r.ProductionFinishedAt), DeliveredAt: domain.Milli(r.DeliveredAt), CompletedAt: domain.Milli(r.CompletedAt), Remark: r.Remark}
+}
+
+// names uses two bounded queries for the whole page, including stopped historical business subjects.
+func names(ctx context.Context, rows []Order) ([]Order, error) {
+	shops := make([]int64, 0, len(rows))
+	factories := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		if r.ShopID > 0 {
+			shops = append(shops, r.ShopID)
+		}
+		if r.FactoryID > 0 {
+			factories = append(factories, r.FactoryID)
+		}
+	}
+	shopNames := make(map[int64]string)
+	factoryNames := make(map[int64]string)
+	if len(shops) > 0 {
+		var list []*entity.Shop
+		if err := dao.Shop.Ctx(ctx).Unscoped().Fields("id", "name").WhereIn("id", shops).Scan(&list); err != nil {
+			return nil, domain.Database(err)
+		}
+		for _, r := range list {
+			shopNames[r.Id] = r.Name
+		}
+	}
+	if len(factories) > 0 {
+		var list []*entity.Factory
+		if err := dao.Factory.Ctx(ctx).Unscoped().Fields("id", "name").WhereIn("id", factories).Scan(&list); err != nil {
+			return nil, domain.Database(err)
+		}
+		for _, r := range list {
+			factoryNames[r.Id] = r.Name
+		}
+	}
+	for i := range rows {
+		rows[i].ShopName = shopNames[rows[i].ShopID]
+		rows[i].FactoryName = factoryNames[rows[i].FactoryID]
+	}
+	return rows, nil
+}
+
+// List pushes all authorization, filtering, ordering and pagination into database queries.
+func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error) {
+	m, err := s.scope(ctx, view)
+	if err != nil {
+		return Page{}, err
+	}
+	if q.Status != "" {
+		m = m.Where(do.Order{Status: q.Status})
+	}
+	if q.Keyword != "" {
+		m = m.WhereLike("order_no", "%"+q.Keyword+"%")
+	}
+	if q.ShopID > 0 {
+		m = m.Where(do.Order{ShopId: q.ShopID})
+	}
+	total, err := m.Count()
+	if err != nil {
+		return Page{}, domain.Database(err)
+	}
+	var rows []*entity.Order
+	if err = m.Page(max(q.Page, 1), min(max(q.PageSize, 1), 100)).OrderDesc("id").Scan(&rows); err != nil {
+		return Page{}, domain.Database(err)
+	}
+	items := make([]Order, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, project(r, view))
+	}
+	items, err = names(ctx, items)
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{Items: items, Total: total}, nil
+}
+
+// Get uses fixed queries for one order, lines and a limited latest event history.
+func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, error) {
+	m, err := s.scope(ctx, view)
+	if err != nil {
+		return Detail{}, err
+	}
+	var row *entity.Order
+	if err = m.Where(do.Order{Id: id}).Scan(&row); err != nil {
+		return Detail{}, domain.Database(err)
+	}
+	if row == nil {
+		return Detail{}, domain.NotFound()
+	}
+	list, err := names(ctx, []Order{project(row, view)})
+	if err != nil {
+		return Detail{}, err
+	}
+	var rows []*entity.OrderItem
+	if err = dao.OrderItem.Ctx(ctx).Where(do.OrderItem{OrderId: id}).OrderAsc("id").Limit(100).Scan(&rows); err != nil {
+		return Detail{}, domain.Database(err)
+	}
+	items := make([]Item, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, Item{ID: r.Id, ModelID: r.ModelId, MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec)})
+	}
+	var log []*entity.OrderEvent
+	if err = dao.OrderEvent.Ctx(ctx).Where(do.OrderEvent{OrderId: id}).OrderDesc("id").Limit(100).Scan(&log); err != nil {
+		return Detail{}, domain.Database(err)
+	}
+	events := make([]Event, 0, len(log))
+	for _, r := range log {
+		note := r.Note
+		if view == Merchant {
+			note = ""
+		}
+		events = append(events, Event{Type: r.EventType, FromStatus: r.FromStatus, ToStatus: r.ToStatus, Note: note, CreatedAt: domain.Milli(r.CreatedAt)})
+	}
+	return Detail{Order: list[0], Items: items, Events: events}, nil
+}

@@ -1,0 +1,191 @@
+<script setup lang="ts">
+import type { Shop } from "../catalog-client";
+
+import { onMounted, ref } from "vue";
+import { useAccess } from "@vben/access";
+import { useVbenModal } from "@vben/common-ui";
+import { IconifyIcon } from "@vben/icons";
+import { message, Popconfirm, Space } from "ant-design-vue";
+import { useVbenVxeGrid } from "#/adapter/vxe-table";
+import { DictTag } from "#/components/dict";
+import { useDictStore } from "#/store/dict";
+import { formatTimestamp } from "#/utils/time";
+import { deleteShop, generateShopQRCode, listShops } from "../catalog-client";
+import ShopModal from "./shop-modal.vue";
+import ShopMembers from "./shop-members.vue";
+
+const { hasAccessByCodes } = useAccess();
+const generatingQRCode = ref(0);
+const statuses = ref<Array<{ label: string; value: string }>>([]);
+const [Editor, editorApi] = useVbenModal({ connectedComponent: ShopModal });
+const [Members, membersApi] = useVbenModal({ connectedComponent: ShopMembers });
+const [Grid, gridApi] = useVbenVxeGrid({
+  formOptions: {
+    schema: [
+      {
+        fieldName: "keyword",
+        label: "商户名称",
+        component: "Input",
+        componentProps: { placeholder: "搜索商户名称", allowClear: true },
+      },
+      {
+        fieldName: "status",
+        label: "状态",
+        component: "Select",
+        componentProps: { options: [], allowClear: true },
+      },
+    ],
+    commonConfig: { labelWidth: 72 },
+    wrapperClass: "grid-cols-1 md:grid-cols-3",
+  },
+  gridOptions: {
+    columns: [
+      {
+        field: "name",
+        title: "商户",
+        minWidth: 180,
+        slots: { default: "shop" },
+      },
+      { field: "contactName", title: "联系人", width: 110 },
+      { field: "contactPhone", title: "联系电话", width: 150 },
+      {
+        field: "address",
+        title: "门店地址",
+        minWidth: 200,
+        showOverflow: "ellipsis",
+      },
+      {
+        field: "commissionRateBps",
+        title: "分成比例",
+        width: 110,
+        formatter: ({ cellValue }: { cellValue: number | string }) =>
+          `${Number(cellValue) / 100}%`,
+      },
+      {
+        field: "status",
+        title: "状态",
+        width: 100,
+        slots: { default: "status" },
+      },
+      {
+        field: "updatedAt",
+        title: "更新时间",
+        width: 170,
+        formatter: ({ cellValue }: { cellValue: number | string }) =>
+          formatTimestamp(cellValue),
+      },
+      {
+        field: "action",
+        title: "操作",
+        width: 260,
+        fixed: "right",
+        slots: { default: "action" },
+      },
+    ],
+    height: "auto",
+    pagerConfig: {},
+    rowConfig: { keyField: "id" },
+    proxyConfig: {
+      ajax: {
+        query: async (
+          { page }: { page: { currentPage: number; pageSize: number } },
+          values = {},
+        ) =>
+          listShops({
+            page: page.currentPage,
+            pageSize: page.pageSize,
+            ...values,
+          }),
+      },
+    },
+    id: "l3dp-shop-grid",
+  },
+});
+
+onMounted(async () => {
+  statuses.value =
+    await useDictStore().getDictOptionsAsync("l3dp_record_status");
+  gridApi.formApi.updateSchema([
+    {
+      fieldName: "status",
+      componentProps: { options: statuses.value, allowClear: true },
+    },
+  ]);
+});
+function edit(row?: Shop) {
+  editorApi.setData({ record: row });
+  editorApi.open();
+}
+function members(row: Shop) {
+  membersApi.setData({ shop: row });
+  membersApi.open();
+}
+async function generateQRCode(row: Shop) {
+  generatingQRCode.value = row.id;
+  try {
+    await generateShopQRCode(row.id);
+    message.success("微信接单码已生成，商户可在本店页面预览下载");
+    await gridApi.query();
+  } finally {
+    generatingQRCode.value = 0;
+  }
+}
+async function remove(row: Shop) {
+  await deleteShop(row.id);
+  message.success("商户已删除，历史归属保留");
+  await gridApi.query();
+}
+</script>
+
+<template>
+  <div class="min-h-[520px]" data-testid="l3dp-shop-panel">
+    <Grid class="h-[520px]" table-title="商户资料">
+      <template #toolbar-tools>
+        <a-button
+          v-if="hasAccessByCodes(['l3dp:shops:write'])"
+          type="primary"
+          data-testid="l3dp-shop-add"
+          @click="edit()"
+        >
+          <IconifyIcon icon="lucide:plus" class="mr-1" />新增商户
+        </a-button>
+      </template>
+      <template #shop="{ row }"
+        ><div class="py-1">
+          <div class="font-medium">{{ row.name }}</div>
+          <div class="mt-1 text-xs text-muted-foreground">{{ row.code }}</div>
+        </div></template
+      >
+      <template #status="{ row }"
+        ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
+      /></template>
+      <template #action="{ row }">
+        <Space v-if="hasAccessByCodes(['l3dp:shops:write'])" :size="0">
+          <ghost-button
+            :data-testid="`l3dp-shop-edit-${row.id}`"
+            @click="edit(row)"
+            >编辑</ghost-button
+          >
+          <ghost-button @click="members(row)">账号</ghost-button>
+          <Popconfirm
+            title="使用已发布的小程序入口生成本店正式微信接单码？"
+            @confirm="generateQRCode(row)"
+            ><ghost-button :loading="generatingQRCode === row.id">{{
+              row.qrcodeFileId ? "更新接单码" : "生成接单码"
+            }}</ghost-button></Popconfirm
+          >
+          <Popconfirm
+            title="删除后该商户停止展示，已有客户归属和历史订单保留，是否继续？"
+            @confirm="remove(row)"
+            ><ghost-button :data-testid="`l3dp-shop-delete-${row.id}`" danger
+              >删除</ghost-button
+            ></Popconfirm
+          >
+        </Space>
+        <span v-else class="text-muted-foreground">只读</span>
+      </template>
+    </Grid>
+    <Editor @reload="gridApi.query()" />
+    <Members />
+  </div>
+</template>

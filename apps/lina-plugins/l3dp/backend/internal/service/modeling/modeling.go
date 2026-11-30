@@ -1,0 +1,142 @@
+// Package modeling owns customer model geometry and exact immediate quotations, reusing host files and private storage.
+package modeling
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"io"
+	"lina-core/pkg/plugin/capability/filecap"
+	"lina-core/pkg/plugin/capability/storagecap"
+	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
+	"time"
+)
+
+// MaxSourceBytes is the confirmed per-upload and distinct-model-per-order hard ceiling: exactly 500 MiB.
+const MaxSourceBytes int64 = 500 * 1024 * 1024
+
+// Config contains deployment-owned parsing limits and a trusted OCCT command, never request-provided executable values.
+type Config struct {
+	MaxBytes     int64
+	MaxTriangles int
+	ParseTimeout time.Duration
+	STEPCommand  []string
+}
+
+// Metrics is a stable model-domain geometry projection, with base-ten strings for exact downstream pricing.
+type Metrics struct {
+	VolumeCM3    string    `json:"volumeCm3" dc:"实际封闭模型体积，立方厘米，十进制字符串" eg:"1.000000000000"`
+	DimensionsMM [3]string `json:"dimensionsMm" dc:"模型三维尺寸，毫米" eg:"[\"10\",\"10\",\"10\"]"`
+	Unit         string    `json:"unit" dc:"归一化单位mm" eg:"mm"`
+	UnitAssumed  bool      `json:"unitAssumed" dc:"源格式无单位时是否采用毫米假设" eg:"false"`
+	Watertight   bool      `json:"watertight" dc:"是否为封闭实体" eg:"true"`
+	Triangles    int       `json:"triangles" dc:"原生网格三角面数，STEP实体可为0" eg:"12"`
+}
+
+// Model exposes customer-owned geometry and parsing state without object paths or other customers' identity.
+type Model struct {
+	ID        int64   `json:"id" dc:"模型主键" eg:"1"`
+	FileID    string  `json:"fileId" dc:"官方文件中心引用" eg:"1"`
+	SizeBytes int64   `json:"sizeBytes" dc:"注册时服务端实际读取的原始模型字节数，最多524288000" eg:"1024"`
+	Extension string  `json:"extension" dc:"stl、stp、step、obj或3mf" eg:"stl"`
+	Status    string  `json:"status" dc:"pending待解析、processing解析中、ready可报价、failed失败" eg:"ready"`
+	Metrics   Metrics `json:"metrics" dc:"真实解析的几何指标，尚未解析时为空值" eg:"{\"volumeCm3\":\"1\",\"dimensionsMm\":[\"10\",\"10\",\"10\"],\"unit\":\"mm\",\"unitAssumed\":true,\"watertight\":true,\"triangles\":12}"`
+	Error     string  `json:"error" dc:"解析失败时可读说明" eg:""`
+	CreatedAt int64   `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796040000000"`
+	ParsedAt  int64   `json:"parsedAt" dc:"解析完成时刻，Unix timestamp in milliseconds；未完成为0" eg:"1796040000000"`
+}
+
+// UploadedFile is an official file-center reference, with its source size counted on the server while streaming.
+type UploadedFile struct {
+	FileID    string `json:"fileId" dc:"本人官方文件中心引用，后续传模型登记接口" eg:"1"`
+	Filename  string `json:"filename" dc:"文件中心确认的原始文件名，仅支持stl、stp、step、obj、3mf" eg:"model.stl"`
+	SizeBytes int64  `json:"sizeBytes" dc:"服务端实际读取的文件字节数，单次最多524288000" eg:"1024"`
+}
+
+// Page returns a bounded model result without per-item follow-up file requests.
+type Page struct {
+	Items []Model `json:"items" dc:"当前页模型" eg:"[]"`
+	Total int     `json:"total" dc:"模型总数" eg:"1"`
+}
+
+// QuoteItemInput identifies one owned model, enabled material and positive print quantity.
+type QuoteItemInput struct {
+	ModelID    int64 `json:"modelId" v:"required|min:1" dc:"本人已完成解析的模型" eg:"1"`
+	MaterialID int64 `json:"materialId" v:"required|min:1" dc:"有效材料主键" eg:"1"`
+	Quantity   int   `json:"quantity" v:"required|between:1,10000" dc:"打印数量，1至10000" eg:"1"`
+}
+
+// QuoteItem is the exact commercial calculation ordering must snapshot after recomputing the confirmed amount.
+type QuoteItem struct {
+	ModelID          int64           `json:"modelId" dc:"模型主键" eg:"1"`
+	MaterialID       int64           `json:"materialId" dc:"材料主键" eg:"1"`
+	Quantity         int             `json:"quantity" dc:"打印数量" eg:"1"`
+	EstimatedWeightG string          `json:"estimatedWeightG" dc:"单件耗材估重，十进制克" eg:"1.240000"`
+	UnitAmountFen    int64           `json:"unitAmountFen" dc:"单件商品金额，整数分" eg:"25"`
+	GoodsAmountFen   int64           `json:"goodsAmountFen" dc:"该明细商品金额，整数分" eg:"25"`
+	MaterialSnapshot json.RawMessage `json:"materialSnapshot" dc:"成交所需材料参数快照" eg:"{}"`
+	PrintSpec        json.RawMessage `json:"printSpec" dc:"最终尺寸和体积快照" eg:"{}"`
+	PricingSnapshot  json.RawMessage `json:"pricingSnapshot" dc:"精确十进制参数和舍入快照" eg:"{}"`
+}
+
+// Quotation contains commodity pricing only; checkout computes shipping and confirms the final order amount.
+type Quotation struct {
+	Items           []QuoteItem `json:"items" dc:"报价明细" eg:"[]"`
+	GoodsAmountFen  int64       `json:"goodsAmountFen" dc:"商品金额合计，整数分" eg:"25"`
+	SourceSizeBytes int64       `json:"sourceSizeBytes" dc:"本次所选不同模型原件字节数去重合计，不乘打印数量，每单最多524288000" eg:"1024"`
+}
+
+// Service keeps customer visibility on all public reads and preserves model sources independently of host file deletion.
+type Service interface {
+	// Upload requires a registered customer and streams one supported source into official Files with an unrelaxable 500 MiB ceiling; size=0 means unknown.
+	Upload(ctx context.Context, filename string, reader io.Reader, size int64) (UploadedFile, error)
+	// Register validates and archives one host-visible file, idempotently registering the actor's model; it never accepts raw object paths.
+	Register(ctx context.Context, fileID string) (Model, error)
+	// List returns only the authenticated customer's page with a maximum of100 rows.
+	List(ctx context.Context, page, pageSize int) (Page, error)
+	// Get returns an owned model or a uniform not-found error for absent/out-of-scope IDs.
+	Get(ctx context.Context, id int64) (Model, error)
+	// Process parses one persisted model source; this internal worker entry accepts only scheduler-owned IDs and does not trust client metrics.
+	Process(ctx context.Context, id int64) error
+	// ProcessPending processes a bounded batch of pending or stale parse records, preserving failures and retry eligibility.
+	ProcessPending(ctx context.Context, limit int) error
+	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
+	Quote(ctx context.Context, items []QuoteItemInput) (Quotation, error)
+}
+
+// serviceImpl shares startup-owned host capabilities; it carries no private auth, queue or file-center implementation.
+type serviceImpl struct {
+	access  access.Service
+	files   filecap.Service
+	storage storagecap.Service
+	config  Config
+}
+
+var _ Service = (*serviceImpl)(nil)
+
+// New validates dependencies and applies bounded technical defaults; these are resource budgets, not commercial promises.
+func New(a access.Service, f filecap.Service, s storagecap.Service, c Config) (Service, error) {
+	if a == nil || f == nil || s == nil {
+		return nil, gerror.New("modeling requires access, official files and official storage")
+	}
+	if c.MaxBytes <= 0 {
+		c.MaxBytes = MaxSourceBytes
+	}
+	if c.MaxBytes > MaxSourceBytes {
+		return nil, gerror.New("model source budget must not exceed 500 MiB")
+	}
+	if c.MaxTriangles <= 0 {
+		c.MaxTriangles = 2_000_000
+	}
+	if c.ParseTimeout <= 0 {
+		c.ParseTimeout = 2 * time.Minute
+	}
+	c.STEPCommand = append([]string(nil), c.STEPCommand...)
+	return &serviceImpl{access: a, files: f, storage: s, config: c}, nil
+}
+
+// metricProjection avoids leaking the private geometry implementation through service contracts.
+func metricProjection(m geometry.Metrics) Metrics {
+	return Metrics{VolumeCM3: m.VolumeCM3, DimensionsMM: m.DimensionsMM, Unit: m.Unit, UnitAssumed: m.UnitAssumed, Watertight: m.Watertight, Triangles: m.Triangles}
+}

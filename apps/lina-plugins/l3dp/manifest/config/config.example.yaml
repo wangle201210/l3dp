@@ -1,0 +1,40 @@
+# Deployment values only. Never commit real app secrets, API v3 keys, merchant private keys or SF checkwords.
+integration:
+  timeout: "15s"
+  wechat:
+    appId: ""
+    appSecret: ""
+    merchantId: ""
+    merchantSerial: ""
+    merchantPrivateKeyFile: ""
+    apiV3Key: ""
+    # Platform certificate serial or WeChat public-key ID => deployment-owned PEM path.
+    # Keep current and next trusted keys during a platform rotation.
+    platformKeyFiles: {}
+    paymentNotifyUrl: ""
+    refundNotifyUrl: ""
+    apiBaseUrl: "https://api.mch.weixin.qq.com"
+    identityBaseUrl: "https://api.weixin.qq.com"
+    # Optional published Mini Program page; empty uses its official home page.
+    qrCodePage: ""
+  sf:
+    partnerId: ""
+    checkword: ""
+    monthlyCard: ""
+    payMethod: 1
+    baseUrl: "https://sfapi.sf-express.com/std/service"
+    # The public standard does not specify universal route-push authentication.
+    # Unauthenticated pushes are rejected. Shipment progress uses signed standard-service queries.
+
+# The plugin-scoped host Config API reads these paths directly.
+model:
+  maxBytes: 524288000
+  maxTriangles: 2000000
+  parseTimeout: "2m"
+  # Supply absolute Python and worker paths; install geometry/requirements.txt in the isolated environment.
+  # Example: ["/deployment/l3dp/.runtime/geometry/bin/python", "/deployment/l3dp/apps/lina-plugins/l3dp/geometry/step_worker.py"]
+  # An empty command fails STEP parsing closed; no supplied volume is substituted.
+  stepCommand: []
+orders:
+  shippingAmountFen: 0
+  paymentTTL: "0s"

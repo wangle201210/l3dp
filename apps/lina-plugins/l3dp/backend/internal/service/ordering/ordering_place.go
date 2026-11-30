@@ -1,0 +1,163 @@
+// This file atomically freezes a recomputed commodity quote, delivery address and permanent commission attribution.
+
+package ordering
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/modeling"
+)
+
+// Place trusts only owned model/address records and fresh server pricing, not client snapshots or arbitrary fees.
+func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
+	cid, err := s.access.RegisteredCustomer(ctx)
+	if err != nil {
+		return Order{}, err
+	}
+	if len(in.Items) == 0 || len(in.Items) > 100 || in.AddressID <= 0 || len(in.IdempotencyKey) == 0 || len(in.IdempotencyKey) > 64 || len(in.Remark) > 1000 {
+		return Order{}, domain.Invalid()
+	}
+	encoded, err := json.Marshal(in)
+	if err != nil {
+		return Order{}, domain.Invalid()
+	}
+	digest := sha256.Sum256(encoded)
+	hash := hex.EncodeToString(digest[:])
+	var id int64
+	err = dao.Customer.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var customer *entity.Customer
+		if err := dao.Customer.Ctx(ctx).Where(do.Customer{Id: cid}).LockUpdate().Scan(&customer); err != nil {
+			return domain.Database(err)
+		}
+		if customer == nil {
+			return domain.NotFound()
+		}
+		var prior *entity.Order
+		if err := dao.Order.Ctx(ctx).Where(do.Order{CustomerId: cid, IdempotencyKey: in.IdempotencyKey}).Scan(&prior); err != nil {
+			return domain.Database(err)
+		}
+		if prior != nil {
+			if prior.RequestHash != hash {
+				return domain.Conflict()
+			}
+			id = prior.Id
+			return nil
+		}
+		var address *entity.Address
+		if err := dao.Address.Ctx(ctx).Where(do.Address{Id: in.AddressID, CustomerId: cid}).LockUpdate().Scan(&address); err != nil {
+			return domain.Database(err)
+		}
+		if address == nil {
+			return domain.NotFound()
+		}
+		selected := make([]modeling.QuoteItemInput, 0, len(in.Items))
+		for _, v := range in.Items {
+			selected = append(selected, modeling.QuoteItemInput{ModelID: v.ModelID, MaterialID: v.MaterialID, Quantity: v.Quantity})
+		}
+		quote, err := s.models.Quote(ctx, selected)
+		if err != nil {
+			return err
+		}
+		if err := confirmQuote(quote, in, s.config.ShippingAmountFen); err != nil {
+			return err
+		}
+		receiver, err := json.Marshal(struct {
+			Name     string `json:"name"`
+			Phone    string `json:"phone"`
+			Province string `json:"province"`
+			City     string `json:"city"`
+			District string `json:"district"`
+			Address  string `json:"address"`
+		}{address.ReceiverName, address.ReceiverPhone, address.Province, address.City, address.District, address.Address})
+		if err != nil {
+			return domain.Invalid()
+		}
+		var shopID any
+		rate := 0
+		if customer.ShopId > 0 {
+			var shop *entity.Shop
+			if err := dao.Shop.Ctx(ctx).Unscoped().Where(do.Shop{Id: customer.ShopId}).Scan(&shop); err != nil {
+				return domain.Database(err)
+			}
+			if shop == nil {
+				return domain.NotFound()
+			}
+			shopID = shop.Id
+			rate = shop.CommissionRateBps
+		}
+		number, err := domain.Number("O")
+		if err != nil {
+			return err
+		}
+		data := do.Order{OrderNo: number, CustomerId: cid, ShopId: shopID, Status: domain.PendingPayment, ReviewStatus: domain.ReviewPending, ReceiverSnapshot: string(receiver), GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: s.config.ShippingAmountFen, TotalAmountFen: in.TotalAmountFen, CommissionRateBps: rate, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Remark: strings.TrimSpace(in.Remark)}
+		if s.config.PaymentTTL > 0 {
+			expiry := time.Now().UTC().Add(s.config.PaymentTTL)
+			data.PaymentExpiresAt = &expiry
+		}
+		id, err = dao.Order.Ctx(ctx).Data(data).InsertAndGetId()
+		if err != nil {
+			return domain.Database(err)
+		}
+		batch := make([]do.OrderItem, 0, len(quote.Items))
+		for _, q := range quote.Items {
+			batch = append(batch, do.OrderItem{OrderId: id, ModelId: q.ModelID, MaterialId: q.MaterialID, MaterialSnapshot: string(q.MaterialSnapshot), Quantity: q.Quantity, PrintSpec: string(q.PrintSpec), EstimatedWeightG: q.EstimatedWeightG, UnitAmountFen: q.UnitAmountFen, GoodsAmountFen: q.GoodsAmountFen, PricingSnapshot: string(q.PricingSnapshot)})
+		}
+		if _, err = dao.OrderItem.Ctx(ctx).Data(batch).Insert(); err != nil {
+			return domain.Database(err)
+		}
+		return appendEvent(ctx, id, "created", domain.EventCreated, "", string(domain.PendingPayment), in.Remark, cid, "")
+	})
+	if err != nil {
+		return Order{}, err
+	}
+	detail, err := s.Get(ctx, id, Customer)
+	if err != nil {
+		return Order{}, err
+	}
+	return detail.Order, nil
+}
+
+// confirmQuote independently guards source quota and exact line/total confirmation before any commercial snapshot is stored.
+func confirmQuote(quote modeling.Quotation, in PlaceInput, shipping int64) error {
+	if quote.SourceSizeBytes <= 0 || quote.SourceSizeBytes > modeling.MaxSourceBytes {
+		return domain.Invalid()
+	}
+	if len(quote.Items) != len(in.Items) || quote.GoodsAmountFen != in.GoodsAmountFen || quote.GoodsAmountFen > math.MaxInt64-shipping || quote.GoodsAmountFen+shipping != in.TotalAmountFen {
+		return domain.Conflict()
+	}
+	for i, q := range quote.Items {
+		if q.UnitAmountFen != in.Items[i].UnitAmountFen || q.GoodsAmountFen != in.Items[i].GoodsAmountFen {
+			return domain.Conflict()
+		}
+	}
+	return nil
+}
+
+// appendEvent is the single local business-history write used inside the owner's transaction.
+func appendEvent(ctx context.Context, id int64, key string, kind domain.EventType, from, to, note string, customerID int64, operator string) error {
+	actor := domain.ActorSystem
+	var customer, op any
+	if customerID > 0 {
+		actor = domain.ActorCustomer
+		customer = customerID
+	} else if operator != "" {
+		actor = domain.ActorOperator
+		op = operator
+	}
+	_, err := dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventKey: key, EventType: kind, FromStatus: from, ToStatus: to, ActorType: actor, CustomerId: customer, OperatorId: op, Note: note}).Insert()
+	if err != nil {
+		return domain.Database(err)
+	}
+	return nil
+}

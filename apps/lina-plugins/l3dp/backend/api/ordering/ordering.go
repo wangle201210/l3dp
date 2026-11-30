@@ -1,0 +1,28 @@
+// =================================================================================
+// Code generated and maintained by GoFrame CLI tool. DO NOT EDIT.
+// =================================================================================
+
+package ordering
+
+import (
+	"context"
+
+	"lina-plugin-l3dp/backend/api/ordering/v1"
+)
+
+type IOrderingV1 interface {
+	ReviewModel(ctx context.Context, req *v1.ReviewModelReq) (res *v1.ReviewModelRes, err error)
+	PlatformList(ctx context.Context, req *v1.PlatformListReq) (res *v1.PlatformListRes, err error)
+	PlatformDetail(ctx context.Context, req *v1.PlatformDetailReq) (res *v1.PlatformDetailRes, err error)
+	MerchantList(ctx context.Context, req *v1.MerchantListReq) (res *v1.MerchantListRes, err error)
+	MerchantDetail(ctx context.Context, req *v1.MerchantDetailReq) (res *v1.MerchantDetailRes, err error)
+	CustomerList(ctx context.Context, req *v1.CustomerListReq) (res *v1.CustomerListRes, err error)
+	CustomerDetail(ctx context.Context, req *v1.CustomerDetailReq) (res *v1.CustomerDetailRes, err error)
+	PlatformComplete(ctx context.Context, req *v1.PlatformCompleteReq) (res *v1.PlatformCompleteRes, err error)
+	CustomerComplete(ctx context.Context, req *v1.CustomerCompleteReq) (res *v1.CustomerCompleteRes, err error)
+	Place(ctx context.Context, req *v1.PlaceReq) (res *v1.PlaceRes, err error)
+	Review(ctx context.Context, req *v1.ReviewReq) (res *v1.ReviewRes, err error)
+	Assign(ctx context.Context, req *v1.AssignReq) (res *v1.AssignRes, err error)
+	Progress(ctx context.Context, req *v1.ProgressReq) (res *v1.ProgressRes, err error)
+	Refund(ctx context.Context, req *v1.RefundReq) (res *v1.RefundRes, err error)
+}

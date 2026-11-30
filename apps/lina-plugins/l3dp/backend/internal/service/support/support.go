@@ -1,0 +1,197 @@
+// Package support owns customer conversations, after-sales handling and immutable customer review content.
+package support
+
+import (
+	"context"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/filecap"
+	"lina-core/pkg/plugin/capability/usercap"
+	"lina-plugin-l3dp/backend/internal/service/access"
+)
+
+// TicketStatus identifies a business workflow state rather than a translated label.
+type TicketStatus string
+
+// Kind distinguishes a general consultation from an order-related after-sales case.
+type Kind string
+
+// Visibility controls platform moderation without editing the customer's review.
+type Visibility string
+
+// Support machine values match the plugin-owned dictionaries and database constraints.
+const (
+	Open            TicketStatus = "open"
+	Processing      TicketStatus = "processing"
+	Resolved        TicketStatus = "resolved"
+	Closed          TicketStatus = "closed"
+	Consultation    Kind         = "consultation"
+	AfterSale       Kind         = "after_sale"
+	Visible         Visibility   = "visible"
+	Hidden          Visibility   = "hidden"
+	ReadPermission               = "l3dp:support:read"
+	WritePermission              = "l3dp:support:write"
+)
+
+// Service exposes only scoped support operations; it never creates returns or refunds.
+type Service interface {
+	// CustomerTickets lists only the current customer's cases, bounded by page size.
+	CustomerTickets(ctx context.Context, query Query) (Page[Ticket], error)
+	// PlatformTickets requires platform read permission before applying database-side filters.
+	PlatformTickets(ctx context.Context, query Query) (Page[Ticket], error)
+	// Create creates a customer-owned case and its first message atomically; after-sales requires an owned order.
+	Create(ctx context.Context, input CreateInput) (int64, error)
+	// CustomerTicket returns one owned ticket and its latest bounded message page; inaccessible IDs report not found.
+	CustomerTicket(ctx context.Context, id int64) (Detail, error)
+	// PlatformTicket returns a visible case and messages after platform read authorization.
+	PlatformTicket(ctx context.Context, id int64) (Detail, error)
+	// CustomerMessages reads an older owned conversation page before a message ID; zero starts at the latest page.
+	CustomerMessages(ctx context.Context, id, beforeID int64, limit int) (MessagePage, error)
+	// PlatformMessages reads an older authorized conversation page without per-message host queries.
+	PlatformMessages(ctx context.Context, id, beforeID int64, limit int) (MessagePage, error)
+	// CustomerSend appends an idempotent message to an owned, nonclosed ticket and validates attachment visibility.
+	CustomerSend(ctx context.Context, id int64, input MessageInput) (int64, error)
+	// PlatformSend appends an authorized operator message, preserving all customer-authored messages.
+	PlatformSend(ctx context.Context, id int64, input MessageInput) (int64, error)
+	// Update handles assignment and workflow changes under a ticket row lock; assigned users are host-visible.
+	Update(ctx context.Context, id int64, input UpdateInput) error
+	// Review creates one immutable customer review only for an owned completed order; identical retries return its ID.
+	Review(ctx context.Context, orderID int64, input ReviewInput) (int64, error)
+	// Reviews returns a bounded platform review page with optional customer, order and visibility filters.
+	Reviews(ctx context.Context, query ReviewQuery) (Page[Review], error)
+	// Moderate changes only reply or visibility after platform authorization, never score/content/customer ownership.
+	Moderate(ctx context.Context, id int64, input ModerateInput) error
+}
+
+// serviceImpl reuses startup-owned identity, attachment and user-visibility boundaries.
+type serviceImpl struct {
+	access access.Service
+	files  filecap.Service
+	users  usercap.Service
+}
+
+var _ Service = (*serviceImpl)(nil)
+
+// New requires official attachment/user capabilities and the plugin identity boundary.
+func New(a access.Service, files filecap.Service, users usercap.Service) (Service, error) {
+	if a == nil || files == nil || users == nil {
+		return nil, gerror.New("support requires access, official files and official users")
+	}
+	return &serviceImpl{access: a, files: files, users: users}, nil
+}
+
+// Query defines bounded, indexed ticket filtering; customer IDs are used only by the platform method.
+type Query struct {
+	Page       int
+	PageSize   int
+	Keyword    string
+	Status     TicketStatus
+	Kind       Kind
+	CustomerID int64
+	OrderID    int64
+	AssignedTo string
+}
+
+// Page returns a complete bounded list without exposing persistence models.
+type Page[T any] struct {
+	Items []T `json:"items" dc:"当前页记录" eg:"[]"`
+	Total int `json:"total" dc:"筛选范围内总数" eg:"1"`
+}
+
+// CreateInput creates a consultation or an owned-order after-sales case with its first message.
+type CreateInput struct {
+	OrderID int64  `json:"orderId" dc:"关联的本人订单，咨询可为0，售后必须提供" eg:"1"`
+	Kind    Kind   `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
+	Title   string `json:"title" dc:"问题标题，1至128字符" eg:"打印材料咨询"`
+	MessageInput
+}
+
+// MessageInput includes an attachment reference and an idempotency key scoped by its real sender.
+type MessageInput struct {
+	Content          string `json:"content" dc:"消息正文，最多10000字符；正文与附件至少提供一项" eg:"请问这种模型适合什么材料？"`
+	AttachmentFileID string `json:"attachmentFileId" dc:"官方文件中心标识，须对发送者可见" eg:"12"`
+	ClientMessageKey string `json:"clientMessageKey" dc:"发送方本次消息的稳定幂等键，1至64字符" eg:"message-20261130-1"`
+}
+
+// UpdateInput edits ticket workflow and assignment; zero-value pointers preserve existing fields.
+type UpdateInput struct {
+	Status     *TicketStatus `json:"status" dc:"open待处理、processing处理中、resolved已解决、closed已关闭；省略不变" eg:"processing"`
+	AssignedTo *string       `json:"assignedTo" dc:"宿主可见的客服用户域标识，空字符串解除指派，省略不变" eg:"1"`
+	Resolution *string       `json:"resolution" dc:"处理结果，最多10000字符；解决或关闭时不能为空；不执行退款或退货" eg:"已说明材料差异"`
+}
+
+// Ticket is a business projection with Unix millisecond timestamps.
+type Ticket struct {
+	ID         int64        `json:"id" dc:"工单主键" eg:"1"`
+	TicketNo   string       `json:"ticketNo" dc:"工单业务号" eg:"TABCDE"`
+	CustomerID int64        `json:"customerId" dc:"所属客户主键" eg:"1"`
+	OrderID    int64        `json:"orderId" dc:"关联订单，0表示普通咨询未关联订单" eg:"1"`
+	Kind       Kind         `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
+	Title      string       `json:"title" dc:"问题标题" eg:"材料咨询"`
+	Status     TicketStatus `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
+	AssignedTo string       `json:"assignedTo" dc:"受理客服的宿主用户域标识，未指派为空" eg:"1"`
+	Resolution string       `json:"resolution" dc:"客服处理方案和结果" eg:"已完成沟通"`
+	ResolvedAt int64        `json:"resolvedAt" dc:"解决时刻，Unix timestamp in milliseconds，未解决为0" eg:"1796039375000"`
+	ClosedAt   int64        `json:"closedAt" dc:"关闭时刻，Unix timestamp in milliseconds，未关闭为0" eg:"1796039375000"`
+	CreatedAt  int64        `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+	UpdatedAt  int64        `json:"updatedAt" dc:"更新时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+}
+
+// Message keeps its true sender and file reference while hiding internal idempotency keys.
+type Message struct {
+	ID               int64  `json:"id" dc:"消息主键" eg:"1"`
+	TicketID         int64  `json:"ticketId" dc:"工单主键" eg:"1"`
+	SenderType       string `json:"senderType" dc:"customer客户、operator客服、system系统" eg:"customer"`
+	CustomerID       int64  `json:"customerId" dc:"客户发送者主键，其他主体为0" eg:"1"`
+	OperatorID       string `json:"operatorId" dc:"客服发送者宿主用户域标识，其他主体为空" eg:"1"`
+	Content          string `json:"content" dc:"消息正文" eg:"已收到您的咨询"`
+	AttachmentFileID string `json:"attachmentFileId" dc:"官方文件中心附件标识，无附件为空" eg:"12"`
+	CreatedAt        int64  `json:"createdAt" dc:"发送时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+}
+
+// MessagePage returns newest-first messages and a cursor for the next older page.
+type MessagePage struct {
+	Messages     []Message `json:"messages" dc:"按消息ID倒序排列的消息，最多100条" eg:"[]"`
+	NextBeforeID int64     `json:"nextBeforeId" dc:"加载更早消息时使用的beforeId，无更多消息为0" eg:"100"`
+}
+
+// Detail provides a ticket and its first 50-message page in a fixed number of queries.
+type Detail struct {
+	Ticket Ticket `json:"ticket" dc:"工单业务详情" eg:"{}"`
+	MessagePage
+}
+
+// ReviewInput supplies the immutable customer score and original content.
+type ReviewInput struct {
+	Score   int    `json:"score" dc:"评分，1至5" eg:"5"`
+	Content string `json:"content" dc:"原始评价，最多2000字符" eg:"打印效果很好"`
+}
+
+// ReviewQuery bounds platform review filtering.
+type ReviewQuery struct {
+	Page       int
+	PageSize   int
+	OrderID    int64
+	CustomerID int64
+	Visibility Visibility
+}
+
+// ModerateInput deliberately excludes customer-authored fields.
+type ModerateInput struct {
+	Visibility *Visibility `json:"visibility" dc:"visible展示、hidden隐藏，省略不变" eg:"visible"`
+	Reply      *string     `json:"reply" dc:"平台回复，最多2000字符；空字符串清空回复，省略不变" eg:"感谢您的反馈"`
+}
+
+// Review is the bounded platform projection preserving the original author and content.
+type Review struct {
+	ID         int64      `json:"id" dc:"评价主键" eg:"1"`
+	OrderID    int64      `json:"orderId" dc:"已完成订单主键" eg:"1"`
+	CustomerID int64      `json:"customerId" dc:"原评价客户" eg:"1"`
+	Score      int        `json:"score" dc:"客户原始评分，1至5" eg:"5"`
+	Content    string     `json:"content" dc:"客户原文，平台不可修改" eg:"打印效果很好"`
+	Visibility Visibility `json:"visibility" dc:"visible展示、hidden隐藏" eg:"visible"`
+	Reply      string     `json:"reply" dc:"平台回复" eg:"感谢支持"`
+	RepliedBy  string     `json:"repliedBy" dc:"回复人的宿主用户域标识" eg:"1"`
+	RepliedAt  int64      `json:"repliedAt" dc:"回复时刻，Unix timestamp in milliseconds，未回复为0" eg:"1796039375000"`
+	CreatedAt  int64      `json:"createdAt" dc:"评价时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+}

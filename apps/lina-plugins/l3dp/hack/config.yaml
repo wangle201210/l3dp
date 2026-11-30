@@ -1,0 +1,25 @@
+# Development database and generated model configuration.
+gfcli:
+  gen:
+    dao:
+    - link: pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp?sslmode=disable
+      path: internal
+      tables: plugin_l3dp_shop,plugin_l3dp_customer,plugin_l3dp_shop_user,plugin_l3dp_factory,plugin_l3dp_material,plugin_l3dp_address,plugin_l3dp_model,plugin_l3dp_order,plugin_l3dp_order_item,plugin_l3dp_order_event,plugin_l3dp_payment,plugin_l3dp_refund,plugin_l3dp_shipment,plugin_l3dp_shipment_event,plugin_l3dp_settlement,plugin_l3dp_settlement_item,plugin_l3dp_service_ticket,plugin_l3dp_service_message,plugin_l3dp_order_review
+      removePrefix: plugin_l3dp_
+      importPrefix: lina-plugin-l3dp/backend/internal
+      descriptionTag: true
+      noModelComment: true
+      stdTime: true
+      typeMapping:
+        numeric:
+          type: string
+        bigint:
+          type: int64
+        int8:
+          type: int64
+        timestamptz:
+          type: '*time.Time'
+          import: time
+        timestamp with time zone:
+          type: '*time.Time'
+          import: time

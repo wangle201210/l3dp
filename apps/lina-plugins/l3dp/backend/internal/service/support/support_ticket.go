@@ -1,0 +1,249 @@
+// This file implements scoped ticket queries and transactional customer creation/operator handling.
+
+package support
+
+import (
+	"context"
+	"crypto/rand"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"lina-core/pkg/plugin/capability/usercap"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/model/entity"
+)
+
+// validStatus validates stable states even when called outside HTTP DTO validation.
+func validStatus(status TicketStatus) bool {
+	switch status {
+	case Open, Processing, Resolved, Closed:
+		return true
+	}
+	return false
+}
+
+// validKind validates consultation and order-related after-sales scope.
+func validKind(kind Kind) bool { return kind == Consultation || kind == AfterSale }
+
+// ticketProjection converts private persistence rows at the service boundary.
+func ticketProjection(row *entity.ServiceTicket) Ticket {
+	return Ticket{ID: row.Id, TicketNo: row.TicketNo, CustomerID: row.CustomerId, OrderID: row.OrderId, Kind: Kind(row.Kind), Title: row.Title, Status: TicketStatus(row.Status), AssignedTo: row.AssignedTo, Resolution: row.Resolution, ResolvedAt: domain.Milli(row.ResolvedAt), ClosedAt: domain.Milli(row.ClosedAt), CreatedAt: domain.Milli(row.CreatedAt), UpdatedAt: domain.Milli(row.UpdatedAt)}
+}
+
+// CustomerTickets inserts the authenticated customer's scope before counting or paging.
+func (s *serviceImpl) CustomerTickets(ctx context.Context, q Query) (Page[Ticket], error) {
+	customer, err := s.access.Customer(ctx)
+	if err != nil {
+		return Page[Ticket]{}, err
+	}
+	return s.tickets(ctx, dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer}), q)
+}
+
+// PlatformTickets authorizes whole-platform support access before evaluating filters.
+func (s *serviceImpl) PlatformTickets(ctx context.Context, q Query) (Page[Ticket], error) {
+	if _, err := s.access.Operator(ctx, ReadPermission); err != nil {
+		return Page[Ticket]{}, err
+	}
+	m := dao.ServiceTicket.Ctx(ctx)
+	if q.CustomerID > 0 {
+		m = m.Where(do.ServiceTicket{CustomerId: q.CustomerID})
+	}
+	if q.AssignedTo != "" {
+		m = m.Where(do.ServiceTicket{AssignedTo: q.AssignedTo})
+	}
+	return s.tickets(ctx, m, q)
+}
+
+// tickets performs one count and one bounded page read, with no per-row attachment/user calls.
+func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[Ticket], error) {
+	if q.Status != "" {
+		if !validStatus(q.Status) {
+			return Page[Ticket]{}, domain.Invalid()
+		}
+		m = m.Where(do.ServiceTicket{Status: q.Status})
+	}
+	if q.Kind != "" {
+		if !validKind(q.Kind) {
+			return Page[Ticket]{}, domain.Invalid()
+		}
+		m = m.Where(do.ServiceTicket{Kind: q.Kind})
+	}
+	if q.OrderID > 0 {
+		m = m.Where(do.ServiceTicket{OrderId: q.OrderID})
+	}
+	if q.Keyword != "" {
+		m = m.WhereLike(dao.ServiceTicket.Columns().Title, "%"+strings.TrimSpace(q.Keyword)+"%")
+	}
+	var rows []*entity.ServiceTicket
+	total, err := m.Count()
+	if err != nil {
+		return Page[Ticket]{}, domain.Database(err)
+	}
+	if err = m.Page(max(q.Page, 1), min(max(q.PageSize, 1), 100)).OrderDesc(dao.ServiceTicket.Columns().Id).Scan(&rows); err != nil {
+		return Page[Ticket]{}, domain.Database(err)
+	}
+	items := make([]Ticket, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, ticketProjection(row))
+	}
+	return Page[Ticket]{Items: items, Total: total}, nil
+}
+
+// Create validates owned order association and saves the first customer message atomically.
+func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error) {
+	customer, err := s.access.Customer(ctx)
+	if err != nil {
+		return 0, err
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if !validKind(in.Kind) || in.OrderID < 0 || in.Title == "" || utf8.RuneCountInString(in.Title) > 128 || (in.Kind == AfterSale && in.OrderID == 0) {
+		return 0, domain.Invalid()
+	}
+	if err = validateMessage(in.MessageInput); err != nil {
+		return 0, err
+	}
+	var id int64
+	err = dao.ServiceTicket.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		if in.OrderID > 0 {
+			var order *entity.Order
+			if err := dao.Order.Ctx(ctx).Where(do.Order{Id: in.OrderID, CustomerId: customer}).Scan(&order); err != nil {
+				return domain.Database(err)
+			}
+			if order == nil {
+				return domain.NotFound()
+			}
+		}
+		data := do.ServiceTicket{TicketNo: "T" + strings.ToUpper(rand.Text()), CustomerId: customer, Kind: in.Kind, Title: in.Title, Status: Open}
+		if in.OrderID > 0 {
+			data.OrderId = in.OrderID
+		}
+		var err error
+		id, err = dao.ServiceTicket.Ctx(ctx).Data(data).InsertAndGetId()
+		if err != nil {
+			return domain.Database(err)
+		}
+		_, err = s.appendMessage(ctx, &entity.ServiceTicket{Id: id, CustomerId: customer, Status: string(Open)}, senderCustomer, customer, "", in.MessageInput)
+		return err
+	})
+	return id, err
+}
+
+// ticket authorizes the requested surface and restricts the query before loading a row.
+func (s *serviceImpl) ticket(ctx context.Context, id int64, platform bool, write bool, lock bool) (*entity.ServiceTicket, error) {
+	if id <= 0 {
+		return nil, domain.Invalid()
+	}
+	m := dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{Id: id})
+	if platform {
+		permission := ReadPermission
+		if write {
+			permission = WritePermission
+		}
+		if _, err := s.access.Operator(ctx, permission); err != nil {
+			return nil, err
+		}
+	} else {
+		customer, err := s.access.Customer(ctx)
+		if err != nil {
+			return nil, err
+		}
+		m = m.Where(do.ServiceTicket{CustomerId: customer})
+	}
+	if lock {
+		m = m.LockUpdate()
+	}
+	var row *entity.ServiceTicket
+	if err := m.Scan(&row); err != nil {
+		return nil, domain.Database(err)
+	}
+	if row == nil {
+		return nil, domain.NotFound()
+	}
+	return row, nil
+}
+
+// CustomerTicket uses the same owned scope as message reads and returns only a bounded initial page.
+func (s *serviceImpl) CustomerTicket(ctx context.Context, id int64) (Detail, error) {
+	return s.detail(ctx, id, false)
+}
+
+// PlatformTicket exposes ticket business content only to authorized support operators.
+func (s *serviceImpl) PlatformTicket(ctx context.Context, id int64) (Detail, error) {
+	return s.detail(ctx, id, true)
+}
+
+// detail assembles a ticket and up to 50 messages in a fixed number of database queries.
+func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Detail, error) {
+	row, err := s.ticket(ctx, id, platform, false, false)
+	if err != nil {
+		return Detail{}, err
+	}
+	page, err := s.messagePage(ctx, id, 0, 50)
+	if err != nil {
+		return Detail{}, err
+	}
+	return Detail{Ticket: ticketProjection(row), MessagePage: page}, nil
+}
+
+// Update applies workflow and visible-user assignment changes without touching any financial record.
+func (s *serviceImpl) Update(ctx context.Context, id int64, in UpdateInput) error {
+	if in.Status == nil && in.AssignedTo == nil && in.Resolution == nil {
+		return domain.Invalid()
+	}
+	if _, err := s.access.Operator(ctx, WritePermission); err != nil {
+		return err
+	}
+	if in.Status != nil && !validStatus(*in.Status) {
+		return domain.Invalid()
+	}
+	if in.Resolution != nil && utf8.RuneCountInString(*in.Resolution) > 10000 {
+		return domain.Invalid()
+	}
+	if in.AssignedTo != nil && *in.AssignedTo != "" {
+		if len(*in.AssignedTo) > 64 {
+			return domain.Invalid()
+		}
+		if err := s.users.EnsureVisible(ctx, []usercap.UserID{usercap.UserID(*in.AssignedTo)}); err != nil {
+			return err
+		}
+	}
+	return dao.ServiceTicket.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		row, err := s.ticket(ctx, id, true, true, true)
+		if err != nil {
+			return err
+		}
+		status := TicketStatus(row.Status)
+		if in.Status != nil {
+			status = *in.Status
+		}
+		if TicketStatus(row.Status) == Closed && status != Closed {
+			return domain.Conflict()
+		}
+		resolution := row.Resolution
+		if in.Resolution != nil {
+			resolution = strings.TrimSpace(*in.Resolution)
+		}
+		if (status == Resolved || status == Closed) && resolution == "" {
+			return domain.Invalid()
+		}
+		data := do.ServiceTicket{Status: status, Resolution: resolution}
+		if in.AssignedTo != nil {
+			data.AssignedTo = *in.AssignedTo
+		}
+		now := time.Now().UTC()
+		if status == Resolved && row.Status != string(Resolved) {
+			data.ResolvedAt = &now
+		}
+		if status == Closed && row.Status != string(Closed) {
+			data.ClosedAt = &now
+		}
+		if _, err = dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{Id: id}).Data(data).Update(); err != nil {
+			return domain.Database(err)
+		}
+		return nil
+	})
+}

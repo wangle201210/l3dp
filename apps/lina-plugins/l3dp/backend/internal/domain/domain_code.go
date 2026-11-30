@@ -1,0 +1,45 @@
+// This file owns structured errors returned by every plugin-facing business boundary.
+
+package domain
+
+import (
+	"github.com/gogf/gf/v2/errors/gcode"
+	"lina-core/pkg/bizerr"
+)
+
+// Codes are stable identifiers; deployment language resources may translate their fallbacks.
+var (
+	CodeInvalid              = bizerr.MustDefine("L3DP_INVALID", "Invalid printing request", gcode.CodeInvalidParameter)
+	CodeDenied               = bizerr.MustDefine("L3DP_DENIED", "Printing resource access denied", gcode.CodeNotAuthorized)
+	CodeNotFound             = bizerr.MustDefine("L3DP_NOT_FOUND", "Printing resource not found", gcode.CodeNotFound)
+	CodeConflict             = bizerr.MustDefine("L3DP_CONFLICT", "Printing resource has changed or its state forbids this operation", gcode.CodeInvalidOperation)
+	CodeStorage              = bizerr.MustDefine("L3DP_DATABASE", "Printing data operation failed", gcode.CodeDbOperationError)
+	CodeUnavailable          = bizerr.MustDefine("L3DP_UNAVAILABLE", "Printing integration is not configured or unavailable", gcode.CodeInvalidConfiguration)
+	CodeRegistrationRequired = bizerr.MustDefine("L3DP_REGISTRATION_REQUIRED", "Confirm printing registration before uploading models or ordering", gcode.CodeInvalidOperation)
+)
+
+// Invalid reports malformed parameters without exposing internal implementation details.
+func Invalid() error { return bizerr.NewCode(CodeInvalid) }
+
+// Denied rejects missing authentication, insufficient permissions and unsupported data ranges.
+func Denied() error { return bizerr.NewCode(CodeDenied) }
+
+// NotFound conceals both absent and out-of-scope records.
+func NotFound() error { return bizerr.NewCode(CodeNotFound) }
+
+// Conflict rejects stale versions and invalid state transitions.
+func Conflict() error { return bizerr.NewCode(CodeConflict) }
+
+// RegistrationRequired distinguishes an authenticated new user from a confirmed printing customer.
+func RegistrationRequired() error { return bizerr.NewCode(CodeRegistrationRequired) }
+
+// Database wraps infrastructure failures with a stable public code and preserved cause.
+func Database(err error) error { return bizerr.WrapCode(err, CodeStorage) }
+
+// Unavailable reports an integration configuration or remote failure without inventing success.
+func Unavailable(err error) error {
+	if err == nil {
+		return bizerr.NewCode(CodeUnavailable)
+	}
+	return bizerr.WrapCode(err, CodeUnavailable)
+}

@@ -1,0 +1,91 @@
+// Package domain defines stable business states and exact monetary rules for the printing plugin.
+package domain
+
+import (
+	"math/big"
+	"time"
+)
+
+// Status is a persisted business state, independent of translated dictionary labels.
+type Status string
+
+// Business states are shared by API validation, transactional services and tests.
+const (
+	Active            Status = "active"
+	Disabled          Status = "disabled"
+	PendingPayment    Status = "pending_payment"
+	PendingReview     Status = "pending_review"
+	PendingProduction Status = "pending_production"
+	Producing         Status = "producing"
+	PendingShipment   Status = "pending_shipment"
+	Shipped           Status = "shipped"
+	Completed         Status = "completed"
+	Cancelled         Status = "cancelled"
+	Refunding         Status = "refunding"
+	Refunded          Status = "refunded"
+	ReviewPending     Status = "pending"
+	ReviewApproved    Status = "approved"
+	ReviewRejected    Status = "rejected"
+	Created           Status = "created"
+	Waiting           Status = "waiting"
+	Unknown           Status = "unknown"
+	Success           Status = "success"
+	Closed            Status = "closed"
+	Failed            Status = "failed"
+	Processing        Status = "processing"
+	Ready             Status = "ready"
+	Ordered           Status = "ordered"
+	PickedUp          Status = "picked_up"
+	Delivered         Status = "delivered"
+	Generated         Status = "generated"
+	Confirmed         Status = "confirmed"
+	Paid              Status = "paid"
+)
+
+// Milli projects database timestamps to the host API's Unix millisecond contract.
+func Milli(t *time.Time) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// RoundFen rounds a nonnegative exact rational to integer fen without float conversion.
+func RoundFen(value *big.Rat) (int64, error) {
+	if value == nil || value.Sign() < 0 {
+		return 0, Invalid()
+	}
+	n := new(big.Int).Mul(value.Num(), big.NewInt(2))
+	n.Add(n, value.Denom())
+	n.Quo(n, new(big.Int).Mul(value.Denom(), big.NewInt(2)))
+	if !n.IsInt64() {
+		return 0, Invalid()
+	}
+	return n.Int64(), nil
+}
+
+// Commission computes the confirmed product-paid basis at the immutable order rate.
+func Commission(goods int64, bps int) (int64, error) {
+	if goods < 0 || bps < 0 || bps > 10000 {
+		return 0, Invalid()
+	}
+	n := new(big.Int).Mul(big.NewInt(goods), big.NewInt(int64(bps)))
+	return RoundFen(new(big.Rat).SetFrac(n, big.NewInt(10000)))
+}
+
+// PositiveDecimal parses a bounded positive decimal used for weight and gram prices.
+func PositiveDecimal(value string) (*big.Rat, error) {
+	if len(value) == 0 || len(value) > 40 {
+		return nil, Invalid()
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && r != '.' {
+			return nil, Invalid()
+		}
+	}
+	n, ok := new(big.Rat).SetString(value)
+	if !ok || n.Sign() <= 0 {
+		return nil, Invalid()
+	}
+	return n, nil
+}

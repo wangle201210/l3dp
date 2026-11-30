@@ -1,0 +1,116 @@
+id: l3dp
+name: 速立印
+version: v0.1.0
+type: source
+distribution: managed
+scope_nature: platform_only
+supports_multi_tenant: false
+default_install_mode: global
+description: 3D打印订单、商户、工厂、材料、售后与商户周结
+author: l3dp
+license: Apache-2.0
+i18n:
+  enabled: false
+dependencies:
+  plugins:
+  - id: linapro-extlogin-core
+    version: '>=v0.1.0'
+menus:
+- key: plugin:l3dp:platform
+  parent_key: extension
+  name: 打印业务管理
+  path: /l3dp/platform
+  component: system/plugin/dynamic-page
+  perms: l3dp:platform:view
+  icon: lucide:printer
+  type: M
+  sort: 1
+- key: plugin:l3dp:shop
+  parent_key: extension
+  name: 我的打印店
+  path: /l3dp/shop
+  component: system/plugin/dynamic-page
+  perms: l3dp:shop:view
+  icon: lucide:store
+  type: M
+  sort: 2
+- key: plugin:l3dp:shops-read
+  parent_key: plugin:l3dp:platform
+  name: 查看商户
+  type: B
+  perms: l3dp:shops:read
+- key: plugin:l3dp:shops-write
+  parent_key: plugin:l3dp:platform
+  name: 管理商户
+  type: B
+  perms: l3dp:shops:write
+- key: plugin:l3dp:factories-read
+  parent_key: plugin:l3dp:platform
+  name: 查看工厂
+  type: B
+  perms: l3dp:factories:read
+- key: plugin:l3dp:factories-write
+  parent_key: plugin:l3dp:platform
+  name: 管理工厂
+  type: B
+  perms: l3dp:factories:write
+- key: plugin:l3dp:materials-read
+  parent_key: plugin:l3dp:platform
+  name: 查看材料
+  type: B
+  perms: l3dp:materials:read
+- key: plugin:l3dp:materials-write
+  parent_key: plugin:l3dp:platform
+  name: 管理材料
+  type: B
+  perms: l3dp:materials:write
+- key: plugin:l3dp:customers-read
+  parent_key: plugin:l3dp:platform
+  name: 查看客户
+  type: B
+  perms: l3dp:customers:read
+- key: plugin:l3dp:orders-read
+  parent_key: plugin:l3dp:platform
+  name: 查看订单
+  type: B
+  perms: l3dp:orders:read
+- key: plugin:l3dp:orders-write
+  parent_key: plugin:l3dp:platform
+  name: 管理订单履约
+  type: B
+  perms: l3dp:orders:write
+- key: plugin:l3dp:orders-review
+  parent_key: plugin:l3dp:platform
+  name: 人工审图
+  type: B
+  perms: l3dp:orders:review
+- key: plugin:l3dp:logistics-write
+  parent_key: plugin:l3dp:platform
+  name: 顺丰寄件
+  type: B
+  perms: l3dp:logistics:write
+- key: plugin:l3dp:finance-read
+  parent_key: plugin:l3dp:platform
+  name: 查看结算
+  type: B
+  perms: l3dp:finance:read
+- key: plugin:l3dp:finance-write
+  parent_key: plugin:l3dp:platform
+  name: 生成结算
+  type: B
+  perms: l3dp:finance:write
+- key: plugin:l3dp:finance-pay
+  parent_key: plugin:l3dp:platform
+  name: 登记打款
+  type: B
+  perms: l3dp:finance:pay
+- key: plugin:l3dp:support-read
+  parent_key: plugin:l3dp:platform
+  name: 查看客服与评价
+  type: B
+  perms: l3dp:support:read
+- key: plugin:l3dp:support-write
+  parent_key: plugin:l3dp:platform
+  name: 处理客服与评价
+  type: B
+  perms: l3dp:support:write

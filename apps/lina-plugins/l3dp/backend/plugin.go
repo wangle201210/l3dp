@@ -1,0 +1,114 @@
+// Package backend registers the l3dp source plugin through the official host lifecycle and route seams.
+package backend
+
+import (
+	"context"
+
+	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
+	"lina-core/pkg/plugin/pluginhost"
+	assets "lina-plugin-l3dp"
+	catalogctrl "lina-plugin-l3dp/backend/internal/controller/catalog"
+	financectrl "lina-plugin-l3dp/backend/internal/controller/finance"
+	logisticsctrl "lina-plugin-l3dp/backend/internal/controller/logistics"
+	modelctrl "lina-plugin-l3dp/backend/internal/controller/modeling"
+	orderctrl "lina-plugin-l3dp/backend/internal/controller/ordering"
+	paymentctrl "lina-plugin-l3dp/backend/internal/controller/payment"
+	supportctrl "lina-plugin-l3dp/backend/internal/controller/support"
+	loginctrl "lina-plugin-l3dp/backend/internal/controller/wxauth"
+	"lina-plugin-l3dp/backend/internal/pluginruntime"
+	"lina-plugin-l3dp/backend/internal/service/cron"
+	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
+)
+
+// pluginID identifies all source-owned routes, manifests and permissions.
+const pluginID = "l3dp"
+
+// init performs only static declaration; runtime dependencies are constructed by host callbacks.
+func init() {
+	p := pluginhost.NewDeclarations(pluginID)
+	p.Assets().UseEmbeddedFiles(assets.EmbeddedFiles)
+	if err := p.Providers().ProvideExternalIdentity(payment.Provider); err != nil {
+		panic(err)
+	}
+	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: payment.Provider, DisplayName: "微信小程序", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true, MiniProgram: true}, Protocols: []string{"wechat-miniprogram"}})
+	if err := p.HTTP().RegisterRoutes(pluginhost.ExtensionPointHTTPRouteRegister, pluginhost.CallbackExecutionModeBlocking, registerRoutes); err != nil {
+		panic(err)
+	}
+	if err := p.Jobs().RegisterJobs(pluginhost.ExtensionPointJobsRegister, pluginhost.CallbackExecutionModeBlocking, registerJobs); err != nil {
+		panic(err)
+	}
+	if err := pluginhost.RegisterSourcePlugin(p); err != nil {
+		panic(err)
+	}
+}
+
+// registerRoutes reuses host auth, tenancy and permission middleware for every customer and operator endpoint.
+func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar) error {
+	var (
+		host       = r.Services()
+		routes     = r.Routes()
+		middleware = routes.Middlewares()
+	)
+	app, err := pluginruntime.Resolve(ctx, host)
+	if err != nil {
+		return err
+	}
+	controller, err := catalogctrl.NewV1(app.Catalog, app.Codes)
+	if err != nil {
+		return err
+	}
+	models, err := modelctrl.NewV1(app.Models)
+	if err != nil {
+		return err
+	}
+	orders, err := orderctrl.NewV1(app.Orders, app.Storage)
+	if err != nil {
+		return err
+	}
+	finance, err := financectrl.NewV1(app.Finance)
+	if err != nil {
+		return err
+	}
+	payments, err := paymentctrl.NewV1(app.Payment, app.Orders)
+	if err != nil {
+		return err
+	}
+	logistics, err := logisticsctrl.NewV1(app.Logistics)
+	if err != nil {
+		return err
+	}
+	support, err := supportctrl.NewV1(app.Support)
+	if err != nil {
+		return err
+	}
+	login, err := loginctrl.NewV1(app.Login)
+	if err != nil {
+		return err
+	}
+	routes.Group(routes.APIPrefix(), func(g pluginhost.RouteGroup) {
+		g.Group("/api/v1", func(g pluginhost.RouteGroup) {
+			g.Middleware(middleware.NeverDoneCtx(), middleware.HandlerResponse(), middleware.CORS(), middleware.RequestBodyLimit(), middleware.Ctx())
+			g.Bind(login)
+			g.Group("/", func(protected pluginhost.RouteGroup) {
+				protected.Middleware(middleware.Auth(), middleware.Tenancy(), middleware.Permission())
+				protected.Bind(controller, models, orders, finance, payments, logistics, support)
+			})
+		})
+	})
+	registerProtocolRoutes(routes, app.Protocol, app.Payment, app.Logistics)
+	return routes.Err()
+}
+
+// registerJobs constructs the registration component at startup using the same graph as HTTP routes.
+func registerJobs(ctx context.Context, r pluginhost.JobsRegistrar) error {
+	app, err := pluginruntime.Resolve(ctx, r.Services())
+	if err != nil {
+		return err
+	}
+	jobs, err := cron.New(r, app.Models, app.Payment, app.Logistics, app.Finance)
+	if err != nil {
+		return err
+	}
+	return jobs.Start(ctx)
+}

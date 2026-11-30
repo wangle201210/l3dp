@@ -1,0 +1,305 @@
+// This file freezes recipient and factory facts before SF I/O and retains original request numbers during recovery.
+
+package logistics
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"time"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
+)
+
+// projection never returns private addresses or carrier authentication material.
+func projection(r *entity.Shipment) Shipment {
+	return Shipment{ID: r.Id, OrderID: r.OrderId, RequestNo: r.RequestNo, Product: r.CarrierProduct, TrackingNo: r.TrackingNo, Status: r.Status, LastError: r.LastError, PickedUpAt: domain.Milli(r.PickedUpAt), DeliveredAt: domain.Milli(r.DeliveredAt), HandedOverAt: domain.Milli(r.HandedOverAt), Version: r.Version}
+}
+
+// Create claims a single active shipment; platform inputs cannot supply a factory, recipient or waybill number.
+func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Shipment, error) {
+	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
+		return Shipment{}, err
+	}
+	if _, err := strconv.Atoi(in.Product); err != nil {
+		return Shipment{}, domain.Invalid()
+	}
+	if !json.Valid(in.Package) || in.PickupStart < 0 || in.PickupEnd < 0 || (in.PickupEnd > 0 && in.PickupEnd <= in.PickupStart) {
+		return Shipment{}, domain.Invalid()
+	}
+	var row *entity.Shipment
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var o *entity.Order
+		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: orderID}).LockUpdate().Scan(&o); err != nil {
+			return domain.Database(err)
+		}
+		if o == nil {
+			return domain.NotFound()
+		}
+		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 {
+			return domain.Conflict()
+		}
+		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if row != nil {
+			return nil
+		}
+		var f *entity.Factory
+		if err := dao.Factory.Ctx(ctx).Unscoped().Where(do.Factory{Id: o.FactoryId}).Scan(&f); err != nil {
+			return domain.Database(err)
+		}
+		if f == nil {
+			return domain.NotFound()
+		}
+		sender, err := json.Marshal(struct {
+			Name     string `json:"name"`
+			Phone    string `json:"phone"`
+			Province string `json:"province"`
+			City     string `json:"city"`
+			District string `json:"district"`
+			Address  string `json:"address"`
+		}{f.ContactName, f.ContactPhone, f.Province, f.City, f.District, f.Address})
+		if err != nil {
+			return domain.Invalid()
+		}
+		var prior *entity.Shipment
+		if err = dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).OrderDesc("attempt_no").Scan(&prior); err != nil {
+			return domain.Database(err)
+		}
+		attempt := 1
+		if prior != nil {
+			attempt = prior.AttemptNo + 1
+		}
+		no, err := domain.Number("F")
+		if err != nil {
+			return err
+		}
+		id, err := dao.Shipment.Ctx(ctx).Data(do.Shipment{OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: in.Product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: domain.Created}).InsertAndGetId()
+		if err != nil {
+			return domain.Database(err)
+		}
+		row = &entity.Shipment{Id: id, OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: in.Product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: string(domain.Created)}
+		return nil
+	})
+	if err != nil {
+		return Shipment{}, err
+	}
+	return s.dispatch(ctx, row)
+}
+
+// dispatch claims the persisted original request before external creation and loads its result without a user-scoped detail call.
+func (s *serviceImpl) dispatch(ctx context.Context, row *entity.Shipment) (Shipment, error) {
+	if row.Status != string(domain.Created) && row.Status != string(domain.Failed) {
+		return s.recoverShipment(ctx, row)
+	}
+	claimed, err := claimDispatch(ctx, row)
+	if err != nil {
+		return Shipment{}, err
+	}
+	if !claimed {
+		current, err := loadShipment(ctx, row.Id)
+		if err != nil {
+			return Shipment{}, err
+		}
+		return projection(current), nil
+	}
+	req := integration.ShipmentRequest{Number: row.RequestNo, Product: row.CarrierProduct, Sender: json.RawMessage(row.SenderSnapshot), Receiver: json.RawMessage(row.ReceiverSnapshot), Package: json.RawMessage(row.PackageSnapshot)}
+	if row.PickupStartAt != nil {
+		req.PickupStart = *row.PickupStartAt
+	}
+	if row.PickupEndAt != nil {
+		req.PickupEnd = *row.PickupEndAt
+	}
+	result, err := s.remote.CreateShipment(ctx, req)
+	if err != nil {
+		return Shipment{}, err
+	}
+	if result.Number != row.RequestNo {
+		return Shipment{}, domain.Conflict()
+	}
+	if err = s.Apply(ctx, result); err != nil {
+		return Shipment{}, err
+	}
+	current, err := loadShipment(ctx, row.Id)
+	if err != nil {
+		return Shipment{}, err
+	}
+	return projection(current), nil
+}
+
+// claimDispatch follows the order-then-shipment lock order and prevents stale workers from dispatching a terminal or already-claimed row.
+func claimDispatch(ctx context.Context, expected *entity.Shipment) (bool, error) {
+	claimed := false
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var order *entity.Order
+		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: expected.OrderId}).LockUpdate().Scan(&order); err != nil {
+			return domain.Database(err)
+		}
+		var row *entity.Shipment
+		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: expected.Id}).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if order == nil || row == nil {
+			return domain.NotFound()
+		}
+		if row.Version != expected.Version || order.Status != string(domain.PendingShipment) || row.PickedUpAt != nil || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
+			return nil
+		}
+		now := time.Now().UTC()
+		next := now.Add(time.Minute)
+		if _, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(do.Shipment{Status: domain.Unknown, LastAttemptAt: &now, NextActionAt: &next, AttemptCount: gdb.Raw("attempt_count + 1"), Version: gdb.Raw("version + 1")}).Update(); err != nil {
+			return domain.Database(err)
+		}
+		claimed = true
+		return nil
+	})
+	return claimed, err
+}
+
+// loadShipment is an internal original-row projection for callers already authorized by a route or selected by the scheduler.
+func loadShipment(ctx context.Context, id int64) (*entity.Shipment, error) {
+	var row *entity.Shipment
+	if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: id}).Scan(&row); err != nil {
+		return nil, domain.Database(err)
+	}
+	if row == nil {
+		return nil, domain.NotFound()
+	}
+	return row, nil
+}
+
+// recoverShipment retries creation only after an authenticated query explicitly confirms the original request was not accepted.
+func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment) (Shipment, error) {
+	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
+	if err != nil {
+		return Shipment{}, err
+	}
+	if result.Number != row.RequestNo {
+		return Shipment{}, domain.Conflict()
+	}
+	if err = s.Apply(ctx, result); err != nil {
+		return Shipment{}, err
+	}
+	current, err := loadShipment(ctx, row.Id)
+	if err != nil {
+		return Shipment{}, err
+	}
+	if result.State == string(domain.Failed) && current.Status == string(domain.Failed) {
+		return s.dispatch(ctx, current)
+	}
+	return projection(current), nil
+}
+
+// Retry always queries the existing request before deciding whether original-key creation is still needed.
+func (s *serviceImpl) Retry(ctx context.Context, id int64) (Shipment, error) {
+	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
+		return Shipment{}, err
+	}
+	var row *entity.Shipment
+	if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: id}).Scan(&row); err != nil {
+		return Shipment{}, domain.Database(err)
+	}
+	if row == nil {
+		return Shipment{}, domain.NotFound()
+	}
+	return s.recoverShipment(ctx, row)
+}
+
+// Cancel releases the per-order active constraint only after an authenticated SF result confirms cancellation/nonacceptance.
+func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
+	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
+		return err
+	}
+	var row *entity.Shipment
+	if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: id}).Scan(&row); err != nil {
+		return domain.Database(err)
+	}
+	if row == nil {
+		return domain.NotFound()
+	}
+	if row.Status == string(domain.Cancelled) {
+		return nil
+	}
+	if row.PickedUpAt != nil {
+		return domain.Conflict()
+	}
+	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
+	if err != nil {
+		return err
+	}
+	if result.State == string(domain.Failed) {
+		result.State = string(domain.Cancelled)
+		return s.Apply(ctx, result)
+	}
+	if result.State == string(domain.PickedUp) || result.State == string(domain.Delivered) {
+		if err = s.Apply(ctx, result); err != nil {
+			return err
+		}
+		return domain.Conflict()
+	}
+	result, err = s.remote.CancelShipment(ctx, row.RequestNo)
+	if err != nil {
+		return err
+	}
+	if result.State != string(domain.Cancelled) {
+		return domain.Conflict()
+	}
+	return s.Apply(ctx, result)
+}
+
+// Get validates commercial visibility before returning shipment history; no recipient details are exposed to merchants.
+func (s *serviceImpl) Get(ctx context.Context, id int64, view ordering.View) (Detail, error) {
+	if _, err := s.orders.Get(ctx, id, view); err != nil {
+		return Detail{}, err
+	}
+	var row *entity.Shipment
+	if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: id}).OrderDesc("id").Scan(&row); err != nil {
+		return Detail{}, domain.Database(err)
+	}
+	if row == nil {
+		return Detail{Events: []Event{}}, nil
+	}
+	var rows []*entity.ShipmentEvent
+	if err := dao.ShipmentEvent.Ctx(ctx).Where(do.ShipmentEvent{ShipmentId: row.Id}).OrderDesc("event_at").OrderDesc("id").Limit(100).Scan(&rows); err != nil {
+		return Detail{}, domain.Database(err)
+	}
+	events := make([]Event, 0, len(rows))
+	for _, e := range rows {
+		events = append(events, Event{Type: e.EventType, At: domain.Milli(e.EventAt), Description: e.Description})
+	}
+	return Detail{Shipment: projection(row), Events: events}, nil
+}
+
+// Handover records factory confirmation while commercial shipping still waits for actual SF pickup.
+func (s *serviceImpl) Handover(ctx context.Context, id int64) error {
+	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
+		return err
+	}
+	return dao.Shipment.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var row *entity.Shipment
+		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: id}).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if row == nil {
+			return domain.NotFound()
+		}
+		if row.HandedOverAt != nil {
+			return nil
+		}
+		if row.Status != string(domain.Ordered) && row.Status != string(domain.PickedUp) && row.Status != string(domain.Delivered) {
+			return domain.Conflict()
+		}
+		now := time.Now().UTC()
+		if _, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: id, Version: row.Version}).Data(do.Shipment{HandedOverAt: &now, Version: gdb.Raw("version + 1")}).Update(); err != nil {
+			return domain.Database(err)
+		}
+		return nil
+	})
+}

@@ -1,0 +1,35 @@
+// This file declares customer-owned model registration and bounded geometry read routes.
+package v1
+
+import (
+	"github.com/gogf/gf/v2/frame/g"
+	"lina-plugin-l3dp/backend/internal/service/modeling"
+)
+
+// RegisterReq refers only to an existing official host file, never arbitrary object paths.
+type RegisterReq struct {
+	g.Meta `path:"/customer/models" method:"post" tags:"打印模型" summary:"登记上传模型" dc:"读取本人可见的官方文件，保存可复用原件并登记真实几何解析任务。"`
+	FileID string `json:"fileId" v:"required|length:1,64" dc:"官方文件中心已上传文件的域标识" eg:"1"`
+}
+
+// RegisterRes contains the idempotently registered customer model.
+type RegisterRes struct{ modeling.Model }
+
+// ListReq queries only the authenticated customer's model records.
+type ListReq struct {
+	g.Meta   `path:"/customer/models" method:"get" tags:"打印模型" summary:"模型列表" dc:"分页返回本人模型及解析状态，不返回私有存储路径。"`
+	Page     int `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
+	PageSize int `json:"pageSize" d:"20" v:"between:1,100" dc:"每页数量，最大100" eg:"20"`
+}
+
+// ListRes returns one bounded projection page.
+type ListRes struct{ modeling.Page }
+
+// GetReq checks model ownership in the database query before returning geometry.
+type GetReq struct {
+	g.Meta `path:"/customer/models/{id}" method:"get" tags:"打印模型" summary:"模型解析详情" dc:"查询本人模型的真实解析结果和失败状态，其他客户模型统一不可见。"`
+	ID     int64 `json:"id" in:"path" v:"required|min:1" dc:"模型主键" eg:"1"`
+}
+
+// GetRes exposes normalized decimal geometry and Unix millisecond timestamps.
+type GetRes struct{ modeling.Model }

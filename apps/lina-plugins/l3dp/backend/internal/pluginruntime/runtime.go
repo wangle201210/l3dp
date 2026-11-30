@@ -1,0 +1,155 @@
+// Package pluginruntime assembles one shared graph from official startup capabilities for routes and jobs.
+package pluginruntime
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability"
+	"lina-core/pkg/plugin/capability/plugincap"
+	"lina-core/pkg/plugin/capability/storagecap"
+	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/catalog"
+	"lina-plugin-l3dp/backend/internal/service/finance"
+	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/logistics"
+	"lina-plugin-l3dp/backend/internal/service/modeling"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
+	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/shopcode"
+	"lina-plugin-l3dp/backend/internal/service/support"
+	"lina-plugin-l3dp/backend/internal/service/wxauth"
+	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
+)
+
+// Runtime is an assembly-only service graph; business constructors still receive individual explicit dependencies.
+type Runtime struct {
+	Storage   storagecap.Service
+	Catalog   catalog.Service
+	Models    modeling.Service
+	Orders    ordering.Service
+	Finance   finance.Service
+	Payment   payment.Service
+	Logistics logistics.Service
+	Support   support.Service
+	Codes     shopcode.Service
+	Login     wxauth.Service
+	Protocol  integration.Service
+}
+
+var (
+	mu     sync.Mutex
+	shared *Runtime
+)
+
+// Resolve constructs once from the plugin-scoped host directory and shares the same owners with all route/job callbacks.
+func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	if shared != nil {
+		return shared, nil
+	}
+	if h == nil || h.BizCtx() == nil || h.Auth() == nil || h.Auth().Authz() == nil || h.Auth().ExternalLogin() == nil || h.Users() == nil || h.Files() == nil || h.Storage() == nil || h.Plugins() == nil {
+		return nil, gerror.New("l3dp requires official context, authorization, external login, users, files, storage and plugin governance")
+	}
+	cfg := h.Plugins().Config()
+	if cfg == nil {
+		return nil, gerror.New("l3dp requires plugin runtime configuration")
+	}
+	protocolConfig, err := readProtocol(ctx, h.Plugins().Config())
+	if err != nil {
+		return nil, err
+	}
+	remote, err := integration.New(protocolConfig, nil)
+	if err != nil {
+		return nil, err
+	}
+	a, err := access.New(h.BizCtx(), h.Auth().Authz())
+	if err != nil {
+		return nil, err
+	}
+	c, err := catalog.New(a, h.Users(), h.Files())
+	if err != nil {
+		return nil, err
+	}
+	modelConfig, err := readModel(ctx, h.Plugins().Config())
+	if err != nil {
+		return nil, err
+	}
+	m, err := modeling.New(a, h.Files(), h.Storage(), modelConfig)
+	if err != nil {
+		return nil, err
+	}
+	orderConfig, err := readOrder(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	o, err := ordering.New(a, m, orderConfig)
+	if err != nil {
+		return nil, err
+	}
+	f, err := finance.New(a)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := extidcap.ResolveService(h.Users())
+	if err != nil {
+		return nil, err
+	}
+	p, err := payment.New(a, remote, ids, h.Plugins(), payment.Config{AppID: protocolConfig.Wechat.AppID})
+	if err != nil {
+		return nil, err
+	}
+	l, err := logistics.New(a, o, remote)
+	if err != nil {
+		return nil, err
+	}
+	s, err := support.New(a, h.Files(), h.Users())
+	if err != nil {
+		return nil, err
+	}
+	q, err := shopcode.New(a, h.Files(), h.Storage(), remote)
+	if err != nil {
+		return nil, err
+	}
+	w, err := wxauth.New(remote, ids, h.Auth().ExternalLogin(), h.Plugins(), protocolConfig.Wechat.AppID)
+	if err != nil {
+		return nil, err
+	}
+	shared = &Runtime{Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Support: s, Codes: q, Login: w, Protocol: remote}
+	return shared, nil
+}
+
+// readProtocol reads deployment values through the official plugin config owner.
+func readProtocol(ctx context.Context, cfg plugincap.ConfigService) (integration.Config, error) {
+	var c integration.Config
+	if err := cfg.Scan(ctx, "integration", &c); err != nil {
+		return c, err
+	}
+	timeout, err := cfg.Duration(ctx, "integration.timeout", 15*time.Second)
+	c.Timeout = timeout
+	return c, err
+}
+
+// readModel separates resource-budget configuration from runtime business construction.
+func readModel(ctx context.Context, cfg plugincap.ConfigService) (modeling.Config, error) {
+	var c modeling.Config
+	if err := cfg.Scan(ctx, "model", &c); err != nil {
+		return c, err
+	}
+	timeout, err := cfg.Duration(ctx, "model.parseTimeout", 2*time.Minute)
+	c.ParseTimeout = timeout
+	return c, err
+}
+
+// readOrder preserves deployment-owned charges rather than accepting client fee overrides.
+func readOrder(ctx context.Context, cfg plugincap.ConfigService) (ordering.Config, error) {
+	shipping, err := cfg.Int(ctx, "orders.shippingAmountFen", 0)
+	if err != nil {
+		return ordering.Config{}, err
+	}
+	ttl, err := cfg.Duration(ctx, "orders.paymentTTL", 0)
+	return ordering.Config{ShippingAmountFen: int64(shipping), PaymentTTL: ttl}, err
+}

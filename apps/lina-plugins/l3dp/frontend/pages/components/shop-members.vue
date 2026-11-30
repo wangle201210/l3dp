@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import type { Member, Shop } from "../catalog-client";
+
+import { computed, ref } from "vue";
+import { useAccess } from "@vben/access";
+import { useVbenModal } from "@vben/common-ui";
+import { message, Popconfirm } from "ant-design-vue";
+import { useVbenForm } from "#/adapter/form";
+import { useVbenVxeGrid } from "#/adapter/vxe-table";
+import { userList } from "#/api/system/user";
+import { DictTag } from "#/components/dict";
+import { useDictStore } from "#/store/dict";
+import { listShopMembers, setShopMember } from "../catalog-client";
+
+const { hasAccessByCodes } = useAccess();
+const shop = ref<Shop | null>(null);
+const statuses = ref<Array<{ label: string; value: string }>>([]);
+const title = computed(() => `${shop.value?.name ?? "商户"} · 关联账号`);
+let searchSequence = 0;
+const [Form, formApi] = useVbenForm({
+  showDefaultActions: false,
+  schema: [
+    {
+      fieldName: "hostUserId",
+      label: "关联账号",
+      component: "Select",
+      rules: "selectRequired",
+      componentProps: {
+        showSearch: true,
+        filterOption: false,
+        onSearch: searchUsers,
+        options: [],
+        placeholder: "输入用户名搜索已有账号",
+      },
+    },
+  ],
+  commonConfig: { labelWidth: 88, componentProps: { class: "w-full" } },
+});
+const [Grid, gridApi] = useVbenVxeGrid({
+  gridOptions: {
+    columns: [
+      { field: "hostUserId", title: "账号ID", minWidth: 160 },
+      {
+        field: "status",
+        title: "本店访问状态",
+        width: 140,
+        slots: { default: "status" },
+      },
+      {
+        field: "action",
+        title: "操作",
+        width: 120,
+        slots: { default: "action" },
+      },
+    ],
+    height: 280,
+    pagerConfig: {},
+    rowConfig: { keyField: "id" },
+    proxyConfig: {
+      autoLoad: false,
+      ajax: {
+        query: async ({
+          page,
+        }: {
+          page: { currentPage: number; pageSize: number };
+        }) =>
+          shop.value
+            ? listShopMembers(shop.value.id, {
+                page: page.currentPage,
+                pageSize: page.pageSize,
+              })
+            : { items: [], total: 0 },
+      },
+    },
+    id: "l3dp-shop-members-grid",
+  },
+});
+const [Modal, modalApi] = useVbenModal({
+  confirmText: "关联账号",
+  showConfirmButton: hasAccessByCodes(["system:user:query"]),
+  onConfirm: linkUser,
+  onOpenChange: async (open) => {
+    if (!open) return;
+    shop.value = modalApi.getData<{ shop: Shop }>()?.shop ?? null;
+    await formApi.resetForm();
+    statuses.value =
+      await useDictStore().getDictOptionsAsync("l3dp_record_status");
+    await Promise.all([searchUsers(""), gridApi.query()]);
+  },
+});
+async function searchUsers(keyword: string) {
+  if (!hasAccessByCodes(["system:user:query"])) return;
+  const sequence = ++searchSequence;
+  const result = await userList({
+    pageNum: 1,
+    pageSize: 30,
+    username: keyword || undefined,
+    status: 1,
+  });
+  if (sequence !== searchSequence) return;
+  formApi.updateSchema([
+    {
+      fieldName: "hostUserId",
+      componentProps: {
+        options: result.items.map((user) => ({
+          label: `${user.nickname || user.username}（${user.username}）`,
+          value: String(user.id),
+        })),
+      },
+    },
+  ]);
+}
+async function linkUser() {
+  if (!shop.value) return;
+  modalApi.lock(true);
+  try {
+    const { valid } = await formApi.validate();
+    if (!valid) return;
+    const values = await formApi.getValues<{ hostUserId: string }>();
+    await setShopMember(shop.value.id, {
+      hostUserId: values.hostUserId,
+      status: "active",
+    });
+    message.success("账号已关联本商户");
+    await formApi.resetForm();
+    await gridApi.query();
+  } finally {
+    modalApi.lock(false);
+  }
+}
+async function toggle(row: Member) {
+  if (!shop.value) return;
+  await setShopMember(shop.value.id, {
+    hostUserId: row.hostUserId,
+    status: row.status === "active" ? "disabled" : "active",
+  });
+  message.success("商户账号访问状态已更新");
+  await gridApi.query();
+}
+</script>
+
+<template>
+  <Modal
+    :title="title"
+    class="w-[660px] max-w-[calc(100vw-32px)]"
+    data-testid="l3dp-shop-members"
+  >
+    <p class="mb-5 text-sm text-muted-foreground">
+      关联已有账号后，该账号仅能查看本店业务。账号本身及角色权限在用户管理中维护。
+    </p>
+    <Form v-if="hasAccessByCodes(['system:user:query'])" />
+    <Grid class="mt-4" table-title="已关联账号">
+      <template #status="{ row }"
+        ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
+      /></template>
+      <template #action="{ row }"
+        ><Popconfirm
+          :title="
+            row.status === 'active'
+              ? '停止此账号访问本店业务？'
+              : '恢复此账号访问本店业务？'
+          "
+          @confirm="toggle(row)"
+          ><ghost-button>{{
+            row.status === "active" ? "停用" : "启用"
+          }}</ghost-button></Popconfirm
+        ></template
+      >
+    </Grid>
+  </Modal>
+</template>

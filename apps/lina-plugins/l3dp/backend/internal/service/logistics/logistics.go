@@ -1,0 +1,93 @@
+// Package logistics persists platform-created SF requests and verified pickup/delivery facts without another dispatch subsystem.
+package logistics
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
+)
+
+// Request accepts package facts and a contracted carrier product, never an arbitrary waybill or recipient.
+type Request struct {
+	Product     string          `json:"product" dc:"顺丰合同产品expressType，数字字符串，须由平台配置约定" eg:"1"`
+	Package     json.RawMessage `json:"package" dc:"单件包裹申报：weightKg精确千克字符串、parcelQty固定1、cargoName货物名称" eg:"{\"weightKg\":\"0.125\",\"parcelQty\":1,\"cargoName\":\"打印模型\"}"`
+	PickupStart int64           `json:"pickupStart" dc:"预约取件开始时间，Unix timestamp in milliseconds" eg:"1795996800000"`
+	PickupEnd   int64           `json:"pickupEnd" dc:"预约取件结束时间，Unix timestamp in milliseconds；0表示不指定" eg:"1796000400000"`
+}
+
+// Shipment exposes only route-visible facts and safe operator diagnostics.
+type Shipment struct {
+	ID           int64  `json:"id" dc:"业务记录主键" eg:"1"`
+	OrderID      int64  `json:"orderId" dc:"所属订单主键" eg:"1"`
+	RequestNo    string `json:"requestNo" dc:"顺丰商户请求号；恢复必须复用此号" eg:"L20261130001"`
+	Product      string `json:"product" dc:"顺丰合同产品expressType，数字字符串，须由平台配置约定" eg:"1"`
+	TrackingNo   string `json:"trackingNo" dc:"顺丰正式运单号，尚未受理时为空" eg:"SF100000000001"`
+	Status       string `json:"status" dc:"物流状态：created已创建、unknown待核实、ordered已受理、picked_up已揽收、delivered已签收、cancelled已取消、failed明确未受理" eg:"ordered"`
+	LastError    string `json:"lastError" dc:"平台可见的最近物流失败诊断，正常时为空" eg:""`
+	PickedUpAt   int64  `json:"pickedUpAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	DeliveredAt  int64  `json:"deliveredAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	HandedOverAt int64  `json:"handedOverAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	Version      int    `json:"version" dc:"乐观锁版本；更新时须原样回传" eg:"0"`
+}
+
+// Event projects one carrier fact as a numeric occurrence time.
+type Event struct {
+	Type        string `json:"type" dc:"已核实的轨迹类型：picked_up揽收、delivered签收、unknown待识别；原承运商码单独保留在服务器事件凭证中" eg:"delivered"`
+	At          int64  `json:"at" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	Description string `json:"description" dc:"顺丰物流轨迹说明" eg:"快件已签收"`
+}
+
+// Detail returns one visible shipment and its latest bounded route history.
+type Detail struct {
+	Shipment Shipment `json:"shipment" dc:"当前可见订单最新物流单" eg:"{}"`
+	Events   []Event  `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
+}
+
+// Service owns commercial correlation while cryptographic and carrier-specific protocol work remains in integration.
+type Service interface {
+	// Create freezes an authorized pending-shipment order's sender/receiver and reuses an existing active request.
+	Create(context.Context, int64, Request) (Shipment, error)
+	// Get returns only a route-authorized order's latest shipment and routes.
+	Get(context.Context, int64, ordering.View) (Detail, error)
+	// Retry queries the original request before attempting create with that same number.
+	Retry(context.Context, int64) (Shipment, error)
+	// Cancel releases the active request only after authenticated provider cancellation or confirmed nonacceptance.
+	Cancel(context.Context, int64) error
+	// Handover lets the platform record the factory's actual parcel handoff; it never substitutes for a carrier pickup fact.
+	Handover(context.Context, int64) error
+	// Apply records only verified carrier projections and never completes an order automatically.
+	Apply(context.Context, integration.ShipmentResult) error
+	// ProcessPending queries a bounded batch under a 45-second system budget and resends the original request only after explicit provider nonacceptance.
+	ProcessPending(context.Context, int) error
+}
+
+// serviceImpl shares official scope validation, the ordering read contract and one startup protocol client.
+type serviceImpl struct {
+	access access.Service
+	orders ordering.Service
+	remote integration.Service
+}
+
+var _ Service = (*serviceImpl)(nil)
+
+// New rejects missing boundaries and never constructs independent auth, storage or queues.
+func New(a access.Service, o ordering.Service, r integration.Service) (Service, error) {
+	if a == nil || o == nil || r == nil {
+		return nil, gerror.New("logistics requires access, orders and protocol client")
+	}
+	return &serviceImpl{access: a, orders: o, remote: r}, nil
+}
+
+// ptrTime converts optional Unix milliseconds to a business timestamp, not an audit field.
+func ptrTime(v int64) *time.Time {
+	if v <= 0 {
+		return nil
+	}
+	t := time.UnixMilli(v).UTC()
+	return &t
+}

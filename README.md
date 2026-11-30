@@ -73,3 +73,5 @@ See [数据表设计.md](数据表设计.md), [官方能力复用核对.md](官�
 ## License
 
 Official framework and plugin sources retain their original licenses. See [LICENSE](LICENSE) and individual package notices.
+
+New customers confirm registration after WeChat login before uploading or placing orders. A nickname is optional and uses the host self-profile resource; phone is collected in the shipping address. Set the official runtime parameter `sys.upload.maxSize=500`; static upload configuration does not override the database parameter. The plugin enforces `500 MiB` per upload and per order's distinct model sources. See the [plugin instructions](apps/lina-plugins/l3dp/README.md).

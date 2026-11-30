@@ -1,0 +1,281 @@
+// This file tests real PostgreSQL support workflows and denied cross-customer access in rollback-only fixtures.
+
+package support
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/authcap/authz"
+	"lina-core/pkg/plugin/capability/bizctxcap"
+	"lina-core/pkg/plugin/capability/filecap"
+	"lina-core/pkg/plugin/capability/usercap"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/access"
+)
+
+// testContext uses the published host context projection without reaching into host internals.
+type testContext struct{}
+
+func (testContext) Current(ctx context.Context) bizctxcap.CurrentContext {
+	return bizctxcap.CurrentFromContext(ctx)
+}
+
+// testAuthorization keeps permission checks separate from the context projection, as the real host does.
+type testAuthorization struct{ authz.Service }
+
+func (testAuthorization) HasPermission(ctx context.Context, p authz.PermissionKey) (bool, error) {
+	u := bizctxcap.CurrentFromContext(ctx)
+	return u.IsSuperAdmin || slices.Contains(u.Permissions, string(p)), nil
+}
+
+// testFiles proves that knowing a file ID does not grant attachment visibility.
+type testFiles struct{ filecap.Service }
+
+// EnsureMineVisible models the stricter current-uploader check used only by customer messages.
+func (f testFiles) EnsureMineVisible(ctx context.Context, ids []filecap.FileID) error {
+	return f.EnsureVisible(ctx, ids)
+}
+
+func (testFiles) EnsureVisible(_ context.Context, ids []filecap.FileID) error {
+	for _, id := range ids {
+		if id == "invisible" {
+			return domain.NotFound()
+		}
+	}
+	return nil
+}
+
+// testUsers refuses assignment to an unknown or invisible host account.
+type testUsers struct{ usercap.Service }
+
+func (testUsers) EnsureVisible(_ context.Context, ids []usercap.UserID) error {
+	for _, id := range ids {
+		if id != "520003" && id != "520004" {
+			return domain.NotFound()
+		}
+	}
+	return nil
+}
+
+// identity derives a request actor while retaining the parent fixture's transaction context.
+func identity(ctx context.Context, id int, permissions ...string) context.Context {
+	return bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: id, DataScope: 1, Permissions: permissions})
+}
+
+// TestSupportLifecycle verifies consultation, after-sales, assignment, pagination, idempotency and immutable evaluations.
+func TestSupportLifecycle(t *testing.T) {
+	link := os.Getenv("L3DP_TEST_DATABASE")
+	if link == "" {
+		link = "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable"
+	}
+	if err := gdb.AddConfigNode("default", gdb.ConfigNode{Link: link}); err != nil {
+		t.Fatal(err)
+	}
+	actor, err := access.New(testContext{}, testAuthorization{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(actor, testFiles{}, testUsers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := gerror.New("rollback support fixture")
+	err = dao.ServiceTicket.Transaction(t.Context(), func(ctx context.Context, _ gdb.TX) error {
+		t.Run("workflow and scope", func(t *testing.T) {
+			var (
+				customer = identity(ctx, 520001)
+				other    = identity(ctx, 520002)
+				operator = identity(ctx, 520003, ReadPermission, WritePermission)
+				merchant = identity(ctx, 520004, "l3dp:shop:view")
+				readOnly = identity(ctx, 520005, ReadPermission)
+			)
+			cid, err := actor.Customer(customer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			otherID, err := actor.Customer(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			factory, err := dao.Factory.Ctx(ctx).Data(do.Factory{Code: "support-test-factory", Name: "支持模块测试工厂", ContactName: "联系人", ContactPhone: "123", Address: "测试地址", Status: domain.Active}).InsertAndGetId()
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			completedOrder := func(owner int64, key string) int64 {
+				id, err := dao.Order.Ctx(ctx).Data(do.Order{OrderNo: key, CustomerId: owner, FactoryId: factory, AssignedAt: &now, ProductionStartedAt: &now, ProductionFinishedAt: &now, Status: domain.Completed, ReviewStatus: domain.ReviewApproved, ReviewedBy: "520003", ReviewedAt: &now, ReceiverSnapshot: "{}", GoodsAmountFen: 10000, TotalAmountFen: 10000, PaidAmountFen: 10000, PaidGoodsAmountFen: 10000, PaidAt: &now, CompletedAt: &now, IdempotencyKey: key, RequestHash: strings.Repeat("a", 64)}).InsertAndGetId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			ownedOrder := completedOrder(cid, "support-owned-order")
+			otherOrder := completedOrder(otherID, "support-other-order")
+			pendingOrder, err := dao.Order.Ctx(ctx).Data(do.Order{OrderNo: "support-pending", CustomerId: cid, ReceiverSnapshot: "{}", GoodsAmountFen: 10000, TotalAmountFen: 10000, IdempotencyKey: "support-pending", RequestHash: strings.Repeat("b", 64)}).InsertAndGetId()
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := MessageInput{Content: "请问材料如何选择？", ClientMessageKey: "initial"}
+			ticket, err := svc.Create(customer, CreateInput{Kind: Consultation, Title: "材料咨询", MessageInput: first})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.Create(customer, CreateInput{Kind: Consultation, Title: "无权附件不能留下工单", MessageInput: MessageInput{Content: "附件消息", AttachmentFileID: "invisible", ClientMessageKey: "atomic-create"}}); err == nil {
+				t.Fatal("invisible initial attachment accepted")
+			}
+			createdCases, err := svc.CustomerTickets(customer, Query{Page: 1, PageSize: 20})
+			if err != nil || createdCases.Total != 1 {
+				t.Fatalf("failed first message left an orphan ticket: %+v %v", createdCases, err)
+			}
+			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, Title: "缺订单", MessageInput: first}); err == nil {
+				t.Fatal("after-sales without order accepted")
+			}
+			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: otherOrder, Title: "他人订单", MessageInput: first}); err == nil {
+				t.Fatal("cross-customer after-sales accepted")
+			}
+			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: first}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.CustomerTicket(other, ticket); err == nil {
+				t.Fatal("cross-customer ticket read allowed")
+			}
+			if _, err = svc.CustomerMessages(other, ticket, 0, 50); err == nil {
+				t.Fatal("cross-customer message read allowed")
+			}
+			if _, err = svc.CustomerSend(other, ticket, MessageInput{Content: "越权", ClientMessageKey: "cross"}); err == nil {
+				t.Fatal("cross-customer send allowed")
+			}
+			if _, err = svc.PlatformTickets(merchant, Query{Page: 1, PageSize: 20}); err == nil {
+				t.Fatal("shop role read customer service conversations")
+			}
+			if err = svc.Update(readOnly, ticket, UpdateInput{Resolution: pointer("no write scope")}); err == nil {
+				t.Fatal("read-only operator updated ticket")
+			}
+			message := MessageInput{Content: "补充问题", ClientMessageKey: "same-key"}
+			mid, err := svc.CustomerSend(customer, ticket, message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			duplicate, err := svc.CustomerSend(customer, ticket, message)
+			if err != nil || duplicate != mid {
+				t.Fatalf("message retry: %d %d %v", mid, duplicate, err)
+			}
+			message.Content = "changed content"
+			if _, err = svc.CustomerSend(customer, ticket, message); err == nil {
+				t.Fatal("same key with changed content accepted")
+			}
+			if _, err = svc.CustomerSend(customer, ticket, MessageInput{Content: "附件", AttachmentFileID: "invisible", ClientMessageKey: "hidden-file"}); err == nil {
+				t.Fatal("invisible attachment accepted")
+			}
+			operatorMessage, err := svc.PlatformSend(operator, ticket, MessageInput{Content: "客服答复", AttachmentFileID: "visible-file", ClientMessageKey: "same-key"})
+			if err != nil || operatorMessage == mid {
+				t.Fatalf("sender keys collided %d %v", operatorMessage, err)
+			}
+			page, err := svc.CustomerMessages(customer, ticket, 0, 1)
+			if err != nil || len(page.Messages) != 1 || page.NextBeforeID == 0 {
+				t.Fatalf("first page %+v %v", page, err)
+			}
+			next, err := svc.CustomerMessages(customer, ticket, page.NextBeforeID, 10)
+			if err != nil || len(next.Messages) != 2 || next.NextBeforeID != 0 {
+				t.Fatalf("older page %+v %v", next, err)
+			}
+			if err = svc.Update(operator, ticket, UpdateInput{AssignedTo: pointer("not-visible")}); err == nil {
+				t.Fatal("assignment to invisible host user allowed")
+			}
+			processing := Processing
+			if err = svc.Update(operator, ticket, UpdateInput{Status: &processing, AssignedTo: pointer("520004")}); err != nil {
+				t.Fatal(err)
+			}
+			detail, err := svc.PlatformTicket(operator, ticket)
+			if err != nil || detail.Ticket.AssignedTo != "520004" || detail.Ticket.Status != Processing {
+				t.Fatalf("assignment %+v %v", detail, err)
+			}
+			resolved := Resolved
+			if err = svc.Update(operator, ticket, UpdateInput{Status: &resolved}); err == nil {
+				t.Fatal("resolved without resolution accepted")
+			}
+			if err = svc.Update(operator, ticket, UpdateInput{Status: &resolved, Resolution: pointer("已说明材料区别")}); err != nil {
+				t.Fatal(err)
+			}
+			closed := Closed
+			if err = svc.Update(operator, ticket, UpdateInput{Status: &closed}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.PlatformSend(operator, ticket, MessageInput{Content: "新的消息", ClientMessageKey: "after-close"}); err == nil {
+				t.Fatal("new closed-ticket message accepted")
+			}
+			if _, err = svc.CustomerSend(customer, ticket, MessageInput{Content: "补充问题", ClientMessageKey: "same-key"}); err != nil {
+				t.Fatal("valid historical message retry rejected after closure", err)
+			}
+			if err = svc.Update(operator, ticket, UpdateInput{Status: &processing}); err == nil {
+				t.Fatal("closed ticket reopened")
+			}
+			list, err := svc.CustomerTickets(customer, Query{Page: 1, PageSize: 1})
+			if err != nil || len(list.Items) != 1 || list.Total != 2 {
+				t.Fatalf("ticket pagination %+v %v", list, err)
+			}
+			otherList, err := svc.CustomerTickets(other, Query{Page: 1, PageSize: 20})
+			if err != nil || otherList.Total != 0 {
+				t.Fatalf("customer list leaked cases %+v %v", otherList, err)
+			}
+			if _, err = svc.Review(customer, pendingOrder, ReviewInput{Score: 5, Content: "未完成"}); err == nil {
+				t.Fatal("pending order review allowed")
+			}
+			if _, err = svc.Review(other, ownedOrder, ReviewInput{Score: 5}); err == nil {
+				t.Fatal("cross-customer review allowed")
+			}
+			review, err := svc.Review(customer, ownedOrder, ReviewInput{Score: 5, Content: "原始评价"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, err := svc.Review(customer, ownedOrder, ReviewInput{Score: 5, Content: "原始评价"})
+			if err != nil || again != review {
+				t.Fatal("identical review retry not idempotent", err)
+			}
+			if _, err = svc.Review(customer, ownedOrder, ReviewInput{Score: 1, Content: "另一个评价"}); err == nil {
+				t.Fatal("customer original review overwritten")
+			}
+			hidden := Hidden
+			if err = svc.Moderate(customer, review, ModerateInput{Visibility: &hidden}); err == nil {
+				t.Fatal("customer moderated a review")
+			}
+			if err = svc.Moderate(operator, review, ModerateInput{Visibility: &hidden, Reply: pointer("已联系客户处理")}); err != nil {
+				t.Fatal(err)
+			}
+			reviews, err := svc.Reviews(operator, ReviewQuery{Page: 1, PageSize: 20, OrderID: ownedOrder, Visibility: Hidden})
+			if err != nil || len(reviews.Items) != 1 {
+				t.Fatalf("reviews %+v %v", reviews, err)
+			}
+			got := reviews.Items[0]
+			if got.Score != 5 || got.Content != "原始评价" || got.Reply != "已联系客户处理" || got.RepliedBy != "520003" || got.RepliedAt == 0 {
+				t.Fatalf("moderation altered author fields %+v", got)
+			}
+			var unchanged *entity.Order
+			if err = dao.Order.Ctx(ctx).Where(do.Order{Id: ownedOrder}).Scan(&unchanged); err != nil {
+				t.Fatal(err)
+			}
+			if unchanged.Status != string(domain.Completed) || unchanged.PaidAmountFen != 10000 {
+				t.Fatal("support flow changed order or finances")
+			}
+		})
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("unexpected transaction result: %v", err)
+	}
+}
+
+// pointer creates optional string edits without broadening production API surface.
+func pointer(s string) *string { return &s }

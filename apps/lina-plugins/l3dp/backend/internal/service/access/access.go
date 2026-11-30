@@ -1,0 +1,39 @@
+// Package access intersects host authentication and permissions with plugin-owned customer and shop identity.
+package access
+
+import (
+	"context"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/authcap/authz"
+	"lina-core/pkg/plugin/capability/bizctxcap"
+)
+
+// Service resolves identities from the official host context; no caller-controlled IDs are trusted.
+type Service interface {
+	// Operator requires a platform permission and whole-platform data range; organization/self ranges fail closed.
+	Operator(ctx context.Context, permission string) (string, error)
+	// User returns the authenticated host identity in the public user-domain string representation.
+	User(ctx context.Context) (string, error)
+	// Customer returns or idempotently creates the authenticated user's business profile without rebinding a shop.
+	Customer(ctx context.Context) (int64, error)
+	// RegisteredCustomer reads the authenticated profile and requires an explicit registration confirmation; it never creates a profile or grants host roles.
+	RegisteredCustomer(ctx context.Context) (int64, error)
+	// Shop returns the active shop mapping and refuses disabled or missing mappings.
+	Shop(ctx context.Context) (int64, error)
+}
+
+// serviceImpl uses the host-owned business-context instance injected at plugin registration.
+type serviceImpl struct {
+	biz   bizctxcap.Service
+	authz authz.Service
+}
+
+var _ Service = (*serviceImpl)(nil)
+
+// New rejects missing host context at construction time.
+func New(biz bizctxcap.Service, authorization authz.Service) (Service, error) {
+	if biz == nil || authorization == nil {
+		return nil, gerror.New("printing access requires host business context and authorization")
+	}
+	return &serviceImpl{biz: biz, authz: authorization}, nil
+}

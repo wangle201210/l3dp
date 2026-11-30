@@ -1,0 +1,107 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { useVbenModal } from "@vben/common-ui";
+import { Alert, message } from "ant-design-vue";
+import { useVbenForm, z } from "#/adapter/form";
+import { createShipment } from "../logistics-client";
+
+const emit = defineEmits<{ saved: [] }>();
+const orderId = ref(0);
+const [Form, formApi] = useVbenForm({
+  showDefaultActions: false,
+  commonConfig: { labelWidth: 110, componentProps: { class: "w-full" } },
+  schema: [
+    {
+      fieldName: "product",
+      label: "顺丰产品编码",
+      component: "Input",
+      rules: z.string().regex(/^[1-9]\d{0,4}$/, "请输入已签约的有效产品编码"),
+      componentProps: {
+        maxlength: 5,
+        placeholder: "按平台与顺丰的签约产品填写",
+      },
+    },
+    {
+      fieldName: "weightKg",
+      label: "包裹重量（kg）",
+      component: "Input",
+      rules: z
+        .string()
+        .regex(/^\d+(?:\.\d{1,3})?$/, "请输入最多3位小数的重量")
+        .refine((value) => /[1-9]/.test(value), "重量必须大于0"),
+      help: "填写包装后的实际总重；首期每次寄件为1个包裹。",
+    },
+    {
+      fieldName: "cargoName",
+      label: "托寄物名称",
+      component: "Input",
+      rules: "required",
+      componentProps: { maxlength: 64 },
+    },
+    {
+      fieldName: "pickupStart",
+      label: "预约取件时间",
+      component: "DatePicker",
+      rules: "required",
+      componentProps: {
+        showTime: { format: "HH:mm" },
+        valueFormat: "x",
+        format: "YYYY-MM-DD HH:mm",
+        placeholder: "选择预约取件时间",
+      },
+    },
+  ],
+});
+const [Modal, modalApi] = useVbenModal({
+  title: "预约顺丰上门取件",
+  confirmText: "提交寄件预约",
+  onOpenChange: async (open: boolean) => {
+    if (!open) return;
+    orderId.value = modalApi.getData<{ orderId: number }>().orderId;
+    await formApi.resetForm();
+    await formApi.setValues({ cargoName: "3D打印件" });
+  },
+  onConfirm: async () => {
+    const { valid } = await formApi.validate();
+    if (!valid || !orderId.value) return;
+    const values = await formApi.getValues<{
+      product: string;
+      weightKg: string;
+      cargoName: string;
+      pickupStart: string;
+    }>();
+    modalApi.lock(true);
+    try {
+      await createShipment(orderId.value, {
+        product: values.product,
+        package: {
+          weightKg: values.weightKg,
+          parcelQty: 1,
+          cargoName: values.cargoName.trim(),
+        },
+        pickupStart: Number(values.pickupStart),
+        pickupEnd: 0,
+      });
+      message.success("寄件预约已提交，请核对顺丰受理状态");
+      emit("saved");
+      modalApi.close();
+    } finally {
+      modalApi.lock(false);
+    }
+  },
+});
+</script>
+<template>
+  <Modal
+    class="w-[620px] max-w-[calc(100vw-32px)]"
+    data-testid="l3dp-shipment-create"
+  >
+    <Alert
+      class="mb-5"
+      type="info"
+      show-icon
+      message="平台统一向顺丰预约，寄件地址使用承接工厂资料，收件地址使用订单快照。运单由顺丰返回。"
+    />
+    <Form />
+  </Modal>
+</template>
