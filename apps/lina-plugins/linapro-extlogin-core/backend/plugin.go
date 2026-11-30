@@ -50,6 +50,9 @@ func init() {
 	// the facade also buffers pre-bind registrations).
 	extidcap.BindHandoffService(sharedHandoff)
 	extidcap.BindCatalogService(sharedCatalog)
+	extidcap.BindServiceFactory(func(users usercap.Service) (extidcap.Service, error) {
+		return sharedIdentityDomain(users)
+	})
 
 	plugin := pluginhost.NewDeclarations(pluginID)
 	plugin.Assets().UseEmbeddedFiles(pluginextlogincore.EmbeddedFiles)
