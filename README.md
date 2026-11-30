@@ -1,126 +1,75 @@
-<div align="center">
-<img src="https://linapro.ai/img/linapro-logo.png?v=0.5.0" width="300" alt="linapro logo"/>
+# l3dp
 
-[![LinaPro CI](https://github.com/linaproai/linapro/actions/workflows/main-ci.yml/badge.svg?v=0.5.0)](https://github.com/linaproai/linapro/actions/workflows/main-ci.yml)
-[![LinaPro Stable Release](https://img.shields.io/github/v/release/linaproai/linapro?style=flat&v=0.5.0)](https://github.com/linaproai/linapro/releases)
-[![LinaPro License](https://img.shields.io/badge/license-apache%202.0-green.svg?style=flat&v=0.5.0)](https://github.com/linaproai/linapro)
-[![LinaPro Is Production Ready](https://img.shields.io/badge/production-ready-blue.svg?style=flat&v=0.5.0)](https://github.com/linaproai/linapro)
+[简体中文](README.zh-CN.md) | English
 
+`l3dp` is a 3D-printing ordering and fulfillment application built on the official [LinaPro](https://github.com/linaproai/linapro) host and [official plugins](https://github.com/linaproai/official-plugins). [需求.md](需求.md) defines the business scope. The backend and platform/shop pages are under implementation; mini-program pages are excluded from the current phase.
 
-[![Vue](https://img.shields.io/badge/Vue-3.x-42b883.svg?v=0.5.0)](https://vuejs.org/)
-[![Go](https://img.shields.io/badge/Go-1.25+-00ADD8.svg?v=0.5.0)](https://golang.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6.svg?v=0.5.0)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-6.x-646CFF.svg?v=0.5.0)](https://vitejs.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.x-06B6D4.svg?v=0.5.0)](https://tailwindcss.com/)
-[![GoFrame](https://img.shields.io/badge/GoFrame-v2-00ADD8.svg?v=0.5.0)](https://goframe.org/)
-[![Ant Design Vue](https://img.shields.io/badge/Ant_Design_Vue-UI-4096FF.svg?v=0.5.0)](https://github.com/vueComponent/ant-design-vue)
+## Repository layout
 
-English | [简体中文](README.zh-CN.md)
+| Path | Responsibility |
+|---|---|
+| `apps/lina-core/` | Official GoFrame host, authentication, permissions and shared capabilities |
+| `apps/lina-vben/` | Official Vue/Vben management workspace |
+| `apps/lina-plugins/linapro-*/` | Official source plugins |
+| `apps/lina-plugins/l3dp/` | Application backend, management pages, manifest and business migrations |
+| `.agents/` | Official engineering rules and skills |
+| `UPSTREAM.md` | Pinned source revisions and ownership |
 
-</div>
+The plugin workspace is an ordinary source directory, not a Git submodule. A fresh clone already contains the official plugins. Do not replace it with a nested checkout or bootstrap another host.
 
-# Overview
+## Local development
 
-`LinaPro` is an **AI-native full-stack framework built for sustainable delivery**. It brings together a specification-driven AI development workflow, a comprehensive AI skill system spanning the entire development lifecycle, a complete plugin runtime, and an integrated full-stack design — with enterprise-grade capabilities like access control, system configuration, and job scheduling built right in.
+Requirements: Go `1.25+`, Node.js `20.19+`, pnpm `10.30.3` in `PATH`, and PostgreSQL `14+`. The pnpm version is pinned in `apps/lina-vben/package.json`; an older global pnpm can also break nested installation scripts.
 
-Teams can skip the infrastructure-from-scratch phase and put AI to work driving real business development from day one.
+Create `apps/lina-core/manifest/config/config.yaml` from the adjacent `config.template.yaml`. This runtime file is ignored by Git. Set the database, a private JWT secret and startup plugins for your environment.
 
-# Quick Links
+| Setting | Local example |
+|---|---|
+| `database.default.link` | `pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp?sslmode=disable` |
+| `server.address` | `:19120` |
+| `scheduler.defaultTimezone` | `Asia/Shanghai` |
+| `plugin.autoEnable` | `linapro-extlogin-core`, `linapro-content-notice`, `linapro-monitor-operlog`, `linapro-monitor-loginlog`, `l3dp`; each item is `{id, withMockData: false}` |
 
-| Resource | URL |
-|----------|-----|
-| **Repository** | https://github.com/linaproai/linapro |
-| **Live Demo** | https://demo.linapro.ai/admin <br/>Username: `admin` <br/>Password: `admin123` |
-| **Website** | https://linapro.ai/ |
+The database port separates this development environment from other local projects. Supply your own connection and credentials elsewhere. Missing WeChat, payment or logistics credentials must not report successful remote operations.
 
-# Core Capabilities
+Run the official commands at the repository root:
 
-`LinaPro` is designed for individual developers, engineering teams, and enterprises. Here's what it brings to the table:
-
-- **AI-native development workflow**: Ships with a specification-driven AI development workflow, with first-class support for the optional but recommended `OpenSpec` tool. AI leads analysis, design, and implementation while every change is anchored to incremental specs and mandatory E2E tests — freeing your team to focus on direction rather than execution details.
-- **A rich AI skill ecosystem**: Over a dozen built-in AI skills cover the full development lifecycle — backend development, frontend design, test writing, code review, performance auditing, version upgrades, and more. AI makes framework-aware decisions in every context without needing to be re-briefed each session.
-- **Fast business development**: A batteries-included management workspace and a rich set of built-in modules dramatically shorten the path from zero to production.
-- **Integrated full-stack design**: Frontend and backend are designed as a unified whole — API contracts, permission models, and design conventions are fully aligned, with no manual cross-framework integration overhead.
-- **Complete API documentation**: All host and plugin API endpoints are automatically aggregated and exposed as a single browsable, debuggable doc site.
-- **Extensible plugin ecosystem**: A dual-mode plugin system — source plugins and `WASM` dynamic plugins — lets any capability be extended or replaced. Official plugins are maintained as a separate submodule and pulled in only when needed, keeping the core framework lean.
-- **Multi-tenant support**: Native multi-tenant capability with an official multi-tenant management plugin. When the plugin is not enabled, the system automatically falls back to single-tenant mode with zero migration cost.
-- **Enterprise-grade governance**: JWT authentication paired with a declarative RBAC permission system, plus built-in operation logs, login logs, and session management for comprehensive auditability.
-- **Distribution-ready by design**: Built-in distributed locking, key-value caching, and horizontal scaling. Cluster mode is coordinated via Redis for high availability — no changes to business code required.
-
-# Architecture
-
-```mermaid
-graph TB
-    subgraph Workflow["AI Development Workflow  openspec/"]
-        direction LR
-        Explore["🔍 Explore"] --> Propose["📋 Propose"] --> Implement["⚙️ Implement"] --> Review["🔎 Review"] --> Archive["📦 Archive"]
-    end
-
-    subgraph Frontend["Management Workspace  lina-vben"]
-        UI["Vue 3 + Vben5 + Ant Design"]
-    end
-
-    subgraph Host["Core Host Service  lina-core"]
-        direction TB
-        API["API Layer\n(g.Meta route definitions + DTO)"]
-        Ctrl["Controller Layer\n(HTTP request handling)"]
-        Svc["Service Layer\n(core business logic)"]
-        Plugin["Plugin Runtime\n(lifecycle orchestration · sandbox isolation)"]
-        Tenant["Native Multi-Tenant\n(bizctx · tenant_id)"]
-        Gov["Governance\n(JWT · RBAC · Logs · Sessions)"]
-        API --> Ctrl --> Svc
-        Svc --> Plugin
-        Svc --> Tenant
-        Svc --> Gov
-    end
-
-    subgraph Plugins["Plugin System  apps/lina-plugins"]
-        direction LR
-        Source["Source Plugins\ncompiled with host"]
-        Dynamic["WASM Dynamic Plugins\nhot-loaded at runtime"]
-    end
-
-    DB[("Data Store\nPostgreSQL")]
-    Redis[("Cluster Coordination\nRedis")]
-
-    Workflow -.->|spec-driven| Frontend
-    Workflow -.->|spec-driven| Host
-    UI -->|HTTP| API
-    Plugin -->|compiled load| Source
-    Plugin -->|sandbox execution| Dynamic
-    Svc --> DB
-    Gov --> DB
-    Svc -.->|cluster.enabled=true| Redis
+```text
+make env.check
+make env.setup
+make db.init confirm=init
+make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 ```
 
-# Screenshots
+`db.init` is non-destructive by default; never add `rebuild=1` to a database whose data must be preserved. Startup installs configured plugins and their migrations. The management workspace is at `http://127.0.0.1:15667/admin/`, backend at `http://127.0.0.1:19120`, and OpenAPI at `/api.json`.
 
-<table>
-  <tr>
-    <td><img src="https://linapro.ai/img/preview/linapro-i18n.webp?v=0.5.0" /></td>
-    <td><img src="https://linapro.ai/img/preview/linapro-plugin.webp?v=0.5.0" /></td>
-    <td><img src="https://linapro.ai/img/preview/linapro-apidoc.webp?v=0.5.0" /></td>
-  </tr>
-  <tr>
-    <td><img src="https://linapro.ai/img/preview/linapro-menu.webp?v=0.5.0" /></td>
-    <td><img src="https://linapro.ai/img/preview/linapro-cron.webp?v=0.5.0" /></td>
-    <td><img src="https://linapro.ai/img/preview/linapro-monitor.webp?v=0.5.0" /></td>
-  </tr>
-  <tr>
-    <td><img src="https://linapro.ai/img/preview/linapro-sysconfig.webp?v=0.5.0" /></td>
-    <td><img src="https://linapro.ai/img/preview/linapro-user.webp?v=0.5.0" /></td>
-    <td><img src="https://linapro.ai/img/preview/linapro-multitenant-select.webp?v=0.5.0" /></td>
-  </tr>
-</table>
+Without Make, use the cross-platform tool entry:
 
-# Tech Stack
+```text
+go -C hack/tools/linactl run . dev backend_port=19120 frontend_port=15667
+```
 
-| Category | Technology | Notes |
-|----------|------------|-------|
-| Backend Language | `Go` | `v1.25.0` |
-| Backend Framework | `GoFrame` | `v2.10.1` — routing, ORM, configuration, and more |
-| Frontend Framework | `Vue 3` | Built on the `Vben 5` admin template |
-| Frontend UI | `Ant Design Vue` | Enterprise-grade UI component library |
-| Build Tool | `Vite` | Lightning-fast frontend builds |
-| Database | `PostgreSQL` | Default data store |
-| Plugin Runtime | `WebAssembly` | `tetratelabs/wazero`, powering WASM dynamic plugins |
+## Plugin development and validation
+
+```text
+make plugins.check
+make dao dir=apps/lina-plugins/l3dp/backend
+make ctrl dir=apps/lina-plugins/l3dp/backend
+make test.go plugins=1
+make lint plugins=1
+make i18n.check
+```
+
+The generator reads `apps/lina-plugins/l3dp/hack/config.yaml`; align its development-only database link with the installed schema. The application uses plugin ID `l3dp`, module `lina-plugin-l3dp` and table prefix `plugin_l3dp_`. Generate DAO, DO and entity files through the official tools.
+
+The host discovers plugin modules/pages and generates the ignored `temp/go.work.plugins` and aggregate imports. No custom Go workspace or duplicate build wrapper is needed. Development PID/log files are under `temp/`; `make status LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667` and `make stop LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667` manage this repository's services.
+
+## Business rules and evidence
+
+Pay first, then human review. The first shop attribution is permanent. Refunds are full only before review or on rejection; approved orders cannot be refunded. Commission uses paid goods, excluding shipping/rush fees. Sunday `24:00` in `Asia/Shanghai` includes completed, unsettled orders; settlement generation and payout are separate. After logistics delivery, the customer or platform explicitly confirms completion.
+
+See [数据表设计.md](数据表设计.md), [官方能力复用核对.md](官方能力复用核对.md) and [实现进度.md](实现进度.md). Host identity, files, notices, notifications, scheduling and logs are reused. Schema verification alone does not establish that all integrations or product flows are implemented.
+
+## License
+
+Official framework and plugin sources retain their original licenses. See [LICENSE](LICENSE) and individual package notices.

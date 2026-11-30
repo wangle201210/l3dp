@@ -144,3 +144,7 @@ apps/lina-plugins/*/manifest/config/config.yaml
 # AGENTS.md is the only truth, link to it if necessary.
 /CLAUDE.md
 /GEMINI.md
+
+# l3dp local development data and credentials
+/.runtime/
+/.env
