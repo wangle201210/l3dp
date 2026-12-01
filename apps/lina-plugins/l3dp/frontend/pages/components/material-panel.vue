@@ -142,7 +142,7 @@ async function remove(row: Material) {
       class="l3dp-grid h-[520px]"
       :separator="false"
       grid-class="p-0"
-      table-title="材料与报价参数"
+      table-title=""
     >
       <template #toolbar-tools
         ><a-button

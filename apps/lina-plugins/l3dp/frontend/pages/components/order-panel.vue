@@ -2,7 +2,7 @@
 import { useGridLayout } from "../use-grid-layout";
 import type { Order, OrderQuery } from "../order-client";
 
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useAccess } from "@vben/access";
 import { Button, message } from "ant-design-vue";
@@ -23,6 +23,11 @@ const { hasAccessByCodes } = useAccess();
 const statusCounts = ref<Array<{ status: string; count: number }>>([]);
 const filteredTotal = ref(0);
 const selectedStatus = ref("");
+const quickStatuses = computed(() =>
+  statusCounts.value.filter(
+    (bucket) => bucket.count > 0 || bucket.status === selectedStatus.value,
+  ),
+);
 const exporting = ref(false);
 const loaded = ref(false);
 let appliedFilters: OrderQuery = {};
@@ -141,6 +146,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         width: props.merchant ? 115 : 130,
         align: "right",
         className: "l3dp-commission-cell",
+        visible: props.merchant,
         formatter: ({ cellValue }: { cellValue: number }) =>
           `¥${fenToYuan(cellValue)}`,
       },
@@ -292,21 +298,22 @@ function detail(row: Order) {
 
 <template>
   <div ref="panel" class="l3dp-panel" data-testid="l3dp-order-panel">
-    <div
-      class="mb-3 flex flex-wrap gap-2"
-      data-testid="l3dp-order-status-shortcuts"
-    >
+    <div class="l3dp-status-filters" data-testid="l3dp-order-status-shortcuts">
       <Button
         size="small"
-        :type="!selectedStatus ? 'primary' : 'default'"
+        type="text"
+        :class="{ 'is-active': !selectedStatus }"
+        :aria-pressed="!selectedStatus"
         @click="shortcut('')"
         >全部 {{ filteredTotal }}</Button
       >
       <Button
-        v-for="bucket in statusCounts"
+        v-for="bucket in quickStatuses"
         :key="bucket.status"
         size="small"
-        :type="selectedStatus === bucket.status ? 'primary' : 'default'"
+        type="text"
+        :class="{ 'is-active': selectedStatus === bucket.status }"
+        :aria-pressed="selectedStatus === bucket.status"
         :data-testid="`l3dp-order-state-${bucket.status}`"
         @click="shortcut(bucket.status)"
         >{{
@@ -320,7 +327,7 @@ function detail(row: Order) {
       class="l3dp-grid l3dp-order-grid"
       :separator="false"
       grid-class="p-0"
-      :table-title="merchant ? '本店客户订单' : '打印订单'"
+      table-title=""
     >
       <template #toolbar-tools>
         <Button
@@ -355,10 +362,7 @@ function detail(row: Order) {
       >
       <template #amount="{ row }"
         ><div class="l3dp-money">¥{{ fenToYuan(row.totalAmountFen) }}</div>
-        <div class="l3dp-cell-meta">
-          商品实付 ¥{{ fenToYuan(row.paidGoodsAmountFen) }}
-        </div></template
-      >
+      </template>
       <template #status="{ row }"
         ><DictTag
           :dicts="statuses"

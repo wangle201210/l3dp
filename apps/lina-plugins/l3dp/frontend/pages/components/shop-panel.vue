@@ -151,7 +151,7 @@ async function remove(row: Shop) {
       class="l3dp-grid h-[520px]"
       :separator="false"
       grid-class="p-0"
-      table-title="商户资料"
+      table-title=""
     >
       <template #toolbar-tools>
         <a-button

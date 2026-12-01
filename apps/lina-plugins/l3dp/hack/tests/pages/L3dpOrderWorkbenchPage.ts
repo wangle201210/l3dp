@@ -60,6 +60,13 @@ export class L3dpOrderWorkbenchPage {
     await action.click();
     await waitForTableReady(this.page);
   }
+  async searchKeyword(keyword: string) {
+    await this.panel.getByLabel("订单号", { exact: true }).fill(keyword);
+    await this.panel
+      .getByRole("button", { name: /搜\s*索/, exact: true })
+      .click();
+    await waitForTableReady(this.page);
+  }
   async export() {
     const pending = this.page.waitForEvent("download");
     await this.page.getByTestId("l3dp-order-export").click();

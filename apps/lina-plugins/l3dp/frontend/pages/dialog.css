@@ -3,24 +3,24 @@
   color: hsl(var(--foreground));
   background: hsl(var(--card));
   border-color: hsl(var(--border));
-  border-radius: 12px;
+  border-radius: 8px;
 }
 
 .l3dp-dialog .l3dp-dialog-section {
   min-width: 0;
   overflow: hidden;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 10px;
+  border: 0;
+  border-radius: 0;
 }
 
 .l3dp-dialog .l3dp-dialog-section-heading {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 12px 0;
   border-bottom: 1px solid hsl(var(--border));
 }
 
@@ -44,25 +44,26 @@
 }
 
 .l3dp-dialog .l3dp-dialog-summary {
-  padding: 20px;
-  background: hsl(var(--primary) / 3.5%);
-  border: 1px solid hsl(var(--primary) / 15%);
-  border-radius: 10px;
+  padding: 0 0 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid hsl(var(--border));
+  border-radius: 0;
 }
 
 .l3dp-dialog .l3dp-dialog-note {
-  padding: 12px 16px;
+  padding: 8px 0;
   font-size: 12px;
   line-height: 20px;
   color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  background: transparent;
+  border-radius: 0;
 }
 
 .l3dp-dialog .l3dp-dialog-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px 24px;
+  gap: 14px 20px;
 }
 
 .l3dp-dialog .l3dp-dialog-facts-three {
@@ -109,10 +110,10 @@
   }
 
   .l3dp-dialog .l3dp-dialog-summary {
-    padding: 16px;
+    padding: 0 0 12px;
   }
 
   .l3dp-dialog .l3dp-dialog-section-heading {
-    padding: 14px 16px;
+    padding: 12px 0;
   }
 }

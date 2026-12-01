@@ -115,6 +115,53 @@ export class L3dpNavigationPage {
     await this.ready(section);
   }
 
+  async concise(section: L3dpSection) {
+    const title = l3dpPages[section].title;
+    await expect(
+      this.root.locator("h1"),
+      "每个独立业务页面只保留一个主标题",
+    ).toHaveCount(1);
+    await expect(
+      this.root.getByRole("heading", { level: 1, name: title, exact: true }),
+    ).toBeVisible();
+    await expect(
+      this.root.locator(".l3dp-eyebrow, .l3dp-page-description, .l3dp-policy"),
+      "页面不再常驻品牌眉题、重复描述或政策横条",
+    ).toHaveCount(0);
+    const oldListTitles: Partial<Record<L3dpSection, string[]>> = {
+      orders: ["打印订单"],
+      shops: ["商户资料"],
+      factories: ["工厂资料"],
+      materials: ["材料与报价参数"],
+      customers: ["客户与商户归属"],
+      settlements: ["商户周结单"],
+      support: ["客户工单", "客户评价与平台回复"],
+    };
+    for (const repeated of oldListTitles[section] || [])
+      await expect(
+        this.root.locator(".vxe-toolbar").getByText(repeated, { exact: true }),
+        "列表不再重复呈现页面标题",
+      ).toHaveCount(0);
+    return {
+      title,
+      singleHeading: true,
+      noRepeatedPageChrome: true,
+      noPolicyBanner: true,
+    };
+  }
+
+  async statistic(testId: string, expectedValue: string) {
+    const content = this.root
+      .getByTestId(testId)
+      .locator(".ant-statistic-content");
+    await expect(content).toBeVisible();
+    await expect
+      .poll(async () => (await content.innerText()).replace(/\s|,/g, ""), {
+        message: "框架统计组件必须显示服务端实际数值、精度与单位",
+      })
+      .toBe(expectedValue);
+  }
+
   async clickSidebar(section: L3dpSection) {
     const group = l3dpMenuGroups[section];
     const item = new MainLayout(this.page).sidebarMenuItem(

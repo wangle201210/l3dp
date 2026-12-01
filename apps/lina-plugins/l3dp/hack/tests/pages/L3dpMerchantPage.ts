@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { LoginPage } from "@host-tests/pages/LoginPage";
 import { workspacePath } from "@host-tests/fixtures/config";
 import { waitForDialogReady, waitForTableReady } from "@host-tests/support/ui";
@@ -10,6 +11,22 @@ export class L3dpMerchantPage {
   }
   get dialog() {
     return this.page.getByRole("dialog").first();
+  }
+  get informationToggle() {
+    return this.shop
+      .locator(".ant-collapse-header")
+      .filter({ hasText: "门店资料与接单码" });
+  }
+  async information(expanded: boolean) {
+    if (
+      (await this.informationToggle.getAttribute("aria-expanded")) !==
+      String(expanded)
+    )
+      await this.informationToggle.click();
+    await expect(this.informationToggle).toHaveAttribute(
+      "aria-expanded",
+      String(expanded),
+    );
   }
   async login(username: string, password: string) {
     const login = new LoginPage(this.page);

@@ -17,7 +17,7 @@ async function success<T>(pending: Promise<APIResponse>): Promise<T> {
 }
 
 test.describe("TC-10 订单筛选、生产摘要与有界导出", () => {
-  test("TC-10a~e: 组合筛选、状态快捷保留范围、成交快照摘要与单次服务端CSV", async ({
+  test("TC-10a~f: 组合筛选、状态保留、成交摘要、CSV与简洁空状态", async ({
     adminPage,
   }) => {
     test.setTimeout(180000);
@@ -213,6 +213,25 @@ test.describe("TC-10 订单筛选、生产摘要与有界导出", () => {
       expect(csv).toContain("3.02");
       expect(csv).toContain(processCode);
       await ui.capture(path.join(captures, `${stamp}-orders-state-export.png`));
+      // A selected status remains reachable at zero; unrelated zero buckets add no actions.
+      await ui.searchKeyword(`${key}-no-matching-order`);
+      const shortcuts = ui.panel.getByTestId("l3dp-order-status-shortcuts");
+      await expect(
+        shortcuts.getByRole("button", { name: "全部 0", exact: true }),
+      ).toBeVisible();
+      await expect(
+        shortcuts.getByTestId("l3dp-order-state-pending_production"),
+      ).toHaveText("待生产 0");
+      await expect(shortcuts.getByRole("button")).toHaveCount(2);
+      await expect(
+        ui.panel.getByTestId(`l3dp-order-open-${orders[0]}`),
+      ).toHaveCount(0);
+      await ui.state("");
+      await expect(shortcuts.getByRole("button")).toHaveCount(1);
+      await expect(shortcuts.getByRole("button").first()).toHaveText("全部 0");
+      await ui.capture(
+        path.join(captures, `${stamp}-orders-empty-concise.png`),
+      );
     } finally {
       await customerApi?.dispose();
       if (customerId)

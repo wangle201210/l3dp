@@ -6,7 +6,16 @@ import { useRouter } from "vue-router";
 import { useAccess } from "@vben/access";
 import { IconifyIcon } from "@vben/icons";
 import { EchartsUI, useEcharts } from "@vben/plugins/echarts";
-import { Alert, Button, Empty, Skeleton } from "ant-design-vue";
+import {
+  Alert,
+  Button,
+  Col,
+  Empty,
+  Row,
+  Skeleton,
+  Space,
+  Statistic,
+} from "ant-design-vue";
 import { DictTag } from "#/components/dict";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
@@ -32,31 +41,26 @@ const queues = [
     key: "review",
     label: "待审核",
     status: "pending_review",
-    icon: "lucide:scan-line",
   },
   {
     key: "production",
     label: "待生产",
     status: "pending_production",
-    icon: "lucide:clipboard-list",
   },
   {
     key: "producing",
     label: "生产中",
     status: "producing",
-    icon: "lucide:factory",
   },
   {
     key: "shipment",
     label: "待发货",
     status: "pending_shipment",
-    icon: "lucide:package",
   },
   {
     key: "completion",
     label: "待确认完成",
     status: "shipped",
-    icon: "lucide:truck",
   },
 ] as const;
 function orders(status?: string, keyword?: string) {
@@ -169,108 +173,96 @@ onMounted(load);
         class="mb-5 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"
       >
         <span
-          >北京时间自然日 · 更新于
-          {{ formatTimestamp(snapshot.generatedAt) }}</span
+          >北京时间 · 更新于 {{ formatTimestamp(snapshot.generatedAt) }}</span
         >
         <Button size="small" @click="load"
           ><IconifyIcon icon="lucide:refresh-cw" class="mr-1" />刷新数据</Button
         >
       </div>
-      <div class="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <section class="rounded-[10px] border border-border bg-muted/20 p-5">
-          <div class="flex justify-between text-xs text-muted-foreground">
-            今日订单<IconifyIcon icon="lucide:clipboard-list" />
-          </div>
-          <div
-            class="mt-3 text-[28px] font-semibold tabular-nums"
+      <Row :gutter="[24, 20]" class="mb-6">
+        <Col :xs="12" :xl="6">
+          <Statistic
+            title="今日订单"
+            :value="snapshot.today.orderCount"
+            suffix="单"
+            group-separator=""
             data-testid="l3dp-today-orders"
-          >
-            {{ snapshot.today.orderCount
-            }}<span class="ml-2 text-xs font-normal text-muted-foreground"
-              >单</span
-            >
-          </div>
+          />
           <div class="mt-2 text-xs text-muted-foreground">
             近7日 {{ snapshot.last7Days.orderCount }} 单
           </div>
-        </section>
-        <section
-          class="rounded-[10px] border border-primary/15 bg-primary/5 p-5"
-        >
-          <div class="flex justify-between text-xs text-muted-foreground">
-            今日收款<IconifyIcon icon="lucide:wallet" class="text-primary" />
-          </div>
-          <div
-            class="mt-3 text-[28px] font-semibold tabular-nums text-primary"
+        </Col>
+        <Col :xs="12" :xl="6">
+          <Statistic
+            title="今日收款"
+            :value="fenToYuan(snapshot.today.receivedAmountFen)"
+            :precision="2"
+            prefix="¥"
+            group-separator=""
+            :value-style="{ color: 'hsl(var(--primary))' }"
             data-testid="l3dp-today-received"
-          >
-            ¥{{ fenToYuan(snapshot.today.receivedAmountFen) }}
-          </div>
+          />
+          <div class="mt-2 text-xs text-muted-foreground">含运费</div>
+        </Col>
+        <Col :xs="12" :xl="6">
+          <Statistic
+            title="今日退款"
+            :value="fenToYuan(snapshot.today.refundedAmountFen)"
+            :precision="2"
+            prefix="¥"
+            group-separator=""
+          />
+          <div class="mt-2 text-xs text-muted-foreground">已成功退款</div>
+        </Col>
+        <Col :xs="12" :xl="6">
+          <Statistic
+            title="待打款佣金"
+            :value="fenToYuan(snapshot.pending.payoutAmountFen)"
+            :precision="2"
+            prefix="¥"
+            group-separator=""
+          />
           <div class="mt-2 text-xs text-muted-foreground">
-            成功收款流水 · 含运费
+            {{ snapshot.pending.payout }} 张周结单
           </div>
-        </section>
-        <section class="rounded-[10px] border border-border bg-muted/20 p-5">
-          <div class="flex justify-between text-xs text-muted-foreground">
-            今日退款<IconifyIcon icon="lucide:rotate-ccw" />
-          </div>
-          <div class="mt-3 text-[28px] font-semibold tabular-nums">
-            ¥{{ fenToYuan(snapshot.today.refundedAmountFen) }}
-          </div>
-          <div class="mt-2 text-xs text-muted-foreground">
-            按退款成功时刻统计
-          </div>
-        </section>
-        <section class="rounded-[10px] border border-border bg-muted/20 p-5">
-          <div class="flex justify-between text-xs text-muted-foreground">
-            待打款佣金<IconifyIcon icon="lucide:landmark" />
-          </div>
-          <div class="mt-3 text-[28px] font-semibold tabular-nums">
-            ¥{{ fenToYuan(snapshot.pending.payoutAmountFen) }}
-          </div>
-          <div class="mt-2 text-xs text-muted-foreground">
-            {{ snapshot.pending.payout }} 张周结单待打款
-          </div>
-        </section>
-      </div>
-      <section class="mb-5 rounded-[10px] border border-border p-4">
-        <h2 class="mb-4 text-sm font-semibold">当前待办</h2>
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-          <component
-            :is="
-              hasAccessByCodes([
-                merchant ? 'l3dp:shop:view' : 'l3dp:orders:read',
-              ])
-                ? 'button'
-                : 'div'
-            "
-            v-for="queue in queues"
-            :key="queue.key"
-            type="button"
-            class="rounded-lg bg-muted/35 px-4 py-3 text-left transition-colors hover:bg-primary/5"
-            @click="
-              hasAccessByCodes([
-                merchant ? 'l3dp:shop:view' : 'l3dp:orders:read',
-              ]) && orders(queue.status)
-            "
-            ><div class="flex items-center gap-2 text-xs text-muted-foreground">
-              <IconifyIcon :icon="queue.icon" />{{ queue.label }}
-            </div>
-            <div class="mt-2 text-xl font-semibold tabular-nums">
-              {{ snapshot.pending[queue.key] }}
-            </div></component
-          >
-        </div>
+        </Col>
+      </Row>
+      <section class="mb-6 border-y border-border py-4">
+        <h2 class="mb-3 text-sm font-semibold">当前待办</h2>
+        <Space wrap :size="[24, 8]">
+          <template v-for="queue in queues" :key="queue.key">
+            <Button
+              v-if="
+                snapshot.pending[queue.key] &&
+                hasAccessByCodes([
+                  merchant ? 'l3dp:shop:view' : 'l3dp:orders:read',
+                ])
+              "
+              type="link"
+              size="small"
+              class="!px-0"
+              @click="orders(queue.status)"
+            >
+              {{ queue.label }}
+              <span class="ml-2 font-semibold tabular-nums">{{
+                snapshot.pending[queue.key]
+              }}</span>
+            </Button>
+            <span v-else class="text-sm text-muted-foreground">
+              {{ queue.label }}
+              <span class="ml-2 tabular-nums">{{
+                snapshot.pending[queue.key]
+              }}</span>
+            </span>
+          </template>
+        </Space>
       </section>
-      <div class="mb-5 grid gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <section class="min-w-0 rounded-[10px] border border-border p-4">
+      <div class="mb-6 grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+        <section class="min-w-0">
           <h2 class="mb-4 text-sm font-semibold">近7日订单与收款趋势</h2>
           <EchartsUI ref="trend" class="h-[280px]" />
-          <div class="mt-2 text-xs text-muted-foreground">
-            收款和退款分开统计，不代表利润。
-          </div>
         </section>
-        <section class="min-w-0 rounded-[10px] border border-border p-4">
+        <section class="min-w-0">
           <h2 class="mb-4 text-sm font-semibold">成交工艺分布</h2>
           <EchartsUI
             v-if="snapshot.processes.length"
@@ -278,16 +270,16 @@ onMounted(load);
             class="h-[280px]"
           /><Empty
             v-else
-            class="py-14"
+            class="py-12"
             :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            description="近7日暂无订单明细"
+            description="暂无成交明细"
           />
           <div class="mt-2 text-xs text-muted-foreground">
-            按成交工艺快照统计明细行数。
+            按成交明细行数统计
           </div>
         </section>
       </div>
-      <section class="rounded-[10px] border border-border p-4">
+      <section class="border-t border-border pt-5">
         <div class="mb-3 flex items-center justify-between">
           <h2 class="text-sm font-semibold">最近订单</h2>
           <Button
@@ -299,8 +291,8 @@ onMounted(load);
             type="link"
             size="small"
             @click="orders()"
-            >查看订单<IconifyIcon icon="lucide:arrow-up-right" class="ml-1"
-          /></Button>
+            >查看订单</Button
+          >
         </div>
         <div
           v-for="order in snapshot.recentOrders"
@@ -325,9 +317,9 @@ onMounted(load);
         </div>
         <Empty
           v-if="!snapshot.recentOrders.length"
-          class="py-8"
+          class="py-4"
           :image="Empty.PRESENTED_IMAGE_SIMPLE"
-          description="暂无订单，客户下单后将显示在这里"
+          description="暂无订单"
         />
       </section>
     </template>

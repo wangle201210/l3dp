@@ -4,7 +4,16 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import { IconifyIcon } from "@vben/icons";
-import { Alert, Button, message, Popconfirm, Spin, Tag } from "ant-design-vue";
+import {
+  Alert,
+  Button,
+  Descriptions,
+  DescriptionsItem,
+  message,
+  Popconfirm,
+  Spin,
+  Tag,
+} from "ant-design-vue";
 import { useVbenForm, z } from "#/adapter/form";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { fenToYuan } from "../catalog-client";
@@ -55,7 +64,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
     border: false,
-    height: 300,
+    height: 240,
     pagerConfig: { enabled: false },
     rowConfig: { keyField: "code" },
     columns: [
@@ -164,43 +173,32 @@ onMounted(load);
       ></Alert
     >
     <Spin :spinning="loading">
-      <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 class="text-base font-semibold">基础收费</h2>
-          <p class="mb-0 mt-2 text-xs leading-6 text-muted-foreground">
-            材料克价在“材料管理”中维护；这里设置附加服务。金额精确到分，0表示该项不收费。
-          </p>
-        </div>
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-sm font-semibold">基础收费</h2>
         <Button size="small" :disabled="saving" @click="load"
           ><IconifyIcon icon="lucide:refresh-cw" class="mr-1" />重新读取</Button
         >
       </div>
       <Form v-show="canWrite" />
-      <dl v-if="!canWrite && policy" class="mb-6 grid gap-4 sm:grid-cols-3">
-        <div>
-          <dt class="text-xs text-muted-foreground">每件开机费</dt>
-          <dd class="mt-2 text-xl font-semibold">
-            ¥{{ fenToYuan(policy.startFeePerPieceFen) }}
-          </dd>
-        </div>
-        <div>
-          <dt class="text-xs text-muted-foreground">每单运费</dt>
-          <dd class="mt-2 text-xl font-semibold">
-            ¥{{ fenToYuan(policy.shippingFeeFen) }}
-          </dd>
-        </div>
-        <div>
-          <dt class="text-xs text-muted-foreground">每单加急费</dt>
-          <dd class="mt-2 text-xl font-semibold">
-            ¥{{ fenToYuan(policy.expeditedFeeFen) }}
-          </dd>
-        </div>
-      </dl>
-      <div
-        class="mb-6 rounded-lg border border-primary/15 bg-primary/5 p-4 text-xs leading-6 text-muted-foreground"
+      <Descriptions
+        v-if="!canWrite && policy"
+        size="small"
+        :column="{ xs: 1, sm: 3 }"
+        class="mb-5"
       >
-        开机费、所选后处理计入商品金额；运费和加急费单独列示，不进入商户分佣基数。审核通过后不补款或退差价。
-      </div>
+        <DescriptionsItem label="每件开机费"
+          >¥{{ fenToYuan(policy.startFeePerPieceFen) }}</DescriptionsItem
+        >
+        <DescriptionsItem label="每单运费"
+          >¥{{ fenToYuan(policy.shippingFeeFen) }}</DescriptionsItem
+        >
+        <DescriptionsItem label="每单加急费"
+          >¥{{ fenToYuan(policy.expeditedFeeFen) }}</DescriptionsItem
+        >
+      </Descriptions>
+      <p class="mb-5 text-xs text-muted-foreground">
+        开机与后处理按件计费；运费、加急按单计费且不计佣。0表示不收费。
+      </p>
       <Grid table-title="后处理服务" :separator="false" grid-class="p-0"
         ><template #toolbar-tools
           ><Button
@@ -227,10 +225,10 @@ onMounted(load);
         ></Grid
       >
       <div
-        class="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5"
+        class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"
       >
         <span class="text-xs text-muted-foreground"
-          >当前版本 {{ policy?.version ?? "—" }} · 整页设置统一保存</span
+          >修改仅影响新报价，已有订单保持原价</span
         ><Button
           v-if="canWrite"
           type="primary"

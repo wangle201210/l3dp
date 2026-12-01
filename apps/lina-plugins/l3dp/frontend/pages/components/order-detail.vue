@@ -8,6 +8,8 @@ import { useVbenModal } from "@vben/common-ui";
 import {
   Alert,
   Button,
+  Descriptions,
+  DescriptionsItem,
   message,
   Popconfirm,
   Space,
@@ -250,43 +252,37 @@ async function changed() {
       >
         <div class="l3dp-dialog-section-heading">
           <h3>下单费用明细</h3>
-          <span class="text-xs text-muted-foreground"
-            >计费版本 {{ detail.order.feesSnapshot.policyVersion }}</span
-          >
         </div>
-        <dl class="l3dp-dialog-facts l3dp-dialog-facts-three p-4 sm:p-5">
-          <div>
-            <dt>材料费用</dt>
-            <dd>
-              ¥{{ fenToYuan(detail.order.feesSnapshot.materialGoodsAmountFen) }}
-            </dd>
-          </div>
-          <div>
-            <dt>开机费用（按件）</dt>
-            <dd>¥{{ fenToYuan(detail.order.feesSnapshot.startFeeFen) }}</dd>
-          </div>
-          <div>
-            <dt>后处理费用（按件）</dt>
-            <dd>¥{{ fenToYuan(detail.order.feesSnapshot.postProcessFen) }}</dd>
-          </div>
-          <div>
-            <dt>运费（每单）</dt>
-            <dd>¥{{ fenToYuan(detail.order.shippingAmountFen) }}</dd>
-          </div>
-          <div>
-            <dt>加急费（每单）</dt>
-            <dd>
-              ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
-              {{
-                detail.order.feesSnapshot.expedited ? "已选加急" : "未选加急"
-              }}
-            </dd>
-          </div>
-          <div>
-            <dt>商品费用合计</dt>
-            <dd>¥{{ fenToYuan(detail.order.goodsAmountFen) }}</dd>
-          </div>
-        </dl>
+        <Descriptions
+          size="small"
+          layout="vertical"
+          :column="{ xs: 1, sm: 3 }"
+          class="py-3"
+        >
+          <DescriptionsItem label="材料费用">
+            ¥{{ fenToYuan(detail.order.feesSnapshot.materialGoodsAmountFen) }}
+          </DescriptionsItem>
+          <DescriptionsItem label="开机费用（按件）"
+            >¥{{
+              fenToYuan(detail.order.feesSnapshot.startFeeFen)
+            }}</DescriptionsItem
+          >
+          <DescriptionsItem label="后处理费用（按件）"
+            >¥{{
+              fenToYuan(detail.order.feesSnapshot.postProcessFen)
+            }}</DescriptionsItem
+          >
+          <DescriptionsItem label="运费（每单）"
+            >¥{{ fenToYuan(detail.order.shippingAmountFen) }}</DescriptionsItem
+          >
+          <DescriptionsItem label="加急费（每单）">
+            ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
+            {{ detail.order.feesSnapshot.expedited ? "已选加急" : "未选加急" }}
+          </DescriptionsItem>
+          <DescriptionsItem label="商品费用合计"
+            >¥{{ fenToYuan(detail.order.goodsAmountFen) }}</DescriptionsItem
+          >
+        </Descriptions>
       </section>
       <div
         v-if="hasOrderActions"
@@ -353,32 +349,30 @@ async function changed() {
       <section class="l3dp-dialog-section mb-5">
         <div class="l3dp-dialog-section-heading"><h3>履约信息</h3></div>
         <div class="p-4 sm:p-5">
-          <dl class="l3dp-dialog-facts l3dp-dialog-facts-three">
-            <div>
-              <dt>当前工厂</dt>
-              <dd>{{ detail.order.factoryName || "尚未分配" }}</dd>
-            </div>
-            <div>
-              <dt>物流签收</dt>
-              <dd>
-                {{
-                  detail.order.deliveredAt
-                    ? formatTimestamp(detail.order.deliveredAt)
-                    : "尚未签收"
-                }}
-              </dd>
-            </div>
-            <div>
-              <dt>订单完成</dt>
-              <dd>
-                {{
-                  detail.order.completedAt
-                    ? formatTimestamp(detail.order.completedAt)
-                    : "尚未确认完成"
-                }}
-              </dd>
-            </div>
-          </dl>
+          <Descriptions
+            size="small"
+            layout="vertical"
+            :column="{ xs: 1, sm: 3 }"
+            class="py-3"
+          >
+            <DescriptionsItem label="当前工厂">{{
+              detail.order.factoryName || "尚未分配"
+            }}</DescriptionsItem>
+            <DescriptionsItem label="物流签收">
+              {{
+                detail.order.deliveredAt
+                  ? formatTimestamp(detail.order.deliveredAt)
+                  : "尚未签收"
+              }}
+            </DescriptionsItem>
+            <DescriptionsItem label="订单完成">
+              {{
+                detail.order.completedAt
+                  ? formatTimestamp(detail.order.completedAt)
+                  : "尚未确认完成"
+              }}
+            </DescriptionsItem>
+          </Descriptions>
           <div v-if="!merchant" class="mt-5 border-t border-border pt-4">
             <div class="mb-2 text-xs text-muted-foreground">收件信息</div>
             <div class="text-sm font-medium">

@@ -9,7 +9,9 @@ export class L3dpPricingPage {
     return this.page.getByTestId("l3dp-pricing-panel");
   }
   async goto() {
-    await new L3dpNavigationPage(this.page).goto("pricing");
+    const nav = new L3dpNavigationPage(this.page);
+    await nav.goto("pricing");
+    await nav.concise("pricing");
   }
   async fees(start: string, shipping: string, expedited: string) {
     await this.panel.getByLabel("每件开机费（元）").fill(start);

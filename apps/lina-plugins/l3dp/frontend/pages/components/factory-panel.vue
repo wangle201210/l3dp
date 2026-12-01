@@ -143,7 +143,7 @@ async function remove(row: Factory) {
       class="l3dp-grid h-[520px]"
       :separator="false"
       grid-class="p-0"
-      table-title="工厂资料"
+      table-title=""
     >
       <template #toolbar-tools
         ><a-button

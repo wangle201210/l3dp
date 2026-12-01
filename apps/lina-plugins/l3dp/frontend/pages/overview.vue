@@ -11,12 +11,7 @@ import OverviewPanel from "./components/overview-panel.vue";
 </script>
 
 <template>
-  <PlatformPage
-    title="经营看板"
-    description="从真实订单与资金记录了解业务，优先处理当前待办。"
-    icon="lucide:chart-no-axes-combined"
-    permission="l3dp:dashboard:read"
-  >
+  <PlatformPage title="经营看板" permission="l3dp:dashboard:read">
     <OverviewPanel />
   </PlatformPage>
 </template>

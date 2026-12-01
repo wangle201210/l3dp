@@ -96,14 +96,11 @@ useGridLayout(panel, () => {
 
 <template>
   <div ref="panel" class="l3dp-panel" data-testid="l3dp-customer-panel">
-    <div class="l3dp-policy">
-      客户首次扫码后永久归属该商户，重复扫码不会改变归属。未绑定客户按平台直客展示。
-    </div>
     <Grid
       class="l3dp-grid h-[520px]"
       :separator="false"
       grid-class="p-0"
-      table-title="客户与商户归属"
+      table-title=""
       ><template #customer="{ row }"
         ><div class="font-medium">{{ row.nickname || `客户 #${row.id}` }}</div>
         <div class="l3dp-cell-meta">

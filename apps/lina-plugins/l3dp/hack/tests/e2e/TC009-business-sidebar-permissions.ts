@@ -147,11 +147,14 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
         );
         await nav.refresh(section);
         await nav.goto(section);
+        const concise = await nav.concise(section);
         if (section === "overview") {
-          await expect(adminPage.getByTestId("l3dp-today-orders")).toHaveText(
+          await nav.statistic(
+            "l3dp-today-orders",
             `${dashboard.today.orderCount}单`,
           );
-          await expect(adminPage.getByTestId("l3dp-today-received")).toHaveText(
+          await nav.statistic(
+            "l3dp-today-received",
             `¥${(dashboard.today.receivedAmountFen / 100).toFixed(2)}`,
           );
         }
@@ -167,6 +170,7 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
           sidebarClick: true,
           refreshed: true,
           directEntry: true,
+          concise,
         });
       }
       // The old aggregation route is deliberately removed instead of retained as a hidden second entry.

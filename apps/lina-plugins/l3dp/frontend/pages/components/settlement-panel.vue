@@ -138,17 +138,11 @@ async function confirm(row: Statement) {
 
 <template>
   <div ref="panel" class="l3dp-panel" data-testid="l3dp-settlement-panel">
-    <div class="l3dp-policy">
-      <IconifyIcon icon="lucide:calendar-check" class="mt-0.5 shrink-0" /><span
-        >每周日 24:00
-        结算已完成、尚未结算的订单。商品实付按下单比例分成；结算与打款分别记录。</span
-      >
-    </div>
     <Grid
       class="l3dp-grid h-[520px]"
       :separator="false"
       grid-class="p-0"
-      :table-title="merchant ? '本店结算与收益' : '商户周结单'"
+      table-title=""
     >
       <template #toolbar-tools
         ><a-button

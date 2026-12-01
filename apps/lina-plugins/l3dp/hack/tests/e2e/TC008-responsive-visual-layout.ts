@@ -228,13 +228,13 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       await adminPage.setViewportSize({ width: 1440, height: 960 });
       await ui.goto("overview");
       await ui.theme("light");
-      await expect(adminPage.getByTestId("l3dp-today-orders")).toHaveText(
-        `${insights.today.orderCount}单`,
-      );
-      await expect(adminPage.getByTestId("l3dp-today-received")).toHaveText(
+      await ui.statistic("l3dp-today-orders", `${insights.today.orderCount}单`);
+      await ui.statistic(
+        "l3dp-today-received",
         `¥${(insights.today.receivedAmountFen / 100).toFixed(2)}`,
       );
       await ui.pageBounds(ui.root);
+      await ui.concise("overview");
       await ui.capture(path.join(captures, `${stamp}-overview-1440-light.png`));
       metrics.push({ surface: "overview-live-values", today: insights.today });
       await ui.goto("orders");
@@ -250,7 +250,26 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           width,
           theme: "light",
           ...(await ui.pageBounds(ui.root)),
+          concise: await ui.concise("orders"),
         });
+        await expect(
+          adminPage
+            .getByTestId("l3dp-order-panel")
+            .locator(".vxe-header--column:visible")
+            .filter({ hasText: "商户佣金（元）" }),
+          "平台主列表聚焦订单；佣金仍由订单详情提供",
+        ).toHaveCount(0);
+        const quickLabels = await adminPage
+          .getByTestId("l3dp-order-status-shortcuts")
+          .locator('[data-testid^="l3dp-order-state-"]')
+          .allTextContents();
+        expect(quickLabels.length).toBeGreaterThanOrEqual(2);
+        expect(
+          quickLabels.every(
+            (label) => Number(label.trim().match(/(\d+)$/)?.[1]) > 0,
+          ),
+          "全部状态下不显示没有订单的零状态按钮",
+        ).toBe(true);
         metrics.push({
           surface: "platform-pagination",
           width,
@@ -293,6 +312,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           surface: "business-page",
           section,
           ...(await ui.pageBounds(ui.root)),
+          concise: await ui.concise(section),
         });
         await ui.capture(
           path.join(captures, `${stamp}-business-${section}-light.png`),
@@ -318,6 +338,13 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         const detail = await ui.openByID(`l3dp-order-open-${orderId}`);
         await expect(
           detail.getByRole("button", { name: "人工审图", exact: true }),
+        ).toBeVisible();
+        await expect(
+          detail.getByText("¥250.00", { exact: true }).first(),
+          "列表隐藏的平台佣金仍可在详情准确查看",
+        ).toBeVisible();
+        await expect(
+          detail.getByText("商户佣金", { exact: true }),
         ).toBeVisible();
         metrics.push({
           surface: "order-detail",
@@ -413,9 +440,31 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
             exact: true,
           }),
         ).toBeVisible();
+        await expect(merchant.informationToggle).toHaveAttribute(
+          "aria-expanded",
+          "false",
+        );
+        await expect(
+          merchant.shop.getByText("接单码尚未生成", { exact: true }),
+        ).toBeHidden();
+        await expect(
+          merchant.shop.getByText("林女士", { exact: true }),
+        ).toBeHidden();
+        await merchant.information(true);
+        await expect(
+          merchant.shop.getByText("林女士", { exact: true }),
+        ).toBeVisible();
         await expect(
           merchant.shop.getByText("接单码尚未生成", { exact: true }),
         ).toBeVisible();
+        await merchantVisual.pageBounds(merchant.shop);
+        await merchantVisual.capture(
+          path.join(captures, `${stamp}-merchant-information-${width}.png`),
+        );
+        await merchant.information(false);
+        await expect(
+          merchant.shop.getByText("林女士", { exact: true }),
+        ).toBeHidden();
         metrics.push({
           surface: "merchant",
           width,

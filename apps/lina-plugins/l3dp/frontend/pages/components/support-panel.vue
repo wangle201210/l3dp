@@ -258,7 +258,7 @@ async function tabChanged(key: string | number) {
           class="l3dp-grid h-[520px]"
           :separator="false"
           grid-class="p-0"
-          table-title="客户工单"
+          table-title=""
           ><template #title="{ row }"
             ><div class="py-1">
               <div class="font-medium">{{ row.title }}</div>
@@ -290,7 +290,7 @@ async function tabChanged(key: string | number) {
           class="l3dp-grid h-[520px]"
           :separator="false"
           grid-class="p-0"
-          table-title="客户评价与平台回复"
+          table-title=""
           ><template #visibility="{ row }"
             ><DictTag
               :dicts="visibility"

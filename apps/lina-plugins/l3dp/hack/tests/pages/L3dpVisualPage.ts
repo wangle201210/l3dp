@@ -15,6 +15,12 @@ export class L3dpVisualPage {
   async goto(section: L3dpSection = "orders") {
     await new L3dpNavigationPage(this.page).goto(section);
   }
+  async concise(section: L3dpSection) {
+    return new L3dpNavigationPage(this.page).concise(section);
+  }
+  async statistic(testId: string, expectedValue: string) {
+    await new L3dpNavigationPage(this.page).statistic(testId, expectedValue);
+  }
 
   async theme(mode: "light" | "dark") {
     await new MainLayout(this.page).prepareThemeModeWithoutAnimation(mode);

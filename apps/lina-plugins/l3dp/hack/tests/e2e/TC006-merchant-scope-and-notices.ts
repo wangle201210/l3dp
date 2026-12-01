@@ -286,12 +286,38 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       await expect(
         ui.shop.getByRole("heading", { name, exact: true }),
       ).toBeVisible();
+      await expect(ui.informationToggle).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await expect(
+        ui.shop.getByText("本店联系人", { exact: true }),
+      ).toBeHidden();
+      await expect(
+        ui.shop.getByText("接单码尚未生成", { exact: true }),
+      ).toBeHidden();
+      await ui.information(true);
+      await expect(
+        ui.shop.getByText("本店联系人", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        ui.shop.getByText("本店资料地址", { exact: true }),
+      ).toBeVisible();
       await expect(
         ui.shop.getByText("接单码尚未生成", { exact: true }),
       ).toBeVisible();
       await expect(
         ui.shop.getByRole("button", { name: "下载接单码" }),
       ).toHaveCount(0);
+      await page.screenshot({
+        path: path.join(captures, `${stamp}-merchant-information.png`),
+        fullPage: false,
+        animations: "disabled",
+      });
+      await ui.information(false);
+      await expect(
+        ui.shop.getByText("本店联系人", { exact: true }),
+      ).toBeHidden();
       await expect(
         ui.shop.getByText(`OWNORDER${stamp}`, { exact: true }).first(),
       ).toBeVisible();
