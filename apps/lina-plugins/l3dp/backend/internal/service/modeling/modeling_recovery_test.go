@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,7 +79,10 @@ func withRecoveryModel(t *testing.T, filename string, body []byte, config Config
 	}
 	archive := &testStorage{data: make(map[string][]byte)}
 	storage := &recoveryModelStorage{Service: archive}
-	svc, err := New(actor, recoveryModelFiles{filename: filename, data: body}, storage, config)
+	if config.ParseTimeout == 0 && len(config.WorkerCommand) == 0 {
+		config.WorkerCommand = modelTestWorker(t)
+	}
+	svc, err := New(actor, recoveryModelFiles{filename: filename, data: body}, storage, testPricing{}, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +154,8 @@ func TestTemporaryModelStorageFailureRecovers(t *testing.T) {
 			t.Fatal(err)
 		}
 		ready, err := svc.Get(ctx, model.ID)
-		if err != nil || ready.Status != string(domain.Ready) || ready.Metrics.VolumeCM3 != "1.000000000000" || ready.Error != "" {
+		volume, valid := new(big.Rat).SetString(ready.Metrics.VolumeCM3)
+		if err != nil || ready.Status != string(domain.Ready) || !valid || volume.Cmp(big.NewRat(1, 1)) != 0 || ready.Error != "" {
 			t.Fatalf("restored storage did not parse the actual retained source: %+v %v", ready, err)
 		}
 		row := recoveryModelRow(t, ctx, model.ID)
@@ -167,9 +172,9 @@ func TestModelWorkerRuntimeFailuresRemainPending(t *testing.T) {
 			config := Config{ParseTimeout: 100 * time.Millisecond}
 			switch scenario {
 			case "missing-executable":
-				config.STEPCommand = []string{filepath.Join(t.TempDir(), "missing-occt-worker")}
+				config.WorkerCommand = []string{filepath.Join(t.TempDir(), "missing-occt-worker")}
 			case "timeout", "worker-runtime-error":
-				config.STEPCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
+				config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
 			}
 			withRecoveryModel(t, "cube.step", []byte("ISO-10303-21; runtime failure fixture"), config, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 				if err := svc.Process(ctx, model.ID); !bizerr.Is(err, domain.CodeUnavailable) {
@@ -186,15 +191,20 @@ func TestModelWorkerRuntimeFailuresRemainPending(t *testing.T) {
 
 // TestModelWorkerFailureProcess is a subprocess-only runtime fixture; it never supplies a geometry volume or successful model.
 func TestModelWorkerFailureProcess(t *testing.T) {
-	if len(os.Args) < 2 || os.Args[len(os.Args)-2] != "--" {
-		return
+	scenario := ""
+	for i, arg := range os.Args {
+		if arg == "--" && i+1 < len(os.Args) {
+			scenario = os.Args[i+1]
+			break
+		}
 	}
-	switch os.Args[len(os.Args)-1] {
+	switch scenario {
 	case "timeout":
 		<-time.After(time.Minute)
 	case "worker-runtime-error":
 		os.Exit(3)
 	}
+
 }
 
 // TestInvalidMeshDoesNotRetry keeps malformed source terminal so infrastructure recovery cannot create a permanent invalid-input queue.

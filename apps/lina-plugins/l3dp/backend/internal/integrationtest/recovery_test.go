@@ -384,7 +384,7 @@ func TestShipmentCrashRecovery(t *testing.T) {
 				}
 				isolateRecoveryQueues(t, f, original.OrderId, original.Id)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, ordering.Config{ShippingAmountFen: 200})
+				workerOrders, err := ordering.New(actor, f.quotes, ordering.Config{})
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)

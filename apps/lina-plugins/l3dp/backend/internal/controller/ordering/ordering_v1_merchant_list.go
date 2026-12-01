@@ -10,7 +10,7 @@ import (
 
 // MerchantList preserves typed responses and route-owned data scope.
 func (c *ControllerV1) MerchantList(ctx context.Context, req *v1.MerchantListReq) (*v1.MerchantListRes, error) {
-	out, err := c.service.List(ctx, service.Query{Page: req.Page, PageSize: req.PageSize, Status: req.Status, Keyword: req.Keyword, ShopID: req.ShopID}, service.Merchant)
+	out, err := c.service.List(ctx, queryInput(req.OrderFilters, req.Page, req.PageSize), service.Merchant)
 	if err != nil {
 		return nil, err
 	}

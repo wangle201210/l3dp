@@ -49,7 +49,10 @@ func (s *serviceImpl) Customers(ctx context.Context, q Query) (Page[Customer], e
 	}
 	items := make([]Customer, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, Customer{ID: r.Id, HostUserID: r.HostUserId, ShopID: r.ShopId, ShopName: shops[r.ShopId], BoundAt: domain.Milli(r.BoundAt), Remark: r.Remark})
+		items = append(items, Customer{ID: r.Id, HostUserID: r.HostUserId, ShopID: r.ShopId, ShopName: shops[r.ShopId], BoundAt: domain.Milli(r.BoundAt), Remark: r.Remark, RegisteredAt: domain.Milli(r.RegisteredAt)})
+	}
+	if err := s.enrichCustomers(ctx, items); err != nil {
+		return Page[Customer]{}, err
 	}
 	return Page[Customer]{Items: items, Total: total}, nil
 }

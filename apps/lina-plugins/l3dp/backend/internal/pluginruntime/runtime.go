@@ -13,11 +13,13 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/catalog"
 	"lina-plugin-l3dp/backend/internal/service/finance"
+	"lina-plugin-l3dp/backend/internal/service/insight"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
 	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
 	"lina-plugin-l3dp/backend/internal/service/shopcode"
 	"lina-plugin-l3dp/backend/internal/service/support"
 	"lina-plugin-l3dp/backend/internal/service/wxauth"
@@ -37,6 +39,8 @@ type Runtime struct {
 	Codes     shopcode.Service
 	Login     wxauth.Service
 	Protocol  integration.Service
+	Insight   insight.Service
+	Pricing   pricing.Service
 }
 
 var (
@@ -78,7 +82,11 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := modeling.New(a, h.Files(), h.Storage(), modelConfig)
+	prices, err := pricing.New(a, h.HostConfig(), h.Lock())
+	if err != nil {
+		return nil, err
+	}
+	m, err := modeling.New(a, h.Files(), h.Storage(), prices, modelConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +126,11 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared = &Runtime{Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Support: s, Codes: q, Login: w, Protocol: remote}
+	dashboard, err := insight.New(a)
+	if err != nil {
+		return nil, err
+	}
+	shared = &Runtime{Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Support: s, Codes: q, Login: w, Protocol: remote}
 	return shared, nil
 }
 
@@ -146,10 +158,6 @@ func readModel(ctx context.Context, cfg plugincap.ConfigService) (modeling.Confi
 
 // readOrder preserves deployment-owned charges rather than accepting client fee overrides.
 func readOrder(ctx context.Context, cfg plugincap.ConfigService) (ordering.Config, error) {
-	shipping, err := cfg.Int(ctx, "orders.shippingAmountFen", 0)
-	if err != nil {
-		return ordering.Config{}, err
-	}
 	ttl, err := cfg.Duration(ctx, "orders.paymentTTL", 0)
-	return ordering.Config{ShippingAmountFen: int64(shipping), PaymentTTL: ttl}, err
+	return ordering.Config{PaymentTTL: ttl}, err
 }

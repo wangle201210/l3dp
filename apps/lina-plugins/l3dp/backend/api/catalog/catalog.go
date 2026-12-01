@@ -19,6 +19,7 @@ type ICatalogV1 interface {
 	FactoryCreate(ctx context.Context, req *v1.FactoryCreateReq) (res *v1.FactoryCreateRes, err error)
 	FactoryUpdate(ctx context.Context, req *v1.FactoryUpdateReq) (res *v1.FactoryUpdateRes, err error)
 	FactoryDelete(ctx context.Context, req *v1.FactoryDeleteReq) (res *v1.FactoryDeleteRes, err error)
+	FactorySuggestions(ctx context.Context, req *v1.FactorySuggestionsReq) (res *v1.FactorySuggestionsRes, err error)
 	MaterialList(ctx context.Context, req *v1.MaterialListReq) (res *v1.MaterialListRes, err error)
 	MaterialCreate(ctx context.Context, req *v1.MaterialCreateReq) (res *v1.MaterialCreateRes, err error)
 	MaterialUpdate(ctx context.Context, req *v1.MaterialUpdateReq) (res *v1.MaterialUpdateRes, err error)

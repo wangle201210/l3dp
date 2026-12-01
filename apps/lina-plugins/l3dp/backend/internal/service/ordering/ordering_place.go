@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"math"
 	"strings"
 	"time"
 
@@ -63,13 +62,13 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		}
 		selected := make([]modeling.QuoteItemInput, 0, len(in.Items))
 		for _, v := range in.Items {
-			selected = append(selected, modeling.QuoteItemInput{ModelID: v.ModelID, MaterialID: v.MaterialID, Quantity: v.Quantity})
+			selected = append(selected, modeling.QuoteItemInput{ModelID: v.ModelID, MaterialID: v.MaterialID, Quantity: v.Quantity, PostProcessCodes: v.PostProcessCodes})
 		}
-		quote, err := s.models.Quote(ctx, selected)
+		quote, err := s.models.Quote(ctx, selected, in.Expedited)
 		if err != nil {
 			return err
 		}
-		if err := confirmQuote(quote, in, s.config.ShippingAmountFen); err != nil {
+		if err := confirmQuote(quote, in); err != nil {
 			return err
 		}
 		receiver, err := json.Marshal(struct {
@@ -100,7 +99,7 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		if err != nil {
 			return err
 		}
-		data := do.Order{OrderNo: number, CustomerId: cid, ShopId: shopID, Status: domain.PendingPayment, ReviewStatus: domain.ReviewPending, ReceiverSnapshot: string(receiver), GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: s.config.ShippingAmountFen, TotalAmountFen: in.TotalAmountFen, CommissionRateBps: rate, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Remark: strings.TrimSpace(in.Remark)}
+		data := do.Order{OrderNo: number, CustomerId: cid, ShopId: shopID, Status: domain.PendingPayment, ReviewStatus: domain.ReviewPending, ReceiverSnapshot: string(receiver), GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, PricingSnapshot: string(quote.PricingSnapshot), TotalAmountFen: quote.TotalAmountFen, CommissionRateBps: rate, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Remark: strings.TrimSpace(in.Remark)}
 		if s.config.PaymentTTL > 0 {
 			expiry := time.Now().UTC().Add(s.config.PaymentTTL)
 			data.PaymentExpiresAt = &expiry
@@ -111,7 +110,11 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		}
 		batch := make([]do.OrderItem, 0, len(quote.Items))
 		for _, q := range quote.Items {
-			batch = append(batch, do.OrderItem{OrderId: id, ModelId: q.ModelID, MaterialId: q.MaterialID, MaterialSnapshot: string(q.MaterialSnapshot), Quantity: q.Quantity, PrintSpec: string(q.PrintSpec), EstimatedWeightG: q.EstimatedWeightG, UnitAmountFen: q.UnitAmountFen, GoodsAmountFen: q.GoodsAmountFen, PricingSnapshot: string(q.PricingSnapshot)})
+			process, err := snapshotProcess(q.MaterialSnapshot)
+			if err != nil {
+				return err
+			}
+			batch = append(batch, do.OrderItem{OrderId: id, ModelId: q.ModelID, MaterialId: q.MaterialID, ProcessCode: process, MaterialSnapshot: string(q.MaterialSnapshot), Quantity: q.Quantity, PrintSpec: string(q.PrintSpec), EstimatedWeightG: q.EstimatedWeightG, UnitAmountFen: q.UnitAmountFen, GoodsAmountFen: q.GoodsAmountFen, PricingSnapshot: string(q.PricingSnapshot)})
 		}
 		if _, err = dao.OrderItem.Ctx(ctx).Data(batch).Insert(); err != nil {
 			return domain.Database(err)
@@ -128,12 +131,29 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 	return detail.Order, nil
 }
 
+// snapshotProcess indexes only the server quotation's immutable material snapshot, never client request fields or later live catalog values.
+func snapshotProcess(raw json.RawMessage) (string, error) {
+	var material struct {
+		ProcessCode string `json:"processCode"`
+	}
+	if err := json.Unmarshal(raw, &material); err != nil {
+		return "", domain.Invalid()
+	}
+	if len(material.ProcessCode) > 32 {
+		return "", domain.Invalid()
+	}
+	return material.ProcessCode, nil
+}
+
 // confirmQuote independently guards source quota and exact line/total confirmation before any commercial snapshot is stored.
-func confirmQuote(quote modeling.Quotation, in PlaceInput, shipping int64) error {
+func confirmQuote(quote modeling.Quotation, in PlaceInput) error {
 	if quote.SourceSizeBytes <= 0 || quote.SourceSizeBytes > modeling.MaxSourceBytes {
 		return domain.Invalid()
 	}
-	if len(quote.Items) != len(in.Items) || quote.GoodsAmountFen != in.GoodsAmountFen || quote.GoodsAmountFen > math.MaxInt64-shipping || quote.GoodsAmountFen+shipping != in.TotalAmountFen {
+	if quote.TotalAmountFen <= 0 || !json.Valid(quote.PricingSnapshot) {
+		return domain.Invalid()
+	}
+	if len(quote.Items) != len(in.Items) || quote.GoodsAmountFen != in.GoodsAmountFen || quote.ShippingAmountFen != in.ShippingAmountFen || quote.RushAmountFen != in.RushAmountFen || quote.TotalAmountFen != in.TotalAmountFen {
 		return domain.Conflict()
 	}
 	for i, q := range quote.Items {

@@ -1,0 +1,101 @@
+// Package pricing maintains one versioned, plugin-owned fee policy through official host configuration and locks.
+package pricing
+
+import (
+	"context"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+
+	"lina-core/pkg/plugin/capability/hostconfigcap"
+	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-plugin-l3dp/backend/internal/service/access"
+)
+
+// Technical safety ceilings bound configuration and computation without setting commercial prices.
+const (
+	MaxFeeFen        int64 = 1_000_000_000
+	MaxPostProcesses int   = 50
+	MaxLines         int   = 100
+	MaxQuantity      int   = 10000
+)
+
+// PostProcess is one optional per-piece service; code is stored in quote/order snapshots.
+type PostProcess struct {
+	Code          string `json:"code" dc:"后处理代码，1至32位小写字母数字、下划线或连字符，字母数字开头" eg:"polish"`
+	Name          string `json:"name" dc:"后处理名称，1至64个字符" eg:"打磨"`
+	UnitAmountFen int64  `json:"unitAmountFen" dc:"每件后处理费用，整数分，0至1000000000；不预设实际收费" eg:"0"`
+	Enabled       bool   `json:"enabled" dc:"是否可供新订单选择；停用不修改已有订单快照" eg:"true"`
+}
+
+// Policy is the single atomic configuration document read once for a whole quotation.
+type Policy struct {
+	StartFeePerPieceFen int64         `json:"startFeePerPieceFen" dc:"每件开机费，整数分，0至1000000000，默认0" eg:"0"`
+	ShippingFeeFen      int64         `json:"shippingFeeFen" dc:"每单运费，整数分，0至1000000000，默认0" eg:"0"`
+	ExpeditedFeeFen     int64         `json:"expeditedFeeFen" dc:"选择加急时每单加急费，整数分，0至1000000000，默认0" eg:"0"`
+	PostProcesses       []PostProcess `json:"postProcesses" dc:"可配置后处理，最多50种，默认空；公开接口仅返回启用项" eg:"[]"`
+	Version             int64         `json:"version" dc:"策略条件更新版本；初始为0，更新须提交读取版本，成功加1" eg:"0"`
+}
+
+// LineInput describes one line's quantity and chosen optional per-piece services.
+type LineInput struct {
+	Quantity         int      `json:"quantity" dc:"本行打印件数，1至10000" eg:"1"`
+	PostProcessCodes []string `json:"postProcessCodes" dc:"本行选择的启用后处理代码，不允许重复" eg:"[]"`
+}
+
+// CalculationInput describes a bounded whole-order choice, without accepting client prices.
+type CalculationInput struct {
+	Lines     []LineInput `json:"lines" dc:"最多100行打印需求" eg:"[]"`
+	Expedited bool        `json:"expedited" dc:"是否选择每单加急服务" eg:"false"`
+}
+
+// SelectedProcess freezes the code, name and exact fee used for one quote line.
+type SelectedProcess struct {
+	Code          string `json:"code" dc:"选中后处理代码快照" eg:"polish"`
+	Name          string `json:"name" dc:"选中后处理名称快照" eg:"打磨"`
+	UnitAmountFen int64  `json:"unitAmountFen" dc:"每件后处理费快照，整数分" eg:"0"`
+	AmountFen     int64  `json:"amountFen" dc:"按本行数量计算的后处理费，整数分" eg:"0"`
+}
+
+// LineFees separates quantity-adjusted opening and post-processing charges for one line.
+type LineFees struct {
+	StartFeeFen    int64             `json:"startFeeFen" dc:"本行按件开机费合计，整数分" eg:"0"`
+	PostProcessFen int64             `json:"postProcessFen" dc:"本行后处理费合计，整数分" eg:"0"`
+	PostProcesses  []SelectedProcess `json:"postProcesses" dc:"本行选中后处理及计价快照" eg:"[]"`
+}
+
+// Calculation is a fee-only snapshot; the caller adds geometry/material goods and retains these exact facts.
+type Calculation struct {
+	PolicyVersion   int64      `json:"policyVersion" dc:"本次整单采用的唯一策略版本" eg:"0"`
+	Lines           []LineFees `json:"lines" dc:"与输入顺序一致的逐行费用" eg:"[]"`
+	StartFeeFen     int64      `json:"startFeeFen" dc:"整单按件开机费合计，整数分" eg:"0"`
+	PostProcessFen  int64      `json:"postProcessFen" dc:"整单后处理费合计，整数分" eg:"0"`
+	ShippingFeeFen  int64      `json:"shippingFeeFen" dc:"每单运费，整数分，只计一次" eg:"0"`
+	ExpeditedFeeFen int64      `json:"expeditedFeeFen" dc:"每单加急费，整数分，只计一次" eg:"0"`
+	TotalFeeFen     int64      `json:"totalFeeFen" dc:"所有附加费用合计，整数分，不包含基础耗材商品价" eg:"0"`
+}
+
+// Service reads policy through official sys_config and serializes version-checked writes through the host lock owner.
+type Service interface {
+	// Get requires pricing read permission and platform scope; absent policy returns zero charges and version zero.
+	Get(context.Context) (Policy, error)
+	// GetPublic accepts an authenticated platform user, returning only enabled choices and public charge values.
+	GetPublic(context.Context) (Policy, error)
+	// Update requires pricing write permission, validates all values and rejects stale versions or lock contention.
+	Update(context.Context, Policy) (Policy, error)
+}
+
+type serviceImpl struct {
+	access access.Service
+	config hostconfigcap.SysConfigService
+	locks  lockcap.Service
+}
+
+var _ Service = (*serviceImpl)(nil)
+
+// New keeps the official shared configuration and lock backends explicit; no private cache or configuration table exists.
+func New(a access.Service, h hostconfigcap.Service, l lockcap.Service) (Service, error) {
+	if a == nil || h == nil || h.SysConfig() == nil || l == nil {
+		return nil, gerror.New("pricing requires access, host sys_config and lock capabilities")
+	}
+	return &serviceImpl{access: a, config: h.SysConfig(), locks: l}, nil
+}

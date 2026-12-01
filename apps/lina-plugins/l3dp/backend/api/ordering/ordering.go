@@ -11,6 +11,7 @@ import (
 )
 
 type IOrderingV1 interface {
+	Export(ctx context.Context, req *v1.ExportReq) (res *v1.ExportRes, err error)
 	ReviewModel(ctx context.Context, req *v1.ReviewModelReq) (res *v1.ReviewModelRes, err error)
 	PlatformList(ctx context.Context, req *v1.PlatformListReq) (res *v1.PlatformListRes, err error)
 	PlatformDetail(ctx context.Context, req *v1.PlatformDetailReq) (res *v1.PlatformDetailRes, err error)

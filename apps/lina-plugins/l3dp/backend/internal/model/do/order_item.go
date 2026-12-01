@@ -25,4 +25,5 @@ type OrderItem struct {
 	GoodsAmountFen   any        // 该明细商品总价，分
 	PricingSnapshot  any        // 成交价格计算快照
 	CreatedAt        *time.Time // 创建时间，由GoFrame维护
+	ProcessCode      any        // 成交工艺字典值快照，用于工艺筛选与统计，不随材料资料修改
 }

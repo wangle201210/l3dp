@@ -20,6 +20,8 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
+	"math/big"
 	"os"
 	"strings"
 	"sync"
@@ -129,7 +131,7 @@ func TestModelLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	storage := &testStorage{data: make(map[string][]byte)}
-	svc, err := New(actor, testFileService{body: []byte(cubeOBJ)}, storage, Config{})
+	svc, err := New(actor, testFileService{body: []byte(cubeOBJ)}, storage, testPricing{}, Config{WorkerCommand: modelTestWorker(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +163,8 @@ func TestModelLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			model, err := svc.Get(ctx, registered.ID)
-			if err != nil || model.Status != string(domain.Ready) || model.Metrics.VolumeCM3 != "1.000000000000" {
+			volume, valid := new(big.Rat).SetString(model.Metrics.VolumeCM3)
+			if err != nil || model.Status != string(domain.Ready) || !valid || volume.Cmp(big.NewRat(1, 1)) != 0 {
 				t.Fatalf("actual OBJ parsing: %+v %v", model, err)
 			}
 			materialID, err := dao.Material.Ctx(ctx).Data(do.Material{Code: "modeling-test-material", Name: "PLA", DensityGCm3: "1.240000", PricePerGramFen: "20.000000", PricingParams: `{"weightFactor":"1"}`, Status: domain.Active}).InsertAndGetId()
@@ -169,7 +172,7 @@ func TestModelLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			input := []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 3}}
-			quote, err := svc.Quote(ctx, input)
+			quote, err := svc.Quote(ctx, input, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +183,7 @@ func TestModelLifecycle(t *testing.T) {
 			if _, err = dao.Material.Ctx(ctx).Where(do.Material{Id: materialID}).Data(do.Material{PricePerGramFen: "40.000000"}).Update(); err != nil {
 				t.Fatal(err)
 			}
-			newer, err := svc.Quote(ctx, input)
+			newer, err := svc.Quote(ctx, input, false)
 			if err != nil || newer.GoodsAmountFen != 150 || string(quote.Items[0].PricingSnapshot) != oldSnapshot {
 				t.Fatal("repricing changed returned snapshot or used stale prices", err)
 			}
@@ -188,13 +191,13 @@ func TestModelLifecycle(t *testing.T) {
 			if _, err = svc.Get(other, registered.ID); err == nil {
 				t.Fatal("cross-customer geometry was exposed")
 			}
-			if _, err = svc.Quote(other, input); err == nil {
+			if _, err = svc.Quote(other, input, false); err == nil {
 				t.Fatal("cross-customer model was quoted")
 			}
 			if _, err = dao.Material.Ctx(ctx).Where(do.Material{Id: materialID}).Data(do.Material{Status: domain.Disabled}).Update(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = svc.Quote(ctx, input); err == nil {
+			if _, err = svc.Quote(ctx, input, false); err == nil {
 				t.Fatal("disabled material was quoted")
 			}
 			page, err := svc.List(ctx, 1, 1)
@@ -236,3 +239,21 @@ func TestQuoteRoundingAndRejection(t *testing.T) {
 		t.Fatal("resource budget bypassed")
 	}
 }
+
+// modelTestWorker selects the actual built SDK process for source-parsing database tests.
+func modelTestWorker(t *testing.T) []string {
+	t.Helper()
+	path := os.Getenv("L3DP_GEOMETRY_WORKER")
+	if path == "" {
+		t.Skip("set L3DP_GEOMETRY_WORKER to the built volume3D worker")
+	}
+	return []string{path}
+}
+
+// testPricing injects a zero policy into model tests without creating a second runtime config owner.
+type testPricing struct {
+	pricing.Service
+	policy pricing.Policy
+}
+
+func (p testPricing) GetPublic(context.Context) (pricing.Policy, error) { return p.policy, nil }

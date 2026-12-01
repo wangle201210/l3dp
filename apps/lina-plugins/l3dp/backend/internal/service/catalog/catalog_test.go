@@ -14,6 +14,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/bizctxcap"
+	"lina-core/pkg/plugin/capability/capmodel"
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -40,6 +41,11 @@ func (testAuthorization) HasPermission(ctx context.Context, key authz.Permission
 type testUsers struct{ usercap.Service }
 
 func (testUsers) EnsureVisible(context.Context, []usercap.UserID) error { return nil }
+
+// BatchGet leaves missing host profiles opaque for catalog enrichment fixtures.
+func (testUsers) BatchGet(context.Context, []usercap.UserID) (*capmodel.BatchResult[*usercap.UserInfo, usercap.UserID], error) {
+	return &capmodel.BatchResult[*usercap.UserInfo, usercap.UserID]{Items: map[usercap.UserID]*usercap.UserInfo{}}, nil
+}
 
 // testFiles refuses one intentionally invisible ID while keeping all storage operations outside this test.
 type testFiles struct{ filecap.Service }

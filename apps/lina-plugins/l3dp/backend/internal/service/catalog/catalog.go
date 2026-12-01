@@ -41,6 +41,9 @@ type Service interface {
 	Members(context.Context, int64, Query) (Page[Member], error)
 	// Factories lists platform-visible factory master records.
 	Factories(context.Context, Query) (Page[Factory], error)
+	// SuggestFactories returns at most twenty compatible active factories for an approved, pending-production order.
+	// It checks both order-read and factory-read access, derives immutable process requirements and never changes assignments.
+	SuggestFactories(context.Context, int64) (FactorySuggestions, error)
 	// SaveFactory changes one factory's contact and pickup address under platform permissions.
 	SaveFactory(context.Context, int64, FactoryInput) (int64, error)
 	// DeleteFactory soft-deletes a factory while historical orders retain their references.
@@ -108,24 +111,53 @@ type Shop struct {
 
 // FactoryInput stores contact and pickup address details, without introducing a factory login subsystem.
 type FactoryInput struct {
-	Code         string `json:"code" dc:"工厂业务编码，最多32字符；创建后不可修改或复用" eg:"FACTORY001"`
-	Name         string `json:"name" dc:"工厂名称" eg:"成都3D打印工厂"`
-	ContactName  string `json:"contactName" dc:"快递取件联系人" eg:"李先生"`
-	ContactPhone string `json:"contactPhone" dc:"快递取件联系电话" eg:"13800000001"`
-	Province     string `json:"province" dc:"取件地址所在省；未填写时为空字符串" eg:"四川省"`
-	City         string `json:"city" dc:"取件地址所在市；未填写时为空字符串" eg:"成都市"`
-	District     string `json:"district" dc:"取件地址所在区县；未填写时为空字符串" eg:"武侯区"`
-	Address      string `json:"address" dc:"详细取件地址" eg:"科华路1号"`
-	Status       string `json:"status" dc:"工厂状态：active启用、disabled停用" eg:"active"`
-	Remark       string `json:"remark" dc:"平台协调工厂的业务备注；未填写时为空字符串" eg:"取件前电话联系"`
+	Code                  string   `json:"code" dc:"工厂业务编码，最多32字符；创建后不可修改或复用" eg:"FACTORY001"`
+	Name                  string   `json:"name" dc:"工厂名称" eg:"成都3D打印工厂"`
+	ContactName           string   `json:"contactName" dc:"快递取件联系人" eg:"李先生"`
+	ContactPhone          string   `json:"contactPhone" dc:"快递取件联系电话" eg:"13800000001"`
+	Province              string   `json:"province" dc:"取件地址所在省；未填写时为空字符串" eg:"四川省"`
+	City                  string   `json:"city" dc:"取件地址所在市；未填写时为空字符串" eg:"成都市"`
+	District              string   `json:"district" dc:"取件地址所在区县；未填写时为空字符串" eg:"武侯区"`
+	Address               string   `json:"address" dc:"详细取件地址" eg:"科华路1号"`
+	Status                string   `json:"status" dc:"工厂状态：active启用、disabled停用" eg:"active"`
+	Remark                string   `json:"remark" dc:"平台协调工厂的业务备注；未填写时为空字符串" eg:"取件前电话联系"`
+	SupportedProcessCodes []string `json:"supportedProcessCodes" dc:"明确支持的工艺字典值，最多50种；空数组不参与推荐" eg:"[\"FDM\"]"`
+	MaxConcurrentOrders   int      `json:"maxConcurrentOrders" dc:"待生产与生产中订单合计上限，0表示不设上限，最大10000；不代表设备额定产能" eg:"0"`
 }
 
 // Factory projects editable master data and numeric timestamps.
 type Factory struct {
 	ID int64 `json:"id" dc:"工厂业务主键" eg:"1"`
 	FactoryInput
-	CreatedAt int64 `json:"createdAt" dc:"创建时间，Unix timestamp in milliseconds" eg:"1796006400000"`
-	UpdatedAt int64 `json:"updatedAt" dc:"更新时间，Unix timestamp in milliseconds" eg:"1796006400000"`
+	CreatedAt              int64 `json:"createdAt" dc:"创建时间，Unix timestamp in milliseconds" eg:"1796006400000"`
+	UpdatedAt              int64 `json:"updatedAt" dc:"更新时间，Unix timestamp in milliseconds" eg:"1796006400000"`
+	PendingProductionCount int64 `json:"pendingProductionCount" dc:"当前分配给本工厂的待生产订单数，不表示额定产能" eg:"2"`
+	ProducingCount         int64 `json:"producingCount" dc:"当前分配给本工厂的生产中订单数" eg:"1"`
+	PendingShipmentCount   int64 `json:"pendingShipmentCount" dc:"当前分配给本工厂的待发货订单数" eg:"1"`
+}
+
+// SuggestionReason explains why no automatic candidate ranking is available.
+type SuggestionReason string
+
+const (
+	SuggestionUnknownProcess   SuggestionReason = "unknown_process"
+	SuggestionTooManyFactories SuggestionReason = "too_many_factories"
+	SuggestionNoMatch          SuggestionReason = "no_match"
+)
+
+// FactoryCandidate exposes current load and exact city matching without claiming physical distance or utilization.
+type FactoryCandidate struct {
+	Factory    Factory `json:"factory" dc:"可见且覆盖订单全部工艺的启用工厂及当前负载" eg:"{}"`
+	SameCity   bool    `json:"sameCity" dc:"是否与订单收件城市精确匹配；城市缺失时为false，不计算地理距离" eg:"true"`
+	QueueCount int64   `json:"queueCount" dc:"当前待生产与生产中订单数合计" eg:"2"`
+}
+
+// FactorySuggestions is advisory; a human still confirms through the existing assign-factory operation.
+type FactorySuggestions struct {
+	OrderID              int64              `json:"orderId" dc:"已审核且待生产订单主键" eg:"1"`
+	RequiredProcessCodes []string           `json:"requiredProcessCodes" dc:"从成交明细快照去重得到的工艺要求" eg:"[\"FDM\"]"`
+	Reason               SuggestionReason   `json:"reason" dc:"无推荐原因：unknown_process明细工艺未知、too_many_factories启用工厂超过500需人工搜索、no_match无匹配或剩余队列空间；有候选时为空" eg:""`
+	Candidates           []FactoryCandidate `json:"candidates" dc:"最多20项，按同收件城市优先、队列少优先、主键升序排序" eg:"[]"`
 }
 
 // PricingParams defines the material-owned weight factor as an exact decimal, not a floating-point multiplier.
@@ -159,12 +191,17 @@ type Material struct {
 
 // Customer carries business attribution and the public host account identifier only.
 type Customer struct {
-	ID         int64  `json:"id" dc:"客户业务主键" eg:"1"`
-	HostUserID string `json:"hostUserId" dc:"官方usercap用户域标识，仅平台客户列表返回" eg:"1001"`
-	ShopID     int64  `json:"shopId" dc:"首次有效扫码永久绑定的商户主键；0表示尚未绑定" eg:"1"`
-	ShopName   string `json:"shopName" dc:"永久归属商户名称；未绑定时为空字符串" eg:"速立印大学城店"`
-	BoundAt    int64  `json:"boundAt" dc:"首次绑定时间，Unix timestamp in milliseconds；未绑定时为0" eg:"1796006400000"`
-	Remark     string `json:"remark" dc:"平台内部业务备注，不返回客户接口" eg:"联系前请确认课程安排"`
+	ID                 int64  `json:"id" dc:"客户业务主键" eg:"1"`
+	HostUserID         string `json:"hostUserId" dc:"官方usercap用户域标识，仅平台客户列表返回" eg:"1001"`
+	ShopID             int64  `json:"shopId" dc:"首次有效扫码永久绑定的商户主键；0表示尚未绑定" eg:"1"`
+	ShopName           string `json:"shopName" dc:"永久归属商户名称；未绑定时为空字符串" eg:"速立印大学城店"`
+	BoundAt            int64  `json:"boundAt" dc:"首次绑定时间，Unix timestamp in milliseconds；未绑定时为0" eg:"1796006400000"`
+	Remark             string `json:"remark" dc:"平台内部业务备注，不返回客户接口" eg:"联系前请确认课程安排"`
+	Nickname           string `json:"nickname" dc:"宿主用户能力返回的昵称；不可见或缺失时为空，不复制账号资料" eg:"张同学"`
+	RegisteredAt       int64  `json:"registeredAt" dc:"业务注册确认时间，Unix timestamp in milliseconds；未确认时为0" eg:"1796006400000"`
+	OrdersCount        int64  `json:"ordersCount" dc:"客户历史订单数，含未付款和已取消订单" eg:"3"`
+	PaidGoodsAmountFen int64  `json:"paidGoodsAmountFen" dc:"历史收款订单的商品实付累计，整数分，退款不冲减此历史值" eg:"12000"`
+	LastOrderAt        int64  `json:"lastOrderAt" dc:"最近下单时刻，Unix timestamp in milliseconds；无订单时为0" eg:"1796006400000"`
 }
 
 // PublicCustomer exposes only the authenticated customer's immutable shop attribution.

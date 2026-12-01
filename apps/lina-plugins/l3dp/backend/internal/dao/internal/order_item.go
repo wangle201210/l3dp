@@ -33,6 +33,7 @@ type OrderItemColumns struct {
 	GoodsAmountFen   string // 该明细商品总价，分
 	PricingSnapshot  string // 成交价格计算快照
 	CreatedAt        string // 创建时间，由GoFrame维护
+	ProcessCode      string // 成交工艺字典值快照，用于工艺筛选与统计，不随材料资料修改
 }
 
 // orderItemColumns holds the columns for the table plugin_l3dp_order_item.
@@ -49,6 +50,7 @@ var orderItemColumns = OrderItemColumns{
 	GoodsAmountFen:   "goods_amount_fen",
 	PricingSnapshot:  "pricing_snapshot",
 	CreatedAt:        "created_at",
+	ProcessCode:      "process_code",
 }
 
 // NewOrderItemDao creates and returns a new DAO object for table data access.

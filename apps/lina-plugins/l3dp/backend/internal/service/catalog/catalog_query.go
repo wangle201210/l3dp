@@ -83,7 +83,14 @@ func (s *serviceImpl) Factories(ctx context.Context, q Query) (Page[Factory], er
 	}
 	items := make([]Factory, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, Factory{ID: r.Id, FactoryInput: FactoryInput{Code: r.Code, Name: r.Name, ContactName: r.ContactName, ContactPhone: r.ContactPhone, Province: r.Province, City: r.City, District: r.District, Address: r.Address, Status: r.Status, Remark: r.Remark}, CreatedAt: domain.Milli(r.CreatedAt), UpdatedAt: domain.Milli(r.UpdatedAt)})
+		item, err := factoryProjection(r)
+		if err != nil {
+			return Page[Factory]{}, err
+		}
+		items = append(items, item)
+	}
+	if err := enrichFactoryLoads(ctx, items); err != nil {
+		return Page[Factory]{}, err
 	}
 	return Page[Factory]{Items: items, Total: total}, nil
 }

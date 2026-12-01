@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS plugin_l3dp_factory (
     city VARCHAR(64) NOT NULL DEFAULT '',
     district VARCHAR(64) NOT NULL DEFAULT '',
     address VARCHAR(512) NOT NULL,
+    supported_process_codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    max_concurrent_orders INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrent_orders BETWEEN 0 AND 10000),
     status VARCHAR(24) NOT NULL DEFAULT 'active',
     remark VARCHAR(1000) NOT NULL DEFAULT '',
     created_by VARCHAR(64) NOT NULL DEFAULT '',
@@ -104,6 +106,8 @@ CREATE TABLE IF NOT EXISTS plugin_l3dp_factory (
     deleted_at TIMESTAMPTZ,
     CHECK (status IN ('active','disabled'))
 );
+ALTER TABLE plugin_l3dp_factory ADD COLUMN IF NOT EXISTS supported_process_codes JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE plugin_l3dp_factory ADD COLUMN IF NOT EXISTS max_concurrent_orders INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrent_orders BETWEEN 0 AND 10000);
 COMMENT ON TABLE plugin_l3dp_factory IS '3D打印工厂；首期由平台协调，不要求工厂独立登录';
 COMMENT ON COLUMN plugin_l3dp_factory.id IS '业务主键，自增；插入时不指定';
 COMMENT ON COLUMN plugin_l3dp_factory.code IS '工厂业务编码，不复用';
@@ -114,6 +118,8 @@ COMMENT ON COLUMN plugin_l3dp_factory.province IS '寄件省';
 COMMENT ON COLUMN plugin_l3dp_factory.city IS '寄件市';
 COMMENT ON COLUMN plugin_l3dp_factory.district IS '寄件区县';
 COMMENT ON COLUMN plugin_l3dp_factory.address IS '寄件详细地址';
+COMMENT ON COLUMN plugin_l3dp_factory.supported_process_codes IS '工厂明确支持的工艺字典值；空数组不参与智能推荐';
+COMMENT ON COLUMN plugin_l3dp_factory.max_concurrent_orders IS '待生产与生产中订单合计上限，0表示未设置，不冒充设备产能';
 COMMENT ON COLUMN plugin_l3dp_factory.status IS 'active、disabled';
 COMMENT ON COLUMN plugin_l3dp_factory.remark IS '内部生产协调说明';
 COMMENT ON COLUMN plugin_l3dp_factory.created_by IS '宿主用户域标识；通过usercap解析，不关联宿主内部表';
@@ -259,6 +265,7 @@ CREATE TABLE IF NOT EXISTS plugin_l3dp_order (
     discount_amount_fen BIGINT NOT NULL DEFAULT 0 CHECK (discount_amount_fen >= 0),
     shipping_amount_fen BIGINT NOT NULL DEFAULT 0 CHECK (shipping_amount_fen >= 0),
     rush_amount_fen BIGINT NOT NULL DEFAULT 0 CHECK (rush_amount_fen >= 0),
+    pricing_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
     total_amount_fen BIGINT NOT NULL CHECK (total_amount_fen > 0),
     paid_amount_fen BIGINT NOT NULL DEFAULT 0 CHECK (paid_amount_fen >= 0),
     paid_goods_amount_fen BIGINT NOT NULL DEFAULT 0 CHECK (paid_goods_amount_fen >= 0),
@@ -302,6 +309,7 @@ CREATE TABLE IF NOT EXISTS plugin_l3dp_order (
     CHECK (status <> 'producing' OR production_started_at IS NOT NULL),
     CHECK (status NOT IN ('pending_shipment','shipped','completed') OR production_finished_at IS NOT NULL)
 );
+ALTER TABLE plugin_l3dp_order ADD COLUMN IF NOT EXISTS pricing_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
 COMMENT ON TABLE plugin_l3dp_order IS '商业订单；付款、审核和分佣快照保留';
 COMMENT ON COLUMN plugin_l3dp_order.id IS '业务主键，自增；插入时不指定';
 COMMENT ON COLUMN plugin_l3dp_order.order_no IS '订单业务单号';
@@ -321,6 +329,7 @@ COMMENT ON COLUMN plugin_l3dp_order.goods_amount_fen IS '商品原价，包含�
 COMMENT ON COLUMN plugin_l3dp_order.discount_amount_fen IS '商品优惠金额；不代表需要优惠券系统';
 COMMENT ON COLUMN plugin_l3dp_order.shipping_amount_fen IS '客户支付运费';
 COMMENT ON COLUMN plugin_l3dp_order.rush_amount_fen IS '加急费快照；未开通则为0';
+COMMENT ON COLUMN plugin_l3dp_order.pricing_snapshot IS '下单时计价版本、所选加急及开机后处理运费的不可变计算依据';
 COMMENT ON COLUMN plugin_l3dp_order.total_amount_fen IS '订单应付总额，单位分';
 COMMENT ON COLUMN plugin_l3dp_order.paid_amount_fen IS '历史实际收款总额，退款后不清零';
 COMMENT ON COLUMN plugin_l3dp_order.paid_goods_amount_fen IS '商品实付，分佣唯一基数';
@@ -344,6 +353,7 @@ CREATE TABLE IF NOT EXISTS plugin_l3dp_order_item (
     order_id BIGINT NOT NULL REFERENCES plugin_l3dp_order(id) ON DELETE RESTRICT,
     model_id BIGINT NOT NULL REFERENCES plugin_l3dp_model(id) ON DELETE RESTRICT,
     material_id BIGINT NOT NULL REFERENCES plugin_l3dp_material(id) ON DELETE RESTRICT,
+    process_code VARCHAR(32) NOT NULL DEFAULT '',
     material_snapshot JSONB NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     print_spec JSONB NOT NULL,
@@ -355,11 +365,13 @@ CREATE TABLE IF NOT EXISTS plugin_l3dp_order_item (
     UNIQUE (id, order_id),
     CHECK (goods_amount_fen = unit_amount_fen * quantity)
 );
+ALTER TABLE plugin_l3dp_order_item ADD COLUMN IF NOT EXISTS process_code VARCHAR(32) NOT NULL DEFAULT '';
 COMMENT ON TABLE plugin_l3dp_order_item IS '已成交明细；打印规格和价格不可随配置变更';
 COMMENT ON COLUMN plugin_l3dp_order_item.id IS '业务主键，自增；插入时不指定';
 COMMENT ON COLUMN plugin_l3dp_order_item.order_id IS '订单';
 COMMENT ON COLUMN plugin_l3dp_order_item.model_id IS '模型';
 COMMENT ON COLUMN plugin_l3dp_order_item.material_id IS '材料记录';
+COMMENT ON COLUMN plugin_l3dp_order_item.process_code IS '成交工艺字典值快照，用于工艺筛选与统计，不随材料资料修改';
 COMMENT ON COLUMN plugin_l3dp_order_item.material_snapshot IS '材料名称、工艺、颜色、图片及参数快照';
 COMMENT ON COLUMN plugin_l3dp_order_item.quantity IS '成交数量';
 COMMENT ON COLUMN plugin_l3dp_order_item.print_spec IS '最终毫米尺寸、体积和原文件单位等成交打印规格；首期不提供缩放编辑';
@@ -732,13 +744,17 @@ CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_model_parse ON plugin_l3dp_model (nex
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_customer_time ON plugin_l3dp_order (customer_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_shop_time ON plugin_l3dp_order (shop_id, created_at DESC, id DESC) WHERE shop_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_status_time ON plugin_l3dp_order (status, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_created ON plugin_l3dp_order (created_at, id);
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_payment_expire ON plugin_l3dp_order (payment_expires_at, id) WHERE status = 'pending_payment';
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_weekly ON plugin_l3dp_order (shop_id, completed_at, id) WHERE status = 'completed' AND shop_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_item_order ON plugin_l3dp_order_item (order_id, id);
+CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_item_process ON plugin_l3dp_order_item (process_code, order_id);
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_event_timeline ON plugin_l3dp_order_event (order_id, created_at, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_plugin_l3dp_payment_live_order ON plugin_l3dp_payment (order_id) WHERE status IN ('created','waiting','unknown','success');
 CREATE UNIQUE INDEX IF NOT EXISTS uk_plugin_l3dp_payment_provider_trade ON plugin_l3dp_payment (provider_trade_no) WHERE provider_trade_no IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_payment_order ON plugin_l3dp_payment (order_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_payment_paid ON plugin_l3dp_payment (status, paid_at, order_id);
+CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_refund_completed ON plugin_l3dp_refund (status, refunded_at, order_id);
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_payment_recovery ON plugin_l3dp_payment (next_action_at, id) WHERE status IN ('created','waiting','unknown');
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_refund_recovery ON plugin_l3dp_refund (next_action_at, id) WHERE status IN ('pending','processing','unknown','failed');
 CREATE UNIQUE INDEX IF NOT EXISTS uk_plugin_l3dp_shipment_live_order ON plugin_l3dp_shipment (order_id) WHERE status <> 'cancelled';

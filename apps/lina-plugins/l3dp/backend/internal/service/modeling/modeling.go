@@ -10,18 +10,19 @@ import (
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
 	"time"
 )
 
 // MaxSourceBytes is the confirmed per-upload and distinct-model-per-order hard ceiling: exactly 500 MiB.
 const MaxSourceBytes int64 = 500 * 1024 * 1024
 
-// Config contains deployment-owned parsing limits and a trusted OCCT command, never request-provided executable values.
+// Config contains deployment-owned parsing limits and a trusted volume3D worker command, never request-provided executable values.
 type Config struct {
-	MaxBytes     int64
-	MaxTriangles int
-	ParseTimeout time.Duration
-	STEPCommand  []string
+	MaxBytes      int64
+	MaxTriangles  int
+	ParseTimeout  time.Duration
+	WorkerCommand []string
 }
 
 // Metrics is a stable model-domain geometry projection, with base-ten strings for exact downstream pricing.
@@ -62,9 +63,10 @@ type Page struct {
 
 // QuoteItemInput identifies one owned model, enabled material and positive print quantity.
 type QuoteItemInput struct {
-	ModelID    int64 `json:"modelId" v:"required|min:1" dc:"本人已完成解析的模型" eg:"1"`
-	MaterialID int64 `json:"materialId" v:"required|min:1" dc:"有效材料主键" eg:"1"`
-	Quantity   int   `json:"quantity" v:"required|between:1,10000" dc:"打印数量，1至10000" eg:"1"`
+	ModelID          int64    `json:"modelId" v:"required|min:1" dc:"本人已完成解析的模型" eg:"1"`
+	MaterialID       int64    `json:"materialId" v:"required|min:1" dc:"有效材料主键" eg:"1"`
+	Quantity         int      `json:"quantity" v:"required|between:1,10000" dc:"打印数量，1至10000" eg:"1"`
+	PostProcessCodes []string `json:"postProcessCodes" dc:"本明细选中的启用后处理编码，省略为空；最多50项，不重复" eg:"[\"polish\"]"`
 }
 
 // QuoteItem is the exact commercial calculation ordering must snapshot after recomputing the confirmed amount.
@@ -73,18 +75,22 @@ type QuoteItem struct {
 	MaterialID       int64           `json:"materialId" dc:"材料主键" eg:"1"`
 	Quantity         int             `json:"quantity" dc:"打印数量" eg:"1"`
 	EstimatedWeightG string          `json:"estimatedWeightG" dc:"单件耗材估重，十进制克" eg:"1.240000"`
-	UnitAmountFen    int64           `json:"unitAmountFen" dc:"单件商品金额，整数分" eg:"25"`
+	UnitAmountFen    int64           `json:"unitAmountFen" dc:"单件材料、开机及选中后处理费用合计，整数分" eg:"25"`
 	GoodsAmountFen   int64           `json:"goodsAmountFen" dc:"该明细商品金额，整数分" eg:"25"`
 	MaterialSnapshot json.RawMessage `json:"materialSnapshot" dc:"成交所需材料参数快照" eg:"{}"`
 	PrintSpec        json.RawMessage `json:"printSpec" dc:"最终尺寸和体积快照" eg:"{}"`
 	PricingSnapshot  json.RawMessage `json:"pricingSnapshot" dc:"精确十进制参数和舍入快照" eg:"{}"`
 }
 
-// Quotation contains commodity pricing only; checkout computes shipping and confirms the final order amount.
+// Quotation freezes one server policy version across geometry goods, per-piece services and whole-order charges.
 type Quotation struct {
-	Items           []QuoteItem `json:"items" dc:"报价明细" eg:"[]"`
-	GoodsAmountFen  int64       `json:"goodsAmountFen" dc:"商品金额合计，整数分" eg:"25"`
-	SourceSizeBytes int64       `json:"sourceSizeBytes" dc:"本次所选不同模型原件字节数去重合计，不乘打印数量，每单最多524288000" eg:"1024"`
+	Items             []QuoteItem     `json:"items" dc:"报价明细" eg:"[]"`
+	GoodsAmountFen    int64           `json:"goodsAmountFen" dc:"商品金额合计，整数分" eg:"25"`
+	SourceSizeBytes   int64           `json:"sourceSizeBytes" dc:"本次所选不同模型原件字节数去重合计，不乘打印数量，每单最多524288000" eg:"1024"`
+	ShippingAmountFen int64           `json:"shippingAmountFen" dc:"本单运费，服务端计费策略计算，整数分" eg:"0"`
+	RushAmountFen     int64           `json:"rushAmountFen" dc:"本单选择加急产生的费用，整数分；未选择为0" eg:"0"`
+	TotalAmountFen    int64           `json:"totalAmountFen" dc:"商品费用加运费、加急费后的应付合计，整数分" eg:"25"`
+	PricingSnapshot   json.RawMessage `json:"pricingSnapshot" dc:"配置版本、材料、开机、后处理、运费和加急收费快照" eg:"{}"`
 }
 
 // Service keeps customer visibility on all public reads and preserves model sources independently of host file deletion.
@@ -102,7 +108,7 @@ type Service interface {
 	// ProcessPending processes a bounded batch of pending or stale parse records, preserving failures and retry eligibility.
 	ProcessPending(ctx context.Context, limit int) error
 	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
-	Quote(ctx context.Context, items []QuoteItemInput) (Quotation, error)
+	Quote(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)
 }
 
 // serviceImpl shares startup-owned host capabilities; it carries no private auth, queue or file-center implementation.
@@ -111,14 +117,15 @@ type serviceImpl struct {
 	files   filecap.Service
 	storage storagecap.Service
 	config  Config
+	pricing pricing.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New validates dependencies and applies bounded technical defaults; these are resource budgets, not commercial promises.
-func New(a access.Service, f filecap.Service, s storagecap.Service, c Config) (Service, error) {
-	if a == nil || f == nil || s == nil {
-		return nil, gerror.New("modeling requires access, official files and official storage")
+func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Service, c Config) (Service, error) {
+	if a == nil || f == nil || s == nil || p == nil {
+		return nil, gerror.New("modeling requires access, official files, official storage and shared pricing")
 	}
 	if c.MaxBytes <= 0 {
 		c.MaxBytes = MaxSourceBytes
@@ -132,8 +139,8 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, c Config) (S
 	if c.ParseTimeout <= 0 {
 		c.ParseTimeout = 2 * time.Minute
 	}
-	c.STEPCommand = append([]string(nil), c.STEPCommand...)
-	return &serviceImpl{access: a, files: f, storage: s, config: c}, nil
+	c.WorkerCommand = append([]string(nil), c.WorkerCommand...)
+	return &serviceImpl{access: a, files: f, storage: s, pricing: p, config: c}, nil
 }
 
 // metricProjection avoids leaking the private geometry implementation through service contracts.

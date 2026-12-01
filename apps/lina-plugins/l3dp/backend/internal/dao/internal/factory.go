@@ -21,42 +21,46 @@ type FactoryDao struct {
 
 // FactoryColumns defines and stores column names for the table plugin_l3dp_factory.
 type FactoryColumns struct {
-	Id           string // 业务主键，自增；插入时不指定
-	Code         string // 工厂业务编码，不复用
-	Name         string // 工厂名称
-	ContactName  string // 取件联系人
-	ContactPhone string // 取件联系电话
-	Province     string // 寄件省
-	City         string // 寄件市
-	District     string // 寄件区县
-	Address      string // 寄件详细地址
-	Status       string // active、disabled
-	Remark       string // 内部生产协调说明
-	CreatedBy    string // 宿主用户域标识；通过usercap解析，不关联宿主内部表
-	UpdatedBy    string // 最后操作的宿主用户域标识
-	CreatedAt    string // 创建时间，由GoFrame维护
-	UpdatedAt    string // 更新时间，由GoFrame维护
-	DeletedAt    string // 资料软删除时间；不清除历史引用或释放永久绑定
+	Id                    string // 业务主键，自增；插入时不指定
+	Code                  string // 工厂业务编码，不复用
+	Name                  string // 工厂名称
+	ContactName           string // 取件联系人
+	ContactPhone          string // 取件联系电话
+	Province              string // 寄件省
+	City                  string // 寄件市
+	District              string // 寄件区县
+	Address               string // 寄件详细地址
+	Status                string // active、disabled
+	Remark                string // 内部生产协调说明
+	CreatedBy             string // 宿主用户域标识；通过usercap解析，不关联宿主内部表
+	UpdatedBy             string // 最后操作的宿主用户域标识
+	CreatedAt             string // 创建时间，由GoFrame维护
+	UpdatedAt             string // 更新时间，由GoFrame维护
+	DeletedAt             string // 资料软删除时间；不清除历史引用或释放永久绑定
+	SupportedProcessCodes string // 工厂明确支持的工艺字典值；空数组不参与智能推荐
+	MaxConcurrentOrders   string // 待生产与生产中订单合计上限，0表示未设置，不冒充设备产能
 }
 
 // factoryColumns holds the columns for the table plugin_l3dp_factory.
 var factoryColumns = FactoryColumns{
-	Id:           "id",
-	Code:         "code",
-	Name:         "name",
-	ContactName:  "contact_name",
-	ContactPhone: "contact_phone",
-	Province:     "province",
-	City:         "city",
-	District:     "district",
-	Address:      "address",
-	Status:       "status",
-	Remark:       "remark",
-	CreatedBy:    "created_by",
-	UpdatedBy:    "updated_by",
-	CreatedAt:    "created_at",
-	UpdatedAt:    "updated_at",
-	DeletedAt:    "deleted_at",
+	Id:                    "id",
+	Code:                  "code",
+	Name:                  "name",
+	ContactName:           "contact_name",
+	ContactPhone:          "contact_phone",
+	Province:              "province",
+	City:                  "city",
+	District:              "district",
+	Address:               "address",
+	Status:                "status",
+	Remark:                "remark",
+	CreatedBy:             "created_by",
+	UpdatedBy:             "updated_by",
+	CreatedAt:             "created_at",
+	UpdatedAt:             "updated_at",
+	DeletedAt:             "deleted_at",
+	SupportedProcessCodes: "supported_process_codes",
+	MaxConcurrentOrders:   "max_concurrent_orders",
 }
 
 // NewFactoryDao creates and returns a new DAO object for table data access.

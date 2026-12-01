@@ -31,10 +31,9 @@ model:
   maxBytes: 524288000
   maxTriangles: 2000000
   parseTimeout: "2m"
-  # Supply absolute Python and worker paths; install geometry/requirements.txt in the isolated environment.
-  # Example: ["/deployment/l3dp/.runtime/geometry/bin/python", "/deployment/l3dp/apps/lina-plugins/l3dp/geometry/step_worker.py"]
-  # An empty command fails STEP parsing closed; no supplied volume is substituted.
-  stepCommand: []
+  # Build the pinned volume3D Go worker as documented in geometry/README.md.
+  # Example: ["/deployment/l3dp/geometry-worker/l3dp-geometry"]
+  # An empty command keeps parsing pending for all formats; client-provided metrics are never substituted.
+  workerCommand: []
 orders:
-  shippingAmountFen: 0
   paymentTTL: "0s"

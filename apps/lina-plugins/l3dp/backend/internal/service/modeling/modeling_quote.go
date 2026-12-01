@@ -9,6 +9,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
 	"maps"
 	"math/big"
 	"slices"
@@ -35,19 +36,45 @@ type printSpec struct {
 	Metrics       Metrics `json:"metrics"`
 }
 type pricingSnapshot struct {
-	VolumeCM3        string `json:"volumeCm3"`
-	Density          string `json:"densityGCm3"`
-	WeightFactor     string `json:"weightFactor"`
-	EstimatedWeightG string `json:"estimatedWeightG"`
-	PricePerGramFen  string `json:"pricePerGramFen"`
-	UnitAmountFen    int64  `json:"unitAmountFen"`
-	Quantity         int    `json:"quantity"`
-	GoodsAmountFen   int64  `json:"goodsAmountFen"`
-	Rounding         string `json:"rounding"`
+	VolumeCM3             string                `json:"volumeCm3"`
+	Density               string                `json:"densityGCm3"`
+	WeightFactor          string                `json:"weightFactor"`
+	EstimatedWeightG      string                `json:"estimatedWeightG"`
+	PricePerGramFen       string                `json:"pricePerGramFen"`
+	UnitAmountFen         int64                 `json:"unitAmountFen"`
+	Quantity              int                   `json:"quantity"`
+	GoodsAmountFen        int64                 `json:"goodsAmountFen"`
+	Rounding              string                `json:"rounding"`
+	PolicyVersion         int64                 `json:"policyVersion"`
+	MaterialUnitAmountFen int64                 `json:"materialUnitAmountFen"`
+	StartFeeFen           int64                 `json:"startFeeFen"`
+	PostProcessFen        int64                 `json:"postProcessFen"`
+	PostProcesses         []postProcessSnapshot `json:"postProcesses"`
+}
+
+// postProcessSnapshot freezes public service labels and exact per-piece and line charges.
+type postProcessSnapshot struct {
+	Code          string `json:"code"`
+	Name          string `json:"name"`
+	UnitAmountFen int64  `json:"unitAmountFen"`
+	AmountFen     int64  `json:"amountFen"`
+}
+
+// orderPricingSnapshot is a whole-quote audit value produced from one versioned policy read.
+type orderPricingSnapshot struct {
+	PolicyVersion          int64 `json:"policyVersion"`
+	Expedited              bool  `json:"expedited"`
+	MaterialGoodsAmountFen int64 `json:"materialGoodsAmountFen"`
+	StartFeeFen            int64 `json:"startFeeFen"`
+	PostProcessFen         int64 `json:"postProcessFen"`
+	ShippingAmountFen      int64 `json:"shippingAmountFen"`
+	RushAmountFen          int64 `json:"rushAmountFen"`
+	GoodsAmountFen         int64 `json:"goodsAmountFen"`
+	TotalAmountFen         int64 `json:"totalAmountFen"`
 }
 
 // Quote permits at most100 selected lines, validates all ownership in SQL and retains caller order in its response.
-func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput) (Quotation, error) {
+func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput, expedited bool) (Quotation, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
 		return Quotation{}, err
@@ -104,6 +131,85 @@ func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput) (Quota
 		}
 	}
 	out.GoodsAmountFen = sum.Int64()
+	policy, err := s.pricing.GetPublic(ctx)
+	if err != nil {
+		return Quotation{}, err
+	}
+	feeInputs := make([]pricing.LineInput, 0, len(inputs))
+	for _, in := range inputs {
+		feeInputs = append(feeInputs, pricing.LineInput{Quantity: in.Quantity, PostProcessCodes: in.PostProcessCodes})
+	}
+	fees, err := pricing.Calculate(policy, pricing.CalculationInput{Lines: feeInputs, Expedited: expedited})
+	if err != nil {
+		return Quotation{}, err
+	}
+	return applyFees(out, fees, expedited)
+}
+
+// applyFees adds per-piece charges to each unit price while keeping freight and expedited order charges outside commission goods.
+func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotation, error) {
+	if len(out.Items) != len(fees.Lines) {
+		return Quotation{}, domain.Invalid()
+	}
+	materialGoods := out.GoodsAmountFen
+	goods := new(big.Int)
+	for i := range out.Items {
+		item := &out.Items[i]
+		line := fees.Lines[i]
+		if item.Quantity <= 0 {
+			return Quotation{}, domain.Invalid()
+		}
+		unitFees := new(big.Int).Add(big.NewInt(line.StartFeeFen), big.NewInt(line.PostProcessFen))
+		divisor := big.NewInt(int64(item.Quantity))
+		if unitFees.Sign() < 0 || new(big.Int).Mod(unitFees, divisor).Sign() != 0 {
+			return Quotation{}, domain.Invalid()
+		}
+		unitFees.Quo(unitFees, divisor)
+		unit := new(big.Int).Add(big.NewInt(item.UnitAmountFen), unitFees)
+		total := new(big.Int).Mul(unit, big.NewInt(int64(item.Quantity)))
+		if !unit.IsInt64() || !total.IsInt64() {
+			return Quotation{}, domain.Invalid()
+		}
+		var snapshot pricingSnapshot
+		if err := json.Unmarshal(item.PricingSnapshot, &snapshot); err != nil {
+			return Quotation{}, domain.Invalid()
+		}
+		snapshot.PolicyVersion = fees.PolicyVersion
+		snapshot.MaterialUnitAmountFen = item.UnitAmountFen
+		snapshot.StartFeeFen = line.StartFeeFen
+		snapshot.PostProcessFen = line.PostProcessFen
+		snapshot.PostProcesses = make([]postProcessSnapshot, 0, len(line.PostProcesses))
+		for _, process := range line.PostProcesses {
+			snapshot.PostProcesses = append(snapshot.PostProcesses, postProcessSnapshot{Code: process.Code, Name: process.Name, UnitAmountFen: process.UnitAmountFen, AmountFen: process.AmountFen})
+		}
+		item.UnitAmountFen = unit.Int64()
+		item.GoodsAmountFen = total.Int64()
+		snapshot.UnitAmountFen = item.UnitAmountFen
+		snapshot.GoodsAmountFen = item.GoodsAmountFen
+		var err error
+		item.PricingSnapshot, err = json.Marshal(snapshot)
+		if err != nil {
+			return Quotation{}, domain.Invalid()
+		}
+		goods.Add(goods, total)
+	}
+	if !goods.IsInt64() {
+		return Quotation{}, domain.Invalid()
+	}
+	total := new(big.Int).Add(goods, big.NewInt(fees.ShippingFeeFen))
+	total.Add(total, big.NewInt(fees.ExpeditedFeeFen))
+	if !total.IsInt64() {
+		return Quotation{}, domain.Invalid()
+	}
+	out.GoodsAmountFen = goods.Int64()
+	out.ShippingAmountFen = fees.ShippingFeeFen
+	out.RushAmountFen = fees.ExpeditedFeeFen
+	out.TotalAmountFen = total.Int64()
+	snapshot, err := json.Marshal(orderPricingSnapshot{PolicyVersion: fees.PolicyVersion, Expedited: expedited, MaterialGoodsAmountFen: materialGoods, StartFeeFen: fees.StartFeeFen, PostProcessFen: fees.PostProcessFen, ShippingAmountFen: fees.ShippingFeeFen, RushAmountFen: fees.ExpeditedFeeFen, GoodsAmountFen: out.GoodsAmountFen, TotalAmountFen: out.TotalAmountFen})
+	if err != nil {
+		return Quotation{}, domain.Invalid()
+	}
+	out.PricingSnapshot = snapshot
 	return out, nil
 }
 

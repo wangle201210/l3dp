@@ -1,21 +1,21 @@
-// Package geometry parses closed printable solids into normalized millimeter metrics.
-// Native mesh formats are checked for finite coordinates and closed oriented edges;
-// STEP is delegated to an explicitly configured OCCT worker, never approximated from text coordinates.
+// Package geometry exposes verified normalized metrics from one trusted volume3D SDK worker for every model format.
+// The host never loads native geometry libraries, interprets uploaded coordinates or substitutes a second parsing backend.
 package geometry
 
 import (
 	"context"
 	"encoding/json"
-	"github.com/gogf/gf/v2/errors/gerror"
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/gogf/gf/v2/errors/gerror"
 )
 
-// Version identifies the geometry interpretation preserved in model records.
-const Version = "l3dp-geometry-v1"
+// Version pins the SDK revision and worker protocol recorded in immutable order snapshots.
+const Version = "volume3d-1d2c2dc-v1"
 
-// Format identifies the accepted source file formats, matching the model dictionary whitelist.
+// Format is the confirmed five-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string
 
 const (
@@ -26,7 +26,7 @@ const (
 	STEP    Format = "step"
 )
 
-// Metrics describes the actual solid with decimal strings at the monetary-calculation boundary.
+// Metrics keeps exact decimal strings at the monetary boundary and excludes private executable paths.
 type Metrics struct {
 	VolumeCM3    string    `json:"volumeCm3"`
 	DimensionsMM [3]string `json:"dimensionsMm"`
@@ -36,126 +36,46 @@ type Metrics struct {
 	Triangles    int       `json:"triangles"`
 }
 
-// Config supplies bounded processing and an optional trusted STEP worker command.
+// Config contains only deployment-owned resource limits and the trusted worker executable/arguments.
 type Config struct {
-	MaxTriangles int
-	STEPCommand  []string
+	MaxTriangles  int
+	WorkerCommand []string
 }
 
-// Parse validates a supported source and returns metrics; absent STEP configuration fails closed.
+// Parse calls the same SDK worker for all five formats; a missing worker is recoverable infrastructure failure, never fake geometry.
 func Parse(ctx context.Context, format Format, data []byte, config Config) (Metrics, error) {
+	format = Format(strings.ToLower(string(format)))
+	if !ValidFormat(string(format)) || len(data) == 0 || int64(len(data)) > 500*1024*1024 {
+		return Metrics{}, gerror.New("invalid model source or format")
+	}
 	if config.MaxTriangles <= 0 {
 		config.MaxTriangles = 2_000_000
 	}
-	switch format {
-	case STL:
-		tris, err := parseSTL(data, config.MaxTriangles)
-		if err != nil {
-			return Metrics{}, err
-		}
-		return measure(tris, true)
-	case OBJ:
-		tris, err := parseOBJ(data, config.MaxTriangles)
-		if err != nil {
-			return Metrics{}, err
-		}
-		return measure(tris, true)
-	case ThreeMF:
-		return parse3MF(data, config.MaxTriangles)
-	case STP, STEP:
-		return parseSTEP(ctx, data, config.STEPCommand)
-	default:
-		return Metrics{}, gerror.New("unsupported model format")
-	}
+	return parseWorker(ctx, format, data, config)
 }
 
-// ValidFormat checks the exact five-format business whitelist without MIME guesses.
-func ValidFormat(v string) bool {
-	switch Format(strings.ToLower(v)) {
+// ValidFormat checks the exact file whitelist without MIME guessing or aliasing proprietary formats.
+func ValidFormat(value string) bool {
+	switch Format(strings.ToLower(value)) {
 	case STL, OBJ, ThreeMF, STP, STEP:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
-type point [3]float64
-type triangle [3]point
-type edge struct{ A, B point }
-
-// measure uses the signed tetrahedral volume formula and rejects open or inconsistent shells.
-func measure(tris []triangle, assumed bool) (Metrics, error) {
-	if len(tris) == 0 {
-		return Metrics{}, gerror.New("model contains no triangles")
-	}
-	var (
-		lo                 = point{math.Inf(1), math.Inf(1), math.Inf(1)}
-		hi                 = point{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
-		volume, correction float64
-		counts             = make(map[edge]int, len(tris)*3)
-	)
-	for _, tri := range tris {
-		for _, v := range tri {
-			for axis, x := range v {
-				if math.IsNaN(x) || math.IsInf(x, 0) || math.Abs(x) > 1e8 {
-					return Metrics{}, gerror.New("invalid or excessive model coordinate")
-				}
-				lo[axis] = min(lo[axis], x)
-				hi[axis] = max(hi[axis], x)
-			}
-		}
-		if tri[0] == tri[1] || tri[1] == tri[2] || tri[2] == tri[0] {
-			return Metrics{}, gerror.New("degenerate model triangle")
-		}
-		for i := range 3 {
-			counts[edge{tri[i], tri[(i+1)%3]}]++
-		}
-		a, b, c := tri[0], tri[1], tri[2]
-		for axis := range 3 {
-			a[axis] -= tris[0][0][axis]
-			b[axis] -= tris[0][0][axis]
-			c[axis] -= tris[0][0][axis]
-		}
-		term := (a[0]*(b[1]*c[2]-b[2]*c[1]) + a[1]*(b[2]*c[0]-b[0]*c[2]) + a[2]*(b[0]*c[1]-b[1]*c[0])) / 6
-		y := term - correction
-		sum := volume + y
-		correction = (sum - volume) - y
-		volume = sum
-	}
-	for e, n := range counts {
-		if n != 1 || counts[edge{e.B, e.A}] != 1 {
-			return Metrics{}, gerror.New("model mesh is open, non-manifold or has inconsistent face orientation")
-		}
-	}
-	volume = math.Abs(volume) / 1000
-	if volume <= 0 || math.IsNaN(volume) || math.IsInf(volume, 0) {
-		return Metrics{}, gerror.New("model has no finite solid volume")
-	}
-	out := Metrics{VolumeCM3: decimal(volume), Unit: "mm", UnitAssumed: assumed, Watertight: true, Triangles: len(tris)}
-	for i := range 3 {
-		d := hi[i] - lo[i]
-		if d <= 0 {
-			return Metrics{}, gerror.New("model has a zero dimension")
-		}
-		out.DimensionsMM[i] = decimal(d)
-	}
-	return out, nil
-}
-
-// decimal preserves sufficient geometric precision as a base-ten string, avoiding floating money arithmetic.
-func decimal(v float64) string { return strconv.FormatFloat(v, 'f', 12, 64) }
-
-// ValidateMetrics rejects malformed or non-solid output from an external geometry worker.
+// ValidateMetrics rejects malformed worker data independently from the SDK's own closed-solid validation.
 func ValidateMetrics(raw []byte) (Metrics, error) {
 	var out Metrics
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, gerror.Wrap(err, "invalid geometry worker result")
 	}
-	if out.Unit != "mm" || !out.Watertight {
+	if out.Unit != "mm" || !out.Watertight || out.Triangles < 0 {
 		return out, gerror.New("worker did not return a closed millimeter solid")
 	}
-	for _, s := range append([]string{out.VolumeCM3}, out.DimensionsMM[:]...) {
-		v, err := strconv.ParseFloat(s, 64)
-		if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+	for _, value := range append([]string{out.VolumeCM3}, out.DimensionsMM[:]...) {
+		parsed, err := strconv.ParseFloat(value, 64)
+		if err != nil || parsed <= 0 || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
 			return out, gerror.New("invalid worker geometry metric")
 		}
 	}

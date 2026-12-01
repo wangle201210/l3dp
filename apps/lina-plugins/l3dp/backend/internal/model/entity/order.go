@@ -45,4 +45,5 @@ type Order struct {
 	Remark               string     `json:"remark"               orm:"remark"                 description:"客户备注"`
 	CreatedAt            *time.Time `json:"createdAt"            orm:"created_at"             description:"创建时间，由GoFrame维护"`
 	UpdatedAt            *time.Time `json:"updatedAt"            orm:"updated_at"             description:"更新时间，由GoFrame维护"`
+	PricingSnapshot      string     `json:"pricingSnapshot"      orm:"pricing_snapshot"       description:"下单时计价版本、所选加急及开机后处理运费的不可变计算依据"`
 }

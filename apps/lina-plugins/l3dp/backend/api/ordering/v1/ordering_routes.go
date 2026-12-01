@@ -10,11 +10,9 @@ import (
 // PlatformListReq queries only its route-selected business scope.
 type PlatformListReq struct {
 	g.Meta   `path:"/platform/orders" method:"get" tags:"打印订单" summary:"订单列表" dc:"分页查询当前角色可见的订单，范围由会话注入。" permission:"l3dp:orders:read"`
-	Page     int    `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
-	PageSize int    `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
-	Status   string `json:"status" dc:"商业状态，省略不过滤" eg:"pending_review"`
-	Keyword  string `json:"keyword" dc:"订单号关键词" eg:"O"`
-	ShopID   int64  `json:"shopId" dc:"商户筛选，与会话范围取交集" eg:"1"`
+	Page     int `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
+	PageSize int `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
+	OrderFilters
 }
 
 // PlatformListRes returns one bounded order page.
@@ -32,11 +30,9 @@ type PlatformDetailRes struct{ service.Detail }
 // MerchantListReq queries only its route-selected business scope.
 type MerchantListReq struct {
 	g.Meta   `path:"/shop/orders" method:"get" tags:"打印订单" summary:"订单列表" dc:"分页查询当前角色可见的订单，范围由会话注入。" permission:"l3dp:shop:view"`
-	Page     int    `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
-	PageSize int    `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
-	Status   string `json:"status" dc:"商业状态，省略不过滤" eg:"pending_review"`
-	Keyword  string `json:"keyword" dc:"订单号关键词" eg:"O"`
-	ShopID   int64  `json:"shopId" dc:"商户筛选，与会话范围取交集" eg:"1"`
+	Page     int `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
+	PageSize int `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
+	OrderFilters
 }
 
 // MerchantListRes returns one bounded order page.
@@ -54,11 +50,9 @@ type MerchantDetailRes struct{ service.Detail }
 // CustomerListReq queries only its route-selected business scope.
 type CustomerListReq struct {
 	g.Meta   `path:"/customer/orders" method:"get" tags:"打印订单" summary:"订单列表" dc:"分页查询当前角色可见的订单，范围由会话注入。"`
-	Page     int    `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
-	PageSize int    `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
-	Status   string `json:"status" dc:"商业状态，省略不过滤" eg:"pending_review"`
-	Keyword  string `json:"keyword" dc:"订单号关键词" eg:"O"`
-	ShopID   int64  `json:"shopId" dc:"商户筛选，与会话范围取交集" eg:"1"`
+	Page     int `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
+	PageSize int `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
+	OrderFilters
 }
 
 // CustomerListRes returns one bounded order page.

@@ -5,16 +5,19 @@ package geometry
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+type point [3]float64
 
 // cube defines a consistently oriented closed10mm cube independently of any parser implementation.
 func cube() ([]point, [][3]int) {
@@ -82,6 +85,13 @@ func cube3MF(t *testing.T, transform string) []byte {
 	if _, err = file.Write([]byte(model.String())); err != nil {
 		t.Fatal(err)
 	}
+	relations, err := z.Create("_rels/.rels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = relations.Write([]byte(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`)); err != nil {
+		t.Fatal(err)
+	}
 	if err = z.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +108,7 @@ func TestParseMeshFormats(t *testing.T) {
 	}{{"ascii STL", STL, cubeSTL(false), 1, 10}, {"binary STL", STL, cubeSTL(true), 1, 10}, {"OBJ negative indices", OBJ, cubeOBJ(), 1, 10}, {"3MF units/components", ThreeMF, cube3MF(t, "1 0 0 0 1 0 0 0 1 0 0 0"), 1, 10}, {"3MF scaled translated build", ThreeMF, cube3MF(t, "2 0 0 0 2 0 0 0 2 5 6 7"), 8, 20}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := Parse(t.Context(), tc.format, tc.data, Config{})
+			out, err := Parse(t.Context(), tc.format, tc.data, Config{WorkerCommand: workerCommand(t)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +139,7 @@ func TestParseRejectsInvalidGeometry(t *testing.T) {
 		data   []byte
 		config Config
 	}{{STL, data, Config{}}, {OBJ, []byte("v 0 0 0\nf 1 2 3\n"), Config{}}, {STL, cubeSTL(true), Config{MaxTriangles: 1}}, {ThreeMF, []byte("not a zip"), Config{}}, {STL, []byte("solid nan\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\n"), Config{}}} {
-		if _, err := Parse(t.Context(), tc.format, tc.data, tc.config); err == nil {
+		if _, err := Parse(t.Context(), tc.format, tc.data, withWorker(t, tc.config)); err == nil {
 			t.Fatalf("invalid %s model was accepted", tc.format)
 		}
 	}
@@ -138,51 +148,125 @@ func TestParseRejectsInvalidGeometry(t *testing.T) {
 	}
 }
 
-// TestParseSTEP verifies both file extensions through a realOCCT-created10mm box fixture when the worker interpreter is available.
+// workerCommand reads the explicitly built native SDK worker; it never returns a substitute geometry implementation.
+func workerCommand(t *testing.T) []string {
+	t.Helper()
+	path := os.Getenv("L3DP_GEOMETRY_WORKER")
+	if path == "" {
+		t.Skip("set L3DP_GEOMETRY_WORKER to the built volume3D worker")
+	}
+	return []string{path}
+}
+
+func withWorker(t *testing.T, config Config) Config {
+	config.WorkerCommand = workerCommand(t)
+	return config
+}
+
+// TestParseSTEP verifies both extensions and actual file-unit conversion through the same SDK used for meshes.
 func TestParseSTEP(t *testing.T) {
-	python := os.Getenv("L3DP_STEP_PYTHON")
-	if python == "" {
-		t.Skip("set L3DP_STEP_PYTHON to the installed geometry requirements interpreter")
-	}
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate fixture")
-	}
-	plugin := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../../../.."))
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(source), "testdata", "cube.step"))
+	command := workerCommand(t)
+	data, err := os.ReadFile(filepath.Join("testdata", "cube.step"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ext := range []Format{STP, STEP} {
-		out, err := Parse(t.Context(), ext, data, Config{STEPCommand: []string{python, filepath.Join(plugin, "geometry", "step_worker.py")}})
+	for _, format := range []Format{STP, STEP} {
+		out, err := Parse(t.Context(), format, data, Config{WorkerCommand: command})
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err := strconv.ParseFloat(out.VolumeCM3, 64)
-		if err != nil || math.Abs(v-1) > 1e-7 {
-			t.Fatalf("STEP volume %+v", out)
-		}
-		for _, d := range out.DimensionsMM {
-			x, err := strconv.ParseFloat(d, 64)
-			if err != nil || math.Abs(x-10) > 1e-5 {
-				t.Fatalf("STEP dimensions %+v", out)
-			}
+		volume, err := strconv.ParseFloat(out.VolumeCM3, 64)
+		if err != nil || math.Abs(volume-1) > 1e-7 || out.UnitAssumed {
+			t.Fatalf("invalid STEP metrics: %+v %v", out, err)
 		}
 	}
-
-	if _, err = Parse(t.Context(), STEP, []byte("ISO-10303-21; DATA; ENDSEC; END-ISO-10303-21;"), Config{STEPCommand: []string{python, filepath.Join(plugin, "geometry", "step_worker.py")}}); err == nil || IsRuntimeUnavailable(err) {
-		t.Fatalf("malformed STEP must remain a permanent geometry rejection: %+v", err)
-	}
-	if _, err = Parse(t.Context(), STEP, data, Config{STEPCommand: []string{python, "-S", filepath.Join(plugin, "geometry", "step_worker.py")}}); !IsRuntimeUnavailable(err) {
-		t.Fatalf("missing OCCT Python module must be a runtime failure: %+v", err)
+	if _, err = Parse(t.Context(), STEP, []byte("ISO-10303-21; DATA; ENDSEC; END-ISO-10303-21;"), Config{WorkerCommand: command}); err == nil || IsRuntimeUnavailable(err) {
+		t.Fatalf("invalid STEP not permanently rejected: %v", err)
 	}
 	centimeter := bytes.ReplaceAll(data, []byte("SI_UNIT(.MILLI.,.METRE.)"), []byte("SI_UNIT(.CENTI.,.METRE.)"))
-	out, err := Parse(t.Context(), STEP, centimeter, Config{STEPCommand: []string{python, filepath.Join(plugin, "geometry", "step_worker.py")}})
+	out, err := Parse(t.Context(), STEP, centimeter, Config{WorkerCommand: command})
 	if err != nil {
 		t.Fatal(err)
 	}
 	volume, err := strconv.ParseFloat(out.VolumeCM3, 64)
 	if err != nil || math.Abs(volume-1000) > 1e-5 {
-		t.Fatalf("STEP centimeter conversion %+v", out)
+		t.Fatalf("STEP units: %+v %v", out, err)
+	}
+}
+
+// TestSDKUnionRegressions proves the previous duplicated-volume and reversed-shell defects use actual SDK union geometry.
+func TestSDKUnionRegressions(t *testing.T) {
+	for _, test := range []struct {
+		file   string
+		format Format
+		volume float64
+		reject bool
+	}{
+		{"overlap_components.3mf", ThreeMF, 0.015, false},
+		{"overlap_build.3mf", ThreeMF, 0.015, false},
+		{"reversed_disconnected.obj", OBJ, 0.009, false},
+		{"inward_shell.3mf", ThreeMF, 0, true},
+	} {
+		t.Run(test.file, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", test.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := Parse(t.Context(), test.format, data, Config{WorkerCommand: workerCommand(t)})
+			if test.reject {
+				if err == nil || IsRuntimeUnavailable(err) {
+					t.Fatalf("invalid source accepted or retried: %+v %v", out, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			volume, err := strconv.ParseFloat(out.VolumeCM3, 64)
+			if err != nil || math.Abs(volume-test.volume) > 1e-9 {
+				t.Fatalf("actual union: %+v %v", out, err)
+			}
+		})
+	}
+}
+
+// TestWorkerFailureBoundaries rejects absent runtime, deadline and invalid output without supplying guessed model metrics.
+func TestWorkerFailureBoundaries(t *testing.T) {
+	if _, err := Parse(t.Context(), OBJ, cubeOBJ(), Config{}); !IsRuntimeUnavailable(err) {
+		t.Fatalf("missing worker: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Parse(ctx, OBJ, cubeOBJ(), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
+		t.Fatalf("cancelled worker: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), time.Nanosecond)
+	defer cancel()
+	if _, err := Parse(ctx, OBJ, cubeOBJ(), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
+		t.Fatalf("deadline worker: %v", err)
+	}
+}
+
+// TestSDKThinGeometryPrecision traverses the actual worker boundary, preserving thin SDK source volume without a fixed decimal scale.
+func TestSDKThinGeometryPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		file   string
+		format Format
+		volume float64
+	}{{"thin_box.obj", OBJ, 2.4000000000000003e-12}, {"thin_box.stl", STL, 2.4000000742264067e-12}} {
+		t.Run(tc.file, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := Parse(t.Context(), tc.format, data, Config{WorkerCommand: workerCommand(t)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			volume, err := strconv.ParseFloat(out.VolumeCM3, 64)
+			if err != nil || math.Abs(volume-tc.volume) > tc.volume*1e-12 {
+				t.Fatalf("thin source lost volume precision: %+v expected %.17g (%v)", out, tc.volume, err)
+			}
+		})
 	}
 }

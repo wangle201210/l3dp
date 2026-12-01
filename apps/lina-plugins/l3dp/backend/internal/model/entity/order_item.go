@@ -22,4 +22,5 @@ type OrderItem struct {
 	GoodsAmountFen   int64      `json:"goodsAmountFen"   orm:"goods_amount_fen"   description:"该明细商品总价，分"`
 	PricingSnapshot  string     `json:"pricingSnapshot"  orm:"pricing_snapshot"   description:"成交价格计算快照"`
 	CreatedAt        *time.Time `json:"createdAt"        orm:"created_at"         description:"创建时间，由GoFrame维护"`
+	ProcessCode      string     `json:"processCode"      orm:"process_code"       description:"成交工艺字典值快照，用于工艺筛选与统计，不随材料资料修改"`
 }

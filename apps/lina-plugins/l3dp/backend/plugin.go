@@ -9,10 +9,12 @@ import (
 	assets "lina-plugin-l3dp"
 	catalogctrl "lina-plugin-l3dp/backend/internal/controller/catalog"
 	financectrl "lina-plugin-l3dp/backend/internal/controller/finance"
+	insightctrl "lina-plugin-l3dp/backend/internal/controller/insight"
 	logisticsctrl "lina-plugin-l3dp/backend/internal/controller/logistics"
 	modelctrl "lina-plugin-l3dp/backend/internal/controller/modeling"
 	orderctrl "lina-plugin-l3dp/backend/internal/controller/ordering"
 	paymentctrl "lina-plugin-l3dp/backend/internal/controller/payment"
+	pricingctrl "lina-plugin-l3dp/backend/internal/controller/pricing"
 	supportctrl "lina-plugin-l3dp/backend/internal/controller/support"
 	loginctrl "lina-plugin-l3dp/backend/internal/controller/wxauth"
 	"lina-plugin-l3dp/backend/internal/pluginruntime"
@@ -86,13 +88,21 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar) error {
 	if err != nil {
 		return err
 	}
+	prices, err := pricingctrl.NewV1(app.Pricing)
+	if err != nil {
+		return err
+	}
+	insights, err := insightctrl.NewV1(app.Insight)
+	if err != nil {
+		return err
+	}
 	routes.Group(routes.APIPrefix(), func(g pluginhost.RouteGroup) {
 		g.Group("/api/v1", func(g pluginhost.RouteGroup) {
 			g.Middleware(middleware.NeverDoneCtx(), middleware.HandlerResponse(), middleware.CORS(), middleware.RequestBodyLimit(), middleware.Ctx())
 			g.Bind(login)
 			g.Group("/", func(protected pluginhost.RouteGroup) {
 				protected.Middleware(middleware.Auth(), middleware.Tenancy(), middleware.Permission())
-				protected.Bind(controller, models, orders, finance, payments, logistics, support)
+				protected.Bind(controller, models, orders, finance, payments, logistics, support, insights, prices)
 			})
 		})
 	})

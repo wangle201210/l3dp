@@ -1,0 +1,90 @@
+//go:build ignore
+
+// This executable delegates every accepted model format to the pinned volume3D SDK and returns only verified millimeter metrics.
+// It is a trusted, startup-configured process; uploaded bytes are data, and native libraries never enter the host process.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"strconv"
+
+	volume3d "github.com/wangle201210/volume3D"
+)
+
+// sdkRevision pins the geometry semantics that callers preserve with their immutable pricing snapshots.
+const sdkRevision = "1d2c2dca9428f5e5bd666c632c6aeca4b36e1308"
+
+// maxSourceBytes mirrors the confirmed business ceiling and cannot be raised through worker arguments.
+const maxSourceBytes int64 = 500 * 1024 * 1024
+
+// metrics is the sole process output, including the actual kernel and source hash for parent verification.
+type metrics struct {
+	VolumeCM3    string    `json:"volumeCm3"`
+	DimensionsMM [3]string `json:"dimensionsMm"`
+	Unit         string    `json:"unit"`
+	UnitAssumed  bool      `json:"unitAssumed"`
+	Watertight   bool      `json:"watertight"`
+	Triangles    int       `json:"triangles"`
+	Backend      string    `json:"backend"`
+	SDKRevision  string    `json:"sdkRevision"`
+	SHA256       string    `json:"sha256"`
+}
+
+// main maps explicit SDK source failures to exit 2 and infrastructure/configuration failures to exit 3; no error emits a volume.
+func main() {
+	format := flag.String("format", "", "Source format: stl, obj, 3mf, stp or step")
+	triangles := flag.Int("max-triangles", 2_000_000, "Maximum resulting mesh triangles")
+	flag.Parse()
+	exit := execute(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
+	if exit != 0 {
+		os.Exit(exit)
+	}
+}
+
+// execute performs one actual SDK calculation with explicit millimeter assumptions for unitless STL/OBJ.
+func execute(input io.Reader, output, diagnostic io.Writer, format volume3d.Format, maxTriangles int) int {
+	if maxTriangles <= 0 {
+		return failure(diagnostic, "invalid trusted worker triangle budget", 3)
+	}
+	result, err := volume3d.CalculateReader(input, volume3d.Options{Format: format, Unit: volume3d.UnitMillimeter, MaxBytes: maxSourceBytes})
+	if err != nil {
+		if errors.Is(err, volume3d.ErrInvalidData) || errors.Is(err, volume3d.ErrInvalidGeometry) || errors.Is(err, volume3d.ErrInputTooLarge) || errors.Is(err, volume3d.ErrHashMismatch) {
+			return failure(diagnostic, "source geometry was rejected by volume3D", 2)
+		}
+		return failure(diagnostic, "volume3D runtime could not complete calculation", 3)
+	}
+	if result.Triangles > maxTriangles {
+		return failure(diagnostic, "source triangle budget exceeded", 2)
+	}
+	values := []float64{result.VolumeCM3, result.DimensionsMM[0], result.DimensionsMM[1], result.DimensionsMM[2]}
+	for _, value := range values {
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return failure(diagnostic, "volume3D returned invalid metrics", 3)
+		}
+	}
+	out := metrics{VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: result.Format == volume3d.FormatSTL || result.Format == volume3d.FormatOBJ, Watertight: true, Triangles: result.Triangles, Backend: string(result.Backend), SDKRevision: sdkRevision, SHA256: result.SHA256}
+	for i, value := range result.DimensionsMM {
+		out.DimensionsMM[i] = decimal(value)
+	}
+	if err := json.NewEncoder(output).Encode(out); err != nil {
+		return failure(diagnostic, "write geometry worker result failed", 3)
+	}
+	return 0
+}
+
+// decimal preserves geometric precision at the exact-decimal pricing boundary without floating-point money calculations.
+func decimal(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }
+
+// failure never emits source data, secret storage paths or guessed geometry to the host.
+func failure(w io.Writer, message string, code int) int {
+	if _, err := fmt.Fprintln(w, message); err != nil {
+		return 3
+	}
+	return code
+}

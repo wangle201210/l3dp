@@ -171,7 +171,15 @@ func (s *serviceImpl) SaveFactory(ctx context.Context, id int64, in FactoryInput
 	if in.Code == "" || len(in.Code) > 32 || strings.TrimSpace(in.Name) == "" || in.ContactName == "" || in.ContactPhone == "" || in.Address == "" || !recordStatus(in.Status) {
 		return 0, domain.Invalid()
 	}
-	data := do.Factory{Name: in.Name, ContactName: in.ContactName, ContactPhone: in.ContactPhone, Province: in.Province, City: in.City, District: in.District, Address: in.Address, Status: in.Status, Remark: in.Remark, UpdatedBy: u}
+	codes, err := normalizeFactoryProcesses(in.SupportedProcessCodes)
+	if err != nil || in.MaxConcurrentOrders < 0 || in.MaxConcurrentOrders > 10000 {
+		return 0, domain.Invalid()
+	}
+	encoded, err := json.Marshal(codes)
+	if err != nil {
+		return 0, domain.Invalid()
+	}
+	data := do.Factory{Name: in.Name, ContactName: in.ContactName, ContactPhone: in.ContactPhone, Province: in.Province, City: in.City, District: in.District, Address: in.Address, Status: in.Status, Remark: in.Remark, SupportedProcessCodes: string(encoded), MaxConcurrentOrders: in.MaxConcurrentOrders, UpdatedBy: u}
 	if id == 0 {
 		data.Code = in.Code
 		data.CreatedBy = u

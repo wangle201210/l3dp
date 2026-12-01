@@ -15,6 +15,11 @@ import (
 
 // scope never accepts customer/shop authority from a request-supplied filter.
 func (s *serviceImpl) scope(ctx context.Context, view View) (*gdb.Model, error) {
+	return s.scopePermission(ctx, view, "l3dp:orders:read")
+}
+
+// scopePermission keeps platform permission selection internal while customer and merchant ownership remain mandatory.
+func (s *serviceImpl) scopePermission(ctx context.Context, view View, permission string) (*gdb.Model, error) {
 	m := dao.Order.Ctx(ctx)
 	switch view {
 	case Customer:
@@ -30,7 +35,7 @@ func (s *serviceImpl) scope(ctx context.Context, view View) (*gdb.Model, error) 
 		}
 		return m.Where(do.Order{ShopId: id}), nil
 	case Platform:
-		if _, err := s.access.Operator(ctx, "l3dp:orders:read"); err != nil {
+		if _, err := s.access.Operator(ctx, permission); err != nil {
 			return nil, err
 		}
 		return m, nil
@@ -45,7 +50,7 @@ func project(r *entity.Order, view View) Order {
 	if view == Merchant {
 		receiver = json.RawMessage(`{}`)
 	}
-	return Order{ID: r.Id, OrderNo: r.OrderNo, CustomerID: r.CustomerId, ShopID: r.ShopId, FactoryID: r.FactoryId, Status: r.Status, ReviewStatus: r.ReviewStatus, ReviewNote: r.ReviewNote, GoodsAmountFen: r.GoodsAmountFen, PaidGoodsAmountFen: r.PaidGoodsAmountFen, ShippingAmountFen: r.ShippingAmountFen, TotalAmountFen: r.TotalAmountFen, PaidAmountFen: r.PaidAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen, Receiver: receiver, Version: r.Version, CreatedAt: domain.Milli(r.CreatedAt), PaidAt: domain.Milli(r.PaidAt), ReviewedAt: domain.Milli(r.ReviewedAt), AssignedAt: domain.Milli(r.AssignedAt), ProductionStartedAt: domain.Milli(r.ProductionStartedAt), ProductionFinishedAt: domain.Milli(r.ProductionFinishedAt), DeliveredAt: domain.Milli(r.DeliveredAt), CompletedAt: domain.Milli(r.CompletedAt), Remark: r.Remark}
+	return Order{ID: r.Id, OrderNo: r.OrderNo, CustomerID: r.CustomerId, ShopID: r.ShopId, FactoryID: r.FactoryId, Status: r.Status, ReviewStatus: r.ReviewStatus, ReviewNote: r.ReviewNote, GoodsAmountFen: r.GoodsAmountFen, PaidGoodsAmountFen: r.PaidGoodsAmountFen, ShippingAmountFen: r.ShippingAmountFen, RushAmountFen: r.RushAmountFen, FeesSnapshot: json.RawMessage(r.PricingSnapshot), TotalAmountFen: r.TotalAmountFen, PaidAmountFen: r.PaidAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen, Receiver: receiver, Version: r.Version, CreatedAt: domain.Milli(r.CreatedAt), PaidAt: domain.Milli(r.PaidAt), ReviewedAt: domain.Milli(r.ReviewedAt), AssignedAt: domain.Milli(r.AssignedAt), ProductionStartedAt: domain.Milli(r.ProductionStartedAt), ProductionFinishedAt: domain.Milli(r.ProductionFinishedAt), DeliveredAt: domain.Milli(r.DeliveredAt), CompletedAt: domain.Milli(r.CompletedAt), Remark: r.Remark}
 }
 
 // names uses two bounded queries for the whole page, including stopped historical business subjects.
@@ -89,36 +94,49 @@ func names(ctx context.Context, rows []Order) ([]Order, error) {
 
 // List pushes all authorization, filtering, ordering and pagination into database queries.
 func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error) {
-	m, err := s.scope(ctx, view)
+	if err := validateQuery(q); err != nil {
+		return Page{}, err
+	}
+	base, err := s.scope(ctx, view)
 	if err != nil {
 		return Page{}, err
 	}
+	base = filterOrders(ctx, base, q, false)
+	counts, total, err := countStatuses(base)
+	if err != nil {
+		return Page{}, err
+	}
+	selectedTotal := total
+	if q.Status != "" {
+		selectedTotal = 0
+		for _, bucket := range counts {
+			if bucket.Status == q.Status {
+				selectedTotal = bucket.Count
+				break
+			}
+		}
+	}
+	m := base.Clone()
 	if q.Status != "" {
 		m = m.Where(do.Order{Status: q.Status})
-	}
-	if q.Keyword != "" {
-		m = m.WhereLike("order_no", "%"+q.Keyword+"%")
-	}
-	if q.ShopID > 0 {
-		m = m.Where(do.Order{ShopId: q.ShopID})
-	}
-	total, err := m.Count()
-	if err != nil {
-		return Page{}, domain.Database(err)
 	}
 	var rows []*entity.Order
 	if err = m.Page(max(q.Page, 1), min(max(q.PageSize, 1), 100)).OrderDesc("id").Scan(&rows); err != nil {
 		return Page{}, domain.Database(err)
 	}
 	items := make([]Order, 0, len(rows))
-	for _, r := range rows {
-		items = append(items, project(r, view))
+	for _, row := range rows {
+		items = append(items, project(row, view))
 	}
 	items, err = names(ctx, items)
 	if err != nil {
 		return Page{}, err
 	}
-	return Page{Items: items, Total: total}, nil
+	items, err = productionSummaries(ctx, items)
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{Items: items, Total: int(selectedTotal), StatusCounts: counts, FilteredTotal: total}, nil
 }
 
 // Get uses fixed queries for one order, lines and a limited latest event history.
@@ -157,6 +175,10 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 			note = ""
 		}
 		events = append(events, Event{Type: r.EventType, FromStatus: r.FromStatus, ToStatus: r.ToStatus, Note: note, CreatedAt: domain.Milli(r.CreatedAt)})
+	}
+	list, err = summarizeLines(list, rows)
+	if err != nil {
+		return Detail{}, err
 	}
 	return Detail{Order: list[0], Items: items, Events: events}, nil
 }

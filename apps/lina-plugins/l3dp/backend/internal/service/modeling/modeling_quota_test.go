@@ -48,7 +48,7 @@ func withQuotaModels(t *testing.T, sizes []int64, run func(*testing.T, context.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, testFileService{}, &testStorage{data: make(map[string][]byte)}, Config{})
+	svc, err := New(actor, testFileService{}, &testStorage{data: make(map[string][]byte)}, testPricing{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			withQuotaModels(t, scenario.sizes, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
-				quote, err := svc.Quote(ctx, inputs)
+				quote, err := svc.Quote(ctx, inputs, false)
 				if scenario.valid {
 					if err != nil || quote.SourceSizeBytes != MaxSourceBytes {
 						t.Fatalf("exact limit rejected or miscounted: %+v %v", quote, err)
@@ -113,7 +113,7 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 					t.Fatalf("one extra byte was not rejected: %+v %v", quote, err)
 				}
 				other := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 987654321, DataScope: 4})
-				if _, err = svc.Quote(other, inputs); !bizerr.Is(err, domain.CodeNotFound) {
+				if _, err = svc.Quote(other, inputs, false); !bizerr.Is(err, domain.CodeNotFound) {
 					t.Fatalf("size quotation exposed another customer's models: %v", err)
 				}
 			})
@@ -126,7 +126,7 @@ func TestDuplicateSelectionsDoNotMultiplySourceSize(t *testing.T) {
 	withQuotaModels(t, []int64{MaxSourceBytes}, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
 		inputs[0].Quantity = 10000
 		inputs = append(inputs, inputs[0])
-		quote, err := svc.Quote(ctx, inputs)
+		quote, err := svc.Quote(ctx, inputs, false)
 		if err != nil || quote.SourceSizeBytes != MaxSourceBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 20000 {
 			t.Fatalf("printing quantity or duplicate model multiplied source bytes: %+v %v", quote, err)
 		}
@@ -175,14 +175,14 @@ func (f *uploadQuotaFiles) Upload(_ context.Context, in filecap.UploadInput) (*f
 func TestUploadQuotaAndRegistration(t *testing.T) {
 	files := &uploadQuotaFiles{}
 	storage := &testStorage{data: make(map[string][]byte)}
-	svc, err := New(uploadQuotaAccess{registered: true}, files, storage, Config{})
+	svc, err := New(uploadQuotaAccess{registered: true}, files, storage, testPricing{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if svc.(*serviceImpl).config.MaxBytes != MaxSourceBytes {
 		t.Fatal("default model source budget is not 500 MiB")
 	}
-	if _, err = New(uploadQuotaAccess{}, files, storage, Config{MaxBytes: MaxSourceBytes + 1}); err == nil {
+	if _, err = New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{MaxBytes: MaxSourceBytes + 1}); err == nil {
 		t.Fatal("deployment configuration relaxed the business hard ceiling")
 	}
 	uploaded, err := svc.Upload(t.Context(), "part.stl", strings.NewReader("real bytes"), MaxSourceBytes)
@@ -195,7 +195,7 @@ func TestUploadQuotaAndRegistration(t *testing.T) {
 	if _, err = svc.Upload(t.Context(), "part.matpart", strings.NewReader("small"), 5); !bizerr.Is(err, domain.CodeInvalid) || files.called != 1 {
 		t.Fatal("unsupported format reached official storage")
 	}
-	limited, err := New(uploadQuotaAccess{registered: true}, files, storage, Config{MaxBytes: 4})
+	limited, err := New(uploadQuotaAccess{registered: true}, files, storage, testPricing{}, Config{MaxBytes: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestUploadQuotaAndRegistration(t *testing.T) {
 	if _, err = limited.Upload(t.Context(), "part.obj", bytes.NewReader([]byte("1234")), 4); err != nil || files.stored != 2 {
 		t.Fatalf("exact configured stream boundary was rejected: %v", err)
 	}
-	unregistered, err := New(uploadQuotaAccess{}, files, storage, Config{})
+	unregistered, err := New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

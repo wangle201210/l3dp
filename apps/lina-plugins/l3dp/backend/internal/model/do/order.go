@@ -48,4 +48,5 @@ type Order struct {
 	Remark               any        // 客户备注
 	CreatedAt            *time.Time // 创建时间，由GoFrame维护
 	UpdatedAt            *time.Time // 更新时间，由GoFrame维护
+	PricingSnapshot      any        // 下单时计价版本、所选加急及开机后处理运费的不可变计算依据
 }

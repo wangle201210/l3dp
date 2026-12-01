@@ -1,20 +1,35 @@
-# STEP几何解析进程
+# volume3D几何解析进程
 
-插件原生解析`STL`、`OBJ`和核心`3MF`格式；`STP/STEP`使用隔离的`Open CASCADE`进程，测量真实`B-Rep`封闭实体并处理源单位，不从文本坐标猜测体积。
+支持的五种扩展名（`stl`、`obj`、`3mf`、`stp`、`step`）统一通过一个可信`Go`可执行进程调用真实[volume3D SDK](https://github.com/wangle201210/volume3D/tree/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308)。固定提交为`1d2c2dca9428f5e5bd666c632c6aeca4b36e1308`，需要`Go 1.26+`、强制`CGO`、`Gmsh 4.15.2/OpenCASCADE`及`Manifold 3.3.2`。
 
-安装`Python 3.12`并创建隔离环境，然后安装固定版本依赖：
+`Manifold`验证封闭网格壳并计算布尔并集体积，`Gmsh`导入并合并`CAD`实体后测量。`STL/OBJ`沿用现有业务的毫米假设，显式传入`UnitMillimeter`；`3MF/STEP`采用源文件声明单位。返回十进制立方厘米体积和毫米尺寸，表示实体几何，不是切片后的填充、支撑及换料消耗。
+
+## 构建与部署
+
+按上游说明准备独立的固定版本`SDK`源码及原生依赖。源码与原生产物保留在交付插件目录之外，不改模块缓存。本机已验证的`macOS ARM64`环境复用了相同提交的既有原生产物，并重新通过上游全部测试。上游依赖安装还支持`macOS x86_64`和`Linux x86_64`，本轮未在这两个平台运行。固定版本上游暂不支持`Windows`原生链接，本构建工具会明确拒绝。
+
+从仓库根执行插件自有`Go`构建工具，显式指定准备好的源码绝对路径：
 
 ```text
-python -m venv .runtime/geometry
-python -m pip install -r apps/lina-plugins/l3dp/geometry/requirements.txt
+go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D -output .runtime/geometry-worker/l3dp-geometry
 ```
 
-第二条命令应使用隔离环境内的解释器执行。应用接收部署配置指定的命令数组，包含解释器和`step_worker.py`绝对路径。`Linux/macOS`解释器通常在`bin/python`，`Windows`使用`Scripts/python.exe`。上传内容通过标准输入传递，不执行上传文件。
+也可通过`L3DP_VOLUME3D_SDK`提供同一源码路径，便于普通项目构建命令无需外壳插值。工具验证固定提交及已跟踪源码未修改，将解析进程源码放进临时`Go 1.26`模块，执行真实`SDK`测试及`-race`后再构建。动态`Gmsh`库打包到输出目录的`native/`，并保留`SDK`和依赖许可说明。部署时复制整个输出目录，`Manifold`静态链接。已在临时移走源码目录的`Gmsh`库后验证打包进程能够使用相邻原生库运行。
 
-进程只返回一条`JSON`记录，包含十进制立方厘米体积、毫米尺寸和实体校验结果。无法支持或未封闭的几何以失败退出。`Go`调用方限制输入大小、处理时限和输出大小；缺少解析进程配置时明确失败。
+解析进程源码的`//go:build ignore`只将独立构建工具排除在宿主`Go 1.25`工作区之外，`module.mod`固定其依赖。构建工具在临时模块中去掉该标记。没有可选几何后端、原生能力开关或纯`Go/Python`回退，无需修改宿主模块。
 
-退出码`2`仅用于明确拒绝的源几何。缺少模块或其他解析进程运行错误使用退出码`3`；进程启动失败、超时和未知退出码也属于可恢复故障。模型保留原始归档并保持待处理，延迟一至十五分钟后重试。非法几何保持失败，不在处理服务不可用时替换或猜测体积。
+插件`model.workerCommand`配置为部署后二进制绝对路径数组。上传原件通过标准输入传入，宿主仅追加可信格式和三角面上限参数，限制运行时长及`64 KiB`标准输出、错误输出，并校验`SDK`提交、实际源文件`SHA-256`、后端及几何指标。原件硬上限为`500 MiB`（`524288000`字节），不能通过参数放宽。缺少进程、超时、运行故障、输出非法或来源不匹配均保持可恢复；明确非法源输入退出码为`2`，其他故障为`3`，任何错误都不返回替代体积。
 
-运行几何测试时设置`L3DP_STEP_PYTHON`，通过`OCCT`对已提交的`10mm`立方体样本测试`STP`与`STEP`两种扩展名。未配置解释器时仅跳过该`STEP`集成测试，原生格式与数据库测试仍执行。
+## 验证
 
-文件上传、元数据和存储驱动仍使用官方宿主能力；此组件不另建文件中心、认证服务、队列或任务调度器。
+```text
+L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/l3dp test -race ./backend/internal/service/modeling/... -count=1
+```
+
+环境变量使用所用外壳的正常方式设置。未提供`L3DP_GEOMETRY_WORKER`时，依赖真实进程的集成测试明确跳过，额度及纯契约检查仍执行；部署时五种格式均要求该真实进程。
+
+插件测试覆盖五格式、源单位换算、运行故障重试及非法源拒绝。回归样例验证重叠`3MF`组件及构建项得到`15 mm³`而非重复累计的`16 mm³`，独立反向`OBJ`壳得到`9 mm³`，向内的`3MF`外壳被拒绝。来源记录在`backend/internal/service/modeling/internal/geometry/testdata/SOURCES.md`，另已重新验证上游包含`47`份模型的参考测试及竞态测试。
+
+## 许可
+
+所选`SDK`为`GPL-3.0-or-later`，`Gmsh`与`Manifold`保留各自上游许可。构建产物附带`SDK LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md`和依赖说明，参见固定提交的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308/THIRD_PARTY_NOTICES.md)。文件和存储仍复用官方能力，不新建文件中心、账号、队列或调度器。

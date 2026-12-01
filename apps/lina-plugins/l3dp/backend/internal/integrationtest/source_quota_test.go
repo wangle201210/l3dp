@@ -22,7 +22,7 @@ type quotaReadStorage struct{ storagecap.Service }
 // TestOrderDistinctSourceQuota proves one-byte-over rejection, exact-boundary placement, print-quantity independence and ownership.
 func TestOrderDistinctSourceQuota(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, modeling.Config{})
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
 		orders, err := ordering.New(f.actor, models, ordering.Config{})
 		requireNoError(t, err)
@@ -48,7 +48,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		repeated := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}, {ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}}, AddressID: f.addressID, GoodsAmountFen: 20000000, TotalAmountFen: 20000000, IdempotencyKey: "repeated-source"}
 		_, err = orders.Place(f.ctx, repeated)
 		requireNoError(t, err)
-		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, modeling.Config{})
+		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
 		otherOrders, err := ordering.New(f.other, otherModels, ordering.Config{})
 		requireNoError(t, err)

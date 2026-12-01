@@ -103,7 +103,7 @@ func retryDescription(err error) string {
 		return "模型解析超时或任务中断，将稍后自动重试"
 	}
 	if geometry.IsRuntimeUnavailable(err) {
-		return "STEP解析服务暂不可用，将稍后重试；请平台检查解析器环境和配置"
+		return "模型解析服务暂不可用，将稍后重试；请平台检查解析器环境和配置"
 	}
 	return "原始模型暂时读取失败，将稍后自动重试；请平台检查文件存储服务"
 }
@@ -125,7 +125,7 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 	if hex.EncodeToString(hash[:]) != row.Sha256 {
 		return geometry.Metrics{}, domain.Conflict()
 	}
-	return geometry.Parse(ctx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, STEPCommand: s.config.STEPCommand})
+	return geometry.Parse(ctx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, WorkerCommand: s.config.WorkerCommand})
 }
 
 // ProcessPending is an internal scheduler entry: each batch has a fixed maximum of50 independent resource attempts.
