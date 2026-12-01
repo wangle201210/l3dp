@@ -360,6 +360,47 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         .first()
         .evaluate((el) => el.getBoundingClientRect().height);
       expect(incomeBodyHeight).toBeLessThanOrEqual(520);
+      for (const attempt of ["first", "reopened"]) {
+        const detailRead = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              pluginApiPath("l3dp", `shop/settlements/${statementId}`) &&
+            response.request().method() === "GET",
+        );
+        const statementDetail = await ui.statement(statementId);
+        const detailPayload = await (await detailRead).json();
+        expect(detailPayload.code).toBe(0);
+        expect(detailPayload.data.total).toBe(1);
+        expect(detailPayload.data.items).toEqual([
+          expect.objectContaining({
+            orderId,
+            paidGoodsAmountFen: 10000,
+            commissionAmountFen: 1000,
+          }),
+        ]);
+        const detailRows = statementDetail.locator(
+          ".vxe-table--main-wrapper .vxe-body--row",
+        );
+        await expect(detailRows).toHaveCount(1);
+        await expect(
+          detailRows.getByText(String(orderId), { exact: true }),
+        ).toBeVisible();
+        await expect(
+          detailRows.getByText("¥100.00", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          detailRows.getByText("¥10.00", { exact: true }),
+        ).toBeVisible();
+        await page.screenshot({
+          path: path.join(
+            captures,
+            `${stamp}-merchant-settlement-detail-${attempt}.png`,
+          ),
+          fullPage: false,
+          animations: "disabled",
+        });
+        await ui.close();
+      }
       const [confirmed] = await Promise.all([
         page.waitForResponse(
           (r) =>

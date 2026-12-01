@@ -52,6 +52,14 @@ export class L3dpMerchantPage {
   }
   async close() {
     await this.dialog.getByRole("button", { name: /取\s*消/ }).click();
+    await expect(this.dialog).toBeHidden();
+  }
+  async statement(id: number) {
+    await this.shop
+      .getByTestId(`l3dp-settlement-detail-${id}`)
+      .filter({ visible: true })
+      .click();
+    return waitForDialogReady(this.dialog);
   }
   async notice(id: number) {
     await this.shop

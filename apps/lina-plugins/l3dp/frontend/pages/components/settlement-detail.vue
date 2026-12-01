@@ -85,7 +85,10 @@ const [Modal, detailApi] = useVbenModal({
     statement.value = data?.statement ?? null;
     merchant.value = data?.merchant ?? false;
     id.value = statement.value?.id ?? 0;
-    await gridApi.query();
+  },
+  onOpened: async () => {
+    // The grid is mounted after the modal opens; reset pagination for each statement.
+    await gridApi.reload();
   },
 });
 </script>
