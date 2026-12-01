@@ -55,6 +55,26 @@ const [Form, formApi] = useVbenForm({
       componentProps: { maxlength: 32 },
     },
     {
+      fieldName: "supportedProcessCodes",
+      label: "支持工艺",
+      component: "Select",
+      defaultValue: [],
+      componentProps: {
+        mode: "multiple",
+        options: [],
+        placeholder: "选择本厂实际可承接工艺",
+      },
+      formItemClass: "md:col-span-2",
+    },
+    {
+      fieldName: "maxConcurrentOrders",
+      label: "排单上限",
+      component: "InputNumber",
+      defaultValue: 0,
+      componentProps: { min: 0, max: 10000, precision: 0 },
+      help: "待生产与生产中订单数上限，0不设上限；只影响推荐，不冒充设备产能。",
+    },
+    {
       fieldName: "factoryPickupSection",
       component: "Divider",
       hideLabel: true,
@@ -112,9 +132,15 @@ const [Modal, modalApi] = useVbenModal({
     try {
       await formApi.resetForm();
       current.value = modalApi.getData<{ record?: Factory }>()?.record ?? null;
-      const statuses =
-        await dictStore.getDictOptionsAsync("l3dp_record_status");
+      const [statuses, processes] = await Promise.all([
+        dictStore.getDictOptionsAsync("l3dp_record_status"),
+        dictStore.getDictOptionsAsync("l3dp_print_process"),
+      ]);
       formApi.updateSchema([
+        {
+          fieldName: "supportedProcessCodes",
+          componentProps: { options: processes, mode: "multiple" },
+        },
         { fieldName: "status", componentProps: { options: statuses } },
         {
           fieldName: "code",
@@ -133,6 +159,8 @@ const [Modal, modalApi] = useVbenModal({
           address: "",
           status: "active",
           remark: "",
+          supportedProcessCodes: [],
+          maxConcurrentOrders: 0,
         },
       );
     } finally {
@@ -157,6 +185,8 @@ async function save() {
       address: values.address.trim(),
       status: values.status,
       remark: values.remark ?? "",
+      supportedProcessCodes: values.supportedProcessCodes ?? [],
+      maxConcurrentOrders: values.maxConcurrentOrders ?? 0,
     };
     if (current.value) await updateFactory(current.value.id, payload);
     else await createFactory(payload);

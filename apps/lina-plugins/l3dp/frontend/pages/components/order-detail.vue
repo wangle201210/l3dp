@@ -227,6 +227,9 @@ async function changed() {
             </div>
             <div class="mt-1 text-xs text-muted-foreground">
               运费 ¥{{ fenToYuan(detail.order.shippingAmountFen) }}
+              <span class="ml-3"
+                >加急费 ¥{{ fenToYuan(detail.order.rushAmountFen) }}</span
+              >
             </div>
           </div>
           <div class="sm:border-l sm:border-primary/10 sm:pl-6">
@@ -240,6 +243,51 @@ async function changed() {
           </div>
         </div>
       </div>
+      <section
+        v-if="detail.order.feesSnapshot?.policyVersion !== undefined"
+        class="l3dp-dialog-section mb-5"
+        data-testid="l3dp-order-fees"
+      >
+        <div class="l3dp-dialog-section-heading">
+          <h3>下单费用明细</h3>
+          <span class="text-xs text-muted-foreground"
+            >计费版本 {{ detail.order.feesSnapshot.policyVersion }}</span
+          >
+        </div>
+        <dl class="l3dp-dialog-facts l3dp-dialog-facts-three p-4 sm:p-5">
+          <div>
+            <dt>材料费用</dt>
+            <dd>
+              ¥{{ fenToYuan(detail.order.feesSnapshot.materialGoodsAmountFen) }}
+            </dd>
+          </div>
+          <div>
+            <dt>开机费用（按件）</dt>
+            <dd>¥{{ fenToYuan(detail.order.feesSnapshot.startFeeFen) }}</dd>
+          </div>
+          <div>
+            <dt>后处理费用（按件）</dt>
+            <dd>¥{{ fenToYuan(detail.order.feesSnapshot.postProcessFen) }}</dd>
+          </div>
+          <div>
+            <dt>运费（每单）</dt>
+            <dd>¥{{ fenToYuan(detail.order.shippingAmountFen) }}</dd>
+          </div>
+          <div>
+            <dt>加急费（每单）</dt>
+            <dd>
+              ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
+              {{
+                detail.order.feesSnapshot.expedited ? "已选加急" : "未选加急"
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>商品费用合计</dt>
+            <dd>¥{{ fenToYuan(detail.order.goodsAmountFen) }}</dd>
+          </div>
+        </dl>
+      </section>
       <div
         v-if="hasOrderActions"
         class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border px-4 py-3"

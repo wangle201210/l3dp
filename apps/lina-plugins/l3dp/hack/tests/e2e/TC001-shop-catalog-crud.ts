@@ -36,10 +36,10 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
     await mkdir(captures, { recursive: true });
     let createdID = 0;
     try {
-      await ui.goto("商户");
+      await ui.goto("shops");
       const panel = ui.shopPanel;
       await expect(
-        adminPage.getByRole("heading", { name: "打印业务管理" }),
+        adminPage.getByRole("heading", { name: "商户管理" }),
       ).toBeVisible();
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-catalog-loaded.png`),

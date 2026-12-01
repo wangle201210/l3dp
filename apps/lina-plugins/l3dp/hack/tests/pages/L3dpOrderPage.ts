@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
-import { workspacePath } from "@host-tests/fixtures/config";
-import { waitForDialogReady, waitForTableReady } from "@host-tests/support/ui";
+import { waitForDialogReady } from "@host-tests/support/ui";
+
+import { L3dpNavigationPage } from "./L3dpNavigationPage";
 
 export class L3dpOrderPage {
   constructor(readonly page: Page) {}
@@ -11,9 +12,7 @@ export class L3dpOrderPage {
     return this.page.getByRole("dialog").last();
   }
   async goto(id: number) {
-    await this.page.goto(workspacePath("/l3dp/platform"));
-    await this.page.getByRole("tab", { name: "打印订单", exact: true }).click();
-    await waitForTableReady(this.page);
+    await new L3dpNavigationPage(this.page).goto("orders");
     await this.page
       .getByTestId(`l3dp-order-open-${id}`)
       .filter({ visible: true })
@@ -60,9 +59,7 @@ export class L3dpOrderPage {
   }
   async moderateReview(id: number, reply: string) {
     await this.detail.getByRole("button", { name: /取\s*消/ }).click();
-    await this.page
-      .getByRole("tab", { name: "客服与评价", exact: true })
-      .click();
+    await new L3dpNavigationPage(this.page).goto("support");
     await this.page.getByRole("tab", { name: "订单评价", exact: true }).click();
     await this.page
       .getByTestId(`l3dp-review-edit-${id}`)

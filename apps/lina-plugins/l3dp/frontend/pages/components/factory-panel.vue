@@ -47,12 +47,28 @@ const [Grid, gridApi] = useVbenVxeGrid({
         minWidth: 190,
         slots: { default: "factory" },
       },
-      { field: "contactName", title: "取件联系人", width: 120 },
-      { field: "contactPhone", title: "取件电话", width: 150 },
+      {
+        field: "contactName",
+        title: "取件联系人",
+        width: 150,
+        slots: { default: "contact" },
+      },
+      {
+        field: "supportedProcessCodes",
+        title: "可承接工艺",
+        minWidth: 145,
+        slots: { default: "processes" },
+      },
+      {
+        field: "producingCount",
+        title: "当前排产负载",
+        minWidth: 165,
+        slots: { default: "load" },
+      },
       {
         field: "address",
         title: "取件地址",
-        minWidth: 260,
+        minWidth: 200,
         slots: { default: "address" },
         showOverflow: "ellipsis",
       },
@@ -65,7 +81,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "updatedAt",
         title: "更新时间",
-        width: 170,
+        width: 160,
         formatter: ({ cellValue }: { cellValue: number | string }) =>
           formatTimestamp(cellValue),
       },
@@ -142,6 +158,30 @@ async function remove(row: Factory) {
         ><div class="py-1">
           <div class="font-medium">{{ row.name }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ row.code }}</div>
+        </div></template
+      >
+      <template #contact="{ row }"
+        ><div>{{ row.contactName }}</div>
+        <div class="l3dp-cell-meta">{{ row.contactPhone }}</div></template
+      >
+      <template #processes="{ row }"
+        ><span v-if="row.supportedProcessCodes.length">{{
+          row.supportedProcessCodes.join(" / ")
+        }}</span
+        ><span v-else class="text-xs text-muted-foreground"
+          >尚未配置</span
+        ></template
+      >
+      <template #load="{ row }"
+        ><div>
+          在制 <b>{{ row.producingCount }}</b
+          ><span class="ml-3 text-xs text-muted-foreground"
+            >待产 {{ row.pendingProductionCount }}</span
+          >
+        </div>
+        <div class="l3dp-cell-meta">
+          待发 {{ row.pendingShipmentCount }} · 排单上限
+          {{ row.maxConcurrentOrders || "未设置" }}
         </div></template
       >
       <template #address="{ row }">{{

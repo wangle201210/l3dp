@@ -27,6 +27,9 @@ interface Model {
   error: string;
 }
 interface Quotation {
+  shippingAmountFen: number;
+  rushAmountFen: number;
+  totalAmountFen: number;
   items: Array<{
     modelId: number;
     materialId: number;
@@ -469,7 +472,9 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         })),
         addressId: address.id,
         goodsAmountFen: quotation.goodsAmountFen,
-        totalAmountFen: quotation.goodsAmountFen,
+        shippingAmountFen: quotation.shippingAmountFen,
+        rushAmountFen: quotation.rushAmountFen,
+        totalAmountFen: quotation.totalAmountFen,
         idempotencyKey: `upload-checkout-${stamp}`,
         remark: "真实注册上传解析下单验收，不发起支付",
       };

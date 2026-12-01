@@ -47,7 +47,7 @@ test.describe("TC-3 l3dp 周结与打款登记", () => {
       const shopPayload = await shop.json();
       expect(shopPayload.code).toBe(0);
       shopId = Number(shopPayload.data.id);
-      await ui.goto("商户周结");
+      await ui.goto("settlements");
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-finance-loaded.png`),
         fullPage: true,

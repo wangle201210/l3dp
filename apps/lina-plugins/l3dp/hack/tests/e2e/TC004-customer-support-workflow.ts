@@ -80,7 +80,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       expect(payload.code).toBe(0);
       ticketId = Number(payload.data.id);
       expect(ticketId).toBeGreaterThan(0);
-      await ui.goto("客服与评价");
+      await ui.goto("support");
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-support-loaded.png`),
         fullPage: true,

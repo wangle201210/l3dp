@@ -221,11 +221,27 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         )
       ).id;
 
-      await ui.platform();
+      const insights = await success<{
+        today: { orderCount: number; receivedAmountFen: number };
+      }>(api.get(pluginApiPath("l3dp", "platform/insights")));
+      expect(insights.today.orderCount).toBeGreaterThanOrEqual(2);
+      await adminPage.setViewportSize({ width: 1440, height: 960 });
+      await ui.goto("overview");
+      await ui.theme("light");
+      await expect(adminPage.getByTestId("l3dp-today-orders")).toHaveText(
+        `${insights.today.orderCount}单`,
+      );
+      await expect(adminPage.getByTestId("l3dp-today-received")).toHaveText(
+        `¥${(insights.today.receivedAmountFen / 100).toFixed(2)}`,
+      );
+      await ui.pageBounds(ui.root);
+      await ui.capture(path.join(captures, `${stamp}-overview-1440-light.png`));
+      metrics.push({ surface: "overview-live-values", today: insights.today });
+      await ui.goto("orders");
       await ui.theme("light");
       for (const width of [1440, 1280, 768, 639]) {
         await adminPage.setViewportSize({ width, height: 960 });
-        await ui.platform();
+        await ui.goto("orders");
         await expect(
           adminPage.getByText(`VISORDER${stamp}`, { exact: true }).first(),
         ).toBeVisible();
@@ -233,12 +249,19 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           surface: "platform",
           width,
           theme: "light",
-          ...(await ui.pageBounds(adminPage.getByTestId("l3dp-platform-tabs"))),
+          ...(await ui.pageBounds(ui.root)),
         });
         metrics.push({
           surface: "platform-pagination",
           width,
           ...(await ui.paginationInsideCard(
+            adminPage.getByTestId("l3dp-order-panel"),
+          )),
+        });
+        metrics.push({
+          surface: "platform-order-content",
+          width,
+          ...(await ui.orderRowsReadable(
             adminPage.getByTestId("l3dp-order-panel"),
           )),
         });
@@ -248,6 +271,10 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
             width,
             ...(await ui.filterToggleLayout(
               adminPage.getByTestId("l3dp-order-panel"),
+              path.join(
+                captures,
+                `${stamp}-platform-${width}-filters-expanded.png`,
+              ),
             )),
           });
         await ui.capture(
@@ -255,22 +282,27 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         );
       }
       await adminPage.setViewportSize({ width: 1440, height: 960 });
-      for (const tab of ["商户", "材料与价格", "商户周结", "客服与评价"]) {
-        await ui.tab(tab);
+      for (const section of [
+        "shops",
+        "materials",
+        "settlements",
+        "support",
+      ] as const) {
+        await ui.goto(section);
         metrics.push({
-          surface: "platform-tab",
-          tab,
-          ...(await ui.pageBounds(adminPage.getByTestId("l3dp-platform-tabs"))),
+          surface: "business-page",
+          section,
+          ...(await ui.pageBounds(ui.root)),
         });
         await ui.capture(
-          path.join(captures, `${stamp}-platform-${tab}-light.png`),
+          path.join(captures, `${stamp}-business-${section}-light.png`),
         );
       }
 
       // Real dialogs are opened without submitting writes or invoking external services.
       for (const width of [1440, 768, 639]) {
         await adminPage.setViewportSize({ width, height: 960 });
-        await ui.platform("商户");
+        await ui.goto("shops");
         const shopDialog = await ui.openByID("l3dp-shop-add");
         await expect(shopDialog.getByLabel("商户编码")).toBeVisible();
         metrics.push({
@@ -282,7 +314,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           path.join(captures, `${stamp}-shop-modal-${width}.png`),
         );
         await ui.close(shopDialog);
-        await ui.tab("打印订单");
+        await ui.goto("orders");
         const detail = await ui.openByID(`l3dp-order-open-${orderId}`);
         await expect(
           detail.getByRole("button", { name: "人工审图", exact: true }),
@@ -303,7 +335,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         );
         await ui.close(review);
         await ui.close(detail);
-        await ui.tab("客服与评价");
+        await ui.goto("support");
         const ticket = await ui.openByID(`l3dp-ticket-open-${ticketId}`);
         await expect(
           ticket.getByText("模型用于课堂展示，希望表面平整，请推荐合适材料。", {
@@ -317,7 +349,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         await ui.close(ticket);
       }
       await adminPage.setViewportSize({ width: 1440, height: 960 });
-      await ui.platform("商户周结");
+      await ui.goto("settlements");
       const settlement = await ui.openByID(
         `l3dp-settlement-detail-${statementId}`,
       );
@@ -344,8 +376,14 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       await ui.modalBounds(darkPayment);
       await ui.capture(path.join(captures, `${stamp}-payment-modal-dark.png`));
       await ui.close(darkPayment);
+      await ui.goto("overview");
+      await ui.pageBounds(ui.root);
+      await ui.capture(path.join(captures, `${stamp}-overview-1440-dark.png`));
       await adminPage.setViewportSize({ width: 639, height: 960 });
-      await ui.platform("客服与评价");
+      await ui.goto("overview");
+      await ui.pageBounds(ui.root);
+      await ui.capture(path.join(captures, `${stamp}-overview-639-dark.png`));
+      await ui.goto("support");
       const darkTicket = await ui.openByID(`l3dp-ticket-open-${ticketId}`);
       await ui.modalBounds(darkTicket);
       await ui.capture(
@@ -356,6 +394,12 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       merchantContext = await browser.newContext({ baseURL: config.baseURL });
       const merchantPage = await merchantContext.newPage();
       merchantPage.setDefaultTimeout(15000);
+      const merchantPlatformRequests: string[] = [];
+      merchantPage.on("request", (request) => {
+        const pathname = new URL(request.url()).pathname;
+        if (pathname.startsWith(pluginApiPath("l3dp", "platform/")))
+          merchantPlatformRequests.push(pathname);
+      });
       const merchant = new L3dpMerchantPage(merchantPage);
       const merchantVisual = new L3dpVisualPage(merchantPage);
       await merchant.login(`visual_${stamp}`, "E2eVisual123");
@@ -393,12 +437,28 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           width,
           ...(await merchantVisual.paginationInsideCard(merchant.shop)),
         });
+        metrics.push({
+          surface: "merchant-order-content",
+          width,
+          ...(await merchantVisual.orderRowsReadable(merchant.shop)),
+        });
         if (width <= 768)
           metrics.push({
             surface: "merchant-filter-toggle",
             width,
-            ...(await merchantVisual.filterToggleLayout(merchant.shop)),
+            ...(await merchantVisual.filterToggleLayout(
+              merchant.shop,
+              path.join(
+                captures,
+                `${stamp}-merchant-${width}-filters-expanded.png`,
+              ),
+            )),
           });
+        await expect(
+          merchant.shop.getByLabel("承接工厂", { exact: true }),
+          "商户不能显示需要平台权限的工厂候选筛选",
+        ).toHaveCount(0);
+        expect(merchantPlatformRequests).toEqual([]);
         await merchantVisual.capture(
           path.join(captures, `${stamp}-merchant-${width}-light.png`),
         );
@@ -452,6 +512,14 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       await merchantVisual.capture(
         path.join(captures, `${stamp}-merchant-1280-dark.png`),
       );
+      expect(
+        merchantPlatformRequests,
+        "商户工作台不得调用平台专用候选或管理API并产生403提示",
+      ).toEqual([]);
+      metrics.push({
+        surface: "merchant-no-platform-management-requests",
+        requests: merchantPlatformRequests,
+      });
       await writeFile(
         path.join(captures, `${stamp}-visual-layout-metrics.json`),
         JSON.stringify(metrics, null, 2),

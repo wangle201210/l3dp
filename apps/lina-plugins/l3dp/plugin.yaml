@@ -1,6 +1,6 @@
 id: l3dp
 name: 速立印
-version: v0.1.0
+version: v0.4.0
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -17,100 +17,163 @@ dependencies:
     version: '>=v0.1.0'
 menus:
 - key: plugin:l3dp:platform
-  parent_key: extension
-  name: 打印业务管理
-  path: /l3dp/platform
-  component: system/plugin/dynamic-page
+  name: 订单与服务
+  path: /l3dp
   perms: l3dp:platform:view
-  icon: lucide:printer
+  icon: lucide:clipboard-list
+  type: D
+  sort: -59
+- key: plugin:l3dp:dashboard
+  name: 经营看板
+  path: /l3dp/overview
+  component: system/plugin/dynamic-page
+  perms: l3dp:dashboard:read
+  icon: lucide:chart-no-axes-combined
   type: M
-  sort: 1
+  sort: -60
+- key: plugin:l3dp:production
+  name: 生产与材料
+  path: /l3dp-production
+  icon: lucide:factory
+  type: D
+  sort: -58
+- key: plugin:l3dp:merchants
+  name: 商户与财务
+  path: /l3dp-merchants
+  icon: lucide:store
+  type: D
+  sort: -57
 - key: plugin:l3dp:shop
-  parent_key: extension
   name: 我的打印店
   path: /l3dp/shop
   component: system/plugin/dynamic-page
   perms: l3dp:shop:view
   icon: lucide:store
   type: M
-  sort: 2
+  sort: -55
 - key: plugin:l3dp:shops-read
-  parent_key: plugin:l3dp:platform
-  name: 查看商户
-  type: B
+  parent_key: plugin:l3dp:merchants
+  name: 商户管理
+  type: M
   perms: l3dp:shops:read
+  path: /l3dp/shops
+  component: system/plugin/dynamic-page
+  icon: lucide:store
+  sort: 2
 - key: plugin:l3dp:shops-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:shops-read
   name: 管理商户
   type: B
   perms: l3dp:shops:write
 - key: plugin:l3dp:factories-read
-  parent_key: plugin:l3dp:platform
-  name: 查看工厂
-  type: B
+  parent_key: plugin:l3dp:production
+  name: 工厂管理
+  type: M
   perms: l3dp:factories:read
+  path: /l3dp/factories
+  component: system/plugin/dynamic-page
+  icon: lucide:factory
+  sort: 3
 - key: plugin:l3dp:factories-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:factories-read
   name: 管理工厂
   type: B
   perms: l3dp:factories:write
 - key: plugin:l3dp:materials-read
-  parent_key: plugin:l3dp:platform
-  name: 查看材料
-  type: B
+  parent_key: plugin:l3dp:production
+  name: 材料管理
+  type: M
   perms: l3dp:materials:read
+  path: /l3dp/materials
+  component: system/plugin/dynamic-page
+  icon: lucide:layers
+  sort: 4
 - key: plugin:l3dp:materials-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:materials-read
   name: 管理材料
   type: B
   perms: l3dp:materials:write
 - key: plugin:l3dp:customers-read
   parent_key: plugin:l3dp:platform
-  name: 查看客户
-  type: B
+  name: 客户管理
+  type: M
   perms: l3dp:customers:read
+  path: /l3dp/customers
+  component: system/plugin/dynamic-page
+  icon: lucide:users
+  sort: 5
 - key: plugin:l3dp:orders-read
   parent_key: plugin:l3dp:platform
-  name: 查看订单
-  type: B
+  name: 打印订单
+  type: M
   perms: l3dp:orders:read
+  path: /l3dp/orders
+  component: system/plugin/dynamic-page
+  icon: lucide:clipboard-list
+  sort: 1
 - key: plugin:l3dp:orders-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:orders-read
   name: 管理订单履约
   type: B
   perms: l3dp:orders:write
 - key: plugin:l3dp:orders-review
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:orders-read
   name: 人工审图
   type: B
   perms: l3dp:orders:review
 - key: plugin:l3dp:logistics-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:orders-read
   name: 顺丰寄件
   type: B
   perms: l3dp:logistics:write
 - key: plugin:l3dp:finance-read
-  parent_key: plugin:l3dp:platform
-  name: 查看结算
-  type: B
+  parent_key: plugin:l3dp:merchants
+  name: 商户周结
+  type: M
   perms: l3dp:finance:read
+  path: /l3dp/settlements
+  component: system/plugin/dynamic-page
+  icon: lucide:wallet
+  sort: 6
 - key: plugin:l3dp:finance-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:finance-read
   name: 生成结算
   type: B
   perms: l3dp:finance:write
 - key: plugin:l3dp:finance-pay
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:finance-read
   name: 登记打款
   type: B
   perms: l3dp:finance:pay
 - key: plugin:l3dp:support-read
   parent_key: plugin:l3dp:platform
-  name: 查看客服与评价
-  type: B
+  name: 客服与评价
+  type: M
   perms: l3dp:support:read
+  path: /l3dp/support
+  component: system/plugin/dynamic-page
+  icon: lucide:messages-square
+  sort: 7
 - key: plugin:l3dp:support-write
-  parent_key: plugin:l3dp:platform
+  parent_key: plugin:l3dp:support-read
   name: 处理客服与评价
   type: B
   perms: l3dp:support:write
+- key: plugin:l3dp:orders-export
+  parent_key: plugin:l3dp:orders-read
+  name: 导出订单
+  type: B
+  perms: l3dp:orders:export
+- key: plugin:l3dp:pricing-read
+  name: 计价配置
+  path: /l3dp/pricing
+  component: system/plugin/dynamic-page
+  perms: l3dp:pricing:read
+  icon: lucide:calculator
+  type: M
+  sort: -56
+- key: plugin:l3dp:pricing-write
+  parent_key: plugin:l3dp:pricing-read
+  name: 修改计价
+  type: B
+  perms: l3dp:pricing:write

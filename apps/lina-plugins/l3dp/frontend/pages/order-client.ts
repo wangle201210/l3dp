@@ -2,6 +2,19 @@
 import { requestClient } from "#/api/request";
 import { printingApi } from "./catalog-client";
 
+// Frozen checkout charges are displayed from the order, never from current configuration.
+export interface OrderFeesSnapshot {
+  policyVersion: number;
+  expedited: boolean;
+  materialGoodsAmountFen: number;
+  startFeeFen: number;
+  postProcessFen: number;
+  shippingAmountFen: number;
+  rushAmountFen: number;
+  goodsAmountFen: number;
+  totalAmountFen: number;
+}
+
 export interface Order {
   id: number;
   orderNo: string;
@@ -16,6 +29,8 @@ export interface Order {
   goodsAmountFen: number;
   paidGoodsAmountFen: number;
   shippingAmountFen: number;
+  rushAmountFen: number;
+  feesSnapshot: OrderFeesSnapshot;
   totalAmountFen: number;
   paidAmountFen: number;
   commissionRateBps: number;
@@ -38,6 +53,11 @@ export interface Order {
   deliveredAt: number;
   completedAt: number;
   remark: string;
+  itemCount: number;
+  quantity: number;
+  estimatedWeightG: string;
+  processCodes: string[];
+  materialNames: string[];
 }
 export interface OrderItem {
   id: number;
@@ -75,12 +95,41 @@ export interface OrderQuery {
   status?: string;
   keyword?: string;
   shopId?: number;
+  customerId?: number;
+  factoryId?: number;
+  createdFrom?: number;
+  createdTo?: number;
+  processCodes?: string[];
+}
+export interface OrderPage {
+  items: Order[];
+  total: number;
+  filteredTotal: number;
+  statusCounts: Array<{ status: string; count: number }>;
 }
 export const listOrders = (merchant: boolean, params: OrderQuery) =>
-  requestClient.get<{ items: Order[]; total: number }>(
+  requestClient.get<OrderPage>(
     printingApi(`${merchant ? "shop" : "platform"}/orders`),
-    { params },
+    { params, paramsSerializer: "brackets" },
   );
+
+export async function exportOrders(params: OrderQuery) {
+  const response = await requestClient.download<{
+    data: Blob;
+    headers: Record<string, string>;
+  }>(printingApi("platform/orders/export"), {
+    params,
+    paramsSerializer: "brackets",
+    responseReturn: "raw",
+  });
+  if (!response.data.size || response.data.type.includes("application/json"))
+    throw new Error("订单导出失败，请缩小筛选范围或检查权限");
+  const filename =
+    response.headers["content-disposition"]?.match(
+      /filename="?([^";]+)"?/i,
+    )?.[1] || "printing-orders.csv";
+  return { data: response.data, filename };
+}
 export const getOrder = (merchant: boolean, id: number) =>
   requestClient.get<OrderDetail>(
     printingApi(`${merchant ? "shop" : "platform"}/orders/${id}`),

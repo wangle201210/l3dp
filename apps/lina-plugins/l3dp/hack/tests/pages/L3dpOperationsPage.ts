@@ -1,16 +1,15 @@
 import type { Page } from "@playwright/test";
-import { workspacePath } from "@host-tests/fixtures/config";
-import { waitForDialogReady, waitForTableReady } from "@host-tests/support/ui";
+import { waitForDialogReady } from "@host-tests/support/ui";
+
+import { L3dpNavigationPage } from "./L3dpNavigationPage";
 
 export class L3dpOperationsPage {
   constructor(readonly page: Page) {}
   get dialog() {
     return this.page.getByRole("dialog");
   }
-  async goto(tab: "商户周结" | "客服与评价") {
-    await this.page.goto(workspacePath("/l3dp/platform"));
-    await this.page.getByRole("tab", { name: tab, exact: true }).click();
-    await waitForTableReady(this.page);
+  async goto(section: "settlements" | "support") {
+    await new L3dpNavigationPage(this.page).goto(section);
   }
   async generate(shopName: string) {
     await this.page.getByTestId("l3dp-generate-settlement").click();

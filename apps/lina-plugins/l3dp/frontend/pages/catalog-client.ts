@@ -35,6 +35,8 @@ export interface Shop extends ShopInput {
   updatedAt: number;
 }
 export interface FactoryInput {
+  supportedProcessCodes: string[];
+  maxConcurrentOrders: number;
   code: string;
   name: string;
   contactName: string;
@@ -47,6 +49,9 @@ export interface FactoryInput {
   remark: string;
 }
 export interface Factory extends FactoryInput {
+  pendingProductionCount: number;
+  producingCount: number;
+  pendingShipmentCount: number;
   id: number;
   createdAt: number;
   updatedAt: number;
@@ -71,6 +76,11 @@ export interface Material extends MaterialInput {
   updatedAt: number;
 }
 export interface Customer {
+  nickname: string;
+  registeredAt: number;
+  ordersCount: number;
+  paidGoodsAmountFen: number;
+  lastOrderAt: number;
   id: number;
   hostUserId: string;
   shopId: number;
@@ -149,3 +159,18 @@ export const generateShopQRCode = (id: number) =>
   requestClient.post(printingApi(`platform/shops/${id}/qrcode`));
 export const downloadMyShopQRCode = () =>
   requestClient.download(printingApi("shop/qrcode"));
+
+export interface FactorySuggestions {
+  orderId: number;
+  requiredProcessCodes: string[];
+  reason: string;
+  candidates: Array<{
+    factory: Factory;
+    sameCity: boolean;
+    queueCount: number;
+  }>;
+}
+export const suggestFactories = (orderId: number) =>
+  requestClient.get<FactorySuggestions>(
+    printingApi(`platform/orders/${orderId}/factory-suggestions`),
+  );

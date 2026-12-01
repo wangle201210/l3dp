@@ -1,51 +1,19 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
-import { workspacePath } from "@host-tests/fixtures/config";
 import { MainLayout } from "@host-tests/pages/MainLayout";
-import {
-  waitForDialogReady,
-  waitForRouteReady,
-  waitForTableReady,
-} from "@host-tests/support/ui";
+import { waitForDialogReady } from "@host-tests/support/ui";
+
+import type { L3dpSection } from "./L3dpNavigationPage";
+import { L3dpNavigationPage } from "./L3dpNavigationPage";
 
 export class L3dpVisualPage {
   constructor(readonly page: Page) {}
 
-  async platform(tab = "打印订单") {
-    await this.page.goto(workspacePath("/l3dp/platform"));
-    await this.page
-      .getByRole("heading", { name: "打印业务管理", exact: true })
-      .waitFor();
-    await waitForRouteReady(this.page);
-    await expect(
-      this.page
-        .locator(".ant-message-notice")
-        .filter({ hasText: "加载菜单中" }),
-    ).toHaveCount(0);
-    await this.tab(tab);
+  get root() {
+    return new L3dpNavigationPage(this.page).root;
   }
-
-  async tab(name: string) {
-    const tab = this.page.getByRole("tab", { name, exact: true });
-    const clipped = await tab.evaluate((element) => {
-      const rect = element.getBoundingClientRect();
-      const nav = element
-        .closest(".ant-tabs-nav-wrap")
-        ?.getBoundingClientRect();
-      return !!nav && (rect.left < nav.left || rect.right > nav.right);
-    });
-    if (clipped) {
-      await this.page
-        .getByTestId("l3dp-platform-tabs")
-        .locator(".ant-tabs-nav-more")
-        .hover();
-      await this.page
-        .locator(".ant-tabs-dropdown:visible")
-        .getByRole("option", { name, exact: true })
-        .click();
-    } else await tab.click();
-    await expect(tab).toHaveAttribute("aria-selected", "true");
-    await waitForTableReady(this.page);
+  async goto(section: L3dpSection = "orders") {
+    await new L3dpNavigationPage(this.page).goto(section);
   }
 
   async theme(mode: "light" | "dark") {
@@ -172,7 +140,7 @@ export class L3dpVisualPage {
     return { pager: pagerBox, grid: gridBox };
   }
 
-  async filterToggleLayout(scope: Locator) {
+  async filterToggleLayout(scope: Locator, expandedScreenshot: string) {
     const toggle = scope
       .locator(".vxe-grid--form-wrapper")
       .getByText(/^(收起|展开)$/)
@@ -204,14 +172,74 @@ export class L3dpVisualPage {
         Math.max(...heights) - Math.min(...heights),
         "筛选展开收起后的表体不得持续增长或振荡",
       ).toBeLessThanOrEqual(1);
-      expect(Math.max(...heights)).toBeLessThanOrEqual(520);
+      const grid = await scope.locator(".l3dp-grid").first().boundingBox();
+      expect(grid).not.toBeNull();
+      expect(Math.max(...heights)).toBeLessThanOrEqual(grid!.height);
       frames.push({
         index,
         heights,
+        orderContent: await this.orderRowsReadable(scope),
         ...(await this.paginationInsideCard(scope)),
       });
+      if ((await toggle.textContent())?.trim() === "收起")
+        await this.capture(expandedScreenshot);
     }
     return { toggleAvailable: true, frames };
+  }
+
+  async orderRowsReadable(scope: Locator) {
+    const rows = scope.locator(
+      ".vxe-table--main-wrapper .vxe-table--body-wrapper .vxe-body--row",
+    );
+    const first = rows.first();
+    await expect(first).toBeVisible();
+    const number = first.getByTestId("l3dp-order-number");
+    const summary = first.getByTestId("l3dp-order-line-summary");
+    await expect(number).toBeVisible();
+    await expect(summary).toBeVisible();
+    const measure = () =>
+      number.evaluate((element) => {
+        const column = element.closest(".vxe-body--column")!;
+        const cell = element.closest(".vxe-cell")!;
+        const body = element.closest(".vxe-table--body-wrapper")!;
+        const row = element.closest(".vxe-body--row")!;
+        const rect = (node: Element) => {
+          const box = node.getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom, height: box.height };
+        };
+        return {
+          column: rect(column),
+          cell: rect(cell),
+          body: rect(body),
+          row: rect(row),
+          lines: [
+            ...cell.querySelectorAll("[data-testid], .l3dp-cell-meta"),
+          ].map(rect),
+        };
+      });
+    await expect
+      .poll(
+        async () => {
+          const facts = await measure();
+          const top = Math.max(facts.column.top, facts.cell.top);
+          const bottom = Math.min(facts.column.bottom, facts.cell.bottom);
+          const readable =
+            facts.lines.length >= 3 &&
+            facts.lines.every(
+              (line) => line.top >= top - 1 && line.bottom <= bottom + 1,
+            ) &&
+            facts.body.height >= facts.row.height - 1 &&
+            facts.row.top >= facts.body.top - 1 &&
+            facts.row.bottom <= facts.body.bottom + 1;
+          return readable ? "readable" : JSON.stringify(facts);
+        },
+        {
+          message:
+            "订单号、下单时间与数量克重三行须完整可读，展开筛选后表体仍须容纳至少一条完整订单",
+        },
+      )
+      .toBe("readable");
+    return measure();
   }
 
   async firstScreenCell(scope: Locator, className: string, text: string) {

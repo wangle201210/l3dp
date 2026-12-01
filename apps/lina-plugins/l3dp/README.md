@@ -1,26 +1,38 @@
 # l3dp source plugin
 
-`l3dp` contains the printing business backend and the platform/merchant Web pages. The Mini Program pages are outside this iteration; customer APIs are included. Business rules come from the repository's [requirements](../../../需求.md).
+`l3dp` contains the printing business backend and platform/merchant Web pages. Mini Program pages are outside this iteration; customer APIs are included. Business rules come from the repository's [requirements](../../../需求.md).
 
 ## Scope
 
-- Shops, merchant account mappings, factories, materials, customer attribution and owned address books.
+- Shops, merchant account mappings, factory process capabilities, materials, permanent customer attribution and owned address books.
 - WeChat login followed by explicit registration confirmation; optional nickname uses the host self-profile API, and phone belongs to the shipping address. Upload and checkout require confirmed registration.
-- Actual `STL`, `OBJ`, core `3MF`, `STP` and `STEP` geometry; exact-decimal weight/price calculation and one immutable model archive.
+- Actual `STL`, `OBJ`, `3MF`, `STP` and `STEP` geometry through one pinned `volume3D` SDK worker, exact-decimal weight/price calculation and one immutable archive per model.
 - Confirmed quotation checkout, `WeChat Pay v3`, human review, pre-review/rejected full refunds and persisted recovery.
 - Platform-created `SF` pickup requests, factory handover, production progress and explicit completion after delivery.
 - Goods-paid commission snapshots, Shanghai natural-week settlements, missed-order catch-up and separate payout references.
-- Customer-service conversations, after-sales tickets, order reviews, platform and merchant workspaces.
+- Customer-service conversations, after-sales tickets, order reviews and merchant workspaces.
+
+## Workspaces and pricing
+
+The `v0.4.0` manifest has 24 menu/action keys and nine independent platform pages: overview and pricing at the top level; orders/customers/support under Orders and Service, factories/materials under Production and Materials, and shops/settlements under Merchants and Finance. All six l3dp top-level entries appear together before the host menus; My Print Shop is a top-level entry as well. Menu visibility and each action retain their own permissions. Dashboard shortcuts prefill valid order status/number filters; they grant no additional access. Merchant totals always derive from the current active shop mapping.
+
+The dashboard returns today/seven-day receipts, refunds, goods receipts, commission, real queues and recent orders in eight fixed aggregate/projection queries. It does not invent capacity utilization or substitute order creation for payment facts. Customer totals and factory loads use current-page batches. Factory suggestions require complete process coverage and available configured queue space, rank by matching city/current queue/ID, return at most 20 candidates and stop with an explicit reason above 500 active factories. Platform staff retain the final assignment decision; this is no automatic dispatch or equipment-capacity estimate.
+
+Orders support date, factory, customer and immutable process filters, scoped state counts and batched production summaries. `GET /platform/orders/export` requires `l3dp:orders:export`, applies the same platform filters and visibility, and rejects more than 10,000 matches. The server produces a spreadsheet-safe CSV with exact integer-fen conversion and Unix-millisecond timestamps; customer contact/address data is excluded.
+
+One versioned `l3dp.pricing` document uses official system configuration and the plugin-scoped host lock. Opening and selected post-processing fees apply per printed piece; shipping and optional expedited fees apply once per order. Defaults are zero/empty. A whole quote reads one policy version. Checkout recomputes every line and goods/shipping/expedited/total amount; a mismatch requires renewed confirmation. Order/item snapshots freeze the policy and selected services; commission excludes shipping and expedited fees. Version-checked configuration updates reject stale editors rather than overwriting a newer policy.
 
 ## Official capability boundary
 
-Host accounts, sessions, permissions, files, object storage, dictionaries, scheduling and logs remain official capabilities. The plugin adds no parallel identity, file, announcement or job system. `linapro-extlogin-core` supplies the shared external-identity domain. Merchant announcements consume only the published-content API owned by `linapro-content-notice`; disabling that optional plugin hides the announcement tab.
+Accounts, sessions, permissions, files, object storage, dictionaries, configuration, locks, scheduling and logs remain official capabilities. The plugin adds no parallel identity, file, announcement, notification or job system. `linapro-extlogin-core` supplies the shared external-identity domain. Merchant announcements consume only the published-content API owned by `linapro-content-notice`; disabling that optional plugin hides the announcement tab.
 
-All business tables use `plugin_l3dp_`; generated `DAO`, `DO` and entities must be regenerated through the native command. This is a single-platform, Chinese-only source plugin with `i18n.enabled: false`.
+The startup-owned `capability.Services` enters `pluginruntime.Resolve`. It creates one `pricing.Service` from the shared access boundary, `HostConfig()` and `Lock()`, then injects that instance into modeling and the resulting modeling service into ordering. Controllers and jobs reuse this graph; request handlers create no independent owners or node-local pricing cache.
+
+All business tables use `plugin_l3dp_`. The schema has 19 tables and 40 explicit indexes; generated `DAO`, `DO` and entities must be regenerated through the native command. This is a single-platform, Chinese-only source plugin with `i18n.enabled: false`.
 
 ## Native commands
 
-Run commands from the repository root; see the [host setup](../../../README.md) for database and frontend prerequisites. On Windows use the corresponding `make.cmd` entry.
+Run commands from the repository root; see the [host setup](../../../README.md) for database and frontend prerequisites. On Windows use the corresponding `make.cmd` entry and your shell's environment-variable syntax.
 
 ```text
 make dao dir=apps/lina-plugins/l3dp/backend
@@ -30,24 +42,32 @@ make lint dir=apps/lina-plugins/l3dp plugins=1
 make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 ```
 
-Set the official runtime parameter `sys.upload.maxSize` to `500` in system parameter settings. This parameter overrides static `upload.maxSize`, so a static fallback alone does not override a fresh database's default. Both a single model upload and the sum of distinct model source files in one order are limited to `500 MiB` (`524288000` bytes); repeated selections and print quantities do not multiply source bytes. The plugin cannot be configured above this ceiling.
+Set the official runtime parameter `sys.upload.maxSize` to `500`. This parameter overrides static `upload.maxSize`. Both a single upload and the sum of distinct model sources in one order are limited to `500 MiB` (`524288000` bytes); repeated selections and print quantities do not multiply source bytes. Plugin deployment configuration cannot raise this ceiling.
 
-Copy the plugin's `manifest/config/config.example.yaml` to its ignored `config.yaml` and supply deployment credentials there. Never commit real application secrets, payment keys or `SF` credentials. Charges and payment expiry are deployment configuration; no unconfirmed timeout is enabled by default.
+Copy `manifest/config/config.example.yaml` to its ignored `config.yaml` and supply deployment credentials there. Never commit real secrets, payment keys or `SF` credentials. `orders.paymentTTL` remains deployment-owned and disabled by default; commercial charges are edited through the versioned pricing page.
 
-`STP`/`STEP` require the [isolated geometry worker](geometry/README.md). Backend tests use the isolated database named `l3dp_test` on port `55494` by default; override `L3DP_TEST_DATABASE` for another dedicated test database. Install the business schema there before running database tests. The tests roll back their fixtures.
+All five source extensions require the [SDK geometry worker](geometry/README.md). Build it against a prepared absolute checkout of the pinned SDK, then configure `model.workerCommand` as an array containing the deployed binary's absolute path:
 
 ```text
-go -C apps/lina-plugins/l3dp test ./backend/... -count=1
+GOWORK=off go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D -output .runtime/geometry-worker/l3dp-geometry
 ```
 
-Set `L3DP_STEP_PYTHON` to the isolated interpreter to include real `STEP` tests. Plugin-local browser cases live in `hack/tests/e2e/`; use the official `lina-e2e` runner and a dedicated test database.
+Deploy the whole output directory, including adjacent native libraries and notices. The worker requires `Go 1.26+`, `CGO`, `Gmsh 4.15.2`/`OpenCASCADE` and `Manifold 3.3.2`; it does not alter the host's `Go 1.25` module. Native execution was verified on macOS ARM64; other upstream-supported platforms still need their own validation, and the pinned SDK does not support Windows native linking. STL/OBJ explicitly use millimeters; 3MF/STEP honor source units. Union volume describes solid geometry, not slicer infill/support consumption. No alternate native/Python parsing path is retained.
+
+Backend tests use the isolated `l3dp_test` database on port `55494` by default; override `L3DP_TEST_DATABASE` for another dedicated test database and install its schema first. Fixtures roll back. Set `L3DP_GEOMETRY_WORKER` to include real process-dependent tests; otherwise those tests explicitly skip.
+
+```text
+L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/l3dp test ./backend/... -count=1
+```
+
+Plugin browser cases live in `hack/tests/e2e/`; use the official `lina-e2e` runner and a dedicated test database. See the geometry guide for SDK revision, native dependency provenance, limits and licensing notices.
 
 ## Remaining integration boundaries
 
 Actual WeChat login/payment/refunds, production `SF` credentials and published Mini Program codes need live account validation. Local protocol tests exercise genuine signatures and encrypted callbacks against controlled HTTP fixtures; they do not move real funds. `SF` progress uses authenticated queries; unverified pushes are rejected.
 
-The file owner now publishes `OpenMine` and `EnsureMineVisible`. Customer upload uses the existing host upload capability; model registration and customer attachment references require exact uploader and tenant ownership. These operations grant no management role. Announcement attachment IDs still do not grant ordinary readers file-download permission.
+The file owner publishes `OpenMine` and `EnsureMineVisible`. Customer upload reuses the host upload capability; model registration and customer attachments require exact uploader and tenant ownership. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
 
-This iteration uses Chinese only. Per the user's instruction, the official i18n scanner's single-language false positives are recorded and its implementation is left untouched.
+The current workspace uses real business queues and the official personal inbox. Automated payment/refund/shipment/settlement/support notifications are not implemented: `notifycap.Send` requires a current user and does not provide system-publisher/idempotent-delivery semantics. That gap is recorded in the [reuse audit](../../../官方能力复用核对.md); no fake messages, extra inbox, outbox, delivery markers or notification cron were added.
 
-See [implementation progress](../../../实现进度.md) for current acceptance evidence and open items.
+This iteration uses Chinese only. Per the user's instruction, the official i18n scanner's single-language false positives remain recorded without changing its implementation. See [implementation progress](../../../实现进度.md) for current acceptance evidence and open items.

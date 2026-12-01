@@ -34,7 +34,7 @@ test.describe("TC-2 l3dp 材料计价表单", () => {
     await mkdir(captures, { recursive: true });
     let createdID = 0;
     try {
-      await ui.goto("材料与价格");
+      await ui.goto("materials");
       const panel = ui.materialPanel;
       const dialog = await ui.addMaterial();
       await ui.fill({

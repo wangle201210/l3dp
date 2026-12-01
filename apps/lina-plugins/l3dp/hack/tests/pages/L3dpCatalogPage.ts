@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
-import { workspacePath } from "@host-tests/fixtures/config";
-import { waitForDialogReady, waitForTableReady } from "@host-tests/support/ui";
+import { waitForDialogReady } from "@host-tests/support/ui";
+
+import { L3dpNavigationPage } from "./L3dpNavigationPage";
 
 /** Plugin-owned locators keep fixed Vxe columns out of row-text matching. */
 export class L3dpCatalogPage {
@@ -16,10 +17,8 @@ export class L3dpCatalogPage {
     return this.page.getByRole("dialog");
   }
 
-  async goto(tab: "商户" | "材料与价格") {
-    await this.page.goto(workspacePath("/l3dp/platform"));
-    await this.page.getByRole("tab", { name: tab, exact: true }).click();
-    await waitForTableReady(this.page);
+  async goto(section: "shops" | "materials") {
+    await new L3dpNavigationPage(this.page).goto(section);
   }
   async addShop() {
     await this.shopPanel.getByTestId("l3dp-shop-add").click();

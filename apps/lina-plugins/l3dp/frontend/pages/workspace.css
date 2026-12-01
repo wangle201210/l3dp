@@ -316,6 +316,13 @@
   min-width: 0;
 }
 
+@media (max-width: 639px) {
+  /* Keep a full order row readable when all six search fields are expanded. */
+  .l3dp-workspace .l3dp-order-grid {
+    height: 680px;
+  }
+}
+
 @media (max-width: 1023px) {
   .l3dp-workspace .l3dp-workflow {
     display: none;

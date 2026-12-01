@@ -406,7 +406,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       if (userApi) await userApi.dispose();
       if (noticeId)
         await api.delete(pluginApiPath("linapro-content-notice", "notice"), {
-          params: { "ids[]": [noticeId] },
+          params: { "ids[]": String(noticeId) },
         });
       const statements = [statementId, otherStatementId].filter(
         (n) => Number.isSafeInteger(n) && n > 0,

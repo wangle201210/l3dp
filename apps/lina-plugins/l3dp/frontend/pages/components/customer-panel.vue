@@ -3,7 +3,7 @@ import { useGridLayout } from "../use-grid-layout";
 import { ref } from "vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { formatTimestamp } from "#/utils/time";
-import { listCustomers } from "../catalog-client";
+import { fenToYuan, listCustomers } from "../catalog-client";
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -23,8 +23,32 @@ const [Grid, gridApi] = useVbenVxeGrid({
     border: false,
     showOverflow: "tooltip",
     columns: [
-      { field: "id", title: "客户编号", width: 120 },
-      { field: "hostUserId", title: "账号ID", width: 140 },
+      {
+        field: "nickname",
+        title: "客户 / 账号",
+        minWidth: 180,
+        slots: { default: "customer" },
+      },
+      {
+        field: "paidGoodsAmountFen",
+        title: "消费记录",
+        width: 170,
+        slots: { default: "consumption" },
+      },
+      {
+        field: "registeredAt",
+        title: "确认注册",
+        width: 160,
+        formatter: ({ cellValue }: { cellValue: number }) =>
+          cellValue ? formatTimestamp(cellValue) : "尚未确认",
+      },
+      {
+        field: "lastOrderAt",
+        title: "最近下单",
+        width: 160,
+        formatter: ({ cellValue }: { cellValue: number }) =>
+          cellValue ? formatTimestamp(cellValue) : "尚未下单",
+      },
       {
         field: "shopName",
         title: "永久归属商户",
@@ -80,7 +104,19 @@ useGridLayout(panel, () => {
       :separator="false"
       grid-class="p-0"
       table-title="客户与商户归属"
-      ><template #shop="{ row }"
+      ><template #customer="{ row }"
+        ><div class="font-medium">{{ row.nickname || `客户 #${row.id}` }}</div>
+        <div class="l3dp-cell-meta">
+          账号 {{ row.hostUserId }} · 客户 #{{ row.id }}
+        </div></template
+      >
+      <template #consumption="{ row }"
+        ><div class="l3dp-money">¥{{ fenToYuan(row.paidGoodsAmountFen) }}</div>
+        <div class="l3dp-cell-meta">
+          {{ row.ordersCount }} 笔订单 · 商品实付累计
+        </div></template
+      >
+      <template #shop="{ row }"
         ><span v-if="row.shopId" class="font-medium"
           >{{ row.shopName
           }}<span class="ml-2 text-xs text-muted-foreground"
