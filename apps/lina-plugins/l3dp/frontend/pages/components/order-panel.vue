@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
 import type { Order } from "../order-client";
 
 import { onMounted, ref } from "vue";
@@ -31,15 +32,23 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     commonConfig: { labelWidth: 72 },
-    wrapperClass: "grid-cols-1 md:grid-cols-3",
+    wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-3",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
-      { field: "orderNo", title: "订单号", minWidth: 250 },
+      {
+        field: "orderNo",
+        title: "订单 / 下单时间",
+        minWidth: props.merchant ? 210 : 245,
+        slots: { default: "order" },
+      },
       {
         field: "shopName",
         title: "归属商户",
-        minWidth: 170,
+        minWidth: 140,
         visible: !props.merchant,
         formatter: ({ cellValue }: { cellValue: string }) =>
           cellValue || "平台直客",
@@ -47,47 +56,35 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "status",
         title: "订单状态",
-        width: 130,
+        width: props.merchant ? 90 : 110,
         slots: { default: "status" },
       },
       {
         field: "totalAmountFen",
-        title: "订单应付（元）",
-        width: 155,
-        formatter: ({ cellValue }: { cellValue: number }) =>
-          `¥${fenToYuan(cellValue)}`,
-      },
-      {
-        field: "paidGoodsAmountFen",
-        title: "商品实付（元）",
-        width: 155,
-        formatter: ({ cellValue }: { cellValue: number }) =>
-          `¥${fenToYuan(cellValue)}`,
+        title: "订单金额（元）",
+        width: props.merchant ? 140 : 165,
+        align: "right",
+        slots: { default: "amount" },
       },
       {
         field: "commissionAmountFen",
         title: "商户佣金（元）",
-        width: 155,
+        width: props.merchant ? 115 : 130,
+        align: "right",
+        className: "l3dp-commission-cell",
         formatter: ({ cellValue }: { cellValue: number }) =>
           `¥${fenToYuan(cellValue)}`,
       },
       {
         field: "factoryName",
         title: "当前工厂",
-        minWidth: 150,
+        minWidth: 130,
         visible: !props.merchant,
-      },
-      {
-        field: "createdAt",
-        title: "下单时间",
-        width: 180,
-        formatter: ({ cellValue }: { cellValue: number }) =>
-          formatTimestamp(cellValue),
       },
       {
         field: "action",
         title: "操作",
-        width: 95,
+        width: 80,
         fixed: "right",
         slots: { default: "action" },
       },
@@ -111,6 +108,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
     id: props.merchant ? "l3dp-shop-orders-grid" : "l3dp-platform-orders-grid",
   },
 });
+const panel = ref<HTMLElement>();
+useGridLayout(panel, () => {
+  void gridApi.grid.recalculate(true);
+});
 onMounted(async () => {
   statuses.value =
     await useDictStore().getDictOptionsAsync("l3dp_order_status");
@@ -128,11 +129,26 @@ function detail(row: Order) {
 </script>
 
 <template>
-  <div class="min-h-[480px]" data-testid="l3dp-order-panel">
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-order-panel">
     <Grid
-      class="h-[520px]"
+      class="l3dp-grid h-[520px]"
+      :separator="false"
+      grid-class="p-0"
       :table-title="merchant ? '本店客户订单' : '打印订单'"
-      ><template #status="{ row }"
+    >
+      <template #order="{ row }"
+        ><div class="l3dp-record-code font-medium">{{ row.orderNo }}</div>
+        <div class="l3dp-cell-meta">
+          {{ formatTimestamp(row.createdAt) }}
+        </div></template
+      >
+      <template #amount="{ row }"
+        ><div class="l3dp-money">¥{{ fenToYuan(row.totalAmountFen) }}</div>
+        <div class="l3dp-cell-meta">
+          商品实付 ¥{{ fenToYuan(row.paidGoodsAmountFen) }}
+        </div></template
+      >
+      <template #status="{ row }"
         ><DictTag
           :dicts="statuses"
           :value="row.status"

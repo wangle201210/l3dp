@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Statement } from "../finance-client";
 
 import { ref } from "vue";
@@ -55,39 +56,45 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal
-    class="w-[620px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[640px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-settlement-payment-modal"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
+    <div v-if="statement" class="l3dp-dialog-summary mb-5">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div class="l3dp-dialog-kicker">应付佣金</div>
+          <div
+            class="mt-1 text-[28px] font-semibold leading-9 tabular-nums text-primary"
+          >
+            ¥{{ fenToYuan(statement.commissionAmountFen) }}
+          </div>
+        </div>
+        <div class="l3dp-dialog-record pt-1 text-xs text-muted-foreground">
+          {{ statement.settlementNo }}
+        </div>
+      </div>
+      <dl
+        class="mt-5 grid grid-cols-[80px_minmax(0,1fr)] gap-y-3 border-t border-primary/10 pt-4 text-sm"
+      >
+        <dt class="text-muted-foreground">收款户名</dt>
+        <dd class="m-0 font-medium">{{ statement.payee?.name || "未填写" }}</dd>
+        <dt class="text-muted-foreground">收款账号</dt>
+        <dd class="m-0 break-all tabular-nums">
+          {{ statement.payee?.account || "未填写" }}
+        </dd>
+        <dt class="text-muted-foreground">收款备注</dt>
+        <dd class="m-0 break-words">{{ statement.payee?.note || "—" }}</dd>
+      </dl>
+    </div>
     <Alert
-      class="mb-5"
+      class="mb-5 rounded-lg"
       type="warning"
       show-icon
       message="请先完成实际打款，再登记凭证。此操作只记录结果，不会自动向商户转账。"
     />
-    <div
-      v-if="statement"
-      class="mb-5 rounded-lg border border-border bg-muted/25 p-4"
-    >
-      <div class="text-sm text-muted-foreground">
-        {{ statement.settlementNo }}
-      </div>
-      <div class="my-3 text-2xl font-semibold tabular-nums">
-        ¥{{ fenToYuan(statement.commissionAmountFen)
-        }}<span class="ml-2 text-sm font-normal text-muted-foreground"
-          >应付佣金</span
-        >
-      </div>
-      <dl class="grid grid-cols-[80px_1fr] gap-y-2 text-sm">
-        <dt class="text-muted-foreground">收款户名</dt>
-        <dd class="m-0">{{ statement.payee?.name || "未填写" }}</dd>
-        <dt class="text-muted-foreground">收款账号</dt>
-        <dd class="m-0 break-all">
-          {{ statement.payee?.account || "未填写" }}
-        </dd>
-        <dt class="text-muted-foreground">收款备注</dt>
-        <dd class="m-0">{{ statement.payee?.note || "—" }}</dd>
-      </dl>
-    </div>
     <Form />
   </Modal>
 </template>

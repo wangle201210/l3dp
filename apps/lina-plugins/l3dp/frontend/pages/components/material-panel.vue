@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
 import type { Material } from "../catalog-client";
 
 import { onMounted, ref } from "vue";
@@ -33,9 +34,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     commonConfig: { labelWidth: 72 },
-    wrapperClass: "grid-cols-1 md:grid-cols-3",
+    wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-3",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
       {
         field: "name",
@@ -50,10 +54,17 @@ const [Grid, gridApi] = useVbenVxeGrid({
         slots: { default: "process" },
       },
       { field: "color", title: "颜色", width: 100 },
-      { field: "densityGCm3", title: "密度（g/cm³）", width: 140 },
+      {
+        field: "densityGCm3",
+        title: "密度（g/cm³）",
+        width: 140,
+        align: "right",
+      },
       {
         field: "pricePerGramFen",
         title: "克价（元/克）",
+        align: "right",
+        className: "l3dp-money",
         width: 145,
         formatter: ({ cellValue }: { cellValue: number | string }) =>
           `¥${fenToYuan(cellValue)}`,
@@ -98,6 +109,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
     id: "l3dp-material-grid",
   },
 });
+const panel = ref<HTMLElement>();
+useGridLayout(panel, () => {
+  void gridApi.grid.recalculate(true);
+});
 onMounted(async () => {
   [statuses.value, processes.value] = await Promise.all([
     useDictStore().getDictOptionsAsync("l3dp_record_status"),
@@ -122,8 +137,13 @@ async function remove(row: Material) {
 </script>
 
 <template>
-  <div class="min-h-[520px]" data-testid="l3dp-material-panel">
-    <Grid class="h-[520px]" table-title="材料与报价参数">
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-material-panel">
+    <Grid
+      class="l3dp-grid h-[520px]"
+      :separator="false"
+      grid-class="p-0"
+      table-title="材料与报价参数"
+    >
       <template #toolbar-tools
         ><a-button
           v-if="hasAccessByCodes(['l3dp:materials:write'])"

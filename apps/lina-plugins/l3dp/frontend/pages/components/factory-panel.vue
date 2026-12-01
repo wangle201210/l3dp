@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
 import type { Factory } from "../catalog-client";
 
 import { onMounted, ref } from "vue";
@@ -33,9 +34,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     commonConfig: { labelWidth: 72 },
-    wrapperClass: "grid-cols-1 md:grid-cols-3",
+    wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-3",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
       {
         field: "name",
@@ -92,6 +96,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
     id: "l3dp-factory-grid",
   },
 });
+const panel = ref<HTMLElement>();
+useGridLayout(panel, () => {
+  void gridApi.grid.recalculate(true);
+});
 onMounted(async () => {
   statuses.value =
     await useDictStore().getDictOptionsAsync("l3dp_record_status");
@@ -114,8 +122,13 @@ async function remove(row: Factory) {
 </script>
 
 <template>
-  <div class="min-h-[520px]" data-testid="l3dp-factory-panel">
-    <Grid class="h-[520px]" table-title="工厂资料">
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-factory-panel">
+    <Grid
+      class="l3dp-grid h-[520px]"
+      :separator="false"
+      grid-class="p-0"
+      table-title="工厂资料"
+    >
       <template #toolbar-tools
         ><a-button
           v-if="hasAccessByCodes(['l3dp:factories:write'])"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
 import type { Review, Ticket } from "../support-client";
 
 import { nextTick, onMounted, ref } from "vue";
@@ -54,6 +55,9 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
     wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-4",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
       {
         field: "title",
@@ -133,9 +137,12 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
       },
     ],
     commonConfig: { labelWidth: 72 },
-    wrapperClass: "grid-cols-1 md:grid-cols-3",
+    wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-3",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
       { field: "orderId", title: "订单编号", width: 120 },
       { field: "customerId", title: "客户", width: 95 },
@@ -198,6 +205,11 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
     id: "l3dp-order-review-grid",
   },
 });
+const panel = ref<HTMLElement>();
+const refreshLayout = useGridLayout(panel, () => {
+  const api = active.value === "reviews" ? reviewsApi : ticketsApi;
+  void api.grid.recalculate(true);
+});
 onMounted(async () => {
   [statuses.value, kinds.value, visibility.value] = await Promise.all([
     useDictStore().getDictOptionsAsync("l3dp_ticket_status"),
@@ -233,15 +245,20 @@ async function tabChanged(key: string | number) {
       },
     ]);
     await reviewsApi.query();
+    await refreshLayout();
   }
 }
 </script>
 
 <template>
-  <div data-testid="l3dp-support-panel">
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-support-panel">
     <Tabs v-model:active-key="active" @change="tabChanged">
       <TabPane key="tickets" tab="客服与售后"
-        ><Tickets class="h-[520px]" table-title="客户工单"
+        ><Tickets
+          class="l3dp-grid h-[520px]"
+          :separator="false"
+          grid-class="p-0"
+          table-title="客户工单"
           ><template #title="{ row }"
             ><div class="py-1">
               <div class="font-medium">{{ row.title }}</div>
@@ -269,7 +286,11 @@ async function tabChanged(key: string | number) {
         ></TabPane
       >
       <TabPane key="reviews" tab="订单评价"
-        ><Reviews class="h-[520px]" table-title="客户评价与平台回复"
+        ><Reviews
+          class="l3dp-grid h-[520px]"
+          :separator="false"
+          grid-class="p-0"
+          table-title="客户评价与平台回复"
           ><template #visibility="{ row }"
             ><DictTag
               :dicts="visibility"

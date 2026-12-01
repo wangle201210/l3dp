@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { ServiceMessage, Ticket } from "../support-client";
 
 import { computed, nextTick, ref } from "vue";
@@ -241,31 +242,40 @@ async function download(id: string) {
 
 <template>
   <Modal
-    class="w-[1000px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[1060px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-ticket-detail"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
     <template v-if="ticket">
-      <div class="mb-5 border-b border-border pb-4">
-        <div class="mb-2 flex items-center gap-3">
+      <div class="mb-6">
+        <div class="mb-2 flex flex-wrap items-center gap-3">
           <Tag color="blue">{{
             statuses.find((item) => item.value === ticket?.status)?.label ||
             ticket.status
-          }}</Tag
-          ><span class="text-xs text-muted-foreground">{{
+          }}</Tag>
+          <span class="l3dp-dialog-record text-xs text-muted-foreground">{{
             ticket.ticketNo
           }}</span>
         </div>
-        <h2 class="m-0 text-lg font-semibold">{{ ticket.title }}</h2>
-        <div class="mt-2 flex gap-5 text-xs text-muted-foreground">
-          <span>客户 #{{ ticket.customerId }}</span
-          ><span v-if="ticket.orderId">订单 #{{ ticket.orderId }}</span
-          ><span>{{ formatTimestamp(ticket.createdAt) }}</span>
+        <h2 class="m-0 break-words text-lg font-semibold leading-7">
+          {{ ticket.title }}
+        </h2>
+        <div
+          class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground"
+        >
+          <span>客户 #{{ ticket.customerId }}</span>
+          <span v-if="ticket.orderId">订单 #{{ ticket.orderId }}</span>
+          <time class="tabular-nums">{{
+            formatTimestamp(ticket.createdAt)
+          }}</time>
         </div>
       </div>
-      <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section>
-          <div class="mb-4 flex justify-between">
-            <h3 class="m-0 font-semibold">沟通记录</h3>
+      <div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <section class="l3dp-dialog-section">
+          <div class="l3dp-dialog-section-heading">
+            <h3>沟通记录</h3>
             <Button
               v-if="nextBeforeId"
               size="small"
@@ -275,26 +285,41 @@ async function download(id: string) {
             >
           </div>
           <div
-            class="max-h-[370px] space-y-3 overflow-auto rounded-lg border border-border bg-muted/20 p-4"
+            class="max-h-[390px] space-y-4 overflow-auto bg-muted/15 p-4 sm:p-5"
           >
             <article
               v-for="item in chronological"
               :key="item.id"
-              class="rounded-lg border border-border bg-card p-3"
+              class="rounded-[10px] border p-4"
+              :class="
+                item.senderType === 'operator'
+                  ? 'border-primary/15 bg-primary/[0.035]'
+                  : 'border-border bg-card'
+              "
             >
               <div
-                class="mb-2 flex justify-between gap-3 text-xs text-muted-foreground"
+                class="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
               >
-                <span>{{
-                  item.senderType === "customer"
-                    ? `客户 #${item.customerId}`
-                    : item.senderType === "operator"
-                      ? `客服 #${item.operatorId}`
-                      : "系统"
-                }}</span
-                ><time>{{ formatTimestamp(item.createdAt) }}</time>
+                <span
+                  class="font-medium"
+                  :class="
+                    item.senderType === 'operator'
+                      ? 'text-primary'
+                      : 'text-foreground'
+                  "
+                  >{{
+                    item.senderType === "customer"
+                      ? `客户 #${item.customerId}`
+                      : item.senderType === "operator"
+                        ? `客服 #${item.operatorId}`
+                        : "系统"
+                  }}</span
+                >
+                <time class="tabular-nums text-muted-foreground">{{
+                  formatTimestamp(item.createdAt)
+                }}</time>
               </div>
-              <div class="whitespace-pre-wrap break-words text-sm leading-6">
+              <div class="whitespace-pre-wrap break-words text-sm leading-7">
                 {{ item.content }}
               </div>
               <Button
@@ -304,6 +329,7 @@ async function download(id: string) {
                 "
                 type="link"
                 size="small"
+                class="mt-2 !px-0"
                 @click="download(item.attachmentFileId)"
                 >下载附件</Button
               >
@@ -314,41 +340,55 @@ async function download(id: string) {
               :image="Empty.PRESENTED_IMAGE_SIMPLE"
             />
           </div>
-          <div v-if="canWrite" class="mt-5">
-            <MessageForm /><FileUpload
+          <div v-if="canWrite" class="border-t border-border p-4 sm:p-5">
+            <MessageForm />
+            <div
               v-if="hasAccessByCodes(['system:file:upload'])"
-              v-model:value="attachment"
-              :max-count="1"
-              :max-size="10"
-              :enable-drag-upload="true"
-              scene="other"
-            />
-            <div class="mt-3 text-right">
+              class="mt-1 rounded-lg border border-dashed border-border bg-muted/15 p-3"
+            >
+              <FileUpload
+                v-model:value="attachment"
+                :max-count="1"
+                :max-size="10"
+                :enable-drag-upload="true"
+                scene="other"
+              />
+            </div>
+            <div class="mt-4 flex justify-end">
               <Button type="primary" :loading="sending" @click="send"
                 >发送回复</Button
               >
             </div>
           </div>
         </section>
-        <section class="rounded-lg border border-border bg-muted/15 p-4">
-          <h3 class="mb-5 font-semibold">工单处理</h3>
-          <template v-if="canWrite"
-            ><StateForm /><Button
-              type="primary"
-              block
-              :loading="saving"
-              @click="saveState"
-              >保存处理结果</Button
-            ></template
-          ><template v-else
-            ><div class="mb-2 text-sm text-muted-foreground">处理结果</div>
-            <p class="whitespace-pre-wrap text-sm leading-6">
-              {{ ticket.resolution || "尚未记录处理结果" }}
-            </p>
-            <p v-if="ticket.closedAt" class="text-xs text-muted-foreground">
-              关闭时间 {{ formatTimestamp(ticket.closedAt) }}
-            </p></template
-          >
+        <section class="l3dp-dialog-section">
+          <div class="l3dp-dialog-section-heading"><h3>工单处理</h3></div>
+          <div class="p-4 sm:p-5">
+            <template v-if="canWrite">
+              <StateForm />
+              <div class="mt-2 border-t border-border pt-4">
+                <Button
+                  type="primary"
+                  block
+                  :loading="saving"
+                  @click="saveState"
+                  >保存处理结果</Button
+                >
+              </div>
+            </template>
+            <template v-else>
+              <div class="mb-3 text-xs text-muted-foreground">处理结果</div>
+              <p class="mb-0 whitespace-pre-wrap break-words text-sm leading-7">
+                {{ ticket.resolution || "尚未记录处理结果" }}
+              </p>
+              <p
+                v-if="ticket.closedAt"
+                class="mb-0 mt-4 border-t border-border pt-3 text-xs text-muted-foreground"
+              >
+                关闭时间 {{ formatTimestamp(ticket.closedAt) }}
+              </p>
+            </template>
+          </div>
         </section>
       </div>
     </template>

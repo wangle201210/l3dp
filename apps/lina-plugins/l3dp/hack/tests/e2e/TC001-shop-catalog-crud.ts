@@ -61,6 +61,16 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
           exact: true,
         }),
       ).toBeVisible();
+      const codeError = await dialog
+        .getByText("仅支持1至30位字母、数字、下划线或连字符", { exact: true })
+        .boundingBox();
+      const nextInput = await dialog.getByLabel("联系人").boundingBox();
+      expect(codeError).not.toBeNull();
+      expect(nextInput).not.toBeNull();
+      expect(
+        codeError!.y + codeError!.height,
+        "两行编码错误提示不可覆盖下一行联系人输入",
+      ).toBeLessThanOrEqual(nextInput!.y);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-shop-invalid-code.png`),
         fullPage: true,

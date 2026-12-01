@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Shop, ShopInput } from "../catalog-client";
 
 import { computed, ref } from "vue";
@@ -15,13 +16,22 @@ const dictStore = useDictStore();
 
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
-  wrapperClass: "grid-cols-1 md:grid-cols-2",
+  wrapperClass: "grid-cols-1 gap-x-6 md:grid-cols-2",
   commonConfig: { labelWidth: 100, componentProps: { class: "w-full" } },
   schema: [
+    {
+      fieldName: "shopProfileSection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "门店资料" }),
+    },
     {
       fieldName: "code",
       label: "商户编码",
       component: "Input",
+      formItemClass: "l3dp-code-field",
       rules: z
         .string()
         .regex(
@@ -56,6 +66,14 @@ const [Form, formApi] = useVbenForm({
       component: "Textarea",
       formItemClass: "md:col-span-2",
       componentProps: { maxlength: 512, rows: 2 },
+    },
+    {
+      fieldName: "shopSettlementSection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "分成与收款" }),
     },
     {
       fieldName: "commissionRateBps",
@@ -172,17 +190,20 @@ async function save() {
 <template>
   <Modal
     :title="title"
-    class="w-[760px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[760px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-shop-modal"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
     <Alert
-      class="mb-5"
+      class="mb-5 rounded-lg"
       type="info"
       show-icon
       message="商户编码建立后保持不变；停用或删除商户不会解除已有客户归属。"
     />
     <Form />
-    <p class="mb-0 mt-4 text-xs leading-6 text-muted-foreground">
+    <p class="l3dp-dialog-note mb-0 mt-4">
       接单码在商户列表中生成，生成后商户可在“我的打印店”预览和下载。
     </p>
   </Modal>

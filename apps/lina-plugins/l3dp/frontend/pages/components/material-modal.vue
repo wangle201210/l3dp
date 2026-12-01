@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Material, MaterialInput } from "../catalog-client";
 
 import { computed, ref } from "vue";
@@ -22,9 +23,17 @@ const decimalRule = z
   .refine((value) => /[1-9]/.test(value), "数值必须大于0");
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
-  wrapperClass: "grid-cols-1 md:grid-cols-2",
+  wrapperClass: "grid-cols-1 gap-x-6 md:grid-cols-2",
   commonConfig: { labelWidth: 110, componentProps: { class: "w-full" } },
   schema: [
+    {
+      fieldName: "materialProfileSection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "材料资料" }),
+    },
     {
       fieldName: "code",
       label: "材料编码",
@@ -50,6 +59,14 @@ const [Form, formApi] = useVbenForm({
       label: "材料颜色",
       component: "Input",
       componentProps: { maxlength: 64 },
+    },
+    {
+      fieldName: "materialPricingSection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "计价与估重" }),
     },
     {
       fieldName: "densityGCm3",
@@ -82,6 +99,14 @@ const [Form, formApi] = useVbenForm({
       component: "Select",
       rules: "selectRequired",
       componentProps: { options: [] },
+    },
+    {
+      fieldName: "materialDisplaySection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "展示设置" }),
     },
     {
       fieldName: "sort",
@@ -178,11 +203,14 @@ async function save() {
 <template>
   <Modal
     :title="title"
-    class="w-[760px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[760px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-material-modal"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
     <Alert
-      class="mb-5"
+      class="mb-5 rounded-lg"
       type="info"
       show-icon
       message="计价参数只影响后续订单；已成交订单保留原价格和材料快照。"
@@ -190,9 +218,9 @@ async function save() {
     <Form />
     <section
       v-if="hasAccessByCodes(['system:file:upload'])"
-      class="mt-3 border-t border-border pt-4"
+      class="mt-5 rounded-[10px] border border-dashed border-border bg-muted/20 p-4"
     >
-      <div class="mb-2 font-medium">材料图片</div>
+      <div class="mb-3 text-sm font-semibold">材料图片</div>
       <FileUpload
         v-model:value="imageFileId"
         :max-count="1"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Order } from "../order-client";
 
 import { ref } from "vue";
@@ -92,15 +93,27 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 
 <template>
-  <Modal class="w-[620px] max-w-[calc(100vw-32px)]"
-    ><Alert
-      class="mb-5"
+  <Modal
+    class="l3dp-dialog w-[620px] max-w-[calc(100vw-32px)]"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
+  >
+    <div
+      v-if="order"
+      class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border px-4 py-3"
+    >
+      <span class="text-xs text-muted-foreground">审阅订单</span>
+      <span class="l3dp-dialog-record text-sm font-medium">{{
+        order.orderNo
+      }}</span>
+    </div>
+    <Alert
+      class="mb-6 rounded-lg"
       type="warning"
       show-icon
-      message="审核通过后不能退款。请先确认模型、材料和工厂履约方案；不通过将全额原路退款。" />
-    <div v-if="order" class="mb-4 text-sm text-muted-foreground">
-      订单 {{ order.orderNo }}
-    </div>
-    <Form
-  /></Modal>
+      message="审核通过后不能退款。请先确认模型、材料和工厂履约方案；不通过将全额原路退款。"
+    />
+    <Form />
+  </Modal>
 </template>

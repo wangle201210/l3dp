@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
 import type { Statement } from "../finance-client";
 
 import { onMounted, ref } from "vue";
@@ -30,8 +31,16 @@ const [Payment, paymentApi] = useVbenModal({
 });
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
-      { field: "settlementNo", title: "结算单号", minWidth: 230 },
+      {
+        field: "settlementNo",
+        title: props.merchant ? "结算单 / 周期" : "结算单号",
+        minWidth: props.merchant ? 250 : 210,
+        slots: { default: "statement" },
+      },
       {
         field: "shopId",
         title: "商户编号",
@@ -41,40 +50,47 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "periodStart",
         title: "结算周期",
-        minWidth: 230,
+        minWidth: 190,
+        visible: !props.merchant,
         slots: { default: "period" },
       },
-      { field: "orderCount", title: "订单数", width: 95 },
+      { field: "orderCount", title: "订单数", width: props.merchant ? 75 : 95 },
       {
         field: "paidGoodsAmountFen",
         title: "商品实付（元）",
-        width: 160,
+        visible: !props.merchant,
+        width: 135,
+        align: "right",
         formatter: ({ cellValue }: { cellValue: number }) =>
           `¥${fenToYuan(cellValue)}`,
       },
       {
         field: "commissionAmountFen",
-        title: "应付佣金（元）",
-        width: 150,
+        title: props.merchant ? "商户收益（元）" : "应付佣金（元）",
+        width: props.merchant ? 145 : 135,
+        className: "l3dp-commission-cell",
+        align: "right",
         slots: { default: "commission" },
       },
       {
         field: "status",
         title: "状态",
-        width: 110,
+        width: props.merchant ? 95 : 110,
+        className: "l3dp-settlement-state-cell",
         slots: { default: "status" },
       },
       {
         field: "paidAt",
         title: "实际打款时间",
-        width: 180,
+        visible: !props.merchant,
+        width: 160,
         formatter: ({ cellValue }: { cellValue: number }) =>
           cellValue ? formatTimestamp(cellValue) : "—",
       },
       {
         field: "action",
         title: "操作",
-        width: 170,
+        width: props.merchant ? 110 : 160,
         fixed: "right",
         slots: { default: "action" },
       },
@@ -95,6 +111,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
       ? "l3dp-shop-settlements-grid"
       : "l3dp-platform-settlements-grid",
   },
+});
+const panel = ref<HTMLElement>();
+useGridLayout(panel, () => {
+  void gridApi.grid.recalculate(true);
 });
 onMounted(async () => {
   statuses.value = await useDictStore().getDictOptionsAsync(
@@ -117,15 +137,17 @@ async function confirm(row: Statement) {
 </script>
 
 <template>
-  <div class="min-h-[480px]" data-testid="l3dp-settlement-panel">
-    <div
-      class="mb-4 rounded-lg border border-primary/15 bg-primary/5 px-4 py-3 text-sm leading-6 text-muted-foreground"
-    >
-      每周日 24:00
-      结算已完成、尚未结算的订单。分成按下单时的商品实付金额与比例计算；结算生成与实际打款分开。
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-settlement-panel">
+    <div class="l3dp-policy">
+      <IconifyIcon icon="lucide:calendar-check" class="mt-0.5 shrink-0" /><span
+        >每周日 24:00
+        结算已完成、尚未结算的订单。商品实付按下单比例分成；结算与打款分别记录。</span
+      >
     </div>
     <Grid
-      class="h-[520px]"
+      class="l3dp-grid h-[520px]"
+      :separator="false"
+      grid-class="p-0"
       :table-title="merchant ? '本店结算与收益' : '商户周结单'"
     >
       <template #toolbar-tools
@@ -141,16 +163,23 @@ async function confirm(row: Statement) {
           ><IconifyIcon icon="lucide:plus" class="mr-1" />生成周结单</a-button
         ></template
       >
+      <template #statement="{ row }"
+        ><div class="l3dp-record-code">{{ row.settlementNo }}</div>
+        <div v-if="merchant" class="l3dp-cell-meta">
+          {{ row.periodStart }} — {{ row.periodEnd }}（不含结束日）
+        </div></template
+      >
       <template #period="{ row }"
         ><div>{{ row.periodStart }} — {{ row.periodEnd }}</div>
-        <div class="mt-1 text-xs text-muted-foreground">
-          结束日不计入本周期
-        </div></template
+        <div class="l3dp-cell-meta">结束日不计入本周期</div></template
       >
       <template #commission="{ row }"
         ><span class="font-semibold tabular-nums text-primary"
           >¥{{ fenToYuan(row.commissionAmountFen) }}</span
-        ></template
+        >
+        <div v-if="merchant" class="l3dp-cell-meta">
+          商品实付 ¥{{ fenToYuan(row.paidGoodsAmountFen) }}
+        </div></template
       >
       <template #status="{ row }"
         ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"

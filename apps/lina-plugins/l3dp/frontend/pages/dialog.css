@@ -1,0 +1,118 @@
+/* Shared portal styles for l3dp dialogs; host and other plugin components stay untouched. */
+.l3dp-dialog {
+  color: hsl(var(--foreground));
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  border-radius: 12px;
+}
+
+.l3dp-dialog .l3dp-dialog-section {
+  min-width: 0;
+  overflow: hidden;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+}
+
+.l3dp-dialog .l3dp-dialog-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.l3dp-dialog .l3dp-dialog-section-heading h3,
+.l3dp-dialog .l3dp-dialog-heading {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.l3dp-dialog .l3dp-dialog-kicker {
+  font-size: 12px;
+  line-height: 20px;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-dialog .l3dp-dialog-record {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+.l3dp-dialog .l3dp-dialog-summary {
+  padding: 20px;
+  background: hsl(var(--primary) / 3.5%);
+  border: 1px solid hsl(var(--primary) / 15%);
+  border-radius: 10px;
+}
+
+.l3dp-dialog .l3dp-dialog-note {
+  padding: 12px 16px;
+  font-size: 12px;
+  line-height: 20px;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted) / 45%);
+  border-radius: 8px;
+}
+
+.l3dp-dialog .l3dp-dialog-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 24px;
+}
+
+.l3dp-dialog .l3dp-dialog-facts-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.l3dp-dialog .l3dp-dialog-facts dt {
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 20px;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-dialog .l3dp-dialog-facts dd {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.l3dp-dialog .l3dp-form-divider {
+  min-height: 0;
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+.l3dp-dialog .l3dp-form-divider .ant-divider {
+  margin: 4px 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
+/* This field's detailed validation can wrap to two lines in the desktop form. */
+.l3dp-dialog .l3dp-code-field.form-valid-error {
+  padding-bottom: 36px;
+}
+
+@media (max-width: 639px) {
+  .l3dp-dialog .l3dp-dialog-facts,
+  .l3dp-dialog .l3dp-dialog-facts-three {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .l3dp-dialog .l3dp-dialog-summary {
+    padding: 16px;
+  }
+
+  .l3dp-dialog .l3dp-dialog-section-heading {
+    padding: 14px 16px;
+  }
+}

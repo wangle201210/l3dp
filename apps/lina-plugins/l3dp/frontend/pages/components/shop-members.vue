@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Member, Shop } from "../catalog-client";
 
 import { computed, ref } from "vue";
@@ -142,14 +143,29 @@ async function toggle(row: Member) {
 <template>
   <Modal
     :title="title"
-    class="w-[660px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[660px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-shop-members"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
-    <p class="mb-5 text-sm text-muted-foreground">
+    <div v-if="shop" class="l3dp-dialog-summary mb-5">
+      <div class="text-base font-semibold">{{ shop.name }}</div>
+      <div class="l3dp-dialog-record mt-1 text-xs text-muted-foreground">
+        {{ shop.code }}
+      </div>
+    </div>
+    <p class="l3dp-dialog-note mb-5">
       关联已有账号后，该账号仅能查看本店业务。账号本身及角色权限在用户管理中维护。
     </p>
-    <Form v-if="hasAccessByCodes(['system:user:query'])" />
-    <Grid class="mt-4" table-title="已关联账号">
+    <section v-if="hasAccessByCodes(['system:user:query'])" class="mb-5">
+      <h3 class="l3dp-dialog-heading mb-4">添加关联账号</h3>
+      <Form />
+    </section>
+    <Grid
+      class="overflow-hidden rounded-[10px] border border-border"
+      table-title="已关联账号"
+    >
       <template #status="{ row }"
         ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
       /></template>

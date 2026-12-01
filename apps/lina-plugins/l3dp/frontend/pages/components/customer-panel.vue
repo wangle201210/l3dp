@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
+import { ref } from "vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { formatTimestamp } from "#/utils/time";
 import { listCustomers } from "../catalog-client";
 
-const [Grid] = useVbenVxeGrid({
+const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     schema: [
       {
@@ -14,9 +16,12 @@ const [Grid] = useVbenVxeGrid({
       },
     ],
     commonConfig: { labelWidth: 88 },
-    wrapperClass: "grid-cols-1 md:grid-cols-3",
+    wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-3",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
       { field: "id", title: "客户编号", width: 120 },
       { field: "hostUserId", title: "账号ID", width: 140 },
@@ -59,16 +64,22 @@ const [Grid] = useVbenVxeGrid({
     id: "l3dp-customer-grid",
   },
 });
+const panel = ref<HTMLElement>();
+useGridLayout(panel, () => {
+  void gridApi.grid.recalculate(true);
+});
 </script>
 
 <template>
-  <div class="min-h-[520px]" data-testid="l3dp-customer-panel">
-    <div
-      class="mb-4 rounded-lg border border-primary/15 bg-primary/5 px-4 py-3 text-sm text-muted-foreground"
-    >
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-customer-panel">
+    <div class="l3dp-policy">
       客户首次扫码后永久归属该商户，重复扫码不会改变归属。未绑定客户按平台直客展示。
     </div>
-    <Grid class="h-[520px]" table-title="客户与商户归属"
+    <Grid
+      class="l3dp-grid h-[520px]"
+      :separator="false"
+      grid-class="p-0"
+      table-title="客户与商户归属"
       ><template #shop="{ row }"
         ><span v-if="row.shopId" class="font-medium"
           >{{ row.shopName

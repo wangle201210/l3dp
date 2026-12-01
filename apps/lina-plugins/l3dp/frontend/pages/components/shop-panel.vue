@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGridLayout } from "../use-grid-layout";
 import type { Shop } from "../catalog-client";
 
 import { onMounted, ref } from "vue";
@@ -36,9 +37,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     commonConfig: { labelWidth: 72 },
-    wrapperClass: "grid-cols-1 md:grid-cols-3",
+    wrapperClass: "grid-cols-1 md:grid-cols-2 xl:grid-cols-3",
   },
   gridOptions: {
+    align: "left",
+    border: false,
+    showOverflow: "tooltip",
     columns: [
       {
         field: "name",
@@ -102,6 +106,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
 });
 
+const panel = ref<HTMLElement>();
+useGridLayout(panel, () => {
+  void gridApi.grid.recalculate(true);
+});
 onMounted(async () => {
   statuses.value =
     await useDictStore().getDictOptionsAsync("l3dp_record_status");
@@ -138,8 +146,13 @@ async function remove(row: Shop) {
 </script>
 
 <template>
-  <div class="min-h-[520px]" data-testid="l3dp-shop-panel">
-    <Grid class="h-[520px]" table-title="商户资料">
+  <div ref="panel" class="l3dp-panel" data-testid="l3dp-shop-panel">
+    <Grid
+      class="l3dp-grid h-[520px]"
+      :separator="false"
+      grid-class="p-0"
+      table-title="商户资料"
+    >
       <template #toolbar-tools>
         <a-button
           v-if="hasAccessByCodes(['l3dp:shops:write'])"

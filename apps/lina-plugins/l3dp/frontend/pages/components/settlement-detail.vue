@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Statement, StatementItem } from "../finance-client";
 
 import { ref } from "vue";
@@ -26,6 +27,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: "paidGoodsAmountFen",
         title: "商品实付（元）",
         width: 160,
+        align: "right",
         formatter: ({ cellValue }: { cellValue: number }) =>
           `¥${fenToYuan(cellValue)}`,
       },
@@ -40,6 +42,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: "commissionAmountFen",
         title: "佣金（元）",
         width: 150,
+        align: "right",
         formatter: ({ cellValue }: { cellValue: number }) =>
           `¥${fenToYuan(cellValue)}`,
       },
@@ -89,40 +92,61 @@ const [Modal, detailApi] = useVbenModal({
 
 <template>
   <Modal
-    class="w-[950px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[980px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-settlement-detail"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
-    <div
-      v-if="statement"
-      class="mb-5 rounded-lg border border-border bg-muted/25 p-4"
-    >
-      <div class="flex flex-wrap justify-between gap-3">
-        <div>
-          <div class="font-semibold">{{ statement.settlementNo }}</div>
-          <div class="mt-1 text-sm text-muted-foreground">
-            {{ statement.periodStart }} 至
-            {{ statement.periodEnd }}（不含结束日）
-          </div>
+    <template v-if="statement">
+      <div class="mb-5">
+        <div class="l3dp-dialog-kicker mb-1">商户周结</div>
+        <h2 class="l3dp-dialog-record m-0 text-lg font-semibold leading-7">
+          {{ statement.settlementNo }}
+        </h2>
+        <div class="mt-2 text-xs text-muted-foreground">
+          {{ statement.periodStart }} 至 {{ statement.periodEnd }}（不含结束日）
         </div>
-        <div class="text-right">
-          <div class="text-xs text-muted-foreground">佣金合计</div>
-          <div class="mt-1 text-2xl font-semibold tabular-nums text-primary">
+      </div>
+      <div class="l3dp-dialog-summary mb-5 grid gap-5 sm:grid-cols-3">
+        <div>
+          <div class="l3dp-dialog-kicker">佣金合计</div>
+          <div
+            class="mt-1 text-[28px] font-semibold leading-9 tabular-nums text-primary"
+          >
             ¥{{ fenToYuan(statement.commissionAmountFen) }}
           </div>
         </div>
+        <div class="sm:border-l sm:border-primary/10 sm:pl-6">
+          <div class="l3dp-dialog-kicker">商品实付合计</div>
+          <div class="mt-2 text-lg font-semibold tabular-nums">
+            ¥{{ fenToYuan(statement.paidGoodsAmountFen) }}
+          </div>
+        </div>
+        <div class="sm:border-l sm:border-primary/10 sm:pl-6">
+          <div class="l3dp-dialog-kicker">结算订单</div>
+          <div class="mt-2 text-lg font-semibold tabular-nums">
+            {{ statement.orderCount }}
+            <span class="ml-1 text-xs font-normal text-muted-foreground"
+              >笔订单</span
+            >
+          </div>
+        </div>
       </div>
-      <div
-        class="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-sm text-muted-foreground"
+      <dl
+        v-if="statement.paidAt || statement.paymentReference"
+        class="l3dp-dialog-facts mb-5 rounded-[10px] border border-border px-5 py-4"
       >
-        <span>{{ statement.orderCount }} 笔订单</span
-        ><span>商品实付合计 ¥{{ fenToYuan(statement.paidGoodsAmountFen) }}</span
-        ><span v-if="statement.paidAt"
-          >打款时间 {{ formatTimestamp(statement.paidAt) }}</span
-        ><span v-if="statement.paymentReference"
-          >凭证 {{ statement.paymentReference }}</span
-        >
-      </div>
-    </div>
-    <Grid table-title="逐单佣金快照" />
+        <div v-if="statement.paidAt">
+          <dt>打款时间</dt>
+          <dd>{{ formatTimestamp(statement.paidAt) }}</dd>
+        </div>
+        <div v-if="statement.paymentReference">
+          <dt>打款凭证</dt>
+          <dd class="l3dp-dialog-record">{{ statement.paymentReference }}</dd>
+        </div>
+      </dl>
+    </template>
+    <div class="l3dp-dialog-section"><Grid table-title="逐单佣金快照" /></div>
   </Modal>
 </template>

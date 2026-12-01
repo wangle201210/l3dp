@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Factory, FactoryInput } from "../catalog-client";
 
 import { computed, ref } from "vue";
@@ -14,9 +15,17 @@ const title = computed(() => (current.value ? "编辑工厂" : "新增工厂"));
 const dictStore = useDictStore();
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
-  wrapperClass: "grid-cols-1 md:grid-cols-2",
+  wrapperClass: "grid-cols-1 gap-x-6 md:grid-cols-2",
   commonConfig: { labelWidth: 88, componentProps: { class: "w-full" } },
   schema: [
+    {
+      fieldName: "factoryProfileSection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "工厂资料" }),
+    },
     {
       fieldName: "code",
       label: "工厂编码",
@@ -44,6 +53,14 @@ const [Form, formApi] = useVbenForm({
       component: "Input",
       rules: "required",
       componentProps: { maxlength: 32 },
+    },
+    {
+      fieldName: "factoryPickupSection",
+      component: "Divider",
+      hideLabel: true,
+      formItemClass: "md:col-span-2 l3dp-form-divider",
+      componentProps: { orientation: "left", plain: true },
+      renderComponentContent: () => ({ default: () => "取件地址与协调" }),
     },
     {
       fieldName: "province",
@@ -155,8 +172,11 @@ async function save() {
 <template>
   <Modal
     :title="title"
-    class="w-[720px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[720px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-factory-modal"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
     ><Form
   /></Modal>
 </template>

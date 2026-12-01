@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Order } from "../order-client";
 
 import { ref } from "vue";
@@ -93,10 +94,24 @@ async function search(keyword: string) {
 </script>
 
 <template>
-  <Modal class="w-[600px] max-w-[calc(100vw-32px)]"
-    ><p class="mb-5 text-sm leading-6 text-muted-foreground">
+  <Modal
+    class="l3dp-dialog w-[600px] max-w-[calc(100vw-32px)]"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
+  >
+    <div v-if="order" class="l3dp-dialog-summary mb-5">
+      <div class="l3dp-dialog-kicker">打印订单</div>
+      <div class="l3dp-dialog-record mt-1 text-base font-semibold">
+        {{ order.orderNo }}
+      </div>
+      <div class="mt-2 text-xs text-muted-foreground">
+        {{ order.factoryName || "尚未分配承接工厂" }}
+      </div>
+    </div>
+    <Form />
+    <p class="l3dp-dialog-note mb-0 mt-4">
       工厂需能承接订单全部模型与材料。开始生产后不能通过改派回退生产状态。
     </p>
-    <Form
-  /></Modal>
+  </Modal>
 </template>

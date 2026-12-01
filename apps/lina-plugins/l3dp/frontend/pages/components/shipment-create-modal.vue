@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import { ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { Alert, message } from "ant-design-vue";
@@ -93,11 +94,18 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 <template>
   <Modal
-    class="w-[620px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[640px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-shipment-create"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
+    <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <h3 class="l3dp-dialog-heading">寄件预约信息</h3>
+      <span class="text-xs text-muted-foreground">订单 #{{ orderId }}</span>
+    </div>
     <Alert
-      class="mb-5"
+      class="mb-6 rounded-lg"
       type="info"
       show-icon
       message="平台统一向顺丰预约，寄件地址使用承接工厂资料，收件地址使用订单快照。运单由顺丰返回。"

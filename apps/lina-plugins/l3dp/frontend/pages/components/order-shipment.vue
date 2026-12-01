@@ -97,12 +97,9 @@ async function act(action: "retry" | "cancel" | "handover") {
 }
 </script>
 <template>
-  <section
-    class="my-6 rounded-lg border border-border p-5"
-    data-testid="l3dp-order-shipment"
-  >
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h3 class="m-0 font-semibold">顺丰寄件与物流</h3>
+  <section class="l3dp-dialog-section my-5" data-testid="l3dp-order-shipment">
+    <div class="l3dp-dialog-section-heading">
+      <h3>顺丰寄件与物流</h3>
       <Space
         ><Button size="small" :loading="loading" @click="load">刷新物流</Button
         ><Button
@@ -119,101 +116,109 @@ async function act(action: "retry" | "cancel" | "handover") {
         ></Space
       >
     </div>
-    <Skeleton v-if="loading" :paragraph="{ rows: 2 }" active />
-    <Alert
-      v-else-if="failed"
-      type="warning"
-      show-icon
-      message="暂时无法读取物流信息，请刷新后重试。"
-    />
-    <template v-else-if="detail?.shipment.id">
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
-        <div class="space-y-2">
-          <div class="flex items-center gap-3">
-            <DictTag
-              :dicts="statuses"
-              :value="detail.shipment.status"
-              :fallback="detail.shipment.status"
-            /><span class="text-sm font-medium">{{
-              detail.shipment.trackingNo || "等待顺丰返回运单号"
-            }}</span>
-          </div>
-          <div class="text-xs text-muted-foreground">
-            {{ detail.shipment.requestNo }}
-          </div>
-        </div>
-        <Space v-if="canWrite" wrap
-          ><Popconfirm
-            v-if="
-              !detail.shipment.handedOverAt &&
-              ['ordered', 'picked_up', 'delivered'].includes(
-                detail.shipment.status,
-              )
-            "
-            title="确认工厂已向顺丰交件？此操作仅登记交件，不改变顺丰揽收或签收状态。"
-            @confirm="act('handover')"
-            ><Button size="small" :loading="busy"
-              >平台登记工厂已交件</Button
-            ></Popconfirm
-          ><Button
-            v-if="!['delivered', 'cancelled'].includes(detail.shipment.status)"
-            size="small"
-            :loading="busy"
-            @click="act('retry')"
-            >核对受理 / 重试</Button
-          ><Popconfirm
-            v-if="
-              !detail.shipment.pickedUpAt &&
-              !['delivered', 'cancelled'].includes(detail.shipment.status)
-            "
-            title="向顺丰申请取消本次寄件？须顺丰确认后方可重新预约。"
-            @confirm="act('cancel')"
-            ><Button size="small" danger :loading="busy"
-              >取消寄件</Button
-            ></Popconfirm
-          ></Space
-        >
-      </div>
-      <p
-        v-if="detail.shipment.handedOverAt"
-        class="mb-4 text-xs text-muted-foreground"
-      >
-        工厂交件登记：{{ formatTimestamp(detail.shipment.handedOverAt) }}
-      </p>
+    <div class="p-4 sm:p-5">
+      <Skeleton v-if="loading" :paragraph="{ rows: 2 }" active />
       <Alert
-        v-if="detail.shipment.lastError && !merchant"
-        class="mb-4"
+        v-else-if="failed"
         type="warning"
         show-icon
-        :message="detail.shipment.lastError"
+        message="暂时无法读取物流信息，请刷新后重试。"
       />
-      <Timeline v-if="detail.events.length" class="mt-5"
-        ><TimelineItem
-          v-for="(item, index) in detail.events"
-          :key="`${item.at}-${index}`"
-          ><div class="flex flex-wrap gap-3">
-            <span class="text-sm font-medium">{{
-              eventTypes.find((option) => option.value === item.type)?.label ||
-              item.type
-            }}</span
-            ><time class="text-xs text-muted-foreground">{{
-              formatTimestamp(item.at)
-            }}</time>
+      <template v-else-if="detail?.shipment.id">
+        <div class="mb-4 flex flex-wrap items-start justify-between gap-4">
+          <div class="space-y-2">
+            <div class="flex items-center gap-3">
+              <DictTag
+                :dicts="statuses"
+                :value="detail.shipment.status"
+                :fallback="detail.shipment.status"
+              /><span class="l3dp-dialog-record text-base font-semibold">{{
+                detail.shipment.trackingNo || "等待顺丰返回运单号"
+              }}</span>
+            </div>
+            <div class="l3dp-dialog-record text-xs text-muted-foreground">
+              {{ detail.shipment.requestNo }}
+            </div>
           </div>
-          <p class="mb-0 mt-1 text-sm text-muted-foreground">
-            {{ item.description }}
-          </p></TimelineItem
-        ></Timeline
-      >
-      <p v-else class="mb-0 text-sm text-muted-foreground">
-        暂无物流轨迹。签收后仍需客户或平台确认订单完成。
-      </p>
-    </template>
-    <Empty
-      v-else
-      description="尚未预约寄件"
-      :image="Empty.PRESENTED_IMAGE_SIMPLE"
-    />
+          <Space v-if="canWrite" wrap
+            ><Popconfirm
+              v-if="
+                !detail.shipment.handedOverAt &&
+                ['ordered', 'picked_up', 'delivered'].includes(
+                  detail.shipment.status,
+                )
+              "
+              title="确认工厂已向顺丰交件？此操作仅登记交件，不改变顺丰揽收或签收状态。"
+              @confirm="act('handover')"
+              ><Button size="small" :loading="busy"
+                >平台登记工厂已交件</Button
+              ></Popconfirm
+            ><Button
+              v-if="
+                !['delivered', 'cancelled'].includes(detail.shipment.status)
+              "
+              size="small"
+              :loading="busy"
+              @click="act('retry')"
+              >核对受理 / 重试</Button
+            ><Popconfirm
+              v-if="
+                !detail.shipment.pickedUpAt &&
+                !['delivered', 'cancelled'].includes(detail.shipment.status)
+              "
+              title="向顺丰申请取消本次寄件？须顺丰确认后方可重新预约。"
+              @confirm="act('cancel')"
+              ><Button size="small" danger :loading="busy"
+                >取消寄件</Button
+              ></Popconfirm
+            ></Space
+          >
+        </div>
+        <p
+          v-if="detail.shipment.handedOverAt"
+          class="mb-4 text-xs text-muted-foreground"
+        >
+          工厂交件登记：{{ formatTimestamp(detail.shipment.handedOverAt) }}
+        </p>
+        <Alert
+          v-if="detail.shipment.lastError && !merchant"
+          class="mb-4"
+          type="warning"
+          show-icon
+          :message="detail.shipment.lastError"
+        />
+        <Timeline
+          v-if="detail.events.length"
+          class="mt-5 rounded-lg bg-muted/25 px-4 pb-1 pt-5"
+          ><TimelineItem
+            v-for="(item, index) in detail.events"
+            :key="`${item.at}-${index}`"
+            ><div
+              class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
+            >
+              <span class="text-sm font-medium">{{
+                eventTypes.find((option) => option.value === item.type)
+                  ?.label || item.type
+              }}</span
+              ><time class="text-xs text-muted-foreground">{{
+                formatTimestamp(item.at)
+              }}</time>
+            </div>
+            <p class="mb-0 mt-1 text-sm text-muted-foreground">
+              {{ item.description }}
+            </p></TimelineItem
+          ></Timeline
+        >
+        <p v-else class="mb-0 text-sm text-muted-foreground">
+          暂无物流轨迹。签收后仍需客户或平台确认订单完成。
+        </p>
+      </template>
+      <Empty
+        v-else
+        description="尚未预约寄件"
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+      />
+    </div>
     <Create v-if="canWrite" @saved="saved" />
   </section>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import type { Review } from "../support-client";
 
 import { ref } from "vue";
@@ -69,20 +70,30 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 
 <template>
-  <Modal class="w-[640px] max-w-[calc(100vw-32px)]"
-    ><div
-      v-if="review"
-      class="mb-5 rounded-lg border border-border bg-muted/25 p-4"
-    >
-      <div class="mb-3 flex items-center justify-between">
-        <span class="text-sm text-muted-foreground"
-          >订单 #{{ review.orderId }} · 客户 #{{ review.customerId }}</span
-        ><Rate :value="review.score" disabled />
+  <Modal
+    class="l3dp-dialog w-[660px] max-w-[calc(100vw-32px)]"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
+  >
+    <section v-if="review" class="l3dp-dialog-section mb-6">
+      <div class="l3dp-dialog-section-heading">
+        <h3>客户原评</h3>
+        <Rate :value="review.score" disabled class="!text-base" />
       </div>
-      <p class="m-0 whitespace-pre-wrap break-words text-sm leading-6">
-        {{ review.content || "客户未填写评价内容" }}
-      </p>
-    </div>
-    <Form
-  /></Modal>
+      <div class="p-4 sm:p-5">
+        <div
+          class="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+        >
+          <span>订单 #{{ review.orderId }}</span
+          ><span>客户 #{{ review.customerId }}</span>
+        </div>
+        <p class="m-0 whitespace-pre-wrap break-words text-sm leading-7">
+          {{ review.content || "客户未填写评价内容" }}
+        </p>
+      </div>
+    </section>
+    <h3 class="l3dp-dialog-heading mb-4">平台处理</h3>
+    <Form />
+  </Modal>
 </template>

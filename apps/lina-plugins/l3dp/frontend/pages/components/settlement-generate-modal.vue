@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../dialog.css";
 import { useVbenModal } from "@vben/common-ui";
 import { Alert, message } from "ant-design-vue";
 import { useVbenForm } from "#/adapter/form";
@@ -78,15 +79,25 @@ async function searchShops(keyword: string) {
 
 <template>
   <Modal
-    class="w-[560px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog w-[580px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-settlement-generate-modal"
+    content-class="p-5 sm:p-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
+    footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
+    <div class="mb-5 flex items-center justify-between gap-3">
+      <h3 class="l3dp-dialog-heading">结算范围</h3>
+      <span
+        class="rounded-md bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary"
+        >每周日 24:00</span
+      >
+    </div>
+    <Form />
     <Alert
-      class="mb-5"
+      class="mt-4 rounded-lg"
       type="info"
       show-icon
       message="仅纳入截止时刻前已完成且未结算的订单，并补入历史漏结订单。生成结算单不会执行打款。"
     />
-    <Form />
   </Modal>
 </template>

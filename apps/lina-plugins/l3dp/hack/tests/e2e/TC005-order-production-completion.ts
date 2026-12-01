@@ -115,7 +115,7 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       expect(customerId).toBeGreaterThan(0);
       modelId = Number(
         queryPgScalar(
-          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,sha256,extension,parse_status,parse_version,base_metrics,parsed_at,next_action_at) VALUES (${customerId},'E2E-${stamp}','${String(stamp).padStart(64, "0")}','stl','ready','fixture','{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}',CURRENT_TIMESTAMP,'2099-01-01') RETURNING id`,
+          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,sha256,extension,size_bytes,parse_status,parse_version,base_metrics,parsed_at,next_action_at) VALUES (${customerId},'E2E-${stamp}','${String(stamp).padStart(64, "0")}','stl',214,'ready','fixture','{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}',CURRENT_TIMESTAMP,'2099-01-01') RETURNING id`,
         ),
       );
       expect(modelId).toBeGreaterThan(0);

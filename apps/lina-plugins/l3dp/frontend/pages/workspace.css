@@ -1,0 +1,323 @@
+/* Plugin-local workspace surfaces; host navigation and theme remain owned by LinaPro. */
+.l3dp-workspace {
+  --l3dp-line: hsl(var(--border));
+  --l3dp-surface: hsl(var(--card));
+  --l3dp-subtle: hsl(var(--muted) / 42%);
+
+  min-width: 0;
+  color: hsl(var(--foreground));
+}
+
+.l3dp-workspace .l3dp-page-heading {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 4px 2px 20px;
+}
+
+.l3dp-workspace .l3dp-eyebrow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-workspace .l3dp-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+  border-radius: 6px;
+}
+
+.l3dp-workspace h1 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+
+.l3dp-workspace .l3dp-page-description {
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-workspace .l3dp-workflow {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-workspace .l3dp-workflow span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.l3dp-workspace .l3dp-surface {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--l3dp-surface);
+  border: 1px solid var(--l3dp-line);
+  border-radius: 10px;
+  box-shadow: 0 2px 5px hsl(var(--foreground) / 2.5%);
+}
+
+.l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav {
+  padding: 0 20px;
+  margin: 0;
+}
+
+.l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav .ant-tabs-tab {
+  padding: 17px 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.l3dp-workspace .l3dp-nav-label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.l3dp-workspace .l3dp-panel {
+  min-width: 0;
+  padding: 18px 20px 12px;
+}
+
+.l3dp-workspace .l3dp-grid {
+  min-width: 0;
+  height: 520px;
+}
+
+.l3dp-workspace .l3dp-main-tabs .ant-tabs-content-holder,
+.l3dp-workspace .ant-tabs-tabpane {
+  min-width: 0;
+}
+
+.l3dp-workspace .l3dp-grid .vxe-header--column {
+  height: 40px;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  background: var(--l3dp-subtle);
+}
+
+.l3dp-workspace .l3dp-grid .vxe-body--column {
+  padding-top: 11px;
+  padding-bottom: 11px;
+  font-size: 13px;
+}
+
+.l3dp-workspace .l3dp-grid .vxe-table--render-default {
+  --vxe-ui-table-border-color: var(--l3dp-line);
+  --vxe-ui-table-row-hover-background-color: hsl(var(--primary) / 3.5%);
+}
+
+.l3dp-workspace .l3dp-record-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.l3dp-workspace .l3dp-money {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.l3dp-workspace .l3dp-policy {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: hsl(var(--muted-foreground));
+  background: var(--l3dp-subtle);
+  border: 1px solid var(--l3dp-line);
+  border-radius: 7px;
+}
+
+.l3dp-workspace .l3dp-merchant-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 18px;
+  align-items: start;
+}
+
+.l3dp-workspace .l3dp-merchant-aside {
+  display: grid;
+  gap: 16px;
+}
+
+.l3dp-workspace .l3dp-side-section {
+  padding: 20px;
+}
+
+.l3dp-workspace .l3dp-section-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 18px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.l3dp-workspace .l3dp-shop-terms {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 24px;
+  padding-left: 24px;
+  border-left: 1px solid var(--l3dp-line);
+}
+
+.l3dp-workspace .l3dp-shop-terms dt,
+.l3dp-workspace .l3dp-contact dt {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-workspace .l3dp-shop-terms dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.l3dp-workspace .l3dp-contact {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+}
+
+.l3dp-workspace .l3dp-contact dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.l3dp-workspace .l3dp-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  padding: 16px 10px;
+  text-align: center;
+  background: var(--l3dp-subtle);
+  border: 1px dashed var(--l3dp-line);
+  border-radius: 8px;
+}
+
+.l3dp-workspace
+  .l3dp-grid
+  .vxe-table--render-default
+  .vxe-body--column:not(.col--ellipsis) {
+  padding: 11px 0;
+}
+
+.l3dp-workspace .l3dp-grid .vxe-toolbar {
+  height: auto;
+  min-height: 48px;
+  padding: 10px 0;
+}
+
+/* Margin is excluded from VXE's height budget; wrapper padding is measured. */
+.l3dp-workspace .l3dp-grid .vxe-pager {
+  margin-top: 0;
+}
+
+.l3dp-workspace .l3dp-grid .vxe-grid--pager-wrapper {
+  padding-top: 8px;
+}
+
+.l3dp-workspace .l3dp-cell-meta {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: hsl(var(--muted-foreground));
+}
+
+.l3dp-workspace .l3dp-grid .vxe-table--header-wrapper {
+  background: var(--l3dp-subtle);
+}
+
+@media (max-width: 1199px) {
+  .l3dp-workspace .l3dp-merchant-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .l3dp-workspace .l3dp-merchant-aside {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .l3dp-workspace .l3dp-panel {
+    padding: 12px;
+  }
+
+  .l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav {
+    padding: 0 12px;
+  }
+
+  .l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav .ant-tabs-tab {
+    padding: 14px 0;
+  }
+
+  .l3dp-workspace .l3dp-page-heading {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .l3dp-workspace h1 {
+    font-size: 21px;
+  }
+
+  .l3dp-workspace .l3dp-workflow {
+    display: none;
+  }
+
+  .l3dp-workspace .l3dp-shop-terms {
+    flex: 1;
+    padding: 12px 0 0;
+    margin: 0;
+    border-top: 1px solid var(--l3dp-line);
+    border-left: 0;
+  }
+
+  .l3dp-workspace .l3dp-merchant-aside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.l3dp-workspace .l3dp-page-heading > div:first-child {
+  min-width: 0;
+}
+
+@media (max-width: 1023px) {
+  .l3dp-workspace .l3dp-workflow {
+    display: none;
+  }
+}
