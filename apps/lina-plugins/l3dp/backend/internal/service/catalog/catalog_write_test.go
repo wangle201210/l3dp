@@ -98,14 +98,14 @@ func TestMaterialPrecisionAndOrdering(t *testing.T) {
 	}
 }
 
-// TestShopCodeReservesScenePrefix rejects codes that cannot produce a real Mini Program code.
-func TestShopCodeReservesScenePrefix(t *testing.T) {
+// TestShopCodeFitsH5Landing rejects codes that cannot form a bounded H5 merchant landing URL.
+func TestShopCodeFitsH5Landing(t *testing.T) {
 	for _, v := range []string{"shop-001", "A_b9", "123"} {
 		if !shopCode(v) {
 			t.Fatalf("rejected valid code %q", v)
 		}
 	}
-	for _, v := range []string{"", "shop with spaces", "门店一", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+	for _, v := range []string{"", "shop with spaces", "门店一", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
 		if shopCode(v) {
 			t.Fatalf("accepted invalid code %q", v)
 		}

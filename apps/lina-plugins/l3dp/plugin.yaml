@@ -1,6 +1,6 @@
 id: l3dp
 name: 速立印
-version: v0.4.0
+version: v0.5.0
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -11,6 +11,10 @@ author: l3dp
 license: Apache-2.0
 i18n:
   enabled: false
+public_assets:
+- source: frontend/public/client
+  mount: client
+  index: index.html
 dependencies:
   plugins:
   - id: linapro-extlogin-core

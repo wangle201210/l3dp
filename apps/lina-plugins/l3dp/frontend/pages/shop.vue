@@ -184,7 +184,7 @@ onMounted(() => {
                   <Image
                     :src="qrURL"
                     :width="160"
-                    alt="本店专属微信小程序接单码"
+                    alt="本店专属H5接单二维码"
                     class="rounded bg-white p-2"
                   />
                   <Button @click="downloadQRCode"

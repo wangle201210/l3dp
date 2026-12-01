@@ -1,11 +1,11 @@
 # l3dp source plugin
 
-`l3dp` contains the printing business backend and platform/merchant Web pages. Mini Program pages are outside this iteration; customer APIs are included. Business rules come from the repository's [requirements](../../../需求.md).
+`l3dp` contains the printing backend, platform/merchant workspaces and a standalone H5 customer client, replacing the former Mini Program scope. Business rules come from the repository's [requirements](../../../需求.md).
 
 ## Scope
 
 - Shops, merchant account mappings, factory process capabilities, materials, permanent customer attribution and owned address books.
-- WeChat login followed by explicit registration confirmation; optional nickname uses the host self-profile API, and phone belongs to the shipping address. Upload and checkout require confirmed registration.
+- WeChat web OAuth inside WeChat, official host account login outside WeChat, followed by explicit printing registration confirmation; optional nickname uses the host self-profile API, and phone belongs to the shipping address. Upload and checkout require confirmed registration.
 - Actual `STL`, `OBJ`, `3MF`, `STP` and `STEP` geometry through one pinned `volume3D` SDK worker, exact-decimal weight/price calculation and one immutable archive per model.
 - Confirmed quotation checkout, `WeChat Pay v3`, human review, pre-review/rejected full refunds and persisted recovery.
 - Platform-created `SF` pickup requests, factory handover, production progress and explicit completion after delivery.
@@ -64,10 +64,20 @@ Plugin browser cases live in `hack/tests/e2e/`; use the official `lina-e2e` runn
 
 ## Remaining integration boundaries
 
-Actual WeChat login/payment/refunds, production `SF` credentials and published Mini Program codes need live account validation. Local protocol tests exercise genuine signatures and encrypted callbacks against controlled HTTP fixtures; they do not move real funds. `SF` progress uses authenticated queries; unverified pushes are rejected.
+Actual public-account OAuth, JSAPI/H5 payment/refunds and production `SF` credentials need live account validation. Merchant QR codes are generated locally and point to the stable H5 entry. Local protocol tests exercise genuine signatures and encrypted callbacks against controlled HTTP fixtures; they do not move real funds. `SF` progress uses authenticated queries; unverified pushes are rejected.
 
 The file owner publishes `OpenMine` and `EnsureMineVisible`. Customer upload reuses the host upload capability; model registration and customer attachments require exact uploader and tenant ownership. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
 
 The current workspace uses real business queues and the official personal inbox. Automated payment/refund/shipment/settlement/support notifications are not implemented: `notifycap.Send` requires a current user and does not provide system-publisher/idempotent-delivery semantics. That gap is recorded in the [reuse audit](../../../官方能力复用核对.md); no fake messages, extra inbox, outbox, delivery markers or notification cron were added.
 
 This iteration uses Chinese only. Per the user's instruction, the official i18n scanner's single-language false positives remain recorded without changing its implementation. See [implementation progress](../../../实现进度.md) for current acceptance evidence and open items.
+
+## H5 customer client
+
+The standalone Vue 3 / Ant Design Vue client lives in `frontend/client`. It uses the official source-plugin `public_assets` gateway and relative assets with hash routing. It has no administrator shell or menus.
+
+Run `make build dir=apps/lina-plugins/l3dp` before `make dev` to generate embedded client assets; ordinary `make dev` does not run source-plugin build commands. The build reuses the installed host frontend dependencies and changes no host lock file. For local frontend-only editing, `pnpm --dir apps/lina-plugins/l3dp/frontend/client dev` starts port `15668` with API proxies to `19120`.
+
+Open `http://127.0.0.1:15667/x/l3dp/h5` (or core port `19120`). Merchant links append `?shopCode=YOUR_CODE`. The stable entry redirects to the current versioned asset; do not store versioned URLs in merchant QR codes. Configure `h5.siteUrl` with the deployed public origin; HTTPS is required outside local development.
+
+Inside WeChat the client starts public-account web OAuth and exchanges a one-time official handoff for host tokens. Outside WeChat it uses host account login/registration, then explicit printing registration confirmation. Payments select JSAPI or H5 by browser; the client never declares success from a redirect or bridge callback. Live credentials, authorized domains and real payment validation remain deployment prerequisites. See the [H5 integration guide](../../../H5客户端接入.md).

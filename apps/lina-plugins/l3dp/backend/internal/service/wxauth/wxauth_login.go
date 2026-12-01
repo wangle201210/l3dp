@@ -14,45 +14,45 @@ import (
 	"time"
 )
 
-// Login never trusts an openid, user identifier or profile supplied by the client.
-func (s *serviceImpl) Login(ctx context.Context, code string) (Session, error) {
+// exchange never trusts an openid, user identifier or profile supplied by the client.
+func (s *serviceImpl) exchange(ctx context.Context, code string) (*extlogin.LoginOutput, error) {
 	if strings.TrimSpace(code) == "" || len(code) > 512 {
-		return Session{}, domain.Invalid()
+		return nil, domain.Invalid()
 	}
-	if s.appID == "" {
-		return Session{}, domain.Unavailable(nil)
+	if s.config.AppID == "" {
+		return nil, domain.Unavailable(nil)
 	}
 	enabled, err := s.plugins.State().IsProviderEnabled(ctx, plugincap.PluginID(extidcap.OwnerPluginID))
 	if err != nil {
-		return Session{}, err
+		return nil, err
 	}
 	if !enabled {
-		return Session{}, domain.Unavailable(nil)
+		return nil, domain.Unavailable(nil)
 	}
-	identity, err := s.remote.WechatIdentity(ctx, code)
+	identity, err := s.remote.WechatOAuthIdentity(ctx, code)
 	if err != nil {
-		return Session{}, err
+		return nil, err
 	}
 	if identity.OpenID == "" {
-		return Session{}, domain.Invalid()
+		return nil, domain.Invalid()
 	}
-	principal := &extidcap.VerifiedIdentity{Provider: payment.Provider, Subject: s.appID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.appID, PluginID: "l3dp", IssuedAt: time.Now().UTC()}
+	principal := &extidcap.VerifiedIdentity{Provider: payment.Provider, Subject: s.config.AppID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: time.Now().UTC()}
 	if identity.UnionID != "" {
 		principal.SecondarySubjects = []extidspi.SecondarySubject{{Kind: extidspi.SubjectKindUnionID, Value: identity.UnionID}}
 	}
 	prepared, err := s.identities.Login().LoginPrepare(ctx, extidcap.LoginPrepareInput{Identity: principal, AllowAutoProvision: true})
 	if err != nil {
-		return Session{}, err
+		return nil, err
 	}
 	if prepared == nil || (prepared.Outcome != extidcap.LoginOutcomeLinked && prepared.Outcome != extidcap.LoginOutcomeProvisioned) {
-		return Session{}, domain.Denied()
+		return nil, domain.Denied()
 	}
 	out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: payment.Provider, Subject: principal.Subject})
 	if err != nil {
-		return Session{}, err
+		return nil, err
 	}
 	if out == nil || out.AccessToken == "" || out.PreToken != "" {
-		return Session{}, domain.Denied()
+		return nil, domain.Denied()
 	}
-	return Session{AccessToken: out.AccessToken, RefreshToken: out.RefreshToken}, nil
+	return out, nil
 }

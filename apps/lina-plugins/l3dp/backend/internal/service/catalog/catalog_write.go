@@ -80,9 +80,9 @@ func (s *serviceImpl) SaveShop(ctx context.Context, id int64, in ShopInput) (int
 	return id, nil
 }
 
-// shopCode reserves two of WeChat scene's 32 characters for the stable s= prefix.
+// shopCode accepts the stable database code alphabet used by the H5 merchant landing URL.
 func shopCode(value string) bool {
-	if len(value) < 1 || len(value) > 30 {
+	if len(value) < 1 || len(value) > 32 {
 		return false
 	}
 	for _, r := range value {

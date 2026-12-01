@@ -150,7 +150,7 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
       try {
         const prompt = await ui.qrConfirmation(createdID);
         await expect(
-          prompt.getByText("使用已发布的小程序入口生成本店正式微信接单码？", {
+          prompt.getByText("使用已配置的H5站点生成本店接单二维码？", {
             exact: true,
           }),
         ).toBeVisible();

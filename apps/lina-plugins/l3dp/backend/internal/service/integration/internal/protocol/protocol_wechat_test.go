@@ -1,4 +1,4 @@
-// This file validates real JSAPI v3 wire signatures, full refunds, code2session and authenticated AES-GCM notifications.
+// This file validates real JSAPI v3 wire signatures, full refunds, OAuth and authenticated AES-GCM notifications.
 
 package protocol
 
@@ -27,12 +27,12 @@ func TestTransportTimeoutAndContext(t *testing.T) {
 		}
 	})
 	started := time.Now()
-	if _, err := client.WechatIdentity(t.Context(), "code"); err == nil || time.Since(started) > 500*time.Millisecond {
+	if _, err := client.WechatOAuthIdentity(t.Context(), "code"); err == nil || time.Since(started) > 500*time.Millisecond {
 		t.Fatalf("provider timeout was not enforced: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := client.WechatIdentity(ctx, "code"); err == nil {
+	if _, err := client.WechatOAuthIdentity(ctx, "code"); err == nil {
 		t.Fatal("cancelled caller context was ignored")
 	}
 }
@@ -43,12 +43,12 @@ func TestWechatJSAPIProtocol(t *testing.T) {
 	var calls int
 	client := f.client(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path == "/sns/jscode2session" {
+		if r.URL.Path == "/sns/oauth2/access_token" {
 			q := r.URL.Query()
-			if q.Get("appid") != "wx-app" || q.Get("secret") != "identity-secret" || q.Get("js_code") != "login-code" || q.Get("grant_type") != "authorization_code" {
-				t.Errorf("wrong code2session request: %v", q)
+			if q.Get("appid") != "wx-app" || q.Get("secret") != "identity-secret" || q.Get("code") != "login-code" || q.Get("grant_type") != "authorization_code" {
+				t.Errorf("wrong OAuth request: %v", q)
 			}
-			f.respondWechat(w, http.StatusOK, `{"openid":"openid-1","unionid":"unionid-1","session_key":"must-not-leak"}`)
+			f.respondWechat(w, http.StatusOK, `{"openid":"openid-1","unionid":"unionid-1","access_token":"must-not-leak","scope":"snsapi_base"}`)
 			return
 		}
 		body := f.verifyRequest(r)
@@ -89,11 +89,11 @@ func TestWechatJSAPIProtocol(t *testing.T) {
 			f.respondWechat(w, http.StatusNotFound, `{}`)
 		}
 	})
-	identity, err := client.WechatIdentity(t.Context(), "login-code")
+	identity, err := client.WechatOAuthIdentity(t.Context(), "login-code")
 	if err != nil || identity.OpenID != "openid-1" || identity.UnionID != "unionid-1" {
 		t.Fatalf("identity: %+v %v", identity, err)
 	}
-	created, err := client.CreatePayment(t.Context(), PaymentRequest{Number: "PAY00001", OpenID: identity.OpenID, AmountFen: 1234, Description: "3D打印"})
+	created, err := client.CreatePayment(t.Context(), PaymentRequest{Channel: "jsapi", Number: "PAY00001", OpenID: identity.OpenID, AmountFen: 1234, Description: "3D打印"})
 	if err != nil || created.PrepayID != "actual-provider-prepay" {
 		t.Fatalf("create: %+v %v", created, err)
 	}
@@ -214,10 +214,10 @@ func TestMissingCredentialsAndTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = client.WechatIdentity(t.Context(), "code"); err == nil {
+	if _, err = client.WechatOAuthIdentity(t.Context(), "code"); err == nil {
 		t.Fatal("missing identity credentials accepted")
 	}
-	if _, err = client.CreatePayment(t.Context(), PaymentRequest{Number: "PAY00001", OpenID: "user", AmountFen: 1, Description: "print"}); err == nil {
+	if _, err = client.CreatePayment(t.Context(), PaymentRequest{Channel: "jsapi", Number: "PAY00001", OpenID: "user", AmountFen: 1, Description: "print"}); err == nil {
 		t.Fatal("missing payment credentials accepted")
 	}
 	if _, err = client.VerifyPayment(t.Context(), make(http.Header), []byte(`{}`)); err == nil {
@@ -230,7 +230,7 @@ func TestMissingCredentialsAndTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = client.WechatIdentity(t.Context(), "code"); err == nil || strings.Contains(err.Error(), "identity-secret") || strings.Contains(err.Error(), "secret=") {
+	if _, err = client.WechatOAuthIdentity(t.Context(), "code"); err == nil || strings.Contains(err.Error(), "identity-secret") || strings.Contains(err.Error(), "secret=") {
 		t.Fatalf("transport failure missing or leaked credentials: %v", err)
 	}
 }

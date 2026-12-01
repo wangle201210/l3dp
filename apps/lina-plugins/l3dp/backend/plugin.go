@@ -9,6 +9,7 @@ import (
 	assets "lina-plugin-l3dp"
 	catalogctrl "lina-plugin-l3dp/backend/internal/controller/catalog"
 	financectrl "lina-plugin-l3dp/backend/internal/controller/finance"
+	h5ctrl "lina-plugin-l3dp/backend/internal/controller/h5"
 	insightctrl "lina-plugin-l3dp/backend/internal/controller/insight"
 	logisticsctrl "lina-plugin-l3dp/backend/internal/controller/logistics"
 	modelctrl "lina-plugin-l3dp/backend/internal/controller/modeling"
@@ -34,7 +35,7 @@ func init() {
 	if err := p.Providers().ProvideExternalIdentity(payment.Provider); err != nil {
 		panic(err)
 	}
-	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: payment.Provider, DisplayName: "微信小程序", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true, MiniProgram: true}, Protocols: []string{"wechat-miniprogram"}})
+	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: payment.Provider, DisplayName: "微信公众号", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true}, Protocols: []string{"wechat-oauth"}})
 	if err := p.HTTP().RegisterRoutes(pluginhost.ExtensionPointHTTPRouteRegister, pluginhost.CallbackExecutionModeBlocking, func(ctx context.Context, registrar pluginhost.HTTPRegistrar) error {
 		return registerRoutes(ctx, registrar, menuFilter)
 	}); err != nil {
@@ -102,7 +103,15 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err != nil {
 		return err
 	}
+	landing, err := h5ctrl.NewV1(app.Login)
+	if err != nil {
+		return err
+	}
 	routes.Group(routes.APIPrefix(), func(g pluginhost.RouteGroup) {
+		g.Group("/", func(public pluginhost.RouteGroup) {
+			public.Middleware(middleware.HandlerResponse(), middleware.Ctx())
+			public.Bind(landing)
+		})
 		g.Group("/api/v1", func(g pluginhost.RouteGroup) {
 			g.Middleware(middleware.NeverDoneCtx(), middleware.HandlerResponse(), middleware.CORS(), middleware.RequestBodyLimit(), middleware.Ctx())
 			g.Bind(login)

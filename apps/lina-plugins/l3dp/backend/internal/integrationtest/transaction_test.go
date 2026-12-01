@@ -15,7 +15,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
-	"lina-plugin-l3dp/backend/internal/service/payment"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 )
 
 // TestCommercialLifecycle reaches settlement only after payment, approved review, production, real route delivery and explicit confirmation.
@@ -188,14 +188,14 @@ func TestCustomerIsolation(t *testing.T) {
 		ownerInput.AddressID = f.otherAddressID
 		_, err = f.orders.Place(f.ctx, ownerInput)
 		requireCode(t, err, domain.CodeNotFound)
-		otherPayments, err := payment.New(f.other, f.remote, transactionIdentity{}, transactionPlugins{}, payment.Config{AppID: "wx-fixture"})
+		otherPayments, err := payservice.New(f.other, f.remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
 		requireNoError(t, err)
-		_, err = otherPayments.Create(f.ctx, order.ID)
+		_, err = otherPayments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireCode(t, err, domain.CodeNotFound)
 		if len(f.remote.payments) != 0 {
 			t.Fatal("cross-customer create reached the provider")
 		}
-		payment, err := f.payments.Create(f.ctx, order.ID)
+		payment, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireNoError(t, err)
 		_, err = otherPayments.Get(f.ctx, payment.Number)
 		requireCode(t, err, domain.CodeNotFound)
@@ -275,7 +275,7 @@ func TestPaymentReviewQualification(t *testing.T) {
 		requireNoError(t, err)
 		requireCode(t, f.orders.Review(f.ctx, o.ID, o.Version, true, "unpaid"), domain.CodeConflict)
 		requireCode(t, f.orders.RequestRefund(f.ctx, o.ID, "unpaid"), domain.CodeConflict)
-		p, err := f.payments.Create(f.ctx, o.ID)
+		p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireNoError(t, err)
 		wrong := integration.PaymentResult{Number: p.Number, State: string(domain.Success), TransactionID: "wx-payment", AmountFen: 2500, PaidAt: time.Now().UTC()}
 		requireCode(t, f.payments.ApplyPayment(f.ctx, wrong), domain.CodeConflict)

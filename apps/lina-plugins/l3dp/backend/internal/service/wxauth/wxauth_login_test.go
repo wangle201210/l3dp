@@ -19,7 +19,7 @@ type identityProtocol struct {
 	verify func(context.Context, string) (integration.Identity, error)
 }
 
-func (p identityProtocol) WechatIdentity(ctx context.Context, code string) (integration.Identity, error) {
+func (p identityProtocol) WechatOAuthIdentity(ctx context.Context, code string) (integration.Identity, error) {
 	return p.verify(ctx, code)
 }
 
@@ -94,16 +94,16 @@ func TestLoginTrustBoundaries(t *testing.T) {
 				}
 				return &extlogin.LoginOutput{AccessToken: "host-access", RefreshToken: "host-refresh", PreToken: scenario.preToken}, nil
 			}}
-			svc, err := New(remote, owner, host, ownerGovernance{enabled: scenario.enabled}, "wx-app")
+			svc, err := New(remote, owner, host, ownerGovernance{enabled: scenario.enabled}, &testHandoff{}, Config{AppID: "wx-app"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := svc.Login(t.Context(), "one-use-code")
+			result, err := svc.(*serviceImpl).exchange(t.Context(), "one-use-code")
 			if scenario.wantTokens {
 				if err != nil || result.AccessToken != "host-access" || result.RefreshToken != "host-refresh" || exchanged != 1 {
 					t.Fatalf("host token exchange failed: %+v %v", result, err)
 				}
-			} else if err == nil || result.AccessToken != "" || result.RefreshToken != "" {
+			} else if err == nil || result != nil {
 				t.Fatalf("rejected identity returned session: %+v %v", result, err)
 			}
 			if !scenario.enabled && (verified != 0 || prepared != 0 || exchanged != 0) {

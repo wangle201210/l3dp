@@ -29,7 +29,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
-	"lina-plugin-l3dp/backend/internal/service/payment"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-l3dp/backend/internal/service/pricing"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
@@ -103,7 +103,7 @@ type transactionLinkage struct{ extidcap.LinkageService }
 
 func (transactionIdentity) Linkage() extidcap.LinkageService { return transactionLinkage{} }
 func (transactionLinkage) ListByUser(_ context.Context, userID int) ([]extidcap.LinkageDetail, error) {
-	return []extidcap.LinkageDetail{{UserID: userID, Provider: payment.Provider, Subject: "wx-fixture:openid-" + strconv.Itoa(userID)}}, nil
+	return []extidcap.LinkageDetail{{UserID: userID, Provider: payservice.Provider, Subject: "wx-fixture:openid-" + strconv.Itoa(userID)}}, nil
 }
 
 // transactionPlugins exposes provider enablement through the public owner capability instead of a production bypass.
@@ -124,7 +124,7 @@ type transactionFixture struct {
 	quotes         *transactionQuotes
 	remote         *transactionRemote
 	orders         ordering.Service
-	payments       payment.Service
+	payments       payservice.Service
 	logistics      logistics.Service
 	finance        finance.Service
 	addressID      int64
@@ -206,7 +206,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 	}
 	f.orders, err = ordering.New(f.actor, f.quotes, ordering.Config{})
 	requireNoError(t, err)
-	f.payments, err = payment.New(f.actor, f.remote, transactionIdentity{}, transactionPlugins{}, payment.Config{AppID: "wx-fixture"})
+	f.payments, err = payservice.New(f.actor, f.remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)
@@ -229,11 +229,11 @@ func (f *transactionFixture) order(t *testing.T, id int64) ordering.Order {
 }
 
 // placeAndPay exercises genuine order/payment creation and then applies one protocol-verified external result.
-func (f *transactionFixture) placeAndPay(t *testing.T, key string) (ordering.Order, payment.Payment, integration.PaymentResult) {
+func (f *transactionFixture) placeAndPay(t *testing.T, key string) (ordering.Order, payservice.Payment, integration.PaymentResult) {
 	t.Helper()
 	o, err := f.orders.Place(f.ctx, f.selection(key))
 	requireNoError(t, err)
-	p, err := f.payments.Create(f.ctx, o.ID)
+	p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: "jsapi"})
 	requireNoError(t, err)
 	if p.Status != string(domain.Waiting) || p.AmountFen != 2700 || len(f.remote.payments) == 0 {
 		t.Fatalf("payment creation did not persist the real commercial amount: %+v", p)

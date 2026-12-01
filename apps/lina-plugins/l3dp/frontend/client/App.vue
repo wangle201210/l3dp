@@ -1,0 +1,429 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  ConfigProvider,
+  Form,
+  Input,
+  Modal,
+  Spin,
+  message,
+} from "ant-design-vue";
+import zhCN from "ant-design-vue/es/locale/zh_CN";
+import {
+  HomeOutlined,
+  CloudUploadOutlined,
+  FileTextOutlined,
+  UserOutlined,
+  ArrowLeftOutlined,
+  AppstoreOutlined,
+} from "@ant-design/icons-vue";
+import {
+  account,
+  capabilities,
+  api,
+  errorText,
+  go,
+  loadAccount,
+  loadCapabilities,
+  loadDictionaries,
+  path,
+  pendingShopCode,
+  request,
+  saveSession,
+  session,
+  wechat,
+} from "./client";
+import type { Registration, Session } from "./types";
+import Home from "./views/Home.vue";
+import Quote from "./views/Quote.vue";
+import Orders from "./views/Orders.vue";
+import Mine from "./views/Mine.vue";
+import Support from "./views/Support.vue";
+import "./style.css";
+
+const route = ref(location.hash.replace(/^#\/?/, "") || "home");
+const top = computed(() => route.value.split(/[/?]/)[0]);
+const title = computed(
+  () =>
+    ({
+      home: "让想法，立刻成形",
+      quote: "在线打印",
+      orders: "我的订单",
+      mine: "我的",
+      address: "收货地址",
+      support: "帮助与客服",
+      notices: "平台公告",
+    })[top.value || "home"] || "速立印",
+);
+const authOpen = ref(false),
+  busy = ref(false),
+  starting = ref(true),
+  registering = ref(false),
+  authError = ref(""),
+  pageError = ref(""),
+  agreed = ref(false);
+const credentials = reactive({
+  username: "",
+  password: "",
+  email: "",
+  nickname: "",
+});
+const nav = [
+  { key: "home", text: "首页", icon: HomeOutlined },
+  { key: "quote", text: "在线打印", icon: CloudUploadOutlined },
+  { key: "orders", text: "订单", icon: FileTextOutlined },
+  { key: "mine", text: "我的", icon: UserOutlined },
+];
+const protectedPage = computed(() => top.value !== "home");
+let capabilitiesTimer: ReturnType<typeof setInterval> | undefined;
+function refreshCapabilities() {
+  void loadCapabilities();
+}
+watch(
+  [top, () => capabilities.notices, () => capabilities.loaded],
+  ([page, notices, loaded]) => {
+    if (page === "notices" && loaded && !notices) go("mine");
+  },
+);
+function changed() {
+  route.value = location.hash.replace(/^#\/?/, "") || "home";
+  window.scrollTo({ top: 0 });
+}
+async function ready() {
+  await loadAccount();
+  // A dictionary failure must not sign the customer out or manufacture labels.
+  await loadDictionaries().catch(() => {
+    pageError.value = "状态名称加载失败，请刷新重试。";
+  });
+}
+async function login() {
+  authError.value = "";
+  busy.value = true;
+  try {
+    if (registering.value)
+      await request(
+        "/api/v1/auth/register",
+        { method: "POST", body: credentials },
+        false,
+      );
+    const result = await request<Session>(
+      "/api/v1/auth/login",
+      {
+        method: "POST",
+        body: {
+          username: credentials.username,
+          password: credentials.password,
+          clientType: "mobile",
+        },
+      },
+      false,
+    );
+    if (!result.accessToken)
+      throw new Error("当前账号需要选择租户，请使用本平台账号登录。");
+    saveSession(result);
+    credentials.password = "";
+    await ready();
+    authOpen.value = false;
+  } catch (error) {
+    authError.value = errorText(error);
+  } finally {
+    busy.value = false;
+  }
+}
+function authorize() {
+  location.assign(
+    `${path("auth/wechat/authorize")}?${new URLSearchParams(pendingShopCode.value ? { shopCode: pendingShopCode.value } : {})}`,
+  );
+}
+async function confirmRegistration() {
+  busy.value = true;
+  pageError.value = "";
+  try {
+    account.registration = await api<Registration>("customer/registration", {
+      method: "POST",
+    });
+    message.success("注册完成，可以上传模型了");
+  } catch (error) {
+    pageError.value = errorText(error);
+  } finally {
+    busy.value = false;
+  }
+}
+async function logout() {
+  try {
+    await request("/api/v1/auth/logout", { method: "POST" });
+  } catch {
+    /* Local exit must remain available if the session already expired. */
+  }
+  saveSession(null);
+  agreed.value = false;
+  go("home");
+}
+onMounted(async () => {
+  window.addEventListener("hashchange", changed);
+  window.addEventListener("focus", refreshCapabilities);
+  capabilitiesTimer = setInterval(refreshCapabilities, 30000);
+  refreshCapabilities();
+  try {
+    const url = new URL(location.href),
+      handoff = url.searchParams.get("handoff");
+    const authFailure = url.searchParams.get("authError");
+    if (authFailure) {
+      pageError.value =
+        authFailure === "wechat_unavailable"
+          ? "微信登录暂未配置，请联系客服。"
+          : "微信授权未完成，请重新登录。";
+      url.searchParams.delete("authError");
+      history.replaceState(null, "", url);
+    }
+    if (handoff) {
+      url.searchParams.delete("handoff");
+      history.replaceState(null, "", url);
+      const result = await request<Session>(
+        "/x/linapro-extlogin-core/api/v1/handoff/exchange",
+        { method: "POST", body: { handoff } },
+        false,
+      );
+      if (!result.accessToken) throw new Error("当前登录未完成，请重新授权。");
+      saveSession(result);
+    }
+    if (session.value) await ready();
+  } catch (error) {
+    pageError.value = errorText(error);
+  } finally {
+    starting.value = false;
+  }
+});
+onUnmounted(() => {
+  window.removeEventListener("hashchange", changed);
+  window.removeEventListener("focus", refreshCapabilities);
+  clearInterval(capabilitiesTimer);
+});
+</script>
+
+<template>
+  <ConfigProvider
+    :locale="zhCN"
+    :theme="{
+      token: {
+        colorPrimary: '#1764e8',
+        borderRadius: 10,
+        fontFamily:
+          '-apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei, sans-serif',
+        controlHeight: 42,
+      },
+    }"
+  >
+    <div class="client-app">
+      <header class="app-header">
+        <a class="brand" href="#/home" aria-label="速立印首页"
+          ><span class="brand-mark"><AppstoreOutlined /></span
+          ><strong>速立印<span>3D PRINTING</span></strong></a
+        >
+        <nav class="desktop-nav" aria-label="主导航">
+          <Button
+            v-for="item in nav"
+            :key="item.key"
+            :type="top === item.key ? 'primary' : 'text'"
+            @click="go(item.key)"
+            >{{ item.text }}</Button
+          >
+        </nav>
+        <Button v-if="!session" class="header-account" @click="authOpen = true"
+          >登录 / 注册</Button
+        ><Button v-else type="text" class="header-account" @click="go('mine')"
+          ><UserOutlined />{{
+            account.profile?.nickname || account.profile?.username || "我的账号"
+          }}</Button
+        >
+      </header>
+      <main class="app-main">
+        <div v-if="top !== 'home'" class="page-heading">
+          <div>
+            <Button
+              v-if="
+                ['address', 'support', 'notices'].includes(top || '') ||
+                route.includes('/')
+              "
+              type="text"
+              aria-label="返回"
+              @click="go(top === 'orders' ? 'orders' : 'mine')"
+              ><ArrowLeftOutlined
+            /></Button>
+            <h1>{{ title }}</h1>
+          </div>
+          <span
+            v-if="account.registration?.shopId"
+            class="bound-shop"
+            data-testid="l3dp-h5-bound-shop"
+            >{{ account.shopName || "已绑定合作门店" }}</span
+          >
+        </div>
+        <Alert
+          v-if="pageError"
+          :message="pageError"
+          type="error"
+          show-icon
+          closable
+          @close="pageError = ''"
+        />
+        <Spin v-if="starting" class="page-loading" tip="正在加载…" />
+        <section
+          v-else-if="protectedPage && !session"
+          class="access-panel surface"
+        >
+          <CloudUploadOutlined class="access-icon" />
+          <h2>登录后，开启你的打印计划</h2>
+          <p>保存模型，查看报价，随时跟进制作进度。</p>
+          <Button
+            type="primary"
+            size="large"
+            data-testid="l3dp-h5-open-login"
+            @click="authOpen = true"
+            >{{ wechat ? "微信登录" : "账号登录 / 注册" }}</Button
+          >
+        </section>
+        <section
+          v-else-if="top === 'quote' && !account.registration?.registeredAt"
+          class="access-panel surface"
+          data-testid="l3dp-h5-registration-state"
+        >
+          <CloudUploadOutlined class="access-icon" />
+          <h2>欢迎使用速立印</h2>
+          <p>
+            确认注册后即可上传模型和下单。昵称可选，联系电话在收货地址填写。
+          </p>
+          <Checkbox v-model:checked="agreed"
+            >我确认开通打印服务，知晓先付款后审图、审图通过后不可退款</Checkbox
+          ><Button
+            type="primary"
+            :disabled="!agreed"
+            :loading="busy"
+            data-testid="l3dp-h5-registration-confirm"
+            @click="confirmRegistration"
+            >确认注册，开始打印</Button
+          >
+        </section>
+        <Spin
+          v-else-if="top === 'notices' && !capabilities.notices"
+          class="page-loading"
+          tip="正在加载…"
+        />
+        <Spin
+          v-else-if="top === 'notices' && !capabilities.notices"
+          class="page-loading"
+          tip="正在加载服务状态…"
+        />
+        <Home
+          v-else-if="top === 'home'"
+          :key="account.revision"
+          @login="authOpen = true"
+        />
+        <Quote v-else-if="top === 'quote'" :key="account.revision" />
+        <Orders
+          v-else-if="top === 'orders'"
+          :key="route + account.revision"
+          :order-id="Number(route.split('/')[1]) || 0"
+        />
+        <Mine
+          v-else-if="['mine', 'address', 'notices'].includes(top || '')"
+          :key="top + account.revision"
+          :view="top || 'mine'"
+          @logout="logout"
+        />
+        <Support v-else-if="top === 'support'" :key="account.revision" />
+        <section v-else class="access-panel">
+          <h2>页面不存在</h2>
+          <Button @click="go('home')">回到首页</Button>
+        </section>
+      </main>
+      <footer class="app-footer">速立印 · 从一份模型，到一件作品</footer>
+      <nav class="bottom-nav" aria-label="手机导航">
+        <button
+          v-for="item in nav"
+          :key="item.key"
+          :class="{ active: top === item.key }"
+          :data-testid="`l3dp-h5-nav-${item.key}`"
+          @click="go(item.key)"
+        >
+          <component :is="item.icon" /><span>{{ item.text }}</span>
+        </button>
+      </nav>
+      <Modal
+        v-model:open="authOpen"
+        :title="registering ? '创建账号' : '登录速立印'"
+        :footer="null"
+        :width="420"
+        :destroy-on-close="true"
+      >
+        <Alert
+          v-if="authError"
+          :message="authError"
+          type="error"
+          show-icon
+          data-testid="l3dp-h5-login-error"
+        />
+        <template v-if="wechat"
+          ><p class="muted">
+            使用微信网页授权登录，首次登录后确认打印业务注册。
+          </p>
+          <Button type="primary" block size="large" @click="authorize"
+            >微信授权登录</Button
+          ></template
+        >
+        <Form v-else layout="vertical" :model="credentials" @finish="login"
+          ><Form.Item
+            label="账号"
+            name="username"
+            :rules="[{ required: true, message: '请输入账号' }]"
+            ><Input
+              v-model:value="credentials.username"
+              autocomplete="username"
+              data-testid="l3dp-h5-login-username" /></Form.Item
+          ><Form.Item
+            label="密码"
+            name="password"
+            :rules="[{ required: true, message: '请输入密码' }]"
+            ><Input.Password
+              v-model:value="credentials.password"
+              :autocomplete="registering ? 'new-password' : 'current-password'"
+              data-testid="l3dp-h5-login-password" /></Form.Item
+          ><template v-if="registering"
+            ><Form.Item
+              label="邮箱"
+              name="email"
+              :rules="[
+                { required: true, type: 'email', message: '请输入有效邮箱' },
+              ]"
+              ><Input
+                v-model:value="credentials.email"
+                type="email"
+                autocomplete="email" /></Form.Item
+            ><Form.Item label="昵称（选填）"
+              ><Input
+                v-model:value="credentials.nickname"
+                :maxlength="64" /></Form.Item></template
+          ><Button
+            type="primary"
+            html-type="submit"
+            block
+            :loading="busy"
+            data-testid="l3dp-h5-login-submit"
+            >{{ registering ? "创建账号并登录" : "登录" }}</Button
+          ><Button
+            type="link"
+            block
+            @click="
+              registering = !registering;
+              authError = '';
+            "
+            >{{ registering ? "已有账号，去登录" : "还没有账号？注册" }}</Button
+          ></Form
+        >
+      </Modal>
+    </div>
+  </ConfigProvider>
+</template>

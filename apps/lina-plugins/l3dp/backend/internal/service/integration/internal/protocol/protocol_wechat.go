@@ -112,8 +112,9 @@ func (s *Client) wxRequest(ctx context.Context, method, path string, input any, 
 	return nil
 }
 
-// WechatIdentity sends the temporary code only to the deployment-owned official identity endpoint and never returns session_key.
-func (s *Client) WechatIdentity(ctx context.Context, code string) (Identity, error) {
+// WechatOAuthIdentity implements official-account web authorization, never returning OAuth credentials.
+// Primary reference: https://developers.weixin.qq.com/doc/service/guide/h5/auth.html
+func (s *Client) WechatOAuthIdentity(ctx context.Context, code string) (Identity, error) {
 	c := s.config.Wechat
 	if c.AppID == "" || c.AppSecret == "" {
 		return Identity{}, domain.Unavailable(nil)
@@ -121,8 +122,8 @@ func (s *Client) WechatIdentity(ctx context.Context, code string) (Identity, err
 	if !cleanNumber(code, 256) {
 		return Identity{}, domain.Invalid()
 	}
-	query := url.Values{"appid": {c.AppID}, "secret": {c.AppSecret}, "js_code": {code}, "grant_type": {"authorization_code"}}
-	data, _, status, err := s.remote(ctx, http.MethodGet, strings.TrimRight(c.IdentityBaseURL, "/")+"/sns/jscode2session?"+query.Encode(), nil, make(http.Header))
+	query := url.Values{"appid": {c.AppID}, "secret": {c.AppSecret}, "code": {code}, "grant_type": {"authorization_code"}}
+	data, _, status, err := s.remote(ctx, http.MethodGet, strings.TrimRight(c.IdentityBaseURL, "/")+"/sns/oauth2/access_token?"+query.Encode(), nil, make(http.Header))
 	if err != nil {
 		return Identity{}, err
 	}
@@ -130,11 +131,14 @@ func (s *Client) WechatIdentity(ctx context.Context, code string) (Identity, err
 		return Identity{}, domain.Unavailable(nil)
 	}
 	var reply struct {
-		OpenID    string `json:"openid"`
-		UnionID   string `json:"unionid"`
-		ErrorCode int    `json:"errcode"`
+		OpenID      string `json:"openid"`
+		UnionID     string `json:"unionid"`
+		AccessToken string `json:"access_token"`
+		Scope       string `json:"scope"`
+		Snapshot    int    `json:"is_snapshotuser"`
+		ErrorCode   int    `json:"errcode"`
 	}
-	if err = json.Unmarshal(data, &reply); err != nil || reply.ErrorCode != 0 || reply.OpenID == "" {
+	if err = json.Unmarshal(data, &reply); err != nil || reply.ErrorCode != 0 || reply.OpenID == "" || reply.AccessToken == "" || reply.Scope != "snsapi_base" || reply.Snapshot != 0 {
 		return Identity{}, domain.Unavailable(nil)
 	}
 	return Identity{OpenID: reply.OpenID, UnionID: reply.UnionID}, nil
@@ -143,11 +147,17 @@ func (s *Client) WechatIdentity(ctx context.Context, code string) (Identity, err
 // CreatePayment signs both the server request and the official client invocation parameter message.
 func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentCreated, error) {
 	c := s.config.Wechat
-	if !cleanNumber(in.Number, 32) || in.OpenID == "" || in.AmountFen <= 0 || in.Description == "" || len(in.Description) > 127 {
+	if !cleanNumber(in.Number, 32) || in.AmountFen <= 0 || in.Description == "" || len(in.Description) > 127 {
 		return PaymentCreated{}, domain.Invalid()
 	}
 	if c.PaymentNotifyURL == "" || !safeEndpoint(c.PaymentNotifyURL) {
 		return PaymentCreated{}, domain.Unavailable(nil)
+	}
+	if in.Channel == ChannelH5 {
+		return s.createH5Payment(ctx, in)
+	}
+	if in.Channel != ChannelJSAPI || in.OpenID == "" {
+		return PaymentCreated{}, domain.Invalid()
 	}
 	request := struct {
 		AppID       string   `json:"appid"`

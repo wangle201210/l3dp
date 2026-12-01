@@ -21,8 +21,13 @@ type SFConfig = protocol.SFConfig
 // Identity defines verified app identity.
 type Identity = protocol.Identity
 
-// QRCode defines actual official Mini Program code image.
-type QRCode = protocol.QRCode
+// PaymentChannel defines the supported official trade scenarios.
+type PaymentChannel = protocol.PaymentChannel
+
+const (
+	ChannelJSAPI PaymentChannel = protocol.ChannelJSAPI
+	ChannelH5    PaymentChannel = protocol.ChannelH5
+)
 
 // PaymentRequest defines persisted merchant payment request.
 type PaymentRequest = protocol.PaymentRequest
@@ -50,11 +55,9 @@ type ShipmentEvent = protocol.ShipmentEvent
 
 // Service performs one bounded remote operation; callers own persisted retries and local transactional state.
 type Service interface {
-	// WechatIdentity verifies a short-lived login code with code2session; it does not mint host tokens or create users.
-	WechatIdentity(context.Context, string) (Identity, error)
-	// CreateShopQRCode requests the official unlimited Mini Program code with scene=s=shopCode; missing app credentials or provider errors fail closed.
-	CreateShopQRCode(context.Context, string) (QRCode, error)
-	// CreatePayment signs an ordinary-merchant JSAPI v3 transaction and verifies the provider response before returning client parameters.
+	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
+	WechatOAuthIdentity(context.Context, string) (Identity, error)
+	// CreatePayment signs an ordinary-merchant JSAPI or H5 transaction and verifies the response before returning invocation data.
 	CreatePayment(context.Context, PaymentRequest) (PaymentCreated, error)
 	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state.
 	QueryPayment(context.Context, string) (PaymentResult, error)

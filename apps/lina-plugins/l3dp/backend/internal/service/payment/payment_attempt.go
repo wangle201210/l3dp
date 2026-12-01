@@ -4,6 +4,7 @@ package payment
 
 import (
 	"context"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -55,18 +56,26 @@ func (s *serviceImpl) payer(ctx context.Context) (string, error) {
 
 // project preserves integer fen and never exposes raw callbacks, keys or payer identity.
 func project(r *entity.Payment) Payment {
-	return Payment{ID: r.Id, Number: r.PaymentNo, OrderID: r.OrderId, Status: r.Status, AmountFen: r.AmountFen, PaidAt: domain.Milli(r.PaidAt)}
+	return Payment{Channel: Channel(r.Channel), ID: r.Id, Number: r.PaymentNo, OrderID: r.OrderId, Status: r.Status, AmountFen: r.AmountFen, PaidAt: domain.Milli(r.PaidAt)}
 }
 
 // Create persists the recovery source before issuing external I/O, and reuses the exact live merchant number.
-func (s *serviceImpl) Create(ctx context.Context, id int64) (Payment, error) {
+func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Payment, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
 		return Payment{}, err
 	}
-	openid, err := s.payer(ctx)
-	if err != nil {
-		return Payment{}, err
+	if in.Channel != integration.ChannelJSAPI && in.Channel != integration.ChannelH5 {
+		return Payment{}, domain.Invalid()
+	}
+	var openid string
+	if in.Channel == integration.ChannelJSAPI {
+		openid, err = s.payer(ctx)
+		if err != nil {
+			return Payment{}, err
+		}
+	} else if _, err = netip.ParseAddr(in.ClientIP); err != nil {
+		return Payment{}, domain.Invalid()
 	}
 	var row *entity.Payment
 	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
@@ -87,6 +96,9 @@ func (s *serviceImpl) Create(ctx context.Context, id int64) (Payment, error) {
 			return domain.Database(err)
 		}
 		if row != nil {
+			if Channel(row.Channel) != in.Channel {
+				return domain.Conflict()
+			}
 			return nil
 		}
 		var lines []*entity.OrderItem
@@ -115,17 +127,17 @@ func (s *serviceImpl) Create(ctx context.Context, id int64) (Payment, error) {
 		if err != nil {
 			return err
 		}
-		pid, err := dao.Payment.Ctx(ctx).Data(do.Payment{OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: domain.Created}).InsertAndGetId()
+		pid, err := dao.Payment.Ctx(ctx).Data(do.Payment{Channel: in.Channel, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: domain.Created}).InsertAndGetId()
 		if err != nil {
 			return domain.Database(err)
 		}
-		row = &entity.Payment{Id: pid, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: string(domain.Created)}
+		row = &entity.Payment{Channel: string(in.Channel), Id: pid, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: string(domain.Created)}
 		return nil
 	})
 	if err != nil {
 		return Payment{}, err
 	}
-	created, err := s.remote.CreatePayment(ctx, integration.PaymentRequest{Number: row.PaymentNo, OpenID: openid, AmountFen: row.AmountFen, Description: "3D打印订单"})
+	created, err := s.remote.CreatePayment(ctx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: in.ClientIP, Number: row.PaymentNo, OpenID: openid, AmountFen: row.AmountFen, Description: "3D打印订单"})
 	if err != nil {
 		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown}).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); dbErr != nil {
 			return Payment{}, domain.Database(dbErr)
@@ -138,6 +150,7 @@ func (s *serviceImpl) Create(ctx context.Context, id int64) (Payment, error) {
 	out := project(row)
 	out.Status = string(domain.Waiting)
 	out.Parameters = created.Parameters
+	out.H5URL = created.H5URL
 	return out, nil
 }
 

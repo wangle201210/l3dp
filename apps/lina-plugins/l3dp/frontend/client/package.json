@@ -1,0 +1,23 @@
+{
+  "name": "l3dp-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check:type": "vue-tsc --noEmit",
+    "dev": "vite --host 127.0.0.1",
+    "test": "node --test ../../hack/tests/client-session.test.mjs"
+  },
+  "dependencies": {
+    "@ant-design/icons-vue": "link:../../../../lina-vben/node_modules/.pnpm/node_modules/@ant-design/icons-vue",
+    "ant-design-vue": "link:../../../../lina-vben/apps/web-antd/node_modules/ant-design-vue",
+    "vue": "link:../../../../lina-vben/apps/web-antd/node_modules/vue"
+  },
+  "devDependencies": {
+    "@types/node": "link:../../../../lina-vben/node_modules/@types/node",
+    "@vitejs/plugin-vue": "link:../../../../lina-vben/internal/vite-config/node_modules/@vitejs/plugin-vue",
+    "typescript": "link:../../../../lina-vben/node_modules/typescript",
+    "vite": "link:../../../../lina-vben/node_modules/vite",
+    "vue-tsc": "link:../../../../lina-vben/node_modules/vue-tsc"
+  }
+}

@@ -1,0 +1,179 @@
+// Public HTTP projections only. IDs and amounts always come from the server.
+export interface Session {
+  accessToken: string;
+  refreshToken: string;
+}
+export interface Profile {
+  id: number;
+  username: string;
+  nickname: string;
+}
+export interface Registration {
+  customerId: number;
+  registeredAt: number;
+  shopId: number;
+  boundAt: number;
+}
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+export interface Address {
+  id: number;
+  receiverName: string;
+  receiverPhone: string;
+  province: string;
+  city: string;
+  district: string;
+  address: string;
+  isDefault: boolean;
+}
+export interface Material {
+  id: number;
+  name: string;
+  processCode: string;
+  color: string;
+  description: string;
+  densityGCm3: string;
+  pricePerGramFen: string;
+}
+export interface Model {
+  id: number;
+  fileId: string;
+  sizeBytes: number;
+  extension: string;
+  status: string;
+  error: string;
+  createdAt: number;
+  metrics: { dimensionsMm: string[]; volumeCm3: string; unitAssumed: boolean };
+}
+export interface Policy {
+  version: number;
+  startFeePerPieceFen: number;
+  shippingFeeFen: number;
+  expeditedFeeFen: number;
+  postProcesses: Array<{ code: string; name: string; unitAmountFen: number }>;
+}
+export interface QuoteItem {
+  modelId: number;
+  materialId: number;
+  quantity: number;
+  estimatedWeightG: string;
+  unitAmountFen: number;
+  goodsAmountFen: number;
+  pricingSnapshot: { materialAmountFen?: number };
+}
+export interface Quotation {
+  items: QuoteItem[];
+  goodsAmountFen: number;
+  shippingAmountFen: number;
+  rushAmountFen: number;
+  totalAmountFen: number;
+  sourceSizeBytes: number;
+  pricingSnapshot: {
+    startFeeFen?: number;
+    postProcessFen?: number;
+    materialGoodsAmountFen?: number;
+  };
+}
+export interface Order {
+  id: number;
+  orderNo: string;
+  shopName: string;
+  factoryName: string;
+  status: string;
+  reviewStatus: string;
+  reviewNote: string;
+  totalAmountFen: number;
+  goodsAmountFen: number;
+  shippingAmountFen: number;
+  rushAmountFen: number;
+  paidAmountFen: number;
+  createdAt: number;
+  paidAt: number;
+  deliveredAt: number;
+  completedAt: number;
+  version: number;
+  quantity: number;
+  estimatedWeightG: string;
+  materialNames: string[];
+  processCodes: string[];
+  remark: string;
+  receiver: {
+    name: string;
+    phone: string;
+    province: string;
+    city: string;
+    district: string;
+    address: string;
+  };
+  feesSnapshot: { startFeeFen?: number; postProcessFen?: number };
+}
+export interface OrderDetail {
+  order: Order;
+  items: Array<{
+    id: number;
+    modelId: number;
+    quantity: number;
+    estimatedWeightG: string;
+    unitAmountFen: number;
+    goodsAmountFen: number;
+    material: { name?: string; color?: string; processCode?: string };
+    printSpec: { dimensionsMm?: string[]; volumeCm3?: string };
+  }>;
+  events: Array<{
+    type: string;
+    toStatus: string;
+    note: string;
+    createdAt: number;
+  }>;
+}
+export interface OrderPage extends Page<Order> {
+  filteredTotal: number;
+  statusCounts: Array<{ status: string; count: number }>;
+}
+export interface Payment {
+  number: string;
+  paymentNo?: string;
+  status: string;
+  channel: string;
+  h5Url: string;
+  parameters: {
+    appId: string;
+    timeStamp: string;
+    nonceStr: string;
+    package: string;
+    signType: string;
+    paySign: string;
+  };
+}
+export interface Shipment {
+  shipment: { trackingNo: string; status: string; deliveredAt: number };
+  events: Array<{ type: string; at: number; description: string }>;
+}
+export interface Ticket {
+  id: number;
+  ticketNo: string;
+  title: string;
+  status: string;
+  orderId: number;
+  kind: string;
+  resolution: string;
+  createdAt: number;
+}
+export interface TicketDetail {
+  ticket: Ticket;
+  messages: Array<{
+    id: number;
+    senderType: string;
+    content: string;
+    createdAt: number;
+  }>;
+  nextBeforeId: number;
+}
+export interface Notice {
+  id: number;
+  title: string;
+  content: string;
+  updatedAt: number;
+}

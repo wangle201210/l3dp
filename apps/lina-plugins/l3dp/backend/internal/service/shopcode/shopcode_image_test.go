@@ -12,7 +12,6 @@ import (
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/service/access"
-	"lina-plugin-l3dp/backend/internal/service/integration"
 )
 
 // mappedActor exposes only the authenticated shop mapping exercised by this test.
@@ -62,7 +61,7 @@ func TestMineScopedPublication(t *testing.T) {
 				}
 				return &storagecap.GetOutput{Found: scenario.found, Body: io.NopCloser(strings.NewReader(scenario.content))}, nil
 			}}
-			svc, err := New(mappedActor{shopID: 42, denied: scenario.denied}, struct{ filecap.Service }{}, store, struct{ integration.Service }{})
+			svc, err := New(mappedActor{shopID: 42, denied: scenario.denied}, struct{ filecap.Service }{}, store, Config{SiteURL: "http://127.0.0.1:15667"})
 			if err != nil {
 				t.Fatal(err)
 			}

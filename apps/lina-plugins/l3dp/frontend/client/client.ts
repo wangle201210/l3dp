@@ -1,0 +1,278 @@
+import { reactive, ref } from "vue";
+import type { Profile, Registration, Session } from "./types";
+
+const sessionKey = "l3dp.h5.session";
+function readSession(): Session | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(sessionKey) || "null");
+  } catch {
+    return null;
+  }
+}
+export const session = ref<Session | null>(readSession());
+export const account = reactive<{
+  profile: Profile | null;
+  registration: Registration | null;
+  shopName: string;
+  revision: number;
+}>({ profile: null, registration: null, shopName: "", revision: 0 });
+// Optional owner visibility is read from the host's public runtime-state projection.
+export const capabilities = reactive({ notices: false, loaded: false });
+let capabilitiesLoading = false;
+export async function loadCapabilities() {
+  if (capabilitiesLoading) return;
+  capabilitiesLoading = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const result = await request<{
+      list: Array<{
+        id: string;
+        installed: number | string | boolean;
+        enabled: number | string | boolean;
+        runtimeState?: string;
+      }>;
+    }>("/api/v1/plugins/dynamic", { signal: controller.signal }, false);
+    const owner = result.list.find(
+      (item) => item.id === "linapro-content-notice",
+    );
+    const enabled = (flag: unknown) =>
+      flag === 1 || flag === "1" || flag === true;
+    capabilities.notices =
+      !!owner &&
+      enabled(owner.installed) &&
+      enabled(owner.enabled) &&
+      (!owner.runtimeState || owner.runtimeState === "normal");
+  } catch {
+    capabilities.notices = false;
+  } finally {
+    clearTimeout(timeout);
+    capabilities.loaded = true;
+    capabilitiesLoading = false;
+  }
+}
+export const wechat = /MicroMessenger/i.test(navigator.userAgent);
+export const pendingShopCode = ref(
+  new URL(location.href).searchParams.get("shopCode") ||
+    sessionStorage.getItem("l3dp.h5.shopCode") ||
+    "",
+);
+if (pendingShopCode.value)
+  sessionStorage.setItem("l3dp.h5.shopCode", pendingShopCode.value);
+export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
+export function saveSession(value: Session | null) {
+  session.value = value;
+  if (value) sessionStorage.setItem(sessionKey, JSON.stringify(value));
+  else sessionStorage.removeItem(sessionKey);
+  account.profile = null;
+  account.registration = null;
+  account.shopName = "";
+  account.revision++;
+}
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public code: number,
+  ) {
+    super(message);
+  }
+}
+// This Chinese-only client projects the printing owner's stable business codes without adding a translation subsystem.
+const printingErrors: Record<string, string> = {
+  L3DP_INVALID: "提交内容有误，请检查后重试。",
+  L3DP_DENIED: "无权访问此资源。",
+  L3DP_NOT_FOUND: "未找到可访问的记录，请刷新后重试。",
+  L3DP_CONFLICT: "内容已更新或当前状态不支持此操作，请刷新后重试。",
+  L3DP_DATABASE: "数据处理暂未完成，请稍后重试。",
+  L3DP_UNAVAILABLE: "服务暂未配置或暂时不可用，请稍后重试或联系客服。",
+  L3DP_REGISTRATION_REQUIRED: "请先确认打印业务注册，再上传模型或下单。",
+};
+let refreshing: Promise<void> | null = null;
+async function refresh() {
+  if (!refreshing) {
+    const original = session.value;
+    refreshing = (async () => {
+      try {
+        const result = await request<Session>(
+          "/api/v1/auth/refresh",
+          {
+            method: "POST",
+            body: { refreshToken: original?.refreshToken },
+          },
+          false,
+          false,
+        );
+        if (session.value !== original)
+          throw new RequestError("登录状态已变化，请重新操作。", 0, -1);
+        session.value = result;
+        sessionStorage.setItem(sessionKey, JSON.stringify(result));
+      } catch (error) {
+        if (session.value === original) saveSession(null);
+        throw error;
+      } finally {
+        refreshing = null;
+      }
+    })();
+  }
+  return refreshing;
+}
+type Options = Omit<RequestInit, "body"> & { body?: unknown };
+export async function request<T>(
+  url: string,
+  options: Options = {},
+  auth = true,
+  retry = true,
+): Promise<T> {
+  const original = session.value;
+  const headers = new Headers(options.headers);
+  if (!headers.has("Accept-Language")) headers.set("Accept-Language", "zh-CN");
+  if (auth && original)
+    headers.set("Authorization", `Bearer ${original.accessToken}`);
+  const multipart = options.body instanceof FormData;
+  if (options.body !== undefined && !multipart)
+    headers.set("Content-Type", "application/json");
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      body:
+        options.body === undefined
+          ? undefined
+          : multipart
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
+    });
+  } catch {
+    throw new RequestError(
+      "网络连接中断，请稍后重试；订单与付款结果请以查询为准。",
+      0,
+      -1,
+    );
+  }
+  if (response.status === 401 && auth && session.value !== original)
+    throw new RequestError("登录状态已变化，请重新操作。", 0, -1);
+  if (response.status === 401 && auth && retry && original?.refreshToken) {
+    await refresh();
+    return request<T>(url, options, auth, false);
+  }
+  // The host returns a plain-text 401. Expiry is authoritative even when no JSON envelope is present.
+  if (response.status === 401 && auth) {
+    if (session.value === original) saveSession(null);
+    throw new RequestError("登录已过期，请重新登录。", 401, 401);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new RequestError(
+      "响应未完整收到，请重试本次操作，或查询订单确认结果。",
+      0,
+      -1,
+    );
+  }
+  if (!data || typeof data.code !== "number")
+    throw new RequestError(
+      "暂未收到有效结果，请重试本次操作，或查询订单确认。",
+      0,
+      -1,
+    );
+  if (!response.ok || !data || data.code !== 0) {
+    if (response.status === 401 && auth && session.value === original)
+      saveSession(null);
+    throw new RequestError(
+      printingErrors[data.errorCode] ||
+        data?.message ||
+        `请求未完成（${response.status}）`,
+      response.status,
+      data?.code ?? -1,
+    );
+  }
+  return data.data as T;
+}
+export function api<T>(part: string, options?: Options) {
+  return request<T>(path(part), options);
+}
+export function query(values: Record<string, unknown>) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (Array.isArray(value))
+      value.forEach((item) => params.append(`${key}[]`, String(item)));
+    else if (value !== undefined && value !== "")
+      params.set(key, String(value));
+  }
+  return params.toString();
+}
+export async function loadAccount() {
+  const [profile, registration] = await Promise.all([
+    request<Profile>("/api/v1/user/profile"),
+    api<Registration>("customer/registration"),
+  ]);
+  account.profile = profile;
+  account.registration = registration;
+  if (pendingShopCode.value) {
+    const bound = await api<{ shopId: number; shopName: string }>(
+      "customer/shop",
+      { method: "PUT", body: { shopCode: pendingShopCode.value } },
+    );
+    account.shopName = bound.shopName;
+    account.registration = await api<Registration>("customer/registration");
+    pendingShopCode.value = "";
+    sessionStorage.removeItem("l3dp.h5.shopCode");
+  }
+}
+export const dictionaries = reactive<Record<string, Record<string, string>>>(
+  {},
+);
+export async function loadDictionaries() {
+  await Promise.all(
+    [
+      "l3dp_order_status",
+      "l3dp_parse_status",
+      "l3dp_print_process",
+      "l3dp_ticket_status",
+      "l3dp_order_event",
+      "l3dp_shipment_status",
+    ].map(async (type) => {
+      const result = await request<{
+        list: Array<{ value: string; label: string }>;
+      }>(`/api/v1/dict/data/type/${type}`);
+      dictionaries[type] = Object.fromEntries(
+        (result.list || []).map((item) => [item.value, item.label]),
+      );
+    }),
+  );
+}
+export const label = (type: string, value: string) =>
+  dictionaries[`l3dp_${type === "model_status" ? "parse_status" : type}`]?.[
+    value
+  ] || value;
+export const money = (fen = 0) => `¥${(fen / 100).toFixed(2)}`;
+// Material prices are exact decimal fen per gram, distinct from integer-fen order totals.
+export function unitPrice(fen: string) {
+  const [whole = "0", fraction = ""] = fen.split(".");
+  const digits = whole.padStart(3, "0");
+  const yuan = digits.slice(0, -2).replace(/^0+(?=\d)/, "");
+  const decimals = (digits.slice(-2) + fraction)
+    .replace(/0+$/, "")
+    .padEnd(2, "0");
+  return `¥${yuan}.${decimals}`;
+}
+export const date = (ms: number) =>
+  ms
+    ? new Intl.DateTimeFormat("zh-CN", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(ms)
+    : "—";
+export const key = () => crypto.randomUUID();
+export function go(route: string) {
+  location.hash = `/${route}`;
+}
+export function errorText(error: unknown) {
+  return error instanceof Error ? error.message : "操作未完成，请稍后重试。";
+}

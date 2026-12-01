@@ -1,0 +1,644 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Empty,
+  Input,
+  InputNumber,
+  Radio,
+  Drawer,
+  Select,
+  Spin,
+  Steps,
+  Tag,
+  Upload,
+  message,
+} from "ant-design-vue";
+import {
+  CloudUploadOutlined,
+  FileOutlined,
+  ArrowRightOutlined,
+  ArrowLeftOutlined,
+  PlusOutlined,
+} from "@ant-design/icons-vue";
+import {
+  api,
+  errorText,
+  go,
+  key,
+  label,
+  money,
+  unitPrice,
+  query,
+} from "../client";
+import AddressBook from "./AddressBook.vue";
+import type {
+  Address,
+  Material,
+  Model,
+  Order,
+  Page,
+  Policy,
+  Quotation,
+} from "../types";
+const step = ref(0),
+  loading = ref(true),
+  uploading = ref(false),
+  calculating = ref(false),
+  submitting = ref(false),
+  error = ref("");
+const models = ref<Model[]>([]),
+  materials = ref<Material[]>([]),
+  addresses = ref<Address[]>([]),
+  policy = ref<Policy | null>(null),
+  quotation = ref<Quotation | null>(null);
+const selected = ref<number[]>([]),
+  posts = ref<string[]>([]),
+  expedited = ref(false),
+  addressId = ref<number>(),
+  remark = ref("");
+const selections = reactive<
+  Record<number, { materialId: number | undefined; quantity: number }>
+>({});
+const names = reactive<Record<number, string>>({});
+const chosen = computed(() =>
+  selected.value
+    .map((id) => models.value.find((m) => m.id === id))
+    .filter((m): m is Model => !!m),
+);
+const bytes = computed(() =>
+  chosen.value.reduce((sum, m) => sum + m.sizeBytes, 0),
+);
+const address = computed(() =>
+  addresses.value.find((a) => a.id === addressId.value),
+);
+const sourceLimit = 524288000;
+let timer: ReturnType<typeof setTimeout> | undefined,
+  alive = true,
+  polls = 0;
+const checkoutKey = ref(key());
+const addressOpen = ref(false);
+const uncertain = ref(false);
+let fixedSubmission: Record<string, unknown> | null = null;
+async function loadModels() {
+  const result = await api<Page<Model>>("customer/models?page=1&pageSize=100");
+  if (!alive) return;
+  models.value = result.items || [];
+  for (const m of models.value)
+    if (!selections[m.id])
+      selections[m.id] = { materialId: materials.value[0]?.id, quantity: 1 };
+}
+function schedulePoll() {
+  clearTimeout(timer);
+  if (
+    !alive ||
+    polls >= 120 ||
+    !models.value.some((m) => ["pending", "processing"].includes(m.status))
+  )
+    return;
+  timer = setTimeout(async () => {
+    polls++;
+    try {
+      await loadModels();
+    } catch (e) {
+      error.value = errorText(e);
+    }
+    schedulePoll();
+  }, 3000);
+}
+async function reloadModels() {
+  polls = 0;
+  await loadModels();
+  schedulePoll();
+}
+async function upload(file: File) {
+  if (uploading.value) {
+    message.info("请等待当前文件上传完成");
+    return false;
+  }
+  error.value = "";
+  if (!/\.(stl|stp|step|obj|3mf)$/i.test(file.name)) {
+    error.value = "仅支持 STL、STP、STEP、OBJ、3MF 文件";
+    return false;
+  }
+  if (file.size > sourceLimit || bytes.value + file.size > sourceLimit) {
+    error.value = "单次上传和每单模型文件合计不得超过 500MiB";
+    return false;
+  }
+  uploading.value = true;
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const uploaded = await api<{ fileId: string }>("customer/files", {
+      method: "POST",
+      body: form,
+    });
+    const model = await api<Model>("customer/models", {
+      method: "POST",
+      body: { fileId: uploaded.fileId },
+    });
+    names[model.id] = file.name;
+    await loadModels();
+    if (!selected.value.includes(model.id)) selected.value.push(model.id);
+    polls = 0;
+    schedulePoll();
+    message.success("模型已上传，正在解析");
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    uploading.value = false;
+  }
+  return false;
+}
+async function next() {
+  error.value = "";
+  if (!chosen.value.length || chosen.value.some((m) => m.status !== "ready")) {
+    error.value = "请先选择至少一个解析完成的模型";
+    return;
+  }
+  if (bytes.value > sourceLimit) {
+    error.value = "每单模型文件合计不得超过 500MiB";
+    return;
+  }
+  if (!step.value) {
+    step.value = 1;
+    return;
+  }
+  calculating.value = true;
+  try {
+    quotation.value = await api<Quotation>(
+      `customer/quotation?${query({ modelIds: chosen.value.map((m) => m.id), materialIds: chosen.value.map((m) => selections[m.id]?.materialId), quantities: chosen.value.map((m) => selections[m.id]?.quantity), postProcessCodes: posts.value, expedited: expedited.value })}`,
+    );
+    addresses.value =
+      (await api<{ items: Address[] }>("customer/addresses")).items || [];
+    addressId.value =
+      addresses.value.find((a) => a.isDefault)?.id || addresses.value[0]?.id;
+    step.value = 2;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    calculating.value = false;
+  }
+}
+async function place() {
+  if (!quotation.value || !address.value || submitting.value) return;
+  submitting.value = true;
+  error.value = "";
+  // Retain the exact request and key across ambiguous transport failures. Never create a second order on retry.
+  if (!fixedSubmission)
+    fixedSubmission = {
+      items: quotation.value.items.map((item) => ({
+        modelId: item.modelId,
+        materialId: item.materialId,
+        quantity: item.quantity,
+        unitAmountFen: item.unitAmountFen,
+        goodsAmountFen: item.goodsAmountFen,
+        postProcessCodes: [...posts.value],
+      })),
+      addressId: address.value.id,
+      goodsAmountFen: quotation.value.goodsAmountFen,
+      shippingAmountFen: quotation.value.shippingAmountFen,
+      rushAmountFen: quotation.value.rushAmountFen,
+      totalAmountFen: quotation.value.totalAmountFen,
+      expedited: expedited.value,
+      remark: remark.value,
+      idempotencyKey: checkoutKey.value,
+    };
+  try {
+    const order = await api<Order>("customer/orders", {
+      method: "POST",
+      body: fixedSubmission,
+    });
+    fixedSubmission = null;
+    uncertain.value = false;
+    message.success("订单已创建，请继续支付");
+    go(`orders/${order.id}`);
+  } catch (e) {
+    error.value = errorText(e);
+    // Known HTTP business rejections made no order; allow the customer to re-quote. Network failures keep the frozen payload.
+    if (
+      e &&
+      typeof e === "object" &&
+      "status" in e &&
+      Number(e.status) > 0 &&
+      Number(e.status) < 500
+    )
+      fixedSubmission = null;
+    uncertain.value = !!fixedSubmission;
+    message.error({ content: error.value, key: "l3dp-checkout-error" });
+  } finally {
+    submitting.value = false;
+  }
+}
+watch(
+  [selected, posts, expedited, selections],
+  () => {
+    quotation.value = null;
+    checkoutKey.value = key();
+  },
+  { deep: true },
+);
+onMounted(async () => {
+  try {
+    const [m, p] = await Promise.all([
+      api<Page<Material>>("materials?page=1&pageSize=100"),
+      api<Policy>("pricing"),
+    ]);
+    materials.value = m.items || [];
+    policy.value = p;
+    await reloadModels();
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    loading.value = false;
+  }
+});
+onUnmounted(() => {
+  alive = false;
+  clearTimeout(timer);
+});
+</script>
+<template>
+  <div data-testid="l3dp-h5-page-quote" class="quote-page">
+    <Steps
+      :current="step"
+      :items="[
+        { title: '上传模型' },
+        { title: '材料与服务' },
+        { title: '确认下单' },
+      ]"
+      size="small"
+      :responsive="false"
+      class="quote-steps"
+    /><span class="sr-only" data-testid="l3dp-h5-quote-step">{{
+      step + 1
+    }}</span>
+    <Alert
+      v-if="error"
+      :message="error"
+      type="error"
+      show-icon
+      data-testid="l3dp-h5-checkout-error"
+    />
+    <Alert
+      v-if="uncertain"
+      type="warning"
+      message="订单提交结果待确认，请重试本次提交，或到订单页查看。确认前收货信息及费用保持本次提交内容。"
+      show-icon
+    />
+    <Spin :spinning="loading">
+      <template v-if="step === 0">
+        <Upload.Dragger
+          accept=".stl,.stp,.step,.obj,.3mf"
+          :multiple="false"
+          :show-upload-list="false"
+          :disabled="uploading"
+          :before-upload="upload"
+          data-testid="l3dp-h5-model-input"
+          ><p class="upload-icon"><CloudUploadOutlined /></p>
+          <h2>
+            {{ uploading ? "模型上传中，请稍候" : "把你的想法，放在这里" }}
+          </h2>
+          <p>点击或拖入模型文件，系统将解析尺寸与体积</p>
+          <p class="muted">
+            STL / STP / STEP / OBJ / 3MF · 单次及每单最高 500MiB
+          </p>
+          <Button type="primary" :loading="uploading"
+            >选择模型文件</Button
+          ></Upload.Dragger
+        >
+        <section class="surface section-pad">
+          <div class="section-heading">
+            <h2>
+              我的模型
+              <small>{{ models.length ? "选择本次要打印的模型" : "" }}</small>
+            </h2>
+            <Button type="text" @click="reloadModels">刷新状态</Button>
+          </div>
+          <Empty
+            v-if="!models.length"
+            description="还没有模型，上传第一份图纸吧"
+          />
+          <div
+            v-for="m in models"
+            :key="m.id"
+            class="model-row"
+            :data-testid="`l3dp-h5-model-${m.id}`"
+          >
+            <Checkbox
+              :checked="selected.includes(m.id)"
+              :disabled="m.status === 'failed' || submitting"
+              @change="
+                (e) => {
+                  selected = e.target.checked
+                    ? [...selected, m.id]
+                    : selected.filter((id) => id !== m.id);
+                }
+              "
+            /><span class="file-tile"><FileOutlined /></span>
+            <div class="model-info">
+              <strong>{{
+                names[m.id] || `模型 #${m.id}.${m.extension}`
+              }}</strong>
+              <p>
+                {{ (m.sizeBytes / 1024 / 1024).toFixed(2) }} MiB<span
+                  v-if="m.status === 'ready'"
+                >
+                  ·
+                  {{
+                    m.metrics.dimensionsMm
+                      .map((n) => Number(n).toFixed(1))
+                      .join(" × ")
+                  }}
+                  mm · {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³</span
+                >
+              </p>
+              <span v-if="m.error" class="error-text">{{ m.error }}</span
+              ><span
+                v-if="m.status === 'ready' && m.metrics.unitAssumed"
+                class="muted small"
+                >源文件无单位，按毫米解释，请核对尺寸</span
+              >
+            </div>
+            <Tag
+              :color="
+                m.status === 'ready'
+                  ? 'success'
+                  : m.status === 'failed'
+                    ? 'error'
+                    : 'processing'
+              "
+              :data-testid="`l3dp-h5-model-status-${m.id}`"
+              >{{ label("model_status", m.status) }}</Tag
+            >
+          </div>
+          <p v-if="models.length" class="muted small">
+            显示最近 100 个模型。所选原件合计
+            {{ (bytes / 1024 / 1024).toFixed(2) }} / 500
+            MiB，打印数量不重复计算文件大小。
+          </p>
+        </section>
+        <div class="step-actions">
+          <span class="muted">已选 {{ chosen.length }} 个模型</span
+          ><Button
+            type="primary"
+            :disabled="!chosen.length || uploading"
+            data-testid="l3dp-h5-quote-next"
+            @click="next"
+            >选择材料<ArrowRightOutlined
+          /></Button>
+        </div>
+      </template>
+      <template v-else-if="step === 1">
+        <section v-for="m in chosen" :key="m.id" class="surface section-pad">
+          <h2>
+            <FileOutlined /> {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
+          </h2>
+          <div class="parameter-grid">
+            <div>
+              <label>打印材料</label
+              ><Select
+                v-model:value="selections[m.id]!.materialId"
+                class="full-width"
+                :options="
+                  materials.map((item) => ({
+                    value: item.id,
+                    label: `${label('print_process', item.processCode)} · ${item.name} ${item.color} · ${unitPrice(item.pricePerGramFen)}/克`,
+                  }))
+                "
+                :data-testid="`l3dp-h5-material-${m.id}`"
+              />
+            </div>
+            <div>
+              <label>打印数量</label
+              ><InputNumber
+                v-model:value="selections[m.id]!.quantity"
+                :min="1"
+                :max="10000"
+                :precision="0"
+                class="full-width"
+                :data-testid="`l3dp-h5-quantity-${m.id}`"
+              />
+            </div>
+          </div>
+          <p class="muted small">
+            {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
+            耗材估重由模型体积、材料密度及配置系数计算
+          </p>
+        </section>
+        <section class="surface section-pad">
+          <h2>服务选项</h2>
+          <div class="service-options">
+            <Checkbox
+              v-for="p in policy?.postProcesses || []"
+              :key="p.code"
+              :checked="posts.includes(p.code)"
+              :data-testid="`l3dp-h5-post-process-${p.code}`"
+              @change="
+                (e) => {
+                  posts = e.target.checked
+                    ? [...posts, p.code]
+                    : posts.filter((code) => code !== p.code);
+                }
+              "
+              >{{ p.name
+              }}<span class="muted">
+                {{ money(p.unitAmountFen) }} / 件</span
+              ></Checkbox
+            >
+          </div>
+          <Empty
+            v-if="!policy?.postProcesses?.length"
+            :image="Empty.PRESENTED_IMAGE_SIMPLE"
+            description="暂无可选后处理"
+          />
+          <div class="service-line">
+            <Checkbox
+              v-model:checked="expedited"
+              data-testid="l3dp-h5-expedited"
+              >加急制作</Checkbox
+            ><strong>{{ money(policy?.expeditedFeeFen) }} / 单</strong>
+          </div>
+          <p class="muted small">
+            每件开机 {{ money(policy?.startFeePerPieceFen) }} · 顺丰配送
+            {{ money(policy?.shippingFeeFen) }} / 单
+          </p>
+        </section>
+        <div class="step-actions">
+          <Button data-testid="l3dp-h5-quote-back" @click="step = 0"
+            ><ArrowLeftOutlined />返回上传</Button
+          ><Button
+            type="primary"
+            :loading="calculating"
+            data-testid="l3dp-h5-quote-next"
+            @click="next"
+            >获取报价<ArrowRightOutlined
+          /></Button>
+        </div>
+      </template>
+      <template v-else-if="quotation">
+        <div class="checkout-grid">
+          <div>
+            <section class="surface section-pad">
+              <div class="section-heading">
+                <h2>收货地址</h2>
+                <Button
+                  type="link"
+                  data-testid="l3dp-h5-nav-address"
+                  :disabled="uncertain || submitting"
+                  @click="addressOpen = true"
+                  >管理地址</Button
+                >
+              </div>
+              <Radio.Group
+                v-if="addresses.length"
+                v-model:value="addressId"
+                class="address-options"
+                :disabled="uncertain || submitting"
+                data-testid="l3dp-h5-address-select"
+                ><Radio v-for="a in addresses" :key="a.id" :value="a.id"
+                  ><strong
+                    >{{ a.receiverName }}
+                    <span>{{ a.receiverPhone }}</span></strong
+                  >
+                  <p>
+                    {{ a.province }} {{ a.city }} {{ a.district }}
+                    {{ a.address }}
+                  </p></Radio
+                ></Radio.Group
+              ><Empty v-else description="请先添加一个收货地址"
+                ><Button
+                  type="primary"
+                  :disabled="uncertain || submitting"
+                  @click="addressOpen = true"
+                  ><PlusOutlined />添加地址</Button
+                ></Empty
+              >
+              <p class="muted small">平台安排顺丰从工厂取件，寄送至以上地址</p>
+            </section>
+            <section class="surface section-pad">
+              <h2>打印清单</h2>
+              <div
+                v-for="item in quotation.items"
+                :key="item.modelId"
+                class="summary-line"
+              >
+                <div>
+                  <strong
+                    >{{ names[item.modelId] || `模型 #${item.modelId}` }} ×
+                    {{ item.quantity }}</strong
+                  >
+                  <p>
+                    {{ materials.find((m) => m.id === item.materialId)?.name }}
+                    · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
+                  </p>
+                </div>
+                <strong>{{ money(item.goodsAmountFen) }}</strong>
+              </div>
+              <label class="field-label">订单备注（选填）</label
+              ><Input.TextArea
+                v-model:value="remark"
+                :maxlength="1000"
+                :rows="2"
+                placeholder="可填写包装、装配等需求"
+                :disabled="uncertain || submitting"
+              />
+            </section>
+          </div>
+          <section class="surface section-pad checkout-summary">
+            <h2>费用明细</h2>
+            <template
+              v-if="
+                quotation.pricingSnapshot.materialGoodsAmountFen !== undefined
+              "
+            >
+              <div class="fee-row">
+                <span>材料费</span
+                ><strong>{{
+                  money(quotation.pricingSnapshot.materialGoodsAmountFen)
+                }}</strong>
+              </div>
+              <div class="fee-row">
+                <span>开机费</span
+                ><strong>{{
+                  money(quotation.pricingSnapshot.startFeeFen)
+                }}</strong>
+              </div>
+              <div class="fee-row">
+                <span>后处理</span
+                ><strong>{{
+                  money(quotation.pricingSnapshot.postProcessFen)
+                }}</strong>
+              </div>
+            </template>
+            <div class="fee-row">
+              <span>商品金额（含开机及后处理）</span
+              ><strong data-testid="l3dp-h5-quote-goods">{{
+                money(quotation.goodsAmountFen)
+              }}</strong>
+            </div>
+            <div class="fee-row">
+              <span>顺丰配送</span
+              ><strong data-testid="l3dp-h5-quote-shipping">{{
+                money(quotation.shippingAmountFen)
+              }}</strong>
+            </div>
+            <div class="fee-row">
+              <span>加急费</span
+              ><strong data-testid="l3dp-h5-quote-rush">{{
+                money(quotation.rushAmountFen)
+              }}</strong>
+            </div>
+            <div class="fee-total">
+              <span>应付合计</span
+              ><strong data-testid="l3dp-h5-quote-total">{{
+                money(quotation.totalAmountFen)
+              }}</strong>
+            </div>
+            <Alert
+              message="先付款，后人工审图"
+              description="审图前可全额退款；审核不通过全额退，审核通过后不可退款。"
+              type="info"
+              show-icon
+            /><Button
+              type="primary"
+              size="large"
+              block
+              :disabled="!address"
+              :loading="submitting"
+              data-testid="l3dp-h5-order-submit"
+              @click="place"
+              >提交订单，继续支付</Button
+            ><Button
+              type="text"
+              block
+              :disabled="uncertain || submitting"
+              data-testid="l3dp-h5-quote-back"
+              @click="step = 1"
+              >返回修改</Button
+            >
+          </section>
+        </div>
+      </template>
+    </Spin>
+    <Drawer
+      v-model:open="addressOpen"
+      title="收货地址"
+      width="min(580px, 100vw)"
+      :destroy-on-close="true"
+      ><AddressBook
+        @changed="
+          (items) => {
+            addresses = items;
+            if (!items.some((a) => a.id === addressId))
+              addressId = items.find((a) => a.isDefault)?.id || items[0]?.id;
+          }
+        "
+      /><Button block type="primary" @click="addressOpen = false"
+        >返回确认订单</Button
+      ></Drawer
+    >
+  </div>
+</template>

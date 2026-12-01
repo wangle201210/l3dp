@@ -6,10 +6,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gogf/gf/v2/encoding/gyaml"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability"
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-core/pkg/plugin/capability/storagecap"
+	assets "lina-plugin-l3dp"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/catalog"
 	"lina-plugin-l3dp/backend/internal/service/finance"
@@ -107,7 +109,12 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := payment.New(a, remote, ids, h.Plugins(), payment.Config{AppID: protocolConfig.Wechat.AppID})
+	var paymentConfig payment.Config
+	if err = cfg.Scan(ctx, "payment", &paymentConfig); err != nil {
+		return nil, err
+	}
+	paymentConfig.AppID = protocolConfig.Wechat.AppID
+	p, err := payment.New(a, remote, ids, h.Plugins(), paymentConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -119,11 +126,25 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	q, err := shopcode.New(a, h.Files(), h.Storage(), remote)
+	siteURL, err := cfg.String(ctx, "h5.siteUrl", "")
 	if err != nil {
 		return nil, err
 	}
-	w, err := wxauth.New(remote, ids, h.Auth().ExternalLogin(), h.Plugins(), protocolConfig.Wechat.AppID)
+	q, err := shopcode.New(a, h.Files(), h.Storage(), shopcode.Config{SiteURL: siteURL})
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := assets.EmbeddedFiles.ReadFile("plugin.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var publication struct {
+		Version string `json:"version"`
+	}
+	if err = gyaml.DecodeTo(manifest, &publication); err != nil {
+		return nil, err
+	}
+	w, err := wxauth.New(remote, ids, h.Auth().ExternalLogin(), h.Plugins(), extidcap.BoundHandoffService(), wxauth.Config{AppID: protocolConfig.Wechat.AppID, AppSecret: protocolConfig.Wechat.AppSecret, SiteURL: siteURL, AssetVersion: publication.Version})
 	if err != nil {
 		return nil, err
 	}

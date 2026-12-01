@@ -1,0 +1,200 @@
+import { test, expect } from "@host-tests/fixtures/auth";
+import { L3dpClientPage } from "../pages/l3dp-client";
+import {
+  ClientFixture,
+  clientPath,
+  clientSuccess,
+  clientDenied,
+  closedCubeOBJ,
+} from "../support/l3dp-client-fixture";
+
+test.describe("TC-13 H5真实模型三步报价下单", () => {
+  test("TC-13a~f: SDK解析、服务端费用和地址确认生成待付订单，保持本人隔离", async ({
+    page,
+  }) => {
+    test.setTimeout(240000);
+    const fixture = await ClientFixture.create();
+    try {
+      const actor = await fixture.actor("quote"),
+        other = await fixture.actor("other");
+      await fixture.register(actor);
+      await fixture.register(other);
+      const material = await fixture.material(),
+        address = await fixture.address(actor);
+      const ui = new L3dpClientPage(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await ui.goto();
+      await ui.login(actor.username, actor.password);
+      await ui.nav("quote");
+      await expect(ui.item("quote-step")).toContainText("1");
+      await expect(
+        ui.item("model-input").locator('input[type="file"]'),
+      ).toHaveAttribute("accept", /\.obj/);
+      await expect(
+        ui.item("model-input").locator('input[type="file"]'),
+      ).not.toHaveAttribute("accept", /matpart/);
+      const uploaded = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/files") &&
+          r.request().method() === "POST",
+      );
+      const registered = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/models") &&
+          r.request().method() === "POST",
+      );
+      await ui.upload(`h5-cube-${fixture.stamp}.obj`, closedCubeOBJ);
+      const file = await clientSuccess<{ fileId: string; sizeBytes: number }>(
+        uploaded,
+      );
+      fixture.files.add(file.fileId);
+      expect(file.sizeBytes).toBe(closedCubeOBJ.length);
+      const model = await clientSuccess<{ id: number }>(registered);
+      await expect(ui.item(`model-status-${model.id}`)).toContainText(
+        "解析完成",
+        { timeout: 100000 },
+      );
+      const parsed = await clientSuccess<{
+        status: string;
+        metrics: { volumeCm3: string };
+      }>(actor.api.get(clientPath(`customer/models/${model.id}`)));
+      expect(parsed.status).toBe("ready");
+      expect(Number(parsed.metrics.volumeCm3)).toBe(1);
+      await clientDenied(
+        other.api.get(clientPath(`customer/models/${model.id}`)),
+      );
+      await clientDenied(
+        other.api.post(clientPath("customer/models"), {
+          data: { fileId: file.fileId },
+        }),
+      );
+      await ui.capture(fixture.image("quote-model-ready"));
+      await ui.next();
+      await expect(ui.item("quote-step")).toContainText("2");
+      await ui.selectMaterial(model.id, `H5真实计价材料${fixture.stamp}`);
+      await ui.quantity(model.id, 2);
+      await ui.item("expedited").check();
+      const pricing = await clientSuccess<{
+        postProcesses: Array<{ code: string; enabled: boolean }>;
+      }>(actor.api.get(clientPath("pricing")));
+      const process = pricing.postProcesses.find((p) => p.enabled);
+      if (process) await ui.item(`post-process-${process.code}`).check();
+      await ui.next();
+      await expect(ui.item("quote-step")).toContainText("3");
+      const quote = await clientSuccess<{
+        goodsAmountFen: number;
+        shippingAmountFen: number;
+        rushAmountFen: number;
+        totalAmountFen: number;
+      }>(
+        actor.api.get(clientPath("customer/quotation"), {
+          params: {
+            "modelIds[]": String(model.id),
+            "materialIds[]": String(material.id),
+            "quantities[]": "2",
+            expedited: "true",
+            ...(process ? { "postProcessCodes[]": process.code } : {}),
+          },
+        }),
+      );
+      for (const [field, fen] of [
+        ["goods", quote.goodsAmountFen],
+        ["shipping", quote.shippingAmountFen],
+        ["rush", quote.rushAmountFen],
+        ["total", quote.totalAmountFen],
+      ] as const)
+        await expect(ui.item(`quote-${field}`)).toHaveText(
+          `¥${(fen / 100).toFixed(2)}`,
+        );
+      await ui.bounds();
+      await ui.capture(fixture.image("quote-server-fees"));
+      const orderEndpoint = "**/x/l3dp/api/v1/customer/orders";
+      const submittedBodies: unknown[] = [];
+      let firstRealOrderId = 0;
+      await page.route(orderEndpoint, async (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        submittedBodies.push(route.request().postDataJSON());
+        if (submittedBodies.length !== 1) return route.continue();
+        // The first order is genuinely persisted; only its response is truncated in transit.
+        const response = await route.fetch();
+        const result = await response.json();
+        expect(result.code).toBe(0);
+        firstRealOrderId = Number(result.data.id);
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{",
+        });
+      });
+      await ui.checkout(address.id);
+      await expect(ui.item("checkout-error")).toContainText(/响应.*完整/);
+      await expect(
+        page.locator(".ant-message-notice").filter({ hasText: /响应.*完整/ }),
+      ).toBeInViewport();
+      await expect(ui.item("quote-back")).toBeDisabled();
+      await expect(
+        ui.item("address-select").locator('input[type="radio"]').first(),
+      ).toBeDisabled();
+      await ui.capture(fixture.image("checkout-truncated-response"));
+      const placed = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/orders") &&
+          r.request().method() === "POST",
+      );
+      await ui.item("order-submit").click();
+      const order = await clientSuccess<{
+        id: number;
+        status: string;
+        totalAmountFen: number;
+      }>(placed);
+      expect(order.id).toBe(firstRealOrderId);
+      expect(submittedBodies).toHaveLength(2);
+      expect(submittedBodies[1]).toEqual(submittedBodies[0]);
+      await page.unroute(orderEndpoint);
+      const persisted = await clientSuccess<{
+        total: number;
+        items: Array<{ id: number }>;
+      }>(actor.api.get(clientPath("customer/orders")));
+      expect(persisted.total).toBe(1);
+      expect(persisted.items[0]!.id).toBe(order.id);
+      expect(order.status).toBe("pending_payment");
+      expect(order.totalAmountFen).toBe(quote.totalAmountFen);
+      await expect(ui.item("detail-status")).toHaveText("待支付");
+      await expect(ui.item("detail-total")).toHaveText(
+        `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
+      );
+      const details = await clientSuccess<{
+        order: { status: string; paidAmountFen: number };
+        items: Array<{ modelId: number; quantity: number }>;
+      }>(actor.api.get(clientPath(`customer/orders/${order.id}`)));
+      expect(details.order.status).toBe("pending_payment");
+      expect(details.order.paidAmountFen).toBe(0);
+      expect(details.items).toEqual([
+        expect.objectContaining({ modelId: model.id, quantity: 2 }),
+      ]);
+      await clientDenied(
+        other.api.get(clientPath(`customer/orders/${order.id}`)),
+      );
+      const paying = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname ===
+            clientPath(`customer/orders/${order.id}/payment`) &&
+          r.request().method() === "POST",
+      );
+      await ui.item("detail-payment").click();
+      expect((await (await paying).json()).code).not.toBe(0);
+      await expect(ui.item("order-error")).toBeVisible();
+      await expect(ui.item("detail-status")).toHaveText("待支付");
+      const stillUnpaid = await clientSuccess<{
+        order: { status: string; paidAmountFen: number };
+      }>(actor.api.get(clientPath(`customer/orders/${order.id}`)));
+      expect(stillUnpaid.order).toMatchObject({
+        status: "pending_payment",
+        paidAmountFen: 0,
+      });
+      await ui.capture(fixture.image("checkout-awaiting-payment"));
+    } finally {
+      await fixture.dispose();
+    }
+  });
+});

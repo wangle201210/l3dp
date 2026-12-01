@@ -26,4 +26,5 @@ type Payment struct {
 	Version         int        `json:"version"         orm:"version"           description:"支付状态并发版本"`
 	CreatedAt       *time.Time `json:"createdAt"       orm:"created_at"        description:"创建时间，由GoFrame维护"`
 	UpdatedAt       *time.Time `json:"updatedAt"       orm:"updated_at"        description:"更新时间，由GoFrame维护"`
+	Channel         string     `json:"channel"         orm:"channel"           description:"服务端支付场景快照：公众号JSAPI或微信外H5；活动原单不允许混用"`
 }

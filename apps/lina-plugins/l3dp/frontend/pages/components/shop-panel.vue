@@ -143,7 +143,7 @@ async function generateQRCode(row: Shop) {
   generatingQRCode.value = row.id;
   try {
     await generateShopQRCode(row.id);
-    message.success("微信接单码已生成，商户可在本店页面预览下载");
+    message.success("H5接单码已生成，商户可在本店页面预览下载");
     await gridApi.query();
   } finally {
     generatingQRCode.value = 0;
@@ -152,7 +152,7 @@ async function generateQRCode(row: Shop) {
 function confirmQRCode(row: Shop) {
   Modal.confirm({
     title: row.qrcodeFileId ? "更新接单码" : "生成接单码",
-    content: "使用已发布的小程序入口生成本店正式微信接单码？",
+    content: "使用已配置的H5站点生成本店接单二维码？",
     okText: "生成",
     cancelText: "取消",
     onOk: () => generateQRCode(row),

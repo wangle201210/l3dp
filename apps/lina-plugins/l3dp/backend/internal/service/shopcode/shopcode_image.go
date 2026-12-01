@@ -1,16 +1,18 @@
-// This file generates official shop codes and reads only the mapped merchant publication.
+// This file generates H5 merchant QR codes and reads only the mapped merchant publication.
 
 package shopcode
 
 import (
 	"bytes"
 	"context"
+	"github.com/skip2/go-qrcode"
 	"io"
 	"lina-core/pkg/logger"
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/h5url"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"strconv"
@@ -32,15 +34,19 @@ func (s *serviceImpl) Generate(ctx context.Context, id int64) error {
 	if row == nil {
 		return domain.NotFound()
 	}
-	qr, err := s.remote.CreateShopQRCode(ctx, row.Code)
+	target, err := h5url.Landing(s.config.SiteURL, row.Code)
 	if err != nil {
 		return err
 	}
-	file, err := s.files.Upload(ctx, filecap.UploadInput{Filename: row.Code + ".png", BusinessScene: "other", Reader: bytes.NewReader(qr.Bytes), SizeBytes: int64(len(qr.Bytes))})
+	png, err := qrcode.Encode(target, qrcode.Medium, 512)
+	if err != nil {
+		return domain.Unavailable(err)
+	}
+	file, err := s.files.Upload(ctx, filecap.UploadInput{Filename: row.Code + ".png", BusinessScene: "other", Reader: bytes.NewReader(png), SizeBytes: int64(len(png))})
 	if err != nil {
 		return err
 	}
-	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: path(id), Body: bytes.NewReader(qr.Bytes), Size: int64(len(qr.Bytes)), ContentType: qr.ContentType, Overwrite: true}); err != nil {
+	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: path(id), Body: bytes.NewReader(png), Size: int64(len(png)), ContentType: "image/png", Overwrite: true}); err != nil {
 		return err
 	}
 	if _, err = dao.Shop.Ctx(ctx).Where(do.Shop{Id: id}).Data(do.Shop{QrcodeFileId: string(file.ID), UpdatedBy: u}).Update(); err != nil {

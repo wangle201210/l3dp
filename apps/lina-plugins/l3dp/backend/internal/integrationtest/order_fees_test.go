@@ -5,6 +5,7 @@ package integrationtest
 import (
 	"context"
 	"encoding/json"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 	"testing"
 
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -60,7 +61,7 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		if placed.GoodsAmountFen != 2060 || placed.ShippingAmountFen != 50 || placed.RushAmountFen != 100 || placed.TotalAmountFen != 2210 || !json.Valid(placed.FeesSnapshot) {
 			t.Fatalf("fees not frozen in commercial order: %+v", placed)
 		}
-		payment, err := f.payments.Create(f.ctx, placed.ID)
+		payment, err := f.payments.Create(f.ctx, placed.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireNoError(t, err)
 		requireNoError(t, f.payments.ApplyPayment(f.ctx, integrationPayment(payment.Number, 2210)))
 		current, err := orders.Get(f.ctx, placed.ID, ordering.Customer)

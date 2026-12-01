@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 	"strconv"
 	"strings"
 	"testing"
@@ -72,7 +73,7 @@ func TestOrderWorkbenchFilters(t *testing.T) {
 		requireNoError(t, err)
 		first, err := orders.Place(f.ctx, f.selection("workbench-first"))
 		requireNoError(t, err)
-		paid, err := f.payments.Create(f.ctx, first.ID)
+		paid, err := f.payments.Create(f.ctx, first.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireNoError(t, err)
 		requireNoError(t, f.payments.ApplyPayment(f.ctx, integrationPayment(paid.Number, 2700)))
 		second, err := orders.Place(f.ctx, f.selection("workbench-second"))

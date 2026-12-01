@@ -15,8 +15,9 @@ integration:
     refundNotifyUrl: ""
     apiBaseUrl: "https://api.mch.weixin.qq.com"
     identityBaseUrl: "https://api.weixin.qq.com"
-    # Optional published Mini Program page; empty uses its official home page.
-    qrCodePage: ""
+    # Deployment-owned Wap scene; H5 payment remains unavailable until both are set.
+    h5SceneName: ""
+    h5SiteUrl: ""
   sf:
     partnerId: ""
     checkword: ""
@@ -37,3 +38,10 @@ model:
   workerCommand: []
 orders:
   paymentTTL: "0s"
+
+# Explicit public origin. HTTPS is required outside loopback development. No request Host header is trusted.
+h5:
+  siteUrl: ""
+payment:
+  # Only these socket peers may supply X-Forwarded-For. Proxies must append/replace the header.
+  trustedProxyCidrs: []

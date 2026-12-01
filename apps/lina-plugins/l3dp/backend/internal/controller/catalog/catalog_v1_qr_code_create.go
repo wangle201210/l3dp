@@ -7,7 +7,7 @@ import (
 	"lina-plugin-l3dp/backend/api/catalog/v1"
 )
 
-// QRCodeCreate delegates provider integration and business authorization to the shared code service.
+// QRCodeCreate delegates H5 encoding and business authorization to the shared code service.
 func (c *ControllerV1) QRCodeCreate(ctx context.Context, req *v1.QRCodeCreateReq) (*v1.QRCodeCreateRes, error) {
 	if err := c.codes.Generate(ctx, req.ID); err != nil {
 		return nil, err

@@ -1,4 +1,4 @@
-// Package wxauth adapts verified mini-program identities to the official external-identity and host session capabilities.
+// Package wxauth adapts official-account OAuth to owner identity preparation and host sessions.
 package wxauth
 
 import (
@@ -8,35 +8,58 @@ import (
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
+	"net/http"
+	"time"
 )
 
-// Session returns host-minted credentials; the plugin never signs or persists its own sessions.
-type Session struct {
-	AccessToken  string `json:"accessToken" dc:"宿主签发的访问令牌" eg:"host-access-token"`
-	RefreshToken string `json:"refreshToken" dc:"宿主签发的刷新令牌" eg:"host-refresh-token"`
+// StateCookieName is scoped to this plugin's OAuth endpoints and contains no provider or host credentials.
+const StateCookieName = "l3dp_wechat_oauth"
+const cookiePath = "/x/l3dp/api/v1/auth/wechat"
+
+// Config contains deployment-owned OAuth and H5 publication values.
+type Config struct {
+	AppID        string
+	AppSecret    string
+	SiteURL      string
+	AssetVersion string
 }
 
-// Service verifies WeChat's code response, then delegates identity policy and session issuance to their official owners.
+// Authorization carries a provider redirect and the browser-bound CSRF cookie.
+type Authorization struct {
+	URL    string
+	Cookie *http.Cookie
+}
+
+// Service keeps identity verification, session issuance and one-time SPA delivery with their official owners.
 type Service interface {
-	// Login consumes one code2session authorization code and creates no account unless verified provider policy permits it.
-	Login(context.Context, string) (Session, error)
+	// Authorize issues a ten-minute browser-bound state and a fixed same-origin callback URL.
+	Authorize(context.Context, string) (Authorization, error)
+	// Callback verifies state before exchanging the code; its URL contains only an owner-issued handoff.
+	Callback(context.Context, string, string, string) (string, error)
+	// Landing redirects the stable QR entry to the current manifest-version H5 asset.
+	Landing(context.Context, string) (string, error)
+	// FailureURL returns only one of two fixed browser-facing error codes; provider details never appear in the URL.
+	FailureURL(context.Context, error) (string, error)
+	// ClearCookie expires the browser OAuth state after every callback outcome.
+	ClearCookie(context.Context) *http.Cookie
 }
 
-// serviceImpl uses explicitly injected startup services, not private owner implementations.
 type serviceImpl struct {
 	remote     integration.Service
 	identities extidcap.Service
 	login      extlogin.Service
 	plugins    plugincap.Service
-	appID      string
+	handoffs   extidcap.HandoffService
+	config     Config
+	now        func() time.Time
 }
 
 var _ Service = (*serviceImpl)(nil)
 
-// New validates official capability dependencies while leaving app credentials fail-closed at call time.
-func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, appID string) (Service, error) {
-	if r == nil || ids == nil || l == nil || p == nil {
-		return nil, gerror.New("mini-program login requires protocol, official identity, session and plugin governance services")
+// New reuses startup-published owner services; it never creates a token store or account service.
+func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, c Config) (Service, error) {
+	if r == nil || ids == nil || l == nil || p == nil || h == nil {
+		return nil, gerror.New("web OAuth requires protocol, official identity, host session, governance and owner handoff services")
 	}
-	return &serviceImpl{remote: r, identities: ids, login: l, plugins: p, appID: appID}, nil
+	return &serviceImpl{remote: r, identities: ids, login: l, plugins: p, handoffs: h, config: c, now: time.Now}, nil
 }

@@ -114,6 +114,8 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
     let customerA: APIRequestContext | undefined;
     let customerB: APIRequestContext | undefined;
     let shopId = 0;
+    let qrRoleId = 0;
+    let qrGenerated = false;
     let materialId = 0;
     let modelId = 0;
     let orderId = 0;
@@ -196,12 +198,107 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         "建立隔离商户",
       );
       shopId = shop.id;
-      const qrMissingConfiguration = await admin.post(
-        pluginApiPath("l3dp", `platform/shops/${shopId}/qrcode`),
+      await success(
+        admin.post(pluginApiPath("l3dp", `platform/shops/${shopId}/qrcode`)),
+        "生成真实H5接单二维码",
       );
-      const qrError = await qrMissingConfiguration.json();
-      expect(qrError.code).not.toBe(0);
-      expect(qrError.errorCode).toBe("L3DP_UNAVAILABLE");
+      qrGenerated = true;
+      const shopPage = await success<{
+        items: Array<{ id: number; qrcodeFileId: string }>;
+      }>(
+        admin.get(pluginApiPath("l3dp", "platform/shops"), {
+          params: { page: 1, pageSize: 20, keyword: `上传链路商户${stamp}` },
+        }),
+        "读取二维码文件引用",
+      );
+      const qrFileId = shopPage.items.find(
+        (item) => item.id === shopId,
+      )!.qrcodeFileId;
+      expect(qrFileId).toMatch(/^\d+$/);
+      uploadedFileIDs.push(qrFileId);
+      const qrImage = await admin.get(`file/download/${qrFileId}`);
+      expect(qrImage.ok()).toBe(true);
+      const png = await qrImage.body();
+      expect(png.subarray(0, 8)).toEqual(
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      );
+      const landing = await admin.get(`/x/l3dp/h5?shopCode=UPLOAD${stamp}`, {
+        maxRedirects: 0,
+      });
+      expect(landing.status()).toBe(302);
+      expect(
+        new URL(
+          landing.headers()["location"]!,
+          config.apiBaseURL,
+        ).searchParams.get("shopCode"),
+      ).toBe(`UPLOAD${stamp}`);
+      const menuTree = await success<{
+        list: Array<{ id: number; perms: string; children?: unknown[] }>;
+      }>(admin.get("menu"), "读取商户角色授权树");
+      const findShop = (nodes: typeof menuTree.list): number[] => {
+        for (const node of nodes) {
+          if (node.perms === "l3dp:shop:view") return [node.id];
+          const child = findShop((node.children || []) as typeof nodes);
+          if (child.length) return [node.id, ...child];
+        }
+        return [];
+      };
+      qrRoleId = (
+        await success<{ id: number }>(
+          admin.post("role", {
+            data: {
+              name: `扫码角色${stamp}`,
+              key: `qr_${stamp}`,
+              dataScope: 2,
+              status: 1,
+              menuIds: findShop(menuTree.list),
+            },
+          }),
+          "创建独立二维码商户角色",
+        )
+      ).id;
+      const qrUser = (
+        await success<{ id: number }>(
+          admin.post("user", {
+            data: {
+              username: `qr_${stamp}`,
+              nickname: "二维码测试商户",
+              password: "E2eUpload123",
+              roleIds: [qrRoleId],
+              status: 1,
+            },
+          }),
+          "创建独立二维码商户",
+        )
+      ).id;
+      const qrOwned: { id: number; api?: APIRequestContext } = { id: qrUser };
+      users.push(qrOwned);
+      await success(
+        admin.put(pluginApiPath("l3dp", `platform/shops/${shopId}/members`), {
+          data: { hostUserId: String(qrUser), status: "active" },
+        }),
+        "关联本例商户",
+      );
+      const qrLogin = await success<{ accessToken: string }>(
+        admin.post("auth/login", {
+          data: {
+            username: `qr_${stamp}`,
+            password: "E2eUpload123",
+            clientType: "web",
+          },
+        }),
+        "商户登录",
+      );
+      qrOwned.api = await request.newContext({
+        baseURL: config.apiBaseURL,
+        extraHTTPHeaders: { Authorization: `Bearer ${qrLogin.accessToken}` },
+      });
+      const merchantImage = await qrOwned.api.get(
+        pluginApiPath("l3dp", "shop/qrcode"),
+      );
+      expect(merchantImage.ok()).toBe(true);
+      expect(merchantImage.headers()["content-type"]).toContain("image/png");
+      expect(await merchantImage.body()).toEqual(png);
       expect(
         (
           await customerB.post(
@@ -423,14 +520,23 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         "真实几何自动报价",
       );
       expect(quotation.items).toHaveLength(1);
+      const activePricing = await success<{
+        startFeePerPieceFen: number;
+        shippingFeeFen: number;
+      }>(
+        customerA.get(pluginApiPath("l3dp", "pricing")),
+        "读取当前实际开机和运费规则",
+      );
+      const expectedGoods = 25 + activePricing.startFeePerPieceFen;
       expect(quotation.items[0]).toMatchObject({
         modelId,
         materialId,
         quantity: 1,
-        unitAmountFen: 25,
-        goodsAmountFen: 25,
+        unitAmountFen: expectedGoods,
+        goodsAmountFen: expectedGoods,
       });
-      expect(quotation.goodsAmountFen).toBe(25);
+      expect(quotation.goodsAmountFen).toBe(expectedGoods);
+      expect(quotation.shippingAmountFen).toBe(activePricing.shippingFeeFen);
       await denied(
         customerB.get(pluginApiPath("l3dp", "customer/quotation"), {
           params: {
@@ -597,7 +703,8 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
               "cross-customer quotation",
               "cross-customer order",
             ],
-            adminQRCodeUnconfiguredError: qrError.errorCode,
+            adminQRCodePNGGenerated: true,
+            merchantQRCodeMatches: true,
             wrongReviewItemError: wrongItemError.errorCode,
             originalDeletedBeforeReviewDownload: true,
             archivedDownloadMatchesUploaded: true,
@@ -629,6 +736,11 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         execPgSQL(
           `BEGIN; DELETE FROM plugin_l3dp_service_message WHERE ticket_id IN (SELECT id FROM plugin_l3dp_service_ticket WHERE customer_id IN (${cidList})); DELETE FROM plugin_l3dp_service_ticket WHERE customer_id IN (${cidList}); DELETE FROM plugin_l3dp_order_event WHERE order_id IN (SELECT id FROM plugin_l3dp_order WHERE customer_id IN (${cidList})); DELETE FROM plugin_l3dp_order_item WHERE order_id IN (SELECT id FROM plugin_l3dp_order WHERE customer_id IN (${cidList})); DELETE FROM plugin_l3dp_order WHERE customer_id IN (${cidList}); DELETE FROM plugin_l3dp_model WHERE customer_id IN (${cidList}); DELETE FROM plugin_l3dp_address WHERE customer_id IN (${cidList}); SET LOCAL session_replication_role=replica; DELETE FROM plugin_l3dp_customer WHERE id IN (${cidList}); COMMIT;`,
         );
+      if (shopId)
+        for (const id of queryPgRows(
+          `SELECT qrcode_file_id FROM plugin_l3dp_shop WHERE id=${shopId} AND qrcode_file_id IS NOT NULL`,
+        ))
+          if (id && !uploadedFileIDs.includes(id)) uploadedFileIDs.push(id);
       for (const fileId of uploadedFileIDs) {
         expect(/^\d+$/.test(fileId)).toBe(true);
         await success(
@@ -663,8 +775,19 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
       if (shopId)
         await admin.delete(pluginApiPath("l3dp", `platform/shops/${shopId}`));
       for (const user of users) {
+        execPgSQL(
+          `DELETE FROM plugin_l3dp_shop_user WHERE host_user_id='${user.id}'`,
+        );
         await user.api?.dispose();
         await admin.delete(`user/${user.id}`);
+      }
+      if (qrRoleId) await admin.delete(`role/${qrRoleId}`);
+      if (shopId && qrGenerated) {
+        const root = await realpath(path.resolve(archiveRoot!));
+        const key = `shops/${shopId}/qrcode.png`;
+        const object = await realpath(path.resolve(root, ...key.split("/")));
+        expect(path.relative(root, object)).toBe(key.split("/").join(path.sep));
+        await rm(object);
       }
       await admin.dispose();
     }

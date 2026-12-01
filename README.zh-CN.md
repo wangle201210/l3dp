@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.md)
 
-`l3dp`是基于官方[LinaPro](https://github.com/linaproai/linapro)宿主和[官方插件](https://github.com/linaproai/official-plugins)构建的3D打印下单与履约应用，业务以[需求.md](需求.md)为准。目前正在实现后端及平台、商户管理页面，小程序页面不在当前阶段范围内。
+`l3dp`是基于官方[LinaPro](https://github.com/linaproai/linapro)宿主和[官方插件](https://github.com/linaproai/official-plugins)构建的3D打印下单与履约应用，业务以[需求.md](需求.md)为准。包含后端、平台和商户管理页面及独立H5客户端；用户端已改为手机网页。
 
 ## 仓库结构
 

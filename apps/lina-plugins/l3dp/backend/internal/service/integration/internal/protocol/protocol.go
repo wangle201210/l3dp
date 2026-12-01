@@ -33,7 +33,8 @@ type WechatConfig struct {
 	RefundNotifyURL        string            `json:"refundNotifyUrl"`
 	APIBaseURL             string            `json:"apiBaseUrl"`
 	IdentityBaseURL        string            `json:"identityBaseUrl"`
-	QRCodePage             string            `json:"qrCodePage"`
+	H5SceneName            string            `json:"h5SceneName"`
+	H5SiteURL              string            `json:"h5SiteUrl"`
 }
 
 // SFConfig supplies the partner digital-signature credentials and contracted account/product settings.
@@ -45,22 +46,26 @@ type SFConfig struct {
 	PayMethod   int    `json:"payMethod"`
 }
 
-// Identity is the verified app-scoped WeChat identity; session_key is deliberately never returned.
+// Identity is the verified app-scoped OAuth identity; provider access/refresh tokens are never returned.
 type Identity struct {
 	OpenID  string
 	UnionID string
 }
 
-// QRCode contains the actual official Mini Program code image, ready for the caller's official Files upload.
-type QRCode struct {
-	Bytes       []byte
-	ContentType string
-}
+// PaymentChannel selects the official trade scenario frozen on the local payment attempt.
+type PaymentChannel string
+
+const (
+	ChannelJSAPI PaymentChannel = "jsapi"
+	ChannelH5    PaymentChannel = "h5"
+)
 
 // PaymentRequest is populated only from a persisted local commercial order.
 type PaymentRequest struct {
 	Number      string
+	Channel     PaymentChannel
 	OpenID      string
+	ClientIP    string
 	AmountFen   int64
 	Description string
 }
@@ -69,6 +74,7 @@ type PaymentRequest struct {
 type PaymentCreated struct {
 	PrepayID   string
 	Parameters map[string]string
+	H5URL      string
 }
 
 // PaymentResult is a verified provider projection; State is normalized to the plugin's business machine vocabulary.

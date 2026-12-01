@@ -20,7 +20,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
-	"lina-plugin-l3dp/backend/internal/service/payment"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 )
 
 // TestSFOfficialAbsenceRecovery connects the real HTTP classifier to the real DB worker; generic/transport failures never dispatch.
@@ -234,7 +234,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				requireNoError(t, err)
 				remote := &recoveryProvider{}
 				if scenario != "no-attempt" {
-					p, err := f.payments.Create(f.ctx, o.ID)
+					p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: "jsapi"})
 					requireNoError(t, err)
 					remote.payment = integration.PaymentResult{Number: p.Number, State: string(domain.Waiting), AmountFen: p.AmountFen}
 					// The regular payment queue is deliberately not due: only the order-expiry scan can resolve this case.
@@ -266,7 +266,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				requireNoError(t, err)
 				isolateRecoveryQueues(t, f, o.ID, 0)
 				actor := &systemOnlyAccess{}
-				worker, err := payment.New(actor, remote, transactionIdentity{}, transactionPlugins{}, payment.Config{AppID: "wx-fixture"})
+				worker, err := payservice.New(actor, remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
 				requireNoError(t, err)
 				err = worker.ProcessPending(f.ctx, 10)
 				if scenario == "query-unavailable" || scenario == "close-unavailable" || scenario == "provider-failed-close-unavailable" {
@@ -319,7 +319,7 @@ func TestFailedPaymentKeepsOriginalAttempt(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		order, err := f.orders.Place(f.ctx, f.selection("provider-payerror"))
 		requireNoError(t, err)
-		original, err := f.payments.Create(f.ctx, order.ID)
+		original, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireNoError(t, err)
 		past := time.Now().UTC().Add(-time.Minute)
 		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: original.ID}).Data(do.Payment{NextActionAt: &past}).Update()
@@ -327,14 +327,14 @@ func TestFailedPaymentKeepsOriginalAttempt(t *testing.T) {
 		isolateRecoveryQueues(t, f, order.ID, 0)
 		remote := &recoveryProvider{payment: integration.PaymentResult{Number: original.Number, State: string(domain.Failed), AmountFen: original.AmountFen}}
 		actor := &systemOnlyAccess{}
-		worker, err := payment.New(actor, remote, transactionIdentity{}, transactionPlugins{}, payment.Config{AppID: "wx-fixture"})
+		worker, err := payservice.New(actor, remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
 		requireNoError(t, err)
 		requireNoError(t, worker.ProcessPending(f.ctx, 10))
 		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID, Status: domain.Unknown}), 1)
 		if actual := f.order(t, order.ID); actual.Status != string(domain.PendingPayment) || actual.PaidAt != 0 {
 			t.Fatalf("PAYERROR invented commercial cancellation or payment: %+v", actual)
 		}
-		again, err := f.payments.Create(f.ctx, order.ID)
+		again, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
 		requireNoError(t, err)
 		if again.ID != original.ID || again.Number != original.Number || actor.calls != 0 {
 			t.Fatalf("PAYERROR allocated a replacement instead of keeping the original: %+v %+v", original, again)

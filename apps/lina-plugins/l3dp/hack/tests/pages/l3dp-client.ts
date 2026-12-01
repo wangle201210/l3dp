@@ -1,0 +1,197 @@
+import type { Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { config } from "@host-tests/fixtures/config";
+
+export class L3dpClientPage {
+  readonly browserErrors: string[] = [];
+  constructor(
+    readonly page: Page,
+    readonly origin = process.env.E2E_BACKEND_BASE_URL || config.apiBaseURL,
+  ) {
+    page.setDefaultTimeout(15000);
+    page.on("pageerror", (error) => this.browserErrors.push(error.message));
+    page.on("console", (entry) => {
+      if (
+        entry.type() === "error" &&
+        !entry.text().startsWith("Failed to load resource")
+      )
+        this.browserErrors.push(entry.text());
+    });
+  }
+  item(suffix: string) {
+    return this.page.getByTestId(`l3dp-h5-${suffix}`);
+  }
+  async goto(route = "home", shopCode?: string) {
+    const url = new URL("/x/l3dp/h5", this.origin);
+    if (shopCode) url.searchParams.set("shopCode", shopCode);
+    await this.page.goto(url.href);
+    await expect(this.item("page-home")).toBeVisible();
+    if (route !== "home")
+      await this.page.evaluate((route) => {
+        location.hash = `/${route}`;
+      }, route);
+    await expect(this.item(`page-${route.split("/")[0]}`)).toBeVisible();
+  }
+  async nav(route: string) {
+    await this.item(`nav-${route}`).filter({ visible: true }).last().click();
+    if (route === "quote")
+      await expect(
+        this.item("page-quote").or(this.item("registration-state")),
+      ).toBeVisible();
+    else await expect(this.item(`page-${route}`)).toBeVisible();
+  }
+  async login(username: string, password: string, success = true) {
+    if (!(await this.item("login-username").isVisible()))
+      await this.page
+        .getByRole("button", { name: "登录 / 注册", exact: true })
+        .click();
+    await this.item("login-username").fill(username);
+    await this.item("login-password").fill(password);
+    await this.item("login-submit").click();
+    if (success) await expect(this.item("login-username")).toBeHidden();
+  }
+  async signup(username: string, password: string, email: string) {
+    await this.page
+      .getByRole("button", { name: "登录 / 注册", exact: true })
+      .click();
+    await this.page
+      .getByRole("button", { name: "还没有账号？注册", exact: true })
+      .click();
+    await this.item("login-username").fill(username);
+    await this.item("login-password").fill(password);
+    await this.page.getByRole("dialog").getByLabel("邮箱").fill(email);
+    await this.item("login-submit").click();
+  }
+  async confirmRegistration() {
+    await this.nav("quote");
+    await this.page
+      .getByRole("checkbox", { name: /我确认开通打印服务/ })
+      .check();
+    await this.item("registration-confirm").click();
+    await expect(this.item("model-input")).toBeVisible();
+  }
+  async profile(nickname: string) {
+    await this.item("profile-nickname").fill(nickname);
+    await this.item("profile-save").click();
+  }
+  async address(input: {
+    name: string;
+    phone: string;
+    province: string;
+    city: string;
+    district: string;
+    detail: string;
+  }) {
+    await this.item("address-add").click();
+    for (const [key, value] of Object.entries(input))
+      await this.item(`address-${key}`).fill(value);
+    await this.item("address-default").check();
+  }
+  async saveAddress() {
+    await this.item("address-save").click();
+  }
+  async deleteAddress(id: number) {
+    await this.item(`address-delete-${id}`).click();
+    await this.page
+      .locator(".ant-popconfirm:visible")
+      .getByRole("button", { name: /确\s*定/ })
+      .click();
+  }
+  async upload(name: string, buffer: Buffer) {
+    await this.item("model-input").locator('input[type="file"]').setInputFiles({
+      name,
+      mimeType: "application/octet-stream",
+      buffer,
+    });
+  }
+  async selectMaterial(modelId: number, materialName: string) {
+    const control = this.item(`material-${modelId}`);
+    await control.click();
+    await this.page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option")
+      .filter({ hasText: materialName })
+      .click();
+  }
+  async quantity(modelId: number, value: number) {
+    await this.item(`quantity-${modelId}`).fill(String(value));
+    await this.item(`quantity-${modelId}`).blur();
+  }
+  async next() {
+    await this.item("quote-next").click();
+  }
+  async checkout(addressId: number) {
+    await this.item("address-select")
+      .locator(`input[type="radio"][value="${addressId}"]`)
+      .check();
+    await this.item("order-submit").click();
+  }
+  async order(id: number) {
+    await this.item(`order-${id}`).getByRole("button").click();
+    await expect(this.item("detail-status")).toBeVisible();
+  }
+  async orderDirect(id: number) {
+    await this.goto(`orders/${id}`);
+  }
+  async review(content: string) {
+    await this.item("detail-review").click();
+    const modal = this.page.getByRole("dialog");
+    await expect(modal).toBeVisible();
+    await modal.locator(".ant-rate-star").last().click();
+    await modal.locator("textarea").fill(content);
+    await modal.getByRole("button", { name: /提交评价/ }).click();
+  }
+  async consultation(title: string, content: string) {
+    await this.item("support-new").click();
+    await this.item("support-title").fill(title);
+    await this.item("support-content").fill(content);
+    await this.item("support-create").click();
+  }
+  async message(content: string) {
+    await this.item("message-input").fill(content);
+    await this.item("message-send").click();
+  }
+  async ticket(id: number) {
+    await this.item(`ticket-${id}`)
+      .getByRole("button", { name: "查看沟通", exact: true })
+      .click();
+    await expect(this.page.getByRole("dialog")).toBeVisible();
+  }
+  async closeModal() {
+    await this.page.locator(".ant-modal-close:visible").click();
+    await expect(this.page.locator(".ant-modal-wrap:visible")).toHaveCount(0);
+  }
+  async complete() {
+    await this.item("detail-complete").click();
+    await this.page
+      .locator(".ant-popconfirm:visible")
+      .getByRole("button", { name: /确\s*定/ })
+      .click();
+  }
+  async orderSupport() {
+    await this.page
+      .getByRole("button", { name: "联系客服 / 售后", exact: true })
+      .click();
+    await expect(this.item("page-support")).toBeVisible();
+  }
+  async capture(filename: string) {
+    await this.page.screenshot({
+      path: filename,
+      fullPage: false,
+      animations: "disabled",
+    });
+  }
+  async bounds() {
+    expect(
+      this.browserErrors,
+      "客户页不能存在未处理JS异常或组件console errors",
+    ).toEqual([]);
+    const result = await this.page.evaluate(() => ({
+      viewport: innerWidth,
+      root: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+    }));
+    expect(result.root).toBeLessThanOrEqual(result.viewport + 1);
+    expect(result.body).toBeLessThanOrEqual(result.viewport + 1);
+    return result;
+  }
+}

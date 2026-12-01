@@ -37,6 +37,7 @@ type PaymentColumns struct {
 	Version         string // 支付状态并发版本
 	CreatedAt       string // 创建时间，由GoFrame维护
 	UpdatedAt       string // 更新时间，由GoFrame维护
+	Channel         string // 服务端支付场景快照：公众号JSAPI或微信外H5；活动原单不允许混用
 }
 
 // paymentColumns holds the columns for the table plugin_l3dp_payment.
@@ -57,6 +58,7 @@ var paymentColumns = PaymentColumns{
 	Version:         "version",
 	CreatedAt:       "created_at",
 	UpdatedAt:       "updated_at",
+	Channel:         "channel",
 }
 
 // NewPaymentDao creates and returns a new DAO object for table data access.

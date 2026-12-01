@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) | English
 
-`l3dp` is a 3D-printing ordering and fulfillment application built on the official [LinaPro](https://github.com/linaproai/linapro) host and [official plugins](https://github.com/linaproai/official-plugins). [需求.md](需求.md) defines the business scope. The backend and platform/shop pages are under implementation; mini-program pages are excluded from the current phase.
+`l3dp` is a 3D-printing ordering and fulfillment application built on the official [LinaPro](https://github.com/linaproai/linapro) host and [official plugins](https://github.com/linaproai/official-plugins). [需求.md](需求.md) defines the business scope. The application includes backend, platform/shop workspaces and a standalone H5 customer client. The H5 client replaces Mini Program delivery.
 
 ## Repository layout
 

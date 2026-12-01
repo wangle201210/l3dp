@@ -29,4 +29,5 @@ type Payment struct {
 	Version         any        // 支付状态并发版本
 	CreatedAt       *time.Time // 创建时间，由GoFrame维护
 	UpdatedAt       *time.Time // 更新时间，由GoFrame维护
+	Channel         any        // 服务端支付场景快照：公众号JSAPI或微信外H5；活动原单不允许混用
 }
