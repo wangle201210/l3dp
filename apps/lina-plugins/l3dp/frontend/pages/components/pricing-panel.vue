@@ -65,7 +65,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
     showOverflow: "tooltip",
-    height: 240,
+    height: "auto",
     pagerConfig: { enabled: false },
     rowConfig: { keyField: "code", height: 48 },
     columns: [
@@ -202,7 +202,11 @@ onMounted(load);
       <p class="mb-5 text-xs text-muted-foreground">
         开机与后处理按件计费；运费、加急按单计费且不计佣。0表示不收费。
       </p>
-      <Grid table-title="后处理服务" :separator="false" grid-class="p-0"
+      <Grid
+        class="l3dp-pricing-grid"
+        table-title="后处理服务"
+        :separator="false"
+        grid-class="p-0"
         ><template #toolbar-tools
           ><Button
             v-if="canWrite && posts.length < 50"

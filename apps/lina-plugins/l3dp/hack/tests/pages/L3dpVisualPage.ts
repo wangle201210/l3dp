@@ -330,6 +330,125 @@ export class L3dpVisualPage {
     return { pager: pagerBox, grid: gridBox };
   }
 
+  async availableHeight(scope: Locator) {
+    const grid = scope.locator(".l3dp-grid:visible").first();
+    await expect(grid).toBeVisible();
+    const measure = () =>
+      grid.evaluate((element) => {
+        const box = (node: Element) => {
+          const rect = node.getBoundingClientRect();
+          return {
+            top: rect.top,
+            bottom: rect.bottom,
+            height: rect.height,
+            width: rect.width,
+          };
+        };
+        let pageContent: HTMLElement | null = element.parentElement;
+        while (
+          pageContent &&
+          !pageContent.style.height.includes("--vben-content-height")
+        )
+          pageContent = pageContent.parentElement;
+        const table = element.querySelector(".vxe-table")!;
+        const body = element.querySelector(
+          ".vxe-table--main-wrapper .vxe-table--body-wrapper",
+        )!;
+        const pager = element.querySelector(".vxe-pager")!;
+        const content = pageContent ? box(pageContent) : null;
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          grid: box(element),
+          table: box(table),
+          body: box(body),
+          pager: box(pager),
+          content,
+          contentPaddingBottom: pageContent
+            ? Number.parseFloat(getComputedStyle(pageContent).paddingBottom)
+            : 0,
+        };
+      });
+    await expect
+      .poll(
+        async () => {
+          const result = await measure();
+          if (!result.content)
+            return "missing framework Page auto-content-height";
+          const availableBottom =
+            result.content.bottom - result.contentPaddingBottom;
+          const gap = availableBottom - result.grid.bottom;
+          if (gap < -1 || gap > 32) return JSON.stringify({ gap, ...result });
+          if (
+            result.content.bottom < result.viewport.height - 80 ||
+            result.content.bottom > result.viewport.height + 1
+          )
+            return JSON.stringify({
+              issue: "Page content must follow viewport height",
+              ...result,
+            });
+          return "fills-available-height";
+        },
+        { message: "主表应伸展至框架页面内容底部，不保留固定高度的大块空白" },
+      )
+      .toBe("fills-available-height");
+    await this.paginationInsideCard(scope);
+    const stability = await grid.evaluate(async (element) => {
+      const heights: number[] = [];
+      for (let index = 0; index < 3; index++) {
+        for (let frame = 0; frame < 6; frame++)
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        heights.push(element.getBoundingClientRect().height);
+      }
+      return heights;
+    });
+    expect(
+      Math.max(...stability) - Math.min(...stability),
+      "高度变化完成后不应持续增长或振荡",
+    ).toBeLessThanOrEqual(1);
+    return { ...(await measure()), stability };
+  }
+
+  async viewportHeightSeries(
+    scope: Locator,
+    screenshotPrefix: string,
+    orderRows = false,
+  ) {
+    const readings = [];
+    for (const size of [
+      { width: 1440, height: 960 },
+      { width: 1440, height: 1200 },
+      { width: 1440, height: 720 },
+      { width: 1280, height: 720 },
+      { width: 1440, height: 960 },
+    ]) {
+      // Keep the same mounted table: height-only resize must update without route reload.
+      await this.page.setViewportSize(size);
+      const reading = await this.availableHeight(scope);
+      await this.pageBounds(scope);
+      if (orderRows) await this.orderRowsReadable(scope);
+      await this.gridAlignment(scope);
+      readings.push(reading);
+      await this.capture(
+        `${screenshotPrefix}-${size.width}x${size.height}.png`,
+      );
+    }
+    expect(
+      readings[1]!.body.height - readings[0]!.body.height,
+      "窗口加高240px后表体应使用新增空间",
+    ).toBeGreaterThanOrEqual(200);
+    expect(
+      readings[0]!.body.height - readings[2]!.body.height,
+      "窗口降低240px后表体应收缩，分页仍可见",
+    ).toBeGreaterThanOrEqual(200);
+    expect(
+      Math.abs(readings[4]!.grid.height - readings[0]!.grid.height),
+      "恢复原窗口尺寸后高度不累加",
+    ).toBeLessThanOrEqual(1);
+    return readings;
+  }
+
   async filterToggleLayout(scope: Locator, expandedScreenshot: string) {
     const toggle = scope
       .locator(".vxe-grid--form-wrapper")

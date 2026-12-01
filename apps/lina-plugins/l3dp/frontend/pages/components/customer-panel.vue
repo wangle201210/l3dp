@@ -96,11 +96,7 @@ useGridLayout(panel, () => {
 
 <template>
   <div ref="panel" class="l3dp-panel" data-testid="l3dp-customer-panel">
-    <Grid
-      class="l3dp-grid h-[520px]"
-      :separator="false"
-      grid-class="p-0"
-      table-title=""
+    <Grid class="l3dp-grid" :separator="false" grid-class="p-0" table-title=""
       ><template #customer="{ row }"
         ><div class="font-medium">{{ row.nickname || `客户 #${row.id}` }}</div>
         <div class="l3dp-cell-meta">

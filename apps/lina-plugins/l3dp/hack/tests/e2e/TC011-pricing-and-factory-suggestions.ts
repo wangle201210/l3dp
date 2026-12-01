@@ -173,6 +173,33 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
           path.join(captures, `${stamp}-pricing-${width}-layout.png`),
         );
       }
+      const pricingTableHeights: number[] = [];
+      await adminPage.setViewportSize({ width: 1440, height: 720 });
+      await ui.goto();
+      for (const height of [720, 1200]) {
+        await adminPage.setViewportSize({ width: 1440, height });
+        await expect
+          .poll(
+            async () =>
+              await ui.panel
+                .locator(".l3dp-pricing-grid:visible")
+                .evaluate((element) => element.getBoundingClientRect().height),
+          )
+          .toBeGreaterThanOrEqual(height === 720 ? 300 : 499);
+        pricingTableHeights.push(
+          await ui.panel
+            .locator(".vxe-table:visible")
+            .evaluate((element) => element.getBoundingClientRect().height),
+        );
+        await visual.pageBounds(ui.panel);
+        await visual.capture(
+          path.join(captures, `${stamp}-pricing-height-1440x${height}.png`),
+        );
+      }
+      expect(
+        pricingTableHeights[1]! - pricingTableHeights[0]!,
+        "计价后处理表随窗口适度增高",
+      ).toBeGreaterThanOrEqual(100);
       await adminPage.setViewportSize({ width: 1440, height: 960 });
       await ui.goto();
       await ui.fees("1.25", "7.999", "3.99");

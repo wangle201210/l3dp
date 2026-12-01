@@ -4,16 +4,20 @@ import { Page } from "@vben/common-ui";
 import { Empty } from "ant-design-vue";
 import "../workspace.css";
 
-defineProps<{
-  permission: string;
-}>();
+withDefaults(defineProps<{ permission: string; fill?: boolean }>(), {
+  fill: true,
+});
 const { hasAccessByCodes } = useAccess();
 </script>
 
 <template>
-  <div class="l3dp-workspace" data-testid="l3dp-workspace">
-    <Page>
-      <section class="l3dp-surface">
+  <div
+    class="l3dp-workspace"
+    :class="{ 'l3dp-fill-workspace': fill }"
+    data-testid="l3dp-workspace"
+  >
+    <Page :auto-content-height="fill">
+      <section class="l3dp-surface" :class="{ 'l3dp-fill-surface': fill }">
         <slot v-if="hasAccessByCodes([permission])" />
         <Empty v-else class="py-20" description="当前账号无此页面的访问权限" />
       </section>

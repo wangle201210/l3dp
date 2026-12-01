@@ -140,12 +140,7 @@ async function remove(row: Material) {
 
 <template>
   <div ref="panel" class="l3dp-panel" data-testid="l3dp-material-panel">
-    <Grid
-      class="l3dp-grid h-[520px]"
-      :separator="false"
-      grid-class="p-0"
-      table-title=""
-    >
+    <Grid class="l3dp-grid" :separator="false" grid-class="p-0" table-title="">
       <template #toolbar-tools
         ><a-button
           v-if="hasAccessByCodes(['l3dp:materials:write'])"

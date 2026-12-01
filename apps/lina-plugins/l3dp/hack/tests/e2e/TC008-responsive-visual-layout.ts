@@ -240,6 +240,14 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       metrics.push({ surface: "overview-live-values", today: insights.today });
       await ui.goto("orders");
       await ui.theme("light");
+      metrics.push({
+        surface: "platform-order-height-series",
+        readings: await ui.viewportHeightSeries(
+          adminPage.getByTestId("l3dp-order-panel"),
+          path.join(captures, `${stamp}-platform-height`),
+          true,
+        ),
+      });
       for (const width of [1440, 1280, 768, 639]) {
         await adminPage.setViewportSize({ width, height: 960 });
         await ui.goto("orders");
@@ -324,6 +332,9 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           ...(await ui.pageBounds(ui.root)),
           concise: await ui.concise(section),
           grid: await ui.gridAlignment(
+            adminPage.getByTestId(l3dpPages[section].panel),
+          ),
+          height: await ui.availableHeight(
             adminPage.getByTestId(l3dpPages[section].panel),
           ),
         });
@@ -449,6 +460,23 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       const merchantVisual = new L3dpVisualPage(merchantPage);
       await merchant.login(`visual_${stamp}`, "E2eVisual123");
       await merchantVisual.theme("light");
+      metrics.push({
+        surface: "merchant-order-height-series",
+        readings: await merchantVisual.viewportHeightSeries(
+          merchant.shop,
+          path.join(captures, `${stamp}-merchant-order-height`),
+          true,
+        ),
+      });
+      await merchant.tab("结算与收益");
+      metrics.push({
+        surface: "merchant-settlement-height-series",
+        readings: await merchantVisual.viewportHeightSeries(
+          merchant.shop,
+          path.join(captures, `${stamp}-merchant-settlement-height`),
+        ),
+      });
+      await merchant.tab("客户订单");
       for (const width of [1440, 1280, 768, 639]) {
         await merchantPage.setViewportSize({ width, height: 960 });
         await merchant.goto();

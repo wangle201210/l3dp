@@ -8,6 +8,13 @@
   color: hsl(var(--foreground));
 }
 
+/* Keep a previous Page height from becoming the layout's intrinsic minimum. */
+.l3dp-fill-workspace {
+  height: 100%;
+  min-height: 0;
+  contain: size;
+}
+
 .l3dp-workspace .l3dp-page-heading {
   display: flex;
   gap: 12px;
@@ -60,8 +67,63 @@
 }
 
 .l3dp-workspace .l3dp-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
   padding: 12px 16px;
+}
+
+.l3dp-workspace .l3dp-fill-surface {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 440px;
+}
+
+.l3dp-workspace .l3dp-merchant-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 100%;
+}
+
+.l3dp-workspace .l3dp-merchant-workspace > :not(.l3dp-merchant-content) {
+  flex-shrink: 0;
+}
+
+.l3dp-workspace .l3dp-merchant-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 440px;
+}
+
+.l3dp-workspace .l3dp-fill-tabs {
+  flex: 1;
+  min-height: 0;
+}
+
+.l3dp-workspace .l3dp-fill-tabs > .ant-tabs-nav {
+  flex-shrink: 0;
+}
+
+.l3dp-workspace .l3dp-fill-tabs > .ant-tabs-content-holder {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.l3dp-workspace .l3dp-fill-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+.l3dp-workspace .l3dp-fill-tabs .ant-tabs-tabpane {
+  height: 100%;
+}
+
+.l3dp-workspace .l3dp-fill-tabs .ant-tabs-tabpane-active {
+  display: flex;
+  flex-direction: column;
 }
 
 .l3dp-workspace .l3dp-status-filters {
@@ -86,8 +148,14 @@
 }
 
 .l3dp-workspace .l3dp-grid {
+  flex: 1;
   min-width: 0;
-  height: 520px;
+  height: auto;
+  min-height: 0;
+}
+
+.l3dp-workspace .l3dp-pricing-grid {
+  height: clamp(300px, 42vh, 500px);
 }
 
 .l3dp-workspace .l3dp-main-tabs .ant-tabs-content-holder,
@@ -155,9 +223,17 @@
 }
 
 @media (max-width: 639px) {
-  /* Keep a full order row readable when all six search fields are expanded. */
+  /* The native Page scrolls when expanded filters need more than a small viewport. */
+  .l3dp-workspace .l3dp-fill-surface {
+    min-height: 760px;
+  }
+
+  .l3dp-workspace .l3dp-merchant-content {
+    min-height: 840px;
+  }
+
   .l3dp-workspace .l3dp-order-grid {
-    height: 680px;
+    min-height: 680px;
   }
 }
 

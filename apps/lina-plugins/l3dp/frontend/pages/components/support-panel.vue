@@ -262,10 +262,14 @@ async function tabChanged(key: string | number) {
 
 <template>
   <div ref="panel" class="l3dp-panel" data-testid="l3dp-support-panel">
-    <Tabs v-model:active-key="active" @change="tabChanged">
+    <Tabs
+      v-model:active-key="active"
+      class="l3dp-fill-tabs"
+      @change="tabChanged"
+    >
       <TabPane key="tickets" tab="客服与售后"
         ><Tickets
-          class="l3dp-grid h-[520px]"
+          class="l3dp-grid"
           :separator="false"
           grid-class="p-0"
           table-title=""
@@ -297,7 +301,7 @@ async function tabChanged(key: string | number) {
       >
       <TabPane key="reviews" tab="订单评价"
         ><Reviews
-          class="l3dp-grid h-[520px]"
+          class="l3dp-grid"
           :separator="false"
           grid-class="p-0"
           table-title=""

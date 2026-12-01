@@ -5,6 +5,7 @@ import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { pluginApiPath } from "@host-tests/fixtures/config";
 import { execPgSQL } from "@host-tests/support/postgres";
 import { L3dpOperationsPage } from "../pages/L3dpOperationsPage";
+import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 test.describe("TC-3 l3dp 周结与打款登记", () => {
   test.beforeAll(async () => {
@@ -141,7 +142,15 @@ test.describe("TC-3 l3dp 周结与打款登记", () => {
           "xpath=ancestor::div[contains(concat(' ',normalize-space(@class),' '),' vxe-table--body-wrapper ')][1]",
         )
         .evaluate((el) => el.getBoundingClientRect().height);
-      expect(tableHeight).toBeLessThanOrEqual(520);
+      const financeGrid = adminPage
+        .getByTestId("l3dp-settlement-panel")
+        .locator(".l3dp-grid");
+      expect(tableHeight).toBeLessThanOrEqual(
+        (await financeGrid.boundingBox())!.height,
+      );
+      await new L3dpVisualPage(adminPage).paginationInsideCard(
+        adminPage.getByTestId("l3dp-settlement-panel"),
+      );
       await paidRow.scrollIntoViewIfNeeded();
       await expect(paidRow).toBeInViewport();
       await adminPage.screenshot({

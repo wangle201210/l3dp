@@ -116,10 +116,14 @@ onMounted(() => {
 </script>
 
 <template>
-  <Page>
-    <div class="l3dp-workspace">
+  <Page class="l3dp-fill-workspace" :auto-content-height="true">
+    <div class="l3dp-workspace h-full">
       <Skeleton v-if="loading" active class="l3dp-surface p-6" />
-      <div v-else-if="shop && !failed" data-testid="l3dp-my-shop">
+      <div
+        v-else-if="shop && !failed"
+        class="l3dp-merchant-workspace"
+        data-testid="l3dp-my-shop"
+      >
         <header class="l3dp-page-heading">
           <div>
             <div class="flex flex-wrap items-center gap-3">
@@ -209,11 +213,11 @@ onMounted(() => {
             </div>
           </CollapsePanel>
         </Collapse>
-        <section class="l3dp-surface min-w-0">
+        <section class="l3dp-surface l3dp-merchant-content">
           <Tabs
             v-model:active-key="active"
             :destroy-inactive-tab-pane="true"
-            class="l3dp-main-tabs"
+            class="l3dp-main-tabs l3dp-fill-tabs"
           >
             <TabPane key="orders" tab="客户订单">
               <OrderPanel v-if="active === 'orders'" :merchant="true" />
