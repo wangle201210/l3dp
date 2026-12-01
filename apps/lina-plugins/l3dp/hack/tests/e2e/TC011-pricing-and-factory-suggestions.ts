@@ -172,34 +172,19 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         await visual.capture(
           path.join(captures, `${stamp}-pricing-${width}-layout.png`),
         );
+        if (width === 639) {
+          evidence.narrowFooter = await ui.revealFooter(true);
+          await visual.capture(
+            path.join(captures, `${stamp}-pricing-639-footer.png`),
+          );
+        }
       }
-      const pricingTableHeights: number[] = [];
       await adminPage.setViewportSize({ width: 1440, height: 720 });
       await ui.goto();
-      for (const height of [720, 1200]) {
-        await adminPage.setViewportSize({ width: 1440, height });
-        await expect
-          .poll(
-            async () =>
-              await ui.panel
-                .locator(".l3dp-pricing-grid:visible")
-                .evaluate((element) => element.getBoundingClientRect().height),
-          )
-          .toBeGreaterThanOrEqual(height === 720 ? 300 : 499);
-        pricingTableHeights.push(
-          await ui.panel
-            .locator(".vxe-table:visible")
-            .evaluate((element) => element.getBoundingClientRect().height),
-        );
-        await visual.pageBounds(ui.panel);
-        await visual.capture(
-          path.join(captures, `${stamp}-pricing-height-1440x${height}.png`),
-        );
-      }
-      expect(
-        pricingTableHeights[1]! - pricingTableHeights[0]!,
-        "计价后处理表随窗口适度增高",
-      ).toBeGreaterThanOrEqual(100);
+      evidence.editorHeightSeries = await ui.heightSeries(
+        true,
+        path.join(captures, `${stamp}-pricing-editor-height`),
+      );
       await adminPage.setViewportSize({ width: 1440, height: 960 });
       await ui.goto();
       await ui.fees("1.25", "7.999", "3.99");
@@ -227,7 +212,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         ui.save(),
       ]);
       expect((await savedResponse.json()).code).toBe(0);
-      const configured = await success<Policy>(admin.get(pricingPath));
+      let configured = await success<Policy>(admin.get(pricingPath));
       expect(configured).toMatchObject({
         startFeePerPieceFen: 125,
         shippingFeeFen: 799,
@@ -247,6 +232,31 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         data: { ...configured, version: original.version },
       });
       expect((await stale.json()).code).not.toBe(0);
+
+      const configuredValues = policyValues(configured);
+      const fiftyPosts = [...configured.postProcesses];
+      while (fiftyPosts.length < 50) {
+        const index = fiftyPosts.length;
+        fiftyPosts.push({
+          code: `height_${stamp}_${index}`,
+          name: `高度验收后处理${stamp}-${index}`,
+          unitAmountFen: 100 + index,
+          enabled: true,
+        });
+      }
+      const lastPostName = fiftyPosts.at(-1)!.name;
+      const fiftyPolicy = await success<Policy>(
+        admin.put(pricingPath, {
+          data: { ...configured, postProcesses: fiftyPosts },
+        }),
+      );
+      expect(fiftyPolicy.postProcesses).toHaveLength(50);
+      await adminPage.setViewportSize({ width: 1440, height: 960 });
+      await ui.goto();
+      evidence.fiftyRowsEditor = await ui.scrollPostsToEnd(lastPostName, true);
+      await visual.capture(
+        path.join(captures, `${stamp}-pricing-50-last-editor.png`),
+      );
 
       const menus = await success<{ list: MenuNode[] }>(admin.get("menu"));
       const menuIds = branch(menus.list, "l3dp:pricing:read");
@@ -294,7 +304,9 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       ).toHaveCount(0);
       await expect(readonly.panel.getByLabel("每件开机费（元）")).toBeHidden();
       await expect(
-        readonly.panel.getByText("¥1.25", { exact: true }),
+        readonly.panel
+          .locator(".ant-descriptions")
+          .getByText("¥1.25", { exact: true }),
       ).toBeVisible();
       await expect(
         readonly.panel
@@ -306,6 +318,28 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         fullPage: false,
         animations: "disabled",
       });
+      evidence.readonlyHeightSeries = await readonly.heightSeries(
+        false,
+        path.join(captures, `${stamp}-pricing-readonly-height`),
+      );
+      await readerPage.setViewportSize({ width: 1440, height: 960 });
+      evidence.fiftyRowsReadonly = await readonly.scrollPostsToEnd(
+        lastPostName,
+        false,
+      );
+      await readerPage.screenshot({
+        path: path.join(captures, `${stamp}-pricing-50-last-readonly.png`),
+        fullPage: false,
+        animations: "disabled",
+      });
+      // Restore the configured business values with a fresh CAS version before quote/order tests.
+      const latestFifty = await success<Policy>(admin.get(pricingPath));
+      configured = await success<Policy>(
+        admin.put(pricingPath, {
+          data: { ...configured, version: latestFifty.version },
+        }),
+      );
+      expect(policyValues(configured)).toEqual(configuredValues);
 
       const customer = await actor(
         `fee_customer_${stamp}`,

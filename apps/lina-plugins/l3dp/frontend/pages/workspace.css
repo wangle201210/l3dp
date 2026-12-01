@@ -154,8 +154,29 @@
   min-height: 0;
 }
 
+.l3dp-pricing-page .l3dp-fill-surface {
+  min-height: 540px;
+}
+
+.l3dp-workspace .l3dp-pricing-content,
+.l3dp-workspace .l3dp-pricing-content > .ant-spin-container {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.l3dp-workspace
+  .l3dp-pricing-content
+  > .ant-spin-container
+  > :not(.l3dp-pricing-grid) {
+  flex-shrink: 0;
+}
+
 .l3dp-workspace .l3dp-pricing-grid {
-  height: clamp(300px, 42vh, 500px);
+  flex: 1;
+  height: auto;
+  min-height: 240px;
 }
 
 .l3dp-workspace .l3dp-main-tabs .ant-tabs-content-holder,
@@ -215,6 +236,12 @@
   .l3dp-workspace .l3dp-page-heading {
     flex-wrap: wrap;
     gap: 16px;
+  }
+}
+
+@media (max-width: 1279px) {
+  .l3dp-pricing-page .l3dp-fill-surface {
+    min-height: 680px;
   }
 }
 

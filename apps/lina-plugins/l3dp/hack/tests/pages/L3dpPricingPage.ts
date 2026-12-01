@@ -18,6 +18,174 @@ export class L3dpPricingPage {
     await this.panel.getByLabel("每单运费（元）").fill(shipping);
     await this.panel.getByLabel("每单加急费（元）").fill(expedited);
   }
+  async layout(write: boolean) {
+    const measure = () =>
+      this.panel.evaluate((panel) => {
+        const box = (node: Element | null) => {
+          if (!node) return null;
+          const rect = node.getBoundingClientRect();
+          return {
+            top: rect.top,
+            bottom: rect.bottom,
+            height: rect.height,
+            width: rect.width,
+          };
+        };
+        let content = panel.parentElement;
+        while (
+          content &&
+          !content.style.height.includes("--vben-content-height")
+        )
+          content = content.parentElement;
+        const grid = panel.querySelector(".l3dp-pricing-grid")!;
+        const body = grid.querySelector(
+          ".vxe-table--main-wrapper .vxe-table--body-wrapper",
+        )!;
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          panel: box(panel),
+          content: box(content),
+          paddingBottom: Number.parseFloat(
+            getComputedStyle(panel).paddingBottom,
+          ),
+          grid: box(grid),
+          body: box(body),
+          footer: box(
+            panel.querySelector('[data-testid="l3dp-pricing-footer"]'),
+          ),
+          save: box(panel.querySelector('[data-testid="l3dp-pricing-save"]')),
+          descriptions: box(panel.querySelector(".ant-descriptions")),
+        };
+      });
+    await expect
+      .poll(
+        async () => {
+          const out = await measure();
+          if (
+            !out.content ||
+            !out.panel ||
+            !out.footer ||
+            !out.body ||
+            !out.grid
+          )
+            return JSON.stringify(out);
+          if (
+            out.grid.bottom > out.footer.top + 1 ||
+            out.body.bottom > out.footer.top + 1
+          )
+            return JSON.stringify(out);
+          if (
+            Math.abs(out.panel.bottom - out.paddingBottom - out.footer.bottom) >
+            2
+          )
+            return JSON.stringify(out);
+          if (out.viewport.width >= 1280 && out.viewport.height >= 720) {
+            if (Math.abs(out.panel.bottom - (out.content.bottom - 16)) > 3)
+              return JSON.stringify(out);
+            if (
+              out.footer.bottom > out.viewport.height - 16 ||
+              out.footer.top < 0
+            )
+              return JSON.stringify(out);
+          }
+          if (
+            write
+              ? !out.save || out.save.height < 30
+              : !!out.save || !out.descriptions
+          )
+            return JSON.stringify(out);
+          return "table-and-footer-fit";
+        },
+        {
+          message:
+            "计价表占据剩余空间，保存区完整位于表格外、页面可见底部，读写布局分别可用",
+        },
+      )
+      .toBe("table-and-footer-fit");
+    return measure();
+  }
+  async heightSeries(write: boolean, screenshotPrefix: string) {
+    const readings = [];
+    for (const height of [720, 960, 1200, 720]) {
+      await this.page.setViewportSize({ width: 1440, height });
+      const facts = await this.layout(write);
+      readings.push(facts);
+      await this.page.screenshot({
+        path: `${screenshotPrefix}-1440x${height}.png`,
+        fullPage: false,
+        animations: "disabled",
+      });
+    }
+    expect(
+      readings[1]!.body!.height - readings[0]!.body!.height,
+      "计价表体应使用新增240px窗口高度",
+    ).toBeGreaterThanOrEqual(220);
+    expect(
+      readings[2]!.body!.height - readings[1]!.body!.height,
+      "高屏不再受500px表格上限限制",
+    ).toBeGreaterThanOrEqual(220);
+    expect(
+      Math.abs(readings[3]!.body!.height - readings[0]!.body!.height),
+      "缩回原窗口后表体不累加",
+    ).toBeLessThanOrEqual(1);
+    return readings;
+  }
+  async scrollPostsToEnd(lastName: string, write: boolean) {
+    const body = this.panel.locator(
+      ".vxe-table--main-wrapper .vxe-table--body-wrapper",
+    );
+    const footerBefore = await this.panel
+      .getByTestId("l3dp-pricing-footer")
+      .boundingBox();
+    const scroller = this.panel.locator(".vxe-table--scroll-y-handle");
+    const scroll = await scroller.evaluate((element) => {
+      return {
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      };
+    });
+    expect(scroll.scrollHeight, "50条后处理在表体内部滚动").toBeGreaterThan(
+      scroll.clientHeight + 500,
+    );
+    await body.hover();
+    for (let step = 0; step < 8; step++) {
+      const position = await scroller.evaluate((element) => ({
+        top: element.scrollTop,
+        max: element.scrollHeight - element.clientHeight,
+      }));
+      if (position.top >= position.max - 1) break;
+      // VXE bounds each wheel event; use real repeated wheel actions until its native handle reaches the end.
+      await this.page.mouse.wheel(0, scroll.scrollHeight);
+      await expect
+        .poll(async () => scroller.evaluate((element) => element.scrollTop))
+        .toBeGreaterThan(position.top);
+    }
+    await expect
+      .poll(async () =>
+        scroller.evaluate(
+          (element) =>
+            element.scrollHeight - element.clientHeight - element.scrollTop,
+        ),
+      )
+      .toBeLessThanOrEqual(1);
+    await expect(body.getByText(lastName, { exact: true })).toBeInViewport();
+    const layout = await this.layout(write);
+    expect(
+      Math.abs(layout.footer!.top - footerBefore!.y),
+      "滚表体不能移动或遮挡保存区",
+    ).toBeLessThanOrEqual(1);
+    return { ...layout, scroll };
+  }
+  async revealFooter(write: boolean) {
+    const footer = this.panel.getByTestId("l3dp-pricing-footer");
+    await footer.scrollIntoViewIfNeeded();
+    await expect(footer).toBeInViewport();
+    if (write)
+      await expect(
+        this.panel.getByTestId("l3dp-pricing-save"),
+      ).toBeInViewport();
+    return this.layout(write);
+  }
   async save() {
     await this.panel.getByTestId("l3dp-pricing-save").click();
   }

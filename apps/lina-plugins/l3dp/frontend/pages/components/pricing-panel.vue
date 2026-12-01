@@ -164,7 +164,7 @@ async function save() {
 onMounted(load);
 </script>
 <template>
-  <div class="p-4 sm:p-6" data-testid="l3dp-pricing-panel">
+  <div class="l3dp-panel l3dp-pricing-panel" data-testid="l3dp-pricing-panel">
     <Alert
       v-if="failed"
       type="error"
@@ -175,7 +175,7 @@ onMounted(load);
         ><Button size="small" @click="load">重新加载</Button></template
       ></Alert
     >
-    <Spin :spinning="loading">
+    <Spin wrapper-class-name="l3dp-pricing-content" :spinning="loading">
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-sm font-semibold">基础收费</h2>
         <Button size="small" :disabled="saving" @click="load"
@@ -233,6 +233,7 @@ onMounted(load);
       >
       <div
         class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"
+        data-testid="l3dp-pricing-footer"
       >
         <span class="text-xs text-muted-foreground"
           >修改仅影响新报价，已有订单保持原价</span

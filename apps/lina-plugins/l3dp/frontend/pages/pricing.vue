@@ -6,7 +6,7 @@ import PlatformPage from "./components/platform-page.vue";
 import PricingPanel from "./components/pricing-panel.vue";
 </script>
 <template>
-  <PlatformPage permission="l3dp:pricing:read" :fill="false"
+  <PlatformPage class="l3dp-pricing-page" permission="l3dp:pricing:read"
     ><PricingPanel
   /></PlatformPage>
 </template>
