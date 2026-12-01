@@ -39,6 +39,19 @@ func (testAuthorization) HasPermission(ctx context.Context, key authz.Permission
 	return u.IsSuperAdmin || slices.Contains(u.Permissions, string(key)), nil
 }
 
+// BatchHasPermissions exposes the same per-request grants used by the host owner when access resolves a shop identity.
+func (s testAuthorization) BatchHasPermissions(ctx context.Context, keys []authz.PermissionKey) (map[authz.PermissionKey]bool, error) {
+	out := make(map[authz.PermissionKey]bool, len(keys))
+	for _, key := range keys {
+		allowed, err := s.HasPermission(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = allowed
+	}
+	return out, nil
+}
+
 // TestShanghaiWindows proves UTC midnight does not split local-business days and money never wraps.
 func TestShanghaiWindows(t *testing.T) {
 	zone, err := time.LoadLocation("Asia/Shanghai")

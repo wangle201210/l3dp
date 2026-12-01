@@ -49,7 +49,7 @@ func TestCatalogPermissionBoundaries(t *testing.T) {
 			if err := svc.SetMember(ctx, otherID, MemberInput{HostUserID: "410113", Status: string(domain.Active)}); err != nil {
 				t.Fatal(err)
 			}
-			read := bizctxcap.CurrentContext{UserID: 410112, DataScope: 1, Permissions: []string{"l3dp:shops:read", "l3dp:factories:read", "l3dp:materials:read", "l3dp:customers:read", "l3dp:shop:view"}}
+			read := bizctxcap.CurrentContext{UserID: 410115, DataScope: 1, Permissions: []string{"l3dp:shops:read", "l3dp:factories:read", "l3dp:materials:read", "l3dp:customers:read"}}
 			readCtx := bizctxcap.WithCurrentContext(ctx, read)
 			q := Query{Page: 1, PageSize: 20}
 			if _, err := svc.Shops(readCtx, q); err != nil {
@@ -83,7 +83,7 @@ func TestCatalogPermissionBoundaries(t *testing.T) {
 				t.Fatal("read-only material create allowed", err)
 			}
 			// Possessing a shop mapping never grants any platform list permission.
-			shopActor := bizctxcap.CurrentContext{UserID: 410113, DataScope: 1, Permissions: []string{"l3dp:shop:view"}}
+			shopActor := bizctxcap.CurrentContext{UserID: 410113, DataScope: 2, Permissions: []string{"l3dp:shop:view"}}
 			shopCtx := bizctxcap.WithCurrentContext(ctx, shopActor)
 			if mine, err := svc.MyShop(shopCtx); err != nil || mine.ID != otherID {
 				t.Fatalf("current actor mapping escaped its shop: %+v %v", mine, err)
@@ -113,7 +113,8 @@ func TestCatalogPermissionBoundaries(t *testing.T) {
 			if err := svc.SetMember(ctx, shopID, MemberInput{HostUserID: "410112", Status: string(domain.Disabled)}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.MyShop(readCtx); !bizerr.Is(err, domain.CodeNotFound) {
+			disabledMerchant := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 410112, DataScope: 2, Permissions: []string{"l3dp:shop:view"}})
+			if _, err := svc.MyShop(disabledMerchant); !bizerr.Is(err, domain.CodeNotFound) {
 				t.Fatal("disabled mapping still accessed shop", err)
 			}
 			if _, err := svc.Shops(readCtx, q); err != nil {

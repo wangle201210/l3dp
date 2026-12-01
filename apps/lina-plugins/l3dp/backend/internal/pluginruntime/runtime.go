@@ -28,6 +28,7 @@ import (
 
 // Runtime is an assembly-only service graph; business constructors still receive individual explicit dependencies.
 type Runtime struct {
+	Access    access.Service
 	Storage   storagecap.Service
 	Catalog   catalog.Service
 	Models    modeling.Service
@@ -130,7 +131,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared = &Runtime{Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Support: s, Codes: q, Login: w, Protocol: remote}
+	shared = &Runtime{Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Support: s, Codes: q, Login: w, Protocol: remote}
 	return shared, nil
 }
 

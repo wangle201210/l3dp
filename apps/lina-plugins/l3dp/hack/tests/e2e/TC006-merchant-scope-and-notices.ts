@@ -1,4 +1,8 @@
-import type { APIRequestContext, BrowserContext } from "@playwright/test";
+import type {
+  APIRequestContext,
+  APIResponse,
+  BrowserContext,
+} from "@playwright/test";
 import { request } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -7,6 +11,9 @@ import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { config, pluginApiPath } from "@host-tests/fixtures/config";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { L3dpMerchantPage } from "../pages/L3dpMerchantPage";
+import { MainLayout } from "@host-tests/pages/MainLayout";
+import { L3dpNavigationPage } from "../pages/L3dpNavigationPage";
+import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 interface MenuNode {
   id: number;
@@ -26,9 +33,15 @@ function menuBranch(
   }
   return [];
 }
+async function identityDenied(pending: Promise<APIResponse>) {
+  const response = await pending;
+  const payload = await response.json();
+  expect(payload.code).not.toBe(0);
+  expect(payload.errorCode).toBe("L3DP_DENIED");
+}
 
 test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
-  test("TC-6a~f: 本店资料订单收益隔离，普通账号读公告，停用隐藏并恢复", async ({
+  test("TC-6a~h: 独立商户导航、本店隔离、混合角色双拒及公告恢复", async ({
     browser,
   }) => {
     const api = await createAdminApiContext();
@@ -41,6 +54,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
     let context: BrowserContext | null = null,
       userApi: APIRequestContext | null = null;
     let roleId = 0,
+      conflictRoleId = 0,
       userId = 0,
       otherUserId = 0,
       shopId = 0,
@@ -213,6 +227,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       expect(info.permissions).not.toContain("l3dp:orders:write");
       expect(info.permissions).not.toContain("l3dp:finance:pay");
       expect(info.permissions).not.toContain("system:notice:query");
+      const merchantRoutes = (await (await userApi.get("menus/all")).json())
+        .data.list;
+      expect(merchantRoutes).toHaveLength(1);
+      expect(merchantRoutes[0].path).toBe("/l3dp/shop");
       const ownShop = await (
         await userApi.get(pluginApiPath("l3dp", "shop"), {
           params: { shopId: otherShopId },
@@ -253,6 +271,9 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         `shop/orders/${otherOrderId}`,
         `shop/settlements/${otherStatementId}`,
         "platform/shops",
+        "platform/orders",
+        "platform/insights",
+        "platform/settlements",
       ]) {
         const denied = await userApi.get(pluginApiPath("l3dp", suffix));
         if (denied.ok()) expect((await denied.json()).code).not.toBe(0);
@@ -283,6 +304,13 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       page.setDefaultTimeout(15000);
       const ui = new L3dpMerchantPage(page);
       await ui.login(`merchant_${stamp}`, "E2eMerchant123");
+      const sidebar = new MainLayout(page).sidebar;
+      await expect(sidebar.getByRole("menuitem")).toHaveCount(1);
+      await expect(
+        sidebar.getByRole("menuitem", { name: "我的打印店", exact: true }),
+      ).toBeVisible();
+      await new L3dpNavigationPage(page).denied("orders");
+      await ui.goto();
       await expect(
         ui.shop.getByRole("heading", { name, exact: true }),
       ).toBeVisible();
@@ -359,7 +387,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         .locator(".vxe-table--body-wrapper:visible")
         .first()
         .evaluate((el) => el.getBoundingClientRect().height);
-      expect(incomeBodyHeight).toBeLessThanOrEqual(520);
+      expect(incomeBodyHeight).toBeLessThanOrEqual(
+        (await ui.shop.locator(".l3dp-grid").boundingBox())!.height,
+      );
+      await new L3dpVisualPage(page).paginationInsideCard(ui.shop);
       for (const attempt of ["first", "reopened"]) {
         const detailRead = page.waitForResponse(
           (response) =>
@@ -466,6 +497,105 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       await expect(
         ui.shop.getByRole("tab", { name: "平台公告", exact: true }),
       ).toBeVisible();
+
+      // Erroneous platform-role grants must not turn a mapped merchant into a dual identity.
+      const conflictRole = await (
+        await api.post("role", {
+          data: {
+            name: `互斥角色${stamp}`,
+            key: `mconflict_${stamp}`,
+            dataScope: 2,
+            status: 1,
+            menuIds: menuBranch(menus, "l3dp:orders:read"),
+          },
+        })
+      ).json();
+      expect(conflictRole.code).toBe(0);
+      conflictRoleId = Number(conflictRole.data.id);
+      const assigned = await api.put(`user/${userId}`, {
+        data: {
+          nickname: "隔离测试商户",
+          roleIds: [roleId, conflictRoleId],
+        },
+      });
+      expect((await assigned.json()).code).toBe(0);
+      let conflictAPI: APIRequestContext | null = null;
+      try {
+        const mixedLogin = await (
+          await api.post("auth/login", {
+            data: {
+              username: `merchant_${stamp}`,
+              password: "E2eMerchant123",
+              clientType: "web",
+            },
+          })
+        ).json();
+        expect(mixedLogin.code).toBe(0);
+        conflictAPI = await request.newContext({
+          baseURL: config.apiBaseURL,
+          extraHTTPHeaders: {
+            Authorization: `Bearer ${mixedLogin.data.accessToken}`,
+          },
+        });
+        // Invalidate the host permission revision after login to exercise a cold snapshot.
+        const revisionChanged = await api.put(`role/${conflictRoleId}`, {
+          data: {
+            name: `互斥角色${stamp}`,
+            key: `mconflict_${stamp}`,
+            dataScope: 2,
+            status: 1,
+            menuIds: menuBranch(menus, "l3dp:orders:read"),
+          },
+        });
+        expect((await revisionChanged.json()).code).toBe(0);
+        const mixedRoutes = (await (await conflictAPI.get("menus/all")).json())
+          .data.list;
+        expect(mixedRoutes).toHaveLength(1);
+        expect(mixedRoutes[0].path).toBe("/l3dp/shop");
+        const mixedInfo = (await (await conflictAPI.get("user/info")).json())
+          .data;
+        expect(mixedInfo.permissions).toEqual(
+          expect.arrayContaining(["l3dp:shop:view", "l3dp:orders:read"]),
+        );
+        await identityDenied(conflictAPI.get(pluginApiPath("l3dp", "shop")));
+        await identityDenied(
+          conflictAPI.get(pluginApiPath("l3dp", "platform/orders")),
+        );
+      } finally {
+        await conflictAPI?.dispose();
+        const restored = await api.put(`user/${userId}`, {
+          data: {
+            nickname: "隔离测试商户",
+            roleIds: [roleId],
+          },
+        });
+        expect((await restored.json()).code).toBe(0);
+      }
+      const restoredLogin = await (
+        await api.post("auth/login", {
+          data: {
+            username: `merchant_${stamp}`,
+            password: "E2eMerchant123",
+            clientType: "web",
+          },
+        })
+      ).json();
+      expect(restoredLogin.code).toBe(0);
+      const restoredAPI = await request.newContext({
+        baseURL: config.apiBaseURL,
+        extraHTTPHeaders: {
+          Authorization: `Bearer ${restoredLogin.data.accessToken}`,
+        },
+      });
+      try {
+        const restoredShop = await (
+          await restoredAPI.get(pluginApiPath("l3dp", "shop"))
+        ).json();
+        expect(restoredShop.code).toBe(0);
+        expect(restoredShop.data.id).toBe(shopId);
+      } finally {
+        await restoredAPI.dispose();
+      }
     } finally {
       if (noticeDisabled)
         await api.put("plugins/linapro-content-notice/enable");
@@ -507,6 +637,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       }
       if (otherUserId) await api.delete(`user/${otherUserId}`);
       if (roleId) await api.delete(`role/${roleId}`);
+      if (conflictRoleId) await api.delete(`role/${conflictRoleId}`);
       if (factoryId)
         await api.delete(
           pluginApiPath("l3dp", `platform/factories/${factoryId}`),

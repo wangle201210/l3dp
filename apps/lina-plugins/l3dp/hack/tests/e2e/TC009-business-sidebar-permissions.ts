@@ -2,6 +2,7 @@ import type {
   APIRequestContext,
   APIResponse,
   BrowserContext,
+  Request,
 } from "@playwright/test";
 import { request } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -100,8 +101,11 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
         { path: "/l3dp-production", name: "生产与材料", type: "D" },
         { path: "/l3dp-merchants", name: "商户与财务", type: "D" },
         { path: "/l3dp/pricing", name: "计价配置", type: "M" },
-        { path: "/l3dp/shop", name: "我的打印店", type: "M" },
       ];
+      expect(
+        flatten(menus.list).find((menu) => menu.path === "/l3dp/shop"),
+        "原始授权树保留商户菜单，管理员可为独立商户角色授权",
+      ).toMatchObject({ type: "M", perms: "l3dp:shop:view" });
       for (const expected of requiredRoots)
         expect(
           menus.list.find((menu) => menu.path === expected.path),
@@ -117,6 +121,38 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
       }>(api.get(pluginApiPath("l3dp", "platform/insights")));
       expect(dashboard.generatedAt).toBeGreaterThan(0);
       expect(dashboard.timeZone).toBe("Asia/Shanghai");
+      await nav.goto("orders");
+      await expect(
+        nav.sidebar.getByText("我的打印店", { exact: true }),
+      ).toHaveCount(0);
+      const adminRoutes = await success<{ list: MenuNode[] }>(
+        api.get("menus/all"),
+      );
+      expect(
+        flatten(adminRoutes.list).some((menu) => menu.path === "/l3dp/shop"),
+      ).toBe(false);
+      const ownBusinessRequests: string[] = [];
+      const trackOwnedRequest = (request: Request) => {
+        if (
+          new URL(request.url()).pathname.startsWith(
+            pluginApiPath("l3dp", "shop"),
+          )
+        )
+          ownBusinessRequests.push(request.url());
+      };
+      adminPage.on("request", trackOwnedRequest);
+      try {
+        await adminPage.goto(workspacePath("/l3dp/shop"));
+        await waitForRouteReady(adminPage);
+        await expect(adminPage.getByTestId("l3dp-my-shop")).toHaveCount(0);
+        expect(
+          ownBusinessRequests,
+          "管理员直达商户URL也不加载本店业务API",
+        ).toEqual([]);
+      } finally {
+        adminPage.off("request", trackOwnedRequest);
+      }
+      await denied(api.get(pluginApiPath("l3dp", "shop")));
       await nav.goto("orders");
       await expect(
         nav.sidebar.getByText("打印业务管理", { exact: true }),

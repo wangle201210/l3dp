@@ -29,12 +29,18 @@ const pluginID = "l3dp"
 // init performs only static declaration; runtime dependencies are constructed by host callbacks.
 func init() {
 	p := pluginhost.NewDeclarations(pluginID)
+	menuFilter := &navigationMenuFilter{}
 	p.Assets().UseEmbeddedFiles(assets.EmbeddedFiles)
 	if err := p.Providers().ProvideExternalIdentity(payment.Provider); err != nil {
 		panic(err)
 	}
 	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: payment.Provider, DisplayName: "微信小程序", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true, MiniProgram: true}, Protocols: []string{"wechat-miniprogram"}})
-	if err := p.HTTP().RegisterRoutes(pluginhost.ExtensionPointHTTPRouteRegister, pluginhost.CallbackExecutionModeBlocking, registerRoutes); err != nil {
+	if err := p.HTTP().RegisterRoutes(pluginhost.ExtensionPointHTTPRouteRegister, pluginhost.CallbackExecutionModeBlocking, func(ctx context.Context, registrar pluginhost.HTTPRegistrar) error {
+		return registerRoutes(ctx, registrar, menuFilter)
+	}); err != nil {
+		panic(err)
+	}
+	if err := p.Access().RegisterMenuFilter(pluginhost.ExtensionPointMenuFilter, pluginhost.CallbackExecutionModeBlocking, menuFilter.keep); err != nil {
 		panic(err)
 	}
 	if err := p.Jobs().RegisterJobs(pluginhost.ExtensionPointJobsRegister, pluginhost.CallbackExecutionModeBlocking, registerJobs); err != nil {
@@ -46,7 +52,7 @@ func init() {
 }
 
 // registerRoutes reuses host auth, tenancy and permission middleware for every customer and operator endpoint.
-func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar) error {
+func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter *navigationMenuFilter) error {
 	var (
 		host       = r.Services()
 		routes     = r.Routes()
@@ -107,7 +113,10 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar) error {
 		})
 	})
 	registerProtocolRoutes(routes, app.Protocol, app.Payment, app.Logistics)
-	return routes.Err()
+	if err := routes.Err(); err != nil {
+		return err
+	}
+	return menuFilter.bind(app.Access)
 }
 
 // registerJobs constructs the registration component at startup using the same graph as HTTP routes.

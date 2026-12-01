@@ -37,6 +37,19 @@ func (testAuthorization) HasPermission(ctx context.Context, key authz.Permission
 	return u.IsSuperAdmin || slices.Contains(u.Permissions, string(key)), nil
 }
 
+// BatchHasPermissions mirrors the host's fixed current-actor permission projection, without granting authority through the shop mapping.
+func (s testAuthorization) BatchHasPermissions(ctx context.Context, keys []authz.PermissionKey) (map[authz.PermissionKey]bool, error) {
+	out := make(map[authz.PermissionKey]bool, len(keys))
+	for _, key := range keys {
+		allowed, err := s.HasPermission(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = allowed
+	}
+	return out, nil
+}
+
 // testUsers implements only the host-visible-user check consumed by this component.
 type testUsers struct{ usercap.Service }
 
@@ -116,10 +129,11 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err != nil || bound.ShopID != s1 || bound.ShopID == s2 {
 				t.Fatalf("rebind: %+v %v", bound, err)
 			}
-			if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: "410001", Status: string(domain.Active)}); err != nil {
+			if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: "410002", Status: string(domain.Active)}); err != nil {
 				t.Fatal(err)
 			}
-			mine, err := svc.MyShop(ctx)
+			merchantCtx := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 410002, DataScope: 2, Permissions: []string{"l3dp:shop:view"}})
+			mine, err := svc.MyShop(merchantCtx)
 			if err != nil || mine.ID != s1 {
 				t.Fatalf("my shop %+v %v", mine, err)
 			}
@@ -180,7 +194,7 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err != nil || bound.ShopID != s1 {
 				t.Fatalf("soft deletion released attribution %+v %v", bound, err)
 			}
-			mine, err = svc.MyShop(ctx)
+			mine, err = svc.MyShop(merchantCtx)
 			if err != nil || mine.ID != s1 {
 				t.Fatal("stopped shop historical access lost", err)
 			}

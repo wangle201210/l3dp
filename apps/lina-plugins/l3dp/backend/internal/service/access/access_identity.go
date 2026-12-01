@@ -38,6 +38,13 @@ func (s *serviceImpl) Operator(ctx context.Context, permission string) (string, 
 	if !allowed {
 		return "", domain.Denied()
 	}
+	merchant, err := s.HasShopIdentity(ctx)
+	if err != nil {
+		return "", err
+	}
+	if merchant {
+		return "", domain.Denied()
+	}
 	return id, nil
 }
 
@@ -76,11 +83,52 @@ func (s *serviceImpl) RegisteredCustomer(ctx context.Context) (int64, error) {
 	return row.Id, nil
 }
 
-// Shop reads only the actor's explicit business mapping; host role permissions never imply another shop.
+// platformPermissions is the fixed l3dp platform vocabulary; ordinary customer and merchant permissions are intentionally outside this business identity.
+var platformPermissions = [...]authz.PermissionKey{
+	"l3dp:platform:view",
+	"l3dp:dashboard:read",
+	"l3dp:shops:read", "l3dp:shops:write",
+	"l3dp:factories:read", "l3dp:factories:write",
+	"l3dp:materials:read", "l3dp:materials:write",
+	"l3dp:customers:read",
+	"l3dp:orders:read", "l3dp:orders:write", "l3dp:orders:review", "l3dp:orders:export",
+	"l3dp:logistics:write",
+	"l3dp:finance:read", "l3dp:finance:write", "l3dp:finance:pay",
+	"l3dp:support:read", "l3dp:support:write",
+	"l3dp:pricing:read", "l3dp:pricing:write",
+}
+
+// HasShopIdentity is independent from role evaluation so navigation may call it without re-entering authorization hooks.
+func (s *serviceImpl) HasShopIdentity(ctx context.Context) (bool, error) {
+	id, err := s.User(ctx)
+	if err != nil {
+		return false, err
+	}
+	found, err := dao.ShopUser.Ctx(ctx).Where(do.ShopUser{HostUserId: id, Status: domain.Active}).Exist()
+	if err != nil {
+		return false, domain.Database(err)
+	}
+	return found, nil
+}
+
+// Shop rejects current platform grants before reading the actor's explicit shop mapping; conflicting identities fail closed on both paths.
 func (s *serviceImpl) Shop(ctx context.Context) (int64, error) {
 	u, err := s.User(ctx)
 	if err != nil {
 		return 0, err
+	}
+	permissions, err := s.authz.BatchHasPermissions(ctx, platformPermissions[:])
+	if err != nil {
+		return 0, err
+	}
+	for _, key := range platformPermissions {
+		allowed, known := permissions[key]
+		if !known {
+			return 0, domain.Unavailable(nil)
+		}
+		if allowed {
+			return 0, domain.Denied()
+		}
 	}
 	allowed, err := s.authz.HasPermission(ctx, authz.PermissionKey("l3dp:shop:view"))
 	if err != nil {

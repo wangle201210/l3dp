@@ -25,6 +25,7 @@ func (f *financeAccess) User(context.Context) (string, error)              { ret
 func (f *financeAccess) RegisteredCustomer(context.Context) (int64, error) { return 0, domain.Denied() }
 func (f *financeAccess) Customer(context.Context) (int64, error)           { return 0, domain.Denied() }
 func (f *financeAccess) Shop(context.Context) (int64, error)               { return f.shop, nil }
+func (f *financeAccess) HasShopIdentity(context.Context) (bool, error)     { return f.shop > 0, nil }
 
 // TestWeekBoundary proves the business date is Shanghai midnight, independent of the server's UTC day.
 func TestWeekBoundary(t *testing.T) {

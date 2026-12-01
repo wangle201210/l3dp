@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +16,6 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 
 	"lina-core/pkg/bizerr"
-	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/capmodel"
 	"lina-core/pkg/plugin/capability/hostconfigcap"
@@ -24,18 +24,28 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
 
-// policyContext uses only the official request identity projection.
-type policyContext struct{}
+// policyAccess supplies only the authorization contract consumed by this isolated policy test.
+// Real business-identity exclusion and mapping storage are separately tested against PostgreSQL in the access owner.
+type policyAccess struct{ access.Service }
 
-func (policyContext) Current(ctx context.Context) bizctxcap.CurrentContext {
-	return bizctxcap.CurrentFromContext(ctx)
+func (policyAccess) User(ctx context.Context) (string, error) {
+	current := bizctxcap.CurrentFromContext(ctx)
+	if current.UserID <= 0 || current.TenantID != 0 {
+		return "", domain.Denied()
+	}
+	return strconv.Itoa(current.UserID), nil
 }
 
-// policyAuthorization keeps host grants explicit in this isolated capability fixture.
-type policyAuthorization struct{ authz.Service }
-
-func (policyAuthorization) HasPermission(ctx context.Context, key authz.PermissionKey) (bool, error) {
-	return slices.Contains(bizctxcap.CurrentFromContext(ctx).Permissions, string(key)), nil
+func (s policyAccess) Operator(ctx context.Context, permission string) (string, error) {
+	id, err := s.User(ctx)
+	if err != nil {
+		return "", err
+	}
+	current := bizctxcap.CurrentFromContext(ctx)
+	if current.DataScopeUnsupported || (current.DataScope != 1 && current.DataScope != 2) || !slices.Contains(current.Permissions, permission) {
+		return "", domain.Denied()
+	}
+	return id, nil
 }
 
 // testHostConfig exposes only the ordinary sys_config capability used by pricing.
@@ -124,13 +134,9 @@ func (l *testPolicyLock) Release(_ context.Context, in lockcap.ReleaseInput) err
 
 // TestPolicyGovernance checks defaults, separate permissions, tenant isolation and optimistic concurrency.
 func TestPolicyGovernance(t *testing.T) {
-	actor, err := access.New(policyContext{}, policyAuthorization{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	rows := &testRows{}
 	locks := &testPolicyLock{}
-	svc, err := New(actor, testHostConfig{rows: rows}, locks)
+	svc, err := New(policyAccess{}, testHostConfig{rows: rows}, locks)
 	if err != nil {
 		t.Fatal(err)
 	}

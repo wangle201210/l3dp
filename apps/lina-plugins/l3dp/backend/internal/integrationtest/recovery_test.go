@@ -122,6 +122,11 @@ func TestSFOfficialAbsenceRecovery(t *testing.T) {
 // systemOnlyAccess rejects every actor lookup so recovery cannot accidentally depend on a customer or platform session.
 type systemOnlyAccess struct{ calls int }
 
+func (a *systemOnlyAccess) HasShopIdentity(context.Context) (bool, error) {
+	a.calls++
+	return false, domain.Denied()
+}
+
 func (a *systemOnlyAccess) RegisteredCustomer(context.Context) (int64, error) {
 	a.calls++
 	return 0, domain.Denied()

@@ -45,6 +45,7 @@ func (a transactionAccess) RegisteredCustomer(context.Context) (int64, error) { 
 func (a transactionAccess) Customer(context.Context) (int64, error)           { return a.customer, nil }
 func (a transactionAccess) Shop(context.Context) (int64, error)               { return a.shop, nil }
 func (a transactionAccess) User(context.Context) (string, error)              { return a.user, nil }
+func (a transactionAccess) HasShopIdentity(context.Context) (bool, error)     { return a.shop > 0, nil }
 func (a transactionAccess) Operator(context.Context, string) (string, error) {
 	return a.user, nil
 }

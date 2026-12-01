@@ -10,7 +10,7 @@ import (
 
 // Service resolves identities from the official host context; no caller-controlled IDs are trusted.
 type Service interface {
-	// Operator requires a platform permission and whole-platform data range; organization/self ranges fail closed.
+	// Operator requires a platform permission and whole-platform data range and rejects active shop identities; unsupported scopes fail closed.
 	Operator(ctx context.Context, permission string) (string, error)
 	// User returns the authenticated host identity in the public user-domain string representation.
 	User(ctx context.Context) (string, error)
@@ -18,7 +18,9 @@ type Service interface {
 	Customer(ctx context.Context) (int64, error)
 	// RegisteredCustomer reads the authenticated profile and requires an explicit registration confirmation; it never creates a profile or grants host roles.
 	RegisteredCustomer(ctx context.Context) (int64, error)
-	// Shop returns the active shop mapping and refuses disabled or missing mappings.
+	// HasShopIdentity checks only the current authenticated platform user's active business mapping; it never queries platform permissions or calls Shop/Operator, avoiding navigation recursion. False means no active mapping; authentication/database failures return an error.
+	HasShopIdentity(ctx context.Context) (bool, error)
+	// Shop requires shop permission and an active mapping while refusing any effective l3dp platform permission; unrelated host roles are not mutually exclusive.
 	Shop(ctx context.Context) (int64, error)
 }
 
