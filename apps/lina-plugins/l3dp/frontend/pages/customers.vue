@@ -11,7 +11,7 @@ import CustomerPanel from "./components/customer-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="客户管理" permission="l3dp:customers:read">
+  <PlatformPage permission="l3dp:customers:read">
     <CustomerPanel />
   </PlatformPage>
 </template>

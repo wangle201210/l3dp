@@ -63,6 +63,8 @@ const [Factory, factoryApi] = useVbenModal({
 });
 const [Items, itemsApi] = useVbenVxeGrid({
   gridOptions: {
+    align: "left",
+    cellConfig: { verticalAlign: "center" },
     columns: [
       {
         field: "modelId",
@@ -82,8 +84,13 @@ const [Items, itemsApi] = useVbenVxeGrid({
         minWidth: 190,
         slots: { default: "spec" },
       },
-      { field: "quantity", title: "数量", width: 75 },
-      { field: "estimatedWeightG", title: "单件估重（g）", width: 130 },
+      { field: "quantity", title: "数量", width: 75, align: "right" },
+      {
+        field: "estimatedWeightG",
+        title: "单件估重（g）",
+        width: 130,
+        align: "right",
+      },
       {
         field: "unitAmountFen",
         title: "单价（元）",
@@ -103,7 +110,7 @@ const [Items, itemsApi] = useVbenVxeGrid({
     ],
     height: 240,
     pagerConfig: { enabled: false },
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     id: "l3dp-order-items-grid",
   },
 });

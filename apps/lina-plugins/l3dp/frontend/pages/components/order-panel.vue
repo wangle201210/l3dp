@@ -110,7 +110,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
+    cellConfig: { verticalAlign: "center" },
     showOverflow: "tooltip",
     columns: [
       {
@@ -130,6 +130,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "status",
         title: "订单状态",
+        align: "center",
         width: props.merchant ? 90 : 110,
         slots: { default: "status" },
       },
@@ -166,6 +167,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: 80,
         fixed: "right",
         slots: { default: "action" },

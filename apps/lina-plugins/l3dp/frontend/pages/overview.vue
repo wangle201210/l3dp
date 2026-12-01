@@ -11,7 +11,7 @@ import OverviewPanel from "./components/overview-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="经营看板" permission="l3dp:dashboard:read">
+  <PlatformPage permission="l3dp:dashboard:read">
     <OverviewPanel />
   </PlatformPage>
 </template>

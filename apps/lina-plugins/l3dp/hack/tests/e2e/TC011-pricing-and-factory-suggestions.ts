@@ -210,6 +210,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       expect(
         configured.postProcesses.find((item) => item.code === postCode),
       ).toMatchObject({ unitAmountFen: 350, enabled: true });
+      await visual.gridAlignment(ui.panel);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-pricing-configured.png`),
         fullPage: false,

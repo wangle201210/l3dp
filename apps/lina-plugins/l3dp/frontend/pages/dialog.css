@@ -97,6 +97,10 @@
   color: hsl(var(--foreground));
 }
 
+.l3dp-dialog .vxe-table .col--right .vxe-cell {
+  font-variant-numeric: tabular-nums;
+}
+
 /* This field's detailed validation can wrap to two lines in the desktop form. */
 .l3dp-dialog .l3dp-code-field.form-valid-error {
   padding-bottom: 36px;

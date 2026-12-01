@@ -8,7 +8,7 @@ import OrderPanel from "./components/order-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="打印订单" permission="l3dp:orders:read">
+  <PlatformPage permission="l3dp:orders:read">
     <OrderPanel :merchant="false" />
   </PlatformPage>
 </template>

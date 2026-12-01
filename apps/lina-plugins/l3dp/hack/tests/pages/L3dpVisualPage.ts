@@ -61,6 +61,190 @@ export class L3dpVisualPage {
     return { ...dimensions, scope: bounds };
   }
 
+  async gridAlignment(scope: Locator, requireRows = true) {
+    const table = scope.locator(".vxe-table:visible").first();
+    await expect(table).toBeVisible();
+    if (requireRows)
+      await expect(
+        table.locator(".vxe-table--main-wrapper .vxe-body--row").first(),
+      ).toBeVisible();
+    const facts = await table.evaluate((element) => {
+      const issues: string[] = [];
+      const visible = (node: Element) => {
+        const rect = node.getBoundingClientRect(),
+          style = getComputedStyle(node);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== "hidden" &&
+          style.display !== "none"
+        );
+      };
+      const rect = (node: Element) => {
+        const value = node.getBoundingClientRect();
+        return {
+          left: value.left,
+          right: value.right,
+          top: value.top,
+          bottom: value.bottom,
+          width: value.width,
+          height: value.height,
+        };
+      };
+      const textRect = (node: Element) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        const boxes: DOMRect[] = [];
+        let part: Node | null;
+        while ((part = walker.nextNode())) {
+          if (
+            !part.textContent?.trim() ||
+            !part.parentElement ||
+            !visible(part.parentElement)
+          )
+            continue;
+          const range = document.createRange();
+          range.selectNodeContents(part);
+          boxes.push(
+            ...Array.from(range.getClientRects()).filter(
+              (box) => box.width > 0 && box.height > 0,
+            ),
+          );
+        }
+        if (!boxes.length) return null;
+        return {
+          top: Math.min(...boxes.map((box) => box.top)),
+          bottom: Math.max(...boxes.map((box) => box.bottom)),
+        };
+      };
+      const alignment = (title: string) => {
+        if (/状态|^操作$|^类型$/.test(title)) return "center";
+        if (
+          /金额|实付|佣金|收益|密度|克价|系数|数量|订单数|单价|小计|分成比例|消费记录|排产负载|评分|每件费用|克重|估重|重量/.test(
+            title,
+          )
+        )
+          return "right";
+        if (/(编号|ID)$|^客户$/.test(title)) return "center";
+        return "left";
+      };
+      const normalizeAlign = (value: string) =>
+        value === "start" ? "left" : value === "end" ? "right" : value;
+      const columns: Array<Record<string, unknown>> = [];
+      for (const header of element.querySelectorAll(".vxe-header--column")) {
+        if (!visible(header) || header.classList.contains("fixed--hidden"))
+          continue;
+        const columnId = header.getAttribute("colid");
+        if (!columnId) continue;
+        const title = (
+          header.querySelector(".vxe-cell--title")?.textContent ||
+          header.textContent ||
+          ""
+        ).trim();
+        const expected = alignment(title);
+        const headCell = header.querySelector(".vxe-cell") || header;
+        const headAlign = normalizeAlign(getComputedStyle(headCell).textAlign);
+        if (headAlign !== expected)
+          issues.push(`${title}: header ${headAlign}, expected ${expected}`);
+        const wrapper =
+          header.closest(
+            ".vxe-table--fixed-right-wrapper, .vxe-table--fixed-left-wrapper, .vxe-table--main-wrapper",
+          ) || element;
+        const body = Array.from(
+          wrapper.querySelectorAll(`.vxe-body--column[colid="${columnId}"]`),
+        ).find(visible);
+        const headerBox = rect(header);
+        if (!body) {
+          columns.push({
+            title,
+            expected,
+            headAlign,
+            header: headerBox,
+            empty: true,
+          });
+          continue;
+        }
+        const bodyBox = rect(body),
+          cell = body.querySelector(".vxe-cell") || body;
+        const cellBox = rect(cell),
+          bodyAlign = normalizeAlign(getComputedStyle(cell).textAlign);
+        if (bodyAlign !== expected || bodyAlign !== headAlign)
+          issues.push(
+            `${title}: body ${bodyAlign}, header ${headAlign}, expected ${expected}`,
+          );
+        if (
+          Math.abs(headerBox.left - bodyBox.left) > 1 ||
+          Math.abs(headerBox.width - bodyBox.width) > 1
+        )
+          issues.push(
+            `${title}: header/body column edges differ ${JSON.stringify({ header: headerBox, body: bodyBox })}`,
+          );
+        const verticalAlign = getComputedStyle(body).verticalAlign;
+        if (verticalAlign !== "middle")
+          issues.push(`${title}: vertical-align ${verticalAlign}`);
+        const text = textRect(cell);
+        if (text) {
+          if (
+            text.top < Math.max(cellBox.top, bodyBox.top) - 1 ||
+            text.bottom > Math.min(cellBox.bottom, bodyBox.bottom) + 1
+          )
+            issues.push(
+              `${title}: multiline text is clipped ${JSON.stringify({ text, cell: cellBox, body: bodyBox })}`,
+            );
+          if (
+            Math.abs(
+              (text.top + text.bottom - bodyBox.top - bodyBox.bottom) / 2,
+            ) > 4
+          )
+            issues.push(
+              `${title}: text is not vertically centered ${JSON.stringify({ text, body: bodyBox })}`,
+            );
+        }
+        const buttons =
+          title === "操作"
+            ? Array.from(body.querySelectorAll("button"))
+                .filter(visible)
+                .map(rect)
+            : [];
+        for (const button of buttons)
+          if (
+            button.left < bodyBox.left - 1 ||
+            button.right > bodyBox.right + 1 ||
+            button.top < bodyBox.top - 1 ||
+            button.bottom > bodyBox.bottom + 1
+          )
+            issues.push(
+              `${title}: action escapes its column ${JSON.stringify({ button, body: bodyBox })}`,
+            );
+        for (let index = 1; index < buttons.length; index++)
+          if (buttons[index]!.left - buttons[index - 1]!.right < 7)
+            issues.push(
+              `${title}: adjacent actions have less than 8px spacing ${JSON.stringify(buttons)}`,
+            );
+        columns.push({
+          title,
+          expected,
+          headAlign,
+          bodyAlign,
+          verticalAlign,
+          header: headerBox,
+          body: bodyBox,
+          cell: cellBox,
+          text,
+          buttons,
+        });
+      }
+      return { classes: element.className, columns, issues };
+    });
+    expect(facts.columns.length, "表格必须实际存在可检查的列").toBeGreaterThan(
+      0,
+    );
+    expect(
+      facts.issues,
+      "表头与单元格应同向对齐、列边界一致、垂直居中且无裁切或操作重叠",
+    ).toEqual([]);
+    return facts;
+  }
+
   async openByID(testID: string) {
     await this.page.getByTestId(testID).filter({ visible: true }).click();
     const dialog = await waitForDialogReady(

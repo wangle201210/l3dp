@@ -1,4 +1,5 @@
 // Verifies real catalog writes and version-preserving edits through the platform UI.
+import type { Request } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { test, expect } from "@host-tests/fixtures/auth";
@@ -19,7 +20,7 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
       await baseline.dispose();
     }
   });
-  test("TC-1a~d: 创建、查询、编辑和删除均反映真实业务记录", async ({
+  test("TC-1a~f: 资料CRUD、更多账号入口与取消接单码生成不触发外部请求", async ({
     adminPage,
   }) => {
     adminPage.setDefaultTimeout(15000);
@@ -38,9 +39,8 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
     try {
       await ui.goto("shops");
       const panel = ui.shopPanel;
-      await expect(
-        adminPage.getByRole("heading", { name: "商户管理" }),
-      ).toBeVisible();
+      await expect(panel).toBeVisible();
+      await expect(adminPage.locator(".l3dp-workspace h1")).toHaveCount(0);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-catalog-loaded.png`),
         fullPage: true,
@@ -115,6 +115,55 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
             shop.id === createdID && shop.code === code && shop.name === name,
         ),
       ).toBeTruthy();
+
+      const membersRead = adminPage.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+            pluginApiPath("l3dp", `platform/shops/${createdID}/members`) &&
+          response.request().method() === "GET",
+      );
+      const membersDialog = await ui.members(createdID);
+      const membersPayload = await (await membersRead).json();
+      expect(membersPayload.code).toBe(0);
+      expect(membersPayload.data.total).toBe(0);
+      expect(membersPayload.data.items).toEqual([]);
+      await expect(
+        membersDialog.getByText("已关联账号", { exact: true }),
+      ).toBeVisible();
+      await adminPage.screenshot({
+        path: path.join(captures, `${stamp}-shop-members-menu.png`),
+        fullPage: false,
+        animations: "disabled",
+      });
+      await ui.close();
+
+      const qrRequests: string[] = [];
+      const trackQRCode = (request: Request) => {
+        if (
+          request.method() === "POST" &&
+          new URL(request.url()).pathname ===
+            pluginApiPath("l3dp", `platform/shops/${createdID}/qrcode`)
+        )
+          qrRequests.push(request.url());
+      };
+      adminPage.on("request", trackQRCode);
+      try {
+        const prompt = await ui.qrConfirmation(createdID);
+        await expect(
+          prompt.getByText("使用已发布的小程序入口生成本店正式微信接单码？", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await adminPage.screenshot({
+          path: path.join(captures, `${stamp}-shop-qr-confirmation.png`),
+          fullPage: false,
+          animations: "disabled",
+        });
+        await ui.cancelQRConfirmation();
+        expect(qrRequests, "取消二次确认不能生成接单码或调用微信").toEqual([]);
+      } finally {
+        adminPage.off("request", trackQRCode);
+      }
 
       const editDialog = await ui.editShop(createdID);
       await expect(editDialog.getByLabel("商户编码")).toBeDisabled();

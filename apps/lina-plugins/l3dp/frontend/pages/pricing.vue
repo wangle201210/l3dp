@@ -6,7 +6,5 @@ import PlatformPage from "./components/platform-page.vue";
 import PricingPanel from "./components/pricing-panel.vue";
 </script>
 <template>
-  <PlatformPage title="计价配置" permission="l3dp:pricing:read"
-    ><PricingPanel
-  /></PlatformPage>
+  <PlatformPage permission="l3dp:pricing:read"><PricingPanel /></PlatformPage>
 </template>

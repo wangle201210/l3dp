@@ -38,7 +38,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
     showOverflow: "tooltip",
     columns: [
       {
@@ -62,6 +61,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "producingCount",
         title: "当前排产负载",
+        align: "right",
         minWidth: 165,
         slots: { default: "load" },
       },
@@ -70,24 +70,26 @@ const [Grid, gridApi] = useVbenVxeGrid({
         title: "取件地址",
         minWidth: 200,
         slots: { default: "address" },
-        showOverflow: "ellipsis",
+        showOverflow: "tooltip",
       },
       {
         field: "status",
         title: "状态",
+        align: "center",
         width: 100,
         slots: { default: "status" },
       },
       {
         field: "updatedAt",
         title: "更新时间",
-        width: 160,
+        width: 180,
         formatter: ({ cellValue }: { cellValue: number | string }) =>
           formatTimestamp(cellValue),
       },
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: 140,
         fixed: "right",
         slots: { default: "action" },
@@ -95,7 +97,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
         query: async (
@@ -193,7 +195,7 @@ async function remove(row: Factory) {
         ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }"
-        ><Space v-if="hasAccessByCodes(['l3dp:factories:write'])" :size="0"
+        ><Space v-if="hasAccessByCodes(['l3dp:factories:write'])" :size="8"
           ><ghost-button @click="edit(row)">编辑</ghost-button
           ><Popconfirm
             title="删除工厂后不再用于新订单，历史记录保留，是否继续？"

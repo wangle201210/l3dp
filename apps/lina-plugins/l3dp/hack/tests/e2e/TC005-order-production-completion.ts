@@ -7,6 +7,7 @@ import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { config, pluginApiPath } from "@host-tests/fixtures/config";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { L3dpOrderPage } from "../pages/L3dpOrderPage";
+import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 test.describe("TC-5 l3dp 订单审核与生产完成", () => {
   test.beforeAll(async () => {
@@ -267,6 +268,9 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       await expect(
         adminPage.getByText(`感谢客户反馈${stamp}`, { exact: true }).first(),
       ).toBeVisible();
+      await new L3dpVisualPage(adminPage).gridAlignment(
+        adminPage.getByTestId("l3dp-support-panel"),
+      );
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-review-replied.png`),
         fullPage: false,

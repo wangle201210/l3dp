@@ -11,6 +11,7 @@ import { config, pluginApiPath } from "@host-tests/fixtures/config";
 import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { L3dpMerchantPage } from "../pages/L3dpMerchantPage";
+import { l3dpPages } from "../pages/L3dpNavigationPage";
 import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 interface MenuNode {
@@ -284,6 +285,13 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
             adminPage.getByTestId("l3dp-order-panel"),
           )),
         });
+        metrics.push({
+          surface: "platform-grid-alignment",
+          width,
+          ...(await ui.gridAlignment(
+            adminPage.getByTestId("l3dp-order-panel"),
+          )),
+        });
         if (width <= 768)
           metrics.push({
             surface: "platform-filter-toggle",
@@ -303,7 +311,9 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       await adminPage.setViewportSize({ width: 1440, height: 960 });
       for (const section of [
         "shops",
+        "factories",
         "materials",
+        "customers",
         "settlements",
         "support",
       ] as const) {
@@ -313,6 +323,9 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           section,
           ...(await ui.pageBounds(ui.root)),
           concise: await ui.concise(section),
+          grid: await ui.gridAlignment(
+            adminPage.getByTestId(l3dpPages[section].panel),
+          ),
         });
         await ui.capture(
           path.join(captures, `${stamp}-business-${section}-light.png`),
@@ -350,6 +363,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           surface: "order-detail",
           width,
           ...(await ui.modalBounds(detail)),
+          grid: await ui.gridAlignment(detail),
         });
         await ui.capture(
           path.join(captures, `${stamp}-order-detail-${width}.png`),
@@ -384,6 +398,10 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         settlement.getByText("¥80.00", { exact: true }).first(),
       ).toBeVisible();
       await ui.modalBounds(settlement);
+      metrics.push({
+        surface: "settlement-detail-grid",
+        ...(await ui.gridAlignment(settlement)),
+      });
       await ui.capture(
         path.join(captures, `${stamp}-settlement-detail-1440.png`),
       );
@@ -491,6 +509,11 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           width,
           ...(await merchantVisual.orderRowsReadable(merchant.shop)),
         });
+        metrics.push({
+          surface: "merchant-order-grid-alignment",
+          width,
+          ...(await merchantVisual.gridAlignment(merchant.shop)),
+        });
         if (width <= 768)
           metrics.push({
             surface: "merchant-filter-toggle",
@@ -515,6 +538,11 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         await expect(
           merchant.shop.getByText("¥80.00", { exact: true }).first(),
         ).toBeVisible();
+        metrics.push({
+          surface: "merchant-settlement-grid-alignment",
+          width,
+          ...(await merchantVisual.gridAlignment(merchant.shop)),
+        });
         await expect(
           merchant.shop.getByRole("button", { name: "记录打款", exact: true }),
         ).toHaveCount(0);

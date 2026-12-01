@@ -38,7 +38,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
     showOverflow: "tooltip",
     columns: [
       {
@@ -72,6 +71,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "pricingParams",
         title: "估重系数",
+        align: "right",
         width: 120,
         formatter: ({ row }: { row: Material }) =>
           row.pricingParams?.weightFactor || "—",
@@ -79,12 +79,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "status",
         title: "状态",
+        align: "center",
         width: 100,
         slots: { default: "status" },
       },
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: 140,
         fixed: "right",
         slots: { default: "action" },
@@ -92,7 +94,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
         query: async (
@@ -168,7 +170,7 @@ async function remove(row: Material) {
         ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }"
-        ><Space v-if="hasAccessByCodes(['l3dp:materials:write'])" :size="0"
+        ><Space v-if="hasAccessByCodes(['l3dp:materials:write'])" :size="8"
           ><ghost-button @click="edit(row)">编辑</ghost-button
           ><Popconfirm
             title="删除后客户不能再选择该材料，历史订单保留，是否继续？"

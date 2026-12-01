@@ -11,7 +11,7 @@ import FactoryPanel from "./components/factory-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="工厂管理" permission="l3dp:factories:read">
+  <PlatformPage permission="l3dp:factories:read">
     <FactoryPanel />
   </PlatformPage>
 </template>

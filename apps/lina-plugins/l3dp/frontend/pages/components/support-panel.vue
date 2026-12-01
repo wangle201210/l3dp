@@ -56,7 +56,6 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
     showOverflow: "tooltip",
     columns: [
       {
@@ -65,21 +64,29 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
         minWidth: 270,
         slots: { default: "title" },
       },
-      { field: "kind", title: "类型", width: 100, slots: { default: "kind" } },
-      { field: "customerId", title: "客户", width: 95 },
+      {
+        field: "kind",
+        title: "类型",
+        width: 100,
+        align: "center",
+        slots: { default: "kind" },
+      },
+      { field: "customerId", title: "客户", width: 95, align: "center" },
       {
         field: "orderId",
         title: "订单编号",
+        align: "center",
         width: 110,
         formatter: ({ cellValue }: { cellValue: number }) => cellValue || "—",
       },
       {
         field: "status",
         title: "状态",
+        align: "center",
         width: 110,
         slots: { default: "status" },
       },
-      { field: "assignedTo", title: "处理账号ID", width: 130 },
+      { field: "assignedTo", title: "处理账号ID", width: 130, align: "center" },
       {
         field: "updatedAt",
         title: "最近更新",
@@ -90,6 +97,7 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: 95,
         fixed: "right",
         slots: { default: "action" },
@@ -97,7 +105,7 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
         query: async (
@@ -141,14 +149,14 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
     showOverflow: "tooltip",
     columns: [
-      { field: "orderId", title: "订单编号", width: 120 },
-      { field: "customerId", title: "客户", width: 95 },
+      { field: "orderId", title: "订单编号", width: 120, align: "center" },
+      { field: "customerId", title: "客户", width: 95, align: "center" },
       {
         field: "score",
         title: "评分",
+        align: "right",
         width: 95,
         formatter: ({ cellValue }: { cellValue: number }) => `${cellValue} / 5`,
       },
@@ -156,17 +164,18 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
         field: "content",
         title: "客户评价",
         minWidth: 250,
-        showOverflow: "ellipsis",
+        showOverflow: "tooltip",
       },
       {
         field: "reply",
         title: "平台回复",
         minWidth: 220,
-        showOverflow: "ellipsis",
+        showOverflow: "tooltip",
       },
       {
         field: "visibility",
         title: "展示状态",
+        align: "center",
         width: 120,
         slots: { default: "visibility" },
       },
@@ -180,6 +189,7 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: 100,
         fixed: "right",
         slots: { default: "action" },
@@ -187,7 +197,7 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       autoLoad: false,
       ajax: {

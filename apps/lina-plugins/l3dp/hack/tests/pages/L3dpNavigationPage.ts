@@ -88,12 +88,9 @@ export class L3dpNavigationPage {
 
   async ready(section: L3dpSection) {
     await waitForRouteReady(this.page);
-    await expect(
-      this.page.getByRole("heading", {
-        name: l3dpPages[section].title,
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(this.page).toHaveURL(
+      new RegExp(`${this.path(section)}(?:[?#].*)?$`),
+    );
     await expect(this.page.getByTestId(l3dpPages[section].panel)).toBeVisible();
     if (section !== "overview" && section !== "pricing")
       await waitForTableReady(this.page);
@@ -119,11 +116,9 @@ export class L3dpNavigationPage {
     const title = l3dpPages[section].title;
     await expect(
       this.root.locator("h1"),
-      "每个独立业务页面只保留一个主标题",
-    ).toHaveCount(1);
-    await expect(
-      this.root.getByRole("heading", { level: 1, name: title, exact: true }),
-    ).toBeVisible();
+      "业务内容不重复宿主页签和面包屑中的页面名称",
+    ).toHaveCount(0);
+    await expect(this.root.getByText(title, { exact: true })).toHaveCount(0);
     await expect(
       this.root.locator(".l3dp-eyebrow, .l3dp-page-description, .l3dp-policy"),
       "页面不再常驻品牌眉题、重复描述或政策横条",
@@ -144,7 +139,7 @@ export class L3dpNavigationPage {
       ).toHaveCount(0);
     return {
       title,
-      singleHeading: true,
+      noRepeatedPageHeading: true,
       noRepeatedPageChrome: true,
       noPolicyBanner: true,
     };

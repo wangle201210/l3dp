@@ -8,7 +8,7 @@ import ShopPanel from "./components/shop-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="商户管理" permission="l3dp:shops:read">
+  <PlatformPage permission="l3dp:shops:read">
     <ShopPanel />
   </PlatformPage>
 </template>

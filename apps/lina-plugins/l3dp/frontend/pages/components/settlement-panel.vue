@@ -32,7 +32,6 @@ const [Payment, paymentApi] = useVbenModal({
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
-    border: false,
     showOverflow: "tooltip",
     columns: [
       {
@@ -44,6 +43,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "shopId",
         title: "商户编号",
+        align: "center",
         width: 100,
         visible: !props.merchant,
       },
@@ -54,7 +54,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
         visible: !props.merchant,
         slots: { default: "period" },
       },
-      { field: "orderCount", title: "订单数", width: props.merchant ? 75 : 95 },
+      {
+        field: "orderCount",
+        title: "订单数",
+        width: props.merchant ? 75 : 95,
+        align: "right",
+      },
       {
         field: "paidGoodsAmountFen",
         title: "商品实付（元）",
@@ -75,6 +80,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "status",
         title: "状态",
+        align: "center",
         width: props.merchant ? 95 : 110,
         className: "l3dp-settlement-state-cell",
         slots: { default: "status" },
@@ -83,13 +89,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: "paidAt",
         title: "实际打款时间",
         visible: !props.merchant,
-        width: 160,
+        width: 180,
         formatter: ({ cellValue }: { cellValue: number }) =>
           cellValue ? formatTimestamp(cellValue) : "—",
       },
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: props.merchant ? 110 : 160,
         fixed: "right",
         slots: { default: "action" },
@@ -97,7 +104,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
         query: async ({
@@ -179,7 +186,7 @@ async function confirm(row: Statement) {
         ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }"
-        ><Space :size="0"
+        ><Space :size="8"
           ><ghost-button
             :data-testid="`l3dp-settlement-detail-${row.id}`"
             @click="detail(row)"

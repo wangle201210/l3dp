@@ -11,6 +11,7 @@ import {
   DescriptionsItem,
   message,
   Popconfirm,
+  Space,
   Spin,
   Tag,
 } from "ant-design-vue";
@@ -63,10 +64,10 @@ const [Form, formApi] = useVbenForm({
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
-    border: false,
+    showOverflow: "tooltip",
     height: 240,
     pagerConfig: { enabled: false },
-    rowConfig: { keyField: "code" },
+    rowConfig: { keyField: "code", height: 48 },
     columns: [
       { field: "name", title: "后处理服务", minWidth: 150 },
       { field: "code", title: "服务代码", minWidth: 140 },
@@ -81,12 +82,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "enabled",
         title: "状态",
+        align: "center",
         width: 110,
         slots: { default: "state" },
       },
       {
         field: "action",
         title: "操作",
+        align: "center",
         width: 140,
         fixed: "right",
         slots: { default: "action" },
@@ -212,13 +215,13 @@ onMounted(load);
             row.enabled ? "启用" : "停用"
           }}</Tag></template
         ><template #action="{ row }"
-          ><template v-if="canWrite"
+          ><Space v-if="canWrite" :size="8"
             ><ghost-button @click="edit(row)">编辑</ghost-button
             ><Popconfirm
               title="移除此后处理选项？已成交订单保持原快照。"
               @confirm="remove(row.code)"
               ><ghost-button danger>移除</ghost-button></Popconfirm
-            ></template
+            ></Space
           ><span v-else class="text-xs text-muted-foreground"
             >只读</span
           ></template

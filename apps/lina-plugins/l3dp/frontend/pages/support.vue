@@ -11,7 +11,7 @@ import SupportPanel from "./components/support-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="客服与评价" permission="l3dp:support:read">
+  <PlatformPage permission="l3dp:support:read">
     <SupportPanel />
   </PlatformPage>
 </template>

@@ -14,8 +14,10 @@ const merchant = ref(false);
 const id = ref(0);
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
+    align: "left",
+    showOverflow: "tooltip",
     columns: [
-      { field: "orderId", title: "订单编号", width: 130 },
+      { field: "orderId", title: "订单编号", width: 130, align: "center" },
       {
         field: "completedAt",
         title: "订单完成时间",
@@ -34,6 +36,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "commissionRateBps",
         title: "下单分成比例",
+        align: "right",
         width: 140,
         formatter: ({ cellValue }: { cellValue: number }) =>
           `${cellValue / 100}%`,
@@ -49,7 +52,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     ],
     height: 330,
     pagerConfig: {},
-    rowConfig: { keyField: "orderId" },
+    rowConfig: { keyField: "orderId", height: 48 },
     proxyConfig: {
       autoLoad: false,
       ajax: {

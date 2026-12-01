@@ -11,7 +11,7 @@ import MaterialPanel from "./components/material-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="材料管理" permission="l3dp:materials:read">
+  <PlatformPage permission="l3dp:materials:read">
     <MaterialPanel />
   </PlatformPage>
 </template>

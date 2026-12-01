@@ -11,7 +11,7 @@ import SettlementPanel from "./components/settlement-panel.vue";
 </script>
 
 <template>
-  <PlatformPage title="商户周结" permission="l3dp:finance:read">
+  <PlatformPage permission="l3dp:finance:read">
     <SettlementPanel :merchant="false" />
   </PlatformPage>
 </template>

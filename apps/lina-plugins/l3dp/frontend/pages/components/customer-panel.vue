@@ -20,7 +20,6 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
     showOverflow: "tooltip",
     columns: [
       {
@@ -32,20 +31,21 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "paidGoodsAmountFen",
         title: "消费记录",
+        align: "right",
         width: 170,
         slots: { default: "consumption" },
       },
       {
         field: "registeredAt",
         title: "确认注册",
-        width: 160,
+        width: 180,
         formatter: ({ cellValue }: { cellValue: number }) =>
           cellValue ? formatTimestamp(cellValue) : "尚未确认",
       },
       {
         field: "lastOrderAt",
         title: "最近下单",
-        width: 160,
+        width: 180,
         formatter: ({ cellValue }: { cellValue: number }) =>
           cellValue ? formatTimestamp(cellValue) : "尚未下单",
       },
@@ -66,12 +66,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: "remark",
         title: "业务备注",
         minWidth: 220,
-        showOverflow: "ellipsis",
+        showOverflow: "tooltip",
       },
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
         query: async (

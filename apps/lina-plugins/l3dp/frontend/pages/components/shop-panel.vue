@@ -6,7 +6,15 @@ import { onMounted, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import { IconifyIcon } from "@vben/icons";
-import { message, Popconfirm, Space } from "ant-design-vue";
+import {
+  Dropdown,
+  Menu,
+  MenuItem,
+  message,
+  Modal,
+  Popconfirm,
+  Space,
+} from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
 import { useDictStore } from "#/store/dict";
@@ -41,7 +49,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
   },
   gridOptions: {
     align: "left",
-    border: false,
+    cellConfig: { verticalAlign: "center" },
     showOverflow: "tooltip",
     columns: [
       {
@@ -60,6 +68,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         field: "commissionRateBps",
+        align: "right",
         title: "分成比例",
         width: 110,
         formatter: ({ cellValue }: { cellValue: number | string }) =>
@@ -67,6 +76,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         field: "status",
+        align: "center",
         title: "状态",
         width: 100,
         slots: { default: "status" },
@@ -80,15 +90,16 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         field: "action",
+        align: "center",
         title: "操作",
-        width: 260,
+        width: 180,
         fixed: "right",
         slots: { default: "action" },
       },
     ],
     height: "auto",
     pagerConfig: {},
-    rowConfig: { keyField: "id" },
+    rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
         query: async (
@@ -138,6 +149,15 @@ async function generateQRCode(row: Shop) {
     generatingQRCode.value = 0;
   }
 }
+function confirmQRCode(row: Shop) {
+  Modal.confirm({
+    title: row.qrcodeFileId ? "更新接单码" : "生成接单码",
+    content: "使用已发布的小程序入口生成本店正式微信接单码？",
+    okText: "生成",
+    cancelText: "取消",
+    onOk: () => generateQRCode(row),
+  });
+}
 async function remove(row: Shop) {
   await deleteShop(row.id);
   message.success("商户已删除，历史归属保留");
@@ -173,19 +193,11 @@ async function remove(row: Shop) {
         ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }">
-        <Space v-if="hasAccessByCodes(['l3dp:shops:write'])" :size="0">
+        <Space v-if="hasAccessByCodes(['l3dp:shops:write'])" :size="8">
           <ghost-button
             :data-testid="`l3dp-shop-edit-${row.id}`"
             @click="edit(row)"
             >编辑</ghost-button
-          >
-          <ghost-button @click="members(row)">账号</ghost-button>
-          <Popconfirm
-            title="使用已发布的小程序入口生成本店正式微信接单码？"
-            @confirm="generateQRCode(row)"
-            ><ghost-button :loading="generatingQRCode === row.id">{{
-              row.qrcodeFileId ? "更新接单码" : "生成接单码"
-            }}</ghost-button></Popconfirm
           >
           <Popconfirm
             title="删除后该商户停止展示，已有客户归属和历史订单保留，是否继续？"
@@ -194,6 +206,32 @@ async function remove(row: Shop) {
               >删除</ghost-button
             ></Popconfirm
           >
+          <Dropdown placement="bottomRight" :trigger="['click']">
+            <a-button
+              type="link"
+              size="small"
+              :data-testid="`l3dp-shop-more-${row.id}`"
+              >更多</a-button
+            >
+            <template #overlay>
+              <Menu>
+                <MenuItem
+                  key="members"
+                  :data-testid="`l3dp-shop-members-${row.id}`"
+                  @click="members(row)"
+                  >管理账号</MenuItem
+                >
+                <MenuItem
+                  key="qrcode"
+                  :disabled="generatingQRCode === row.id"
+                  @click="confirmQRCode(row)"
+                  >{{
+                    row.qrcodeFileId ? "更新接单码" : "生成接单码"
+                  }}</MenuItem
+                >
+              </Menu>
+            </template>
+          </Dropdown>
         </Space>
         <span v-else class="text-muted-foreground">只读</span>
       </template>
