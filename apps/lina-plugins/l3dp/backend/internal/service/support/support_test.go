@@ -4,6 +4,7 @@ package support
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -16,7 +17,6 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/bizctxcap"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -38,23 +38,6 @@ type testAuthorization struct{ authz.Service }
 func (testAuthorization) HasPermission(ctx context.Context, p authz.PermissionKey) (bool, error) {
 	u := bizctxcap.CurrentFromContext(ctx)
 	return u.IsSuperAdmin || slices.Contains(u.Permissions, string(p)), nil
-}
-
-// testFiles proves that knowing a file ID does not grant attachment visibility.
-type testFiles struct{ filecap.Service }
-
-// EnsureMineVisible models the stricter current-uploader check used only by customer messages.
-func (f testFiles) EnsureMineVisible(ctx context.Context, ids []filecap.FileID) error {
-	return f.EnsureVisible(ctx, ids)
-}
-
-func (testFiles) EnsureVisible(_ context.Context, ids []filecap.FileID) error {
-	for _, id := range ids {
-		if id == "invisible" {
-			return domain.NotFound()
-		}
-	}
-	return nil
 }
 
 // testUsers refuses assignment to an unknown or invisible host account.
@@ -80,14 +63,20 @@ func TestSupportLifecycle(t *testing.T) {
 	if link == "" {
 		link = "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable"
 	}
-	if err := gdb.AddConfigNode("default", gdb.ConfigNode{Link: link}); err != nil {
+	original := slices.Clone(gdb.GetConfig("default"))
+	t.Cleanup(func() {
+		if err := gdb.SetConfigGroup("default", original); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := gdb.SetConfigGroup("default", gdb.ConfigGroup{{Link: link}}); err != nil {
 		t.Fatal(err)
 	}
 	actor, err := access.New(testContext{}, testAuthorization{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, testFiles{}, testUsers{})
+	svc, err := New(actor, testUsers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +121,8 @@ func TestSupportLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = svc.Create(customer, CreateInput{Kind: Consultation, Title: "无权附件不能留下工单", MessageInput: MessageInput{Content: "附件消息", AttachmentFileID: "invisible", ClientMessageKey: "atomic-create"}}); err == nil {
-				t.Fatal("invisible initial attachment accepted")
+			if _, err = svc.Create(customer, CreateInput{Kind: Consultation, Title: "空消息不能留下工单", MessageInput: MessageInput{Content: " \t\n", ClientMessageKey: "atomic-create"}}); err == nil {
+				t.Fatal("blank initial message accepted")
 			}
 			createdCases, err := svc.CustomerTickets(customer, Query{Page: 1, PageSize: 20})
 			if err != nil || createdCases.Total != 1 {
@@ -176,16 +165,44 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.CustomerSend(customer, ticket, message); err == nil {
 				t.Fatal("same key with changed content accepted")
 			}
-			if _, err = svc.CustomerSend(customer, ticket, MessageInput{Content: "附件", AttachmentFileID: "invisible", ClientMessageKey: "hidden-file"}); err == nil {
-				t.Fatal("invisible attachment accepted")
+			if _, err = svc.CustomerSend(customer, ticket, MessageInput{Content: " \t\n", ClientMessageKey: "empty-text"}); err == nil {
+				t.Fatal("blank message accepted")
 			}
-			operatorMessage, err := svc.PlatformSend(operator, ticket, MessageInput{Content: "客服答复", AttachmentFileID: "visible-file", ClientMessageKey: "same-key"})
+			operatorMessage, err := svc.PlatformSend(operator, ticket, MessageInput{Content: "客服答复", ClientMessageKey: "same-key"})
 			if err != nil || operatorMessage == mid {
 				t.Fatalf("sender keys collided %d %v", operatorMessage, err)
+			}
+			var currentMessage *entity.ServiceMessage
+			if err = dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{Id: operatorMessage}).Scan(&currentMessage); err != nil {
+				t.Fatal(err)
+			}
+			if currentMessage.AttachmentFileId != "" {
+				t.Fatal("new plain-text message wrote an attachment")
+			}
+			// Simulate only a historical column value. It is not an uploaded/current attachment capability.
+			legacyReference := "historical-reference-only"
+			if _, err = dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{Id: operatorMessage}).Data(do.ServiceMessage{AttachmentFileId: legacyReference}).Update(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.PlatformSend(operator, ticket, MessageInput{Content: "客服答复", ClientMessageKey: "same-key"}); err == nil {
+				t.Fatal("historical attachment-bearing payload was treated as an identical plain-text retry")
 			}
 			page, err := svc.CustomerMessages(customer, ticket, 0, 1)
 			if err != nil || len(page.Messages) != 1 || page.NextBeforeID == 0 {
 				t.Fatalf("first page %+v %v", page, err)
+			}
+			publicJSON, err := json.Marshal(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(publicJSON), "attachment") || strings.Contains(string(publicJSON), legacyReference) {
+				t.Fatal("current message API exposed historical attachment metadata")
+			}
+			if err = dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{Id: operatorMessage}).Scan(&currentMessage); err != nil {
+				t.Fatal(err)
+			}
+			if currentMessage.AttachmentFileId != legacyReference {
+				t.Fatal("reading current text projection destroyed historical storage")
 			}
 			next, err := svc.CustomerMessages(customer, ticket, page.NextBeforeID, 10)
 			if err != nil || len(next.Messages) != 2 || next.NextBeforeID != 0 {

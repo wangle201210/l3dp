@@ -148,7 +148,8 @@ async function remove(row: Factory) {
           type="primary"
           data-testid="l3dp-factory-add"
           @click="edit()"
-          ><IconifyIcon icon="lucide:plus" class="mr-1" />新增工厂</a-button
+          ><template #icon><IconifyIcon icon="lucide:plus" /></template
+          >新增工厂</a-button
         ></template
       >
       <template #factory="{ row }"

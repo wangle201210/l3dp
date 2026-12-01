@@ -43,7 +43,7 @@ type CustomerMessageListRes struct{ support.MessagePage }
 
 // CustomerMessageCreateReq declares a typed business-scoped request.
 type CustomerMessageCreateReq struct {
-	g.Meta `path:"/customer/tickets/{id}/messages" method:"post" tags:"打印客服" summary:"发送客服沟通消息" dc:"发送客服沟通消息；客户按当前会话自隔离，平台同时校验权限与数据范围。"`
+	g.Meta `path:"/customer/tickets/{id}/messages" method:"post" tags:"打印客服" summary:"发送客服沟通消息" dc:"发送纯文字客服沟通消息，正文必填且不支持附件；客户按当前会话自隔离，平台同时校验权限与数据范围。"`
 	ID     int64 `json:"id" in:"path" v:"required|min:1" dc:"工单主键" eg:"1"`
 	support.MessageInput
 }
@@ -55,7 +55,7 @@ type CustomerMessageCreateRes struct {
 
 // CustomerTicketCreateReq declares a typed business-scoped request.
 type CustomerTicketCreateReq struct {
-	g.Meta `path:"/customer/tickets" method:"post" tags:"打印客服" summary:"创建咨询或售后工单" dc:"创建咨询或售后工单；客户按当前会话自隔离，平台同时校验权限与数据范围。"`
+	g.Meta `path:"/customer/tickets" method:"post" tags:"打印客服" summary:"创建咨询或售后工单" dc:"创建咨询或售后工单及必填的首条纯文字消息，不支持附件；客户按当前会话自隔离，平台同时校验权限与数据范围。"`
 	support.CreateInput
 }
 

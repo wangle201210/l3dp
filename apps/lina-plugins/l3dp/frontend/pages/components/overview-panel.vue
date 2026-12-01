@@ -176,7 +176,8 @@ onMounted(load);
           >北京时间 · 更新于 {{ formatTimestamp(snapshot.generatedAt) }}</span
         >
         <Button size="small" @click="load"
-          ><IconifyIcon icon="lucide:refresh-cw" class="mr-1" />刷新数据</Button
+          ><template #icon><IconifyIcon icon="lucide:refresh-cw" /></template
+          >刷新数据</Button
         >
       </div>
       <Row :gutter="[24, 20]" class="mb-6">
@@ -240,7 +241,6 @@ onMounted(load);
               "
               type="link"
               size="small"
-              class="!px-0"
               @click="orders(queue.status)"
             >
               {{ queue.label }}

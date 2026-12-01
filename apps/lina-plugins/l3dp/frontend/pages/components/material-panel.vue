@@ -147,7 +147,8 @@ async function remove(row: Material) {
           type="primary"
           data-testid="l3dp-material-add"
           @click="edit()"
-          ><IconifyIcon icon="lucide:plus" class="mr-1" />新增材料</a-button
+          ><template #icon><IconifyIcon icon="lucide:plus" /></template
+          >新增材料</a-button
         ></template
       >
       <template #material="{ row }"

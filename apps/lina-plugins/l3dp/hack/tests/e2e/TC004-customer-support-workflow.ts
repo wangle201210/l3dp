@@ -1,11 +1,11 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Route } from "@playwright/test";
 import { request } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { test, expect } from "@host-tests/fixtures/auth";
 import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { config, pluginApiPath } from "@host-tests/fixtures/config";
-import { execPgSQL } from "@host-tests/support/postgres";
+import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { L3dpOperationsPage } from "../pages/L3dpOperationsPage";
 
 test.describe("TC-4 l3dp 客服工单闭环", () => {
@@ -21,7 +21,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       await baseline.dispose();
     }
   });
-  test("TC-4a~d: 客服回复落库，解决须结果，关闭后禁止继续发送", async ({
+  test("TC-4a~f: 纯文字回复落库、五秒轮询保留历史与草稿、关闭停止及迟到响应隔离", async ({
     adminPage,
   }) => {
     adminPage.setDefaultTimeout(15000);
@@ -34,8 +34,15 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
     );
     await mkdir(captures, { recursive: true });
     let ticketId = 0;
+    let otherTicketId = 0;
     let userId = 0;
     let customerApi: APIRequestContext | null = null;
+    let releaseHeld = () => {};
+    let heldHandler: ((route: Route) => Promise<void>) | undefined;
+    let detailRoute = "";
+    let releaseOlder = () => {};
+    let olderHandler: ((route: Route) => Promise<void>) | undefined;
+    let olderRoute: RegExp | undefined;
     try {
       const account = await api.post("user", {
         data: {
@@ -80,6 +87,37 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       expect(payload.code).toBe(0);
       ticketId = Number(payload.data.id);
       expect(ticketId).toBeGreaterThan(0);
+      // Real paginated history belonging only to this fixture, not the persistent demo.
+      for (let offset = 0; offset < 55; offset += 5)
+        await Promise.all(
+          Array.from({ length: 5 }, async (_, index) => {
+            const number = offset + index;
+            const response = await customerApi!.post(
+              pluginApiPath("l3dp", `customer/tickets/${ticketId}/messages`),
+              {
+                data: {
+                  content: `历史咨询${stamp}-${number}`,
+                  clientMessageKey: `history-${stamp}-${number}`,
+                },
+              },
+            );
+            expect((await response.json()).code).toBe(0);
+          }),
+        );
+      const otherCreated = await customerApi.post(
+        pluginApiPath("l3dp", "customer/tickets"),
+        {
+          data: {
+            kind: "consultation",
+            title: `独立会话${stamp}`,
+            content: `另一个对话${stamp}`,
+            clientMessageKey: `other-${stamp}`,
+          },
+        },
+      );
+      const otherPayload = await otherCreated.json();
+      expect(otherPayload.code).toBe(0);
+      otherTicketId = Number(otherPayload.data.id);
       await ui.goto("support");
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-support-loaded.png`),
@@ -87,15 +125,87 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         animations: "disabled",
       });
       const detail = await ui.ticket(ticketId);
+      await expect(detail.locator('input[type="file"]')).toHaveCount(0);
+      await expect(
+        detail.getByRole("button", { name: "下载附件" }),
+      ).toHaveCount(0);
+      let reachedOlder!: () => void;
+      const olderReached = new Promise<void>((resolve) => {
+        reachedOlder = resolve;
+      });
+      const olderReleased = new Promise<void>((resolve) => {
+        releaseOlder = resolve;
+      });
+      olderRoute = new RegExp(
+        `/x/l3dp/api/v1/platform/tickets/${ticketId}/messages\\?`,
+      );
+      olderHandler = async (route: Route) => {
+        const actual = await route.fetch();
+        reachedOlder();
+        await olderReleased;
+        await route.fulfill({ response: actual });
+      };
+      let latestWhileOlder = 0;
+      const countLatest = (request: import("@playwright/test").Request) => {
+        if (
+          request.method() === "GET" &&
+          new URL(request.url()).pathname.endsWith(
+            `/platform/tickets/${ticketId}`,
+          )
+        )
+          latestWhileOlder++;
+      };
+      await adminPage.route(olderRoute, olderHandler);
+      adminPage.on("request", countLatest);
+      await ui.loadEarlierMessages();
+      await olderReached;
+      await adminPage.waitForTimeout(5500);
+      expect(
+        latestWhileOlder,
+        "加载旧消息未结束时，五秒轮询不得重叠发送latest GET",
+      ).toBe(0);
+      releaseOlder();
+      await ui.revealMessage("请问打印材料的区别？");
+      await adminPage.unroute(olderRoute, olderHandler);
+      adminPage.off("request", countLatest);
       await expect(
         detail.getByText("请问打印材料的区别？", { exact: true }),
       ).toBeVisible();
+      await expect(detail.locator("[data-message-id]")).toHaveCount(56);
+      await ui.draftReply("仍在编辑的回复");
+      await ui.resolution("仍在编辑的处理草稿");
+      const external = await customerApi.post(
+        pluginApiPath("l3dp", `customer/tickets/${ticketId}/messages`),
+        {
+          data: {
+            content: `客户另一端追加${stamp}`,
+            clientMessageKey: `poll-${stamp}`,
+          },
+        },
+      );
+      expect((await external.json()).code).toBe(0);
+      await expect(
+        detail.getByText(`客户另一端追加${stamp}`, { exact: true }),
+      ).toBeAttached({ timeout: 9000 });
+      await expect(
+        detail.getByText("请问打印材料的区别？", { exact: true }),
+      ).toBeAttached();
+      await expect(detail.locator("[data-message-id]")).toHaveCount(57);
+      await expect(detail.getByLabel("回复客户")).toHaveValue("仍在编辑的回复");
+      await expect(detail.getByLabel("处理结果")).toHaveValue(
+        "仍在编辑的处理草稿",
+      );
+      await ui.revealMessage(`客户另一端追加${stamp}`);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-support-dialog.png`),
         fullPage: true,
         animations: "disabled",
       });
       await ui.reply(`已说明PLA与树脂的用途${stamp}`);
+      await expect(
+        detail.getByText(`已说明PLA与树脂的用途${stamp}`, { exact: true }),
+      ).toBeAttached();
+      await ui.revealMessage(`已说明PLA与树脂的用途${stamp}`);
       await expect(
         detail.getByText(`已说明PLA与树脂的用途${stamp}`, { exact: true }),
       ).toBeVisible();
@@ -111,6 +221,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         ),
       ).toBeTruthy();
       await ui.state("已解决");
+      await ui.resolution("");
       await ui.saveState();
       await expect(
         adminPage.getByText("解决或关闭工单前，请填写处理结果", {
@@ -159,17 +270,98 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       );
       data = (await saved.json()).data;
       expect(data.ticket.status).toBe("closed");
-      expect(data.messages).toHaveLength(2);
+      expect(data.messages).toHaveLength(50);
+      expect(
+        Number(
+          queryPgScalar(
+            `SELECT count(*) FROM plugin_l3dp_service_message WHERE ticket_id=${ticketId}`,
+          ),
+        ),
+      ).toBe(58);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-support-closed.png`),
         fullPage: true,
         animations: "disabled",
       });
+
+      // Hold a real GET response. An open conversation must not overlap its poll;
+      // after switching, the late old response cannot replace the new conversation.
+      let heldRequests = 0;
+      let reachedHeld!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        reachedHeld = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        releaseHeld = resolve;
+      });
+      detailRoute = `**/x/l3dp/api/v1/platform/tickets/${ticketId}`;
+      heldHandler = async (route: Route) => {
+        heldRequests++;
+        const actual = await route.fetch();
+        reachedHeld();
+        await released;
+        await route.fulfill({ response: actual });
+      };
+      await adminPage.route(detailRoute, heldHandler);
+      await reached;
+      await adminPage.waitForTimeout(5500);
+      expect(heldRequests, "前一次拉取未结束时，不得重叠启动五秒轮询").toBe(1);
+      await ui.dismiss();
+      await expect(ui.dialog).toBeHidden();
+      const otherDetail = await ui.ticket(otherTicketId);
+      await expect(
+        otherDetail.getByText(`另一个对话${stamp}`, { exact: true }),
+      ).toBeVisible();
+      const lateResponse = adminPage.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith(
+          `/platform/tickets/${ticketId}`,
+        ),
+      );
+      releaseHeld();
+      await lateResponse;
+      await expect(
+        otherDetail.getByText(`独立会话${stamp}`, { exact: true }),
+      ).toBeVisible();
+      await expect(
+        otherDetail.getByText("请问打印材料的区别？", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        otherDetail.getByRole("button", { name: "发送回复" }),
+      ).toBeVisible();
+      let readsAfterClose = 0;
+      const countReads = (request: import("@playwright/test").Request) => {
+        if (
+          request.method() === "GET" &&
+          /\/platform\/tickets\/\d+$/.test(new URL(request.url()).pathname)
+        )
+          readsAfterClose++;
+      };
+      await ui.dismiss();
+      await expect(ui.dialog).toBeHidden();
+      adminPage.on("request", countReads);
+      await adminPage.waitForTimeout(5500);
+      adminPage.off("request", countReads);
+      expect(readsAfterClose, "关闭对话后停止轮询").toBe(0);
+      await ui.prepareConversationBacktrack();
+      await ui.ticket(otherTicketId);
+      await ui.leaveConversationViaBack();
+      await expect(ui.dialog).toBeHidden();
+      readsAfterClose = 0;
+      adminPage.on("request", countReads);
+      await adminPage.waitForTimeout(5500);
+      adminPage.off("request", countReads);
+      expect(readsAfterClose, "离开客服页后，缓存页面也不得继续轮询").toBe(0);
     } finally {
-      if (Number.isSafeInteger(ticketId) && ticketId > 0)
-        execPgSQL(
-          `DELETE FROM plugin_l3dp_service_message WHERE ticket_id=${ticketId}; DELETE FROM plugin_l3dp_service_ticket WHERE id=${ticketId};`,
-        );
+      releaseOlder();
+      if (olderRoute && olderHandler)
+        await adminPage.unroute(olderRoute, olderHandler);
+      releaseHeld();
+      if (heldHandler) await adminPage.unroute(detailRoute, heldHandler);
+      for (const id of [ticketId, otherTicketId])
+        if (Number.isSafeInteger(id) && id > 0)
+          execPgSQL(
+            `DELETE FROM plugin_l3dp_service_message WHERE ticket_id=${id}; DELETE FROM plugin_l3dp_service_ticket WHERE id=${id};`,
+          );
       if (customerApi) await customerApi.dispose();
       if (Number.isSafeInteger(userId) && userId > 0) {
         execPgSQL(

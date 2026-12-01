@@ -62,6 +62,7 @@ export class L3dpVisualPage {
   }
 
   async gridAlignment(scope: Locator, requireRows = true) {
+    await this.controlsAligned(scope);
     const table = scope.locator(".vxe-table:visible").first();
     await expect(table).toBeVisible();
     if (requireRows)
@@ -207,8 +208,8 @@ export class L3dpVisualPage {
             : [];
         for (const button of buttons)
           if (
-            button.left < bodyBox.left - 1 ||
-            button.right > bodyBox.right + 1 ||
+            button.left < bodyBox.left + 4 ||
+            button.right > bodyBox.right - 4 ||
             button.top < bodyBox.top - 1 ||
             button.bottom > bodyBox.bottom + 1
           )
@@ -302,7 +303,52 @@ export class L3dpVisualPage {
         }),
       );
     expect(escapedInputs, "表单控件不可横向超出弹窗视口").toEqual([]);
+    await this.controlsAligned(dialog);
     return box;
+  }
+
+  async controlsAligned(scope: Locator) {
+    const measurements = await scope
+      .locator("button:visible")
+      .evaluateAll((buttons) =>
+        buttons.flatMap((button) => {
+          const rect = button.getBoundingClientRect();
+          if (!rect.width || !rect.height) return [];
+          const walker = document.createTreeWalker(
+            button,
+            NodeFilter.SHOW_TEXT,
+          );
+          const lines: DOMRect[] = [];
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!node.textContent?.trim()) continue;
+            const parent = node.parentElement!;
+            if (!parent.getBoundingClientRect().height) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const line = range.getBoundingClientRect();
+            if (line.height && line.width) lines.push(line);
+          }
+          if (!lines.length) return [];
+          const top = Math.min(...lines.map((line) => line.top)),
+            bottom = Math.max(...lines.map((line) => line.bottom));
+          return [
+            {
+              text: button.textContent?.trim(),
+              height: rect.height,
+              centerDelta: (top + bottom - rect.top - rect.bottom) / 2,
+              clipped: top < rect.top - 1 || bottom > rect.bottom + 1,
+            },
+          ];
+        }),
+      );
+    expect(
+      measurements.filter(
+        (item) => Math.abs(item.centerDelta) > 2.5 || item.clipped,
+      ),
+      "按钮文字应在组件原生尺寸内垂直居中，不能靠全局固定行高修正或裁切文字",
+    ).toEqual([]);
+    return measurements;
   }
 
   async paginationInsideCard(scope: Locator) {
@@ -327,7 +373,17 @@ export class L3dpVisualPage {
       .toBe(true);
     const pagerBox = await pager.boundingBox(),
       gridBox = await grid.boundingBox();
-    return { pager: pagerBox, grid: gridBox };
+    const numberRows = await pager
+      .locator(".vxe-pager--num-btn:visible")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().top),
+      );
+    if (numberRows.length > 1)
+      expect(
+        Math.max(...numberRows) - Math.min(...numberRows),
+        "分页数字组不可单独折为两行",
+      ).toBeLessThanOrEqual(1);
+    return { pager: pagerBox, grid: gridBox, numberRows };
   }
 
   async availableHeight(scope: Locator) {

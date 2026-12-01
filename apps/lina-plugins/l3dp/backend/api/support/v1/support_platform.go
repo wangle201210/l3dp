@@ -45,7 +45,7 @@ type PlatformMessageListRes struct{ support.MessagePage }
 
 // PlatformMessageCreateReq declares a typed business-scoped request.
 type PlatformMessageCreateReq struct {
-	g.Meta `path:"/platform/tickets/{id}/messages" method:"post" tags:"打印客服" summary:"发送客服沟通消息" dc:"发送客服沟通消息；客户按当前会话自隔离，平台同时校验权限与数据范围。" permission:"l3dp:support:write"`
+	g.Meta `path:"/platform/tickets/{id}/messages" method:"post" tags:"打印客服" summary:"发送客服沟通消息" dc:"发送纯文字客服沟通消息，正文必填且不支持附件；客户按当前会话自隔离，平台同时校验权限与数据范围。" permission:"l3dp:support:write"`
 	ID     int64 `json:"id" in:"path" v:"required|min:1" dc:"工单主键" eg:"1"`
 	support.MessageInput
 }

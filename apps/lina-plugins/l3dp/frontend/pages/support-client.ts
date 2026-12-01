@@ -1,4 +1,4 @@
-// Customer-service work records stay plugin-owned; notifications and attachments use host capabilities.
+// Customer-service work records stay plugin-owned and use text-only conversations.
 import { requestClient } from "#/api/request";
 import { printingApi } from "./catalog-client";
 
@@ -24,7 +24,6 @@ export interface ServiceMessage {
   customerId: number;
   operatorId: string;
   content: string;
-  attachmentFileId: string;
   createdAt: number;
 }
 export interface Review {
@@ -71,7 +70,6 @@ export const sendMessage = (
   id: number,
   data: {
     content: string;
-    attachmentFileId?: string;
     clientMessageKey: string;
   },
 ) =>

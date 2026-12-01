@@ -5,7 +5,6 @@
   --l3dp-subtle: hsl(var(--muted) / 42%);
 
   min-width: 0;
-  color: hsl(var(--foreground));
 }
 
 /* Keep a previous Page height from becoming the layout's intrinsic minimum. */
@@ -51,19 +50,6 @@
 .l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav {
   padding: 0 20px;
   margin: 0;
-}
-
-.l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav .ant-tabs-tab {
-  padding: 12px 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.l3dp-workspace .l3dp-nav-label {
-  display: inline-flex;
-  gap: 7px;
-  align-items: center;
-  font-size: 13px;
 }
 
 .l3dp-workspace .l3dp-panel {
@@ -135,18 +121,6 @@
   border-bottom: 1px solid var(--l3dp-line);
 }
 
-.l3dp-workspace .l3dp-status-filters .ant-btn {
-  padding-right: 10px;
-  padding-left: 10px;
-  color: hsl(var(--muted-foreground));
-}
-
-.l3dp-workspace .l3dp-status-filters .is-active {
-  font-weight: 600;
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 7%);
-}
-
 .l3dp-workspace .l3dp-grid {
   flex: 1;
   min-width: 0;
@@ -188,20 +162,12 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 
 .l3dp-workspace .l3dp-money {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-}
-
-.l3dp-workspace .l3dp-grid .vxe-toolbar {
-  height: auto;
-  min-height: 40px;
-  padding: 6px 0;
 }
 
 /* Margin is excluded from VXE's height budget; wrapper padding is measured. */
@@ -227,10 +193,6 @@
 
   .l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav {
     padding: 0 12px;
-  }
-
-  .l3dp-workspace .l3dp-main-tabs > .ant-tabs-nav .ant-tabs-tab {
-    padding: 14px 0;
   }
 
   .l3dp-workspace .l3dp-page-heading {

@@ -1,4 +1,4 @@
-// This file implements owner-checked message pagination, attachment authorization and sender-scoped retries.
+// This file implements owner-checked pure-text message pagination and sender-scoped retries.
 
 package support
 
@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/database/gdb"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -28,10 +27,10 @@ const (
 
 // validateMessage bounds text and idempotency keys independently of HTTP decoding.
 func validateMessage(in MessageInput) error {
-	if len(in.ClientMessageKey) == 0 || len(in.ClientMessageKey) > 64 || len(in.AttachmentFileID) > 64 || utf8.RuneCountInString(in.Content) > 10000 {
+	if len(in.ClientMessageKey) == 0 || len(in.ClientMessageKey) > 64 || utf8.RuneCountInString(in.Content) > 10000 {
 		return domain.Invalid()
 	}
-	if strings.TrimSpace(in.Content) == "" && in.AttachmentFileID == "" {
+	if strings.TrimSpace(in.Content) == "" {
 		return domain.Invalid()
 	}
 	return nil
@@ -39,7 +38,7 @@ func validateMessage(in MessageInput) error {
 
 // messageProjection hides the internal sender-scoped idempotency hash.
 func messageProjection(r *entity.ServiceMessage) Message {
-	return Message{ID: r.Id, TicketID: r.TicketId, SenderType: r.SenderType, CustomerID: r.CustomerId, OperatorID: r.OperatorId, Content: r.Content, AttachmentFileID: r.AttachmentFileId, CreatedAt: domain.Milli(r.CreatedAt)}
+	return Message{ID: r.Id, TicketID: r.TicketId, SenderType: r.SenderType, CustomerID: r.CustomerId, OperatorID: r.OperatorId, Content: r.Content, CreatedAt: domain.Milli(r.CreatedAt)}
 }
 
 // CustomerMessages verifies ticket ownership before executing a bounded cursor query.
@@ -129,7 +128,7 @@ func (s *serviceImpl) appendMessage(ctx context.Context, ticket *entity.ServiceT
 		return 0, domain.Database(err)
 	}
 	if existing != nil {
-		if existing.Content != in.Content || existing.AttachmentFileId != in.AttachmentFileID {
+		if existing.Content != in.Content || existing.AttachmentFileId != "" {
 			return 0, domain.Conflict()
 		}
 		return existing.Id, nil
@@ -137,25 +136,11 @@ func (s *serviceImpl) appendMessage(ctx context.Context, ticket *entity.ServiceT
 	if TicketStatus(ticket.Status) == Closed {
 		return 0, domain.Conflict()
 	}
-	if in.AttachmentFileID != "" {
-		var err error
-		if sender == senderCustomer {
-			err = s.files.EnsureMineVisible(ctx, []filecap.FileID{filecap.FileID(in.AttachmentFileID)})
-		} else {
-			err = s.files.EnsureVisible(ctx, []filecap.FileID{filecap.FileID(in.AttachmentFileID)})
-		}
-		if err != nil {
-			return 0, err
-		}
-	}
 	data := do.ServiceMessage{TicketId: ticket.Id, SenderType: sender, Content: in.Content, ClientMessageKey: encoded}
 	if sender == senderCustomer {
 		data.CustomerId = customer
 	} else {
 		data.OperatorId = operator
-	}
-	if in.AttachmentFileID != "" {
-		data.AttachmentFileId = in.AttachmentFileID
 	}
 	id, err := dao.ServiceMessage.Ctx(ctx).Data(data).InsertAndGetId()
 	if err != nil {

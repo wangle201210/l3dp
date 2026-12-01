@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import {
   Alert,
   Button,
+  Card,
   Empty,
   Form,
   Input,
@@ -239,22 +240,25 @@ onMounted(async () => {
               page = 1;
               load();
             "
-          /><Button @click="load"><ReloadOutlined />刷新</Button>
+          /><Button @click="load"
+            ><template #icon><ReloadOutlined /></template>刷新</Button
+          >
         </div>
-        <Empty
-          v-if="result && !result.items?.length"
-          class="surface empty-pad"
-          description="还没有该状态的订单"
-          ><Button type="primary" @click="go('quote')">开始打印</Button></Empty
+        <Card v-if="result && !result.items?.length" class="card-section"
+          ><Empty description="还没有该状态的订单"
+            ><Button type="primary" @click="go('quote')"
+              >开始打印</Button
+            ></Empty
+          ></Card
         >
-        <article
+        <Card
+          :title="o.orderNo"
           v-for="o in result?.items || []"
           :key="o.id"
-          class="surface order-card"
+          class="order-card"
           :data-testid="`l3dp-h5-order-${o.id}`"
         >
-          <div class="order-card-head">
-            <span>{{ o.orderNo }}</span
+          <template #extra
             ><Tag
               :color="
                 o.status === 'completed'
@@ -266,7 +270,7 @@ onMounted(async () => {
               :data-testid="`l3dp-h5-order-status-${o.id}`"
               >{{ label("order_status", o.status) }}</Tag
             >
-          </div>
+          </template>
           <div class="order-card-body">
             <span class="file-tile"><FileOutlined /></span>
             <div class="model-info">
@@ -294,7 +298,7 @@ onMounted(async () => {
               }}<ArrowRightOutlined
             /></Button>
           </div>
-        </article>
+        </Card>
         <Pagination
           v-if="result?.total"
           v-model:current="page"
@@ -305,7 +309,7 @@ onMounted(async () => {
           @change="load"
       /></template>
       <template v-else-if="order"
-        ><section class="surface order-state">
+        ><Card class="order-state">
           <span class="eyebrow">ORDER PROGRESS</span>
           <h2 data-testid="l3dp-h5-detail-status">
             {{ label("order_status", order.status) }}
@@ -371,10 +375,10 @@ onMounted(async () => {
               >联系客服 / 售后</Button
             >
           </div>
-        </section>
+        </Card>
         <div class="detail-grid">
           <div>
-            <section class="surface section-pad">
+            <Card class="card-section">
               <h2>打印清单</h2>
               <div
                 v-for="item in detail?.items"
@@ -394,8 +398,8 @@ onMounted(async () => {
                 <strong>{{ money(item.goodsAmountFen) }}</strong>
               </div>
               <p v-if="order.remark" class="muted">备注：{{ order.remark }}</p>
-            </section>
-            <section class="surface section-pad">
+            </Card>
+            <Card class="card-section">
               <h2><CarOutlined /> 配送信息</h2>
               <strong
                 >{{ order.receiver.name }} {{ order.receiver.phone }}</strong
@@ -419,10 +423,10 @@ onMounted(async () => {
                   "
               /></template>
               <p v-else class="muted small">发货后在此显示运单与物流轨迹</p>
-            </section>
+            </Card>
           </div>
           <div>
-            <section class="surface section-pad">
+            <Card class="card-section">
               <h2>费用明细</h2>
               <div class="fee-row">
                 <span>商品金额</span
@@ -449,8 +453,8 @@ onMounted(async () => {
               <p v-if="order.reviewStatus === 'approved'" class="muted small">
                 已通过人工审图，不再支持退款。
               </p>
-            </section>
-            <section class="surface section-pad">
+            </Card>
+            <Card class="card-section">
               <h2>订单记录</h2>
               <Timeline
                 :items="
@@ -459,7 +463,7 @@ onMounted(async () => {
                   }))
                 "
               />
-            </section>
+            </Card>
           </div>
         </div>
       </template> </Spin

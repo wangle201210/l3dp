@@ -2,16 +2,27 @@
 import "../dialog.css";
 import type { ServiceMessage, Ticket } from "../support-client";
 
-import { computed, nextTick, ref } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+} from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
-import { Button, Empty, message, Tag } from "ant-design-vue";
+import {
+  Button,
+  List,
+  ListItem,
+  ListItemMeta,
+  message,
+  Tag,
+} from "ant-design-vue";
 import { useVbenForm } from "#/adapter/form";
-import { requestClient } from "#/api/request";
 import { userList } from "#/api/system/user";
-import { FileUpload } from "#/components/upload";
 import { useDictStore } from "#/store/dict";
-import { downloadBlob } from "#/utils/download";
 import { formatTimestamp } from "#/utils/time";
 import {
   getTicket,
@@ -28,7 +39,6 @@ const nextBeforeId = ref(0);
 const loadingOlder = ref(false);
 const saving = ref(false);
 const sending = ref(false);
-const attachment = ref<string | string[]>("");
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const chronological = computed(() =>
   [...messages.value].sort((a, b) => a.id - b.id),
@@ -41,6 +51,61 @@ const canWrite = computed(
 let draftKey = "";
 let draftSignature = "";
 let userSearchSequence = 0;
+let activeTicketId = 0;
+let viewGeneration = 0;
+let pollTimer: number | undefined;
+let latestRequest: { generation: number; promise: Promise<void> } | undefined;
+
+function current(id: number, generation: number) {
+  return activeTicketId === id && viewGeneration === generation;
+}
+function clearPoll() {
+  window.clearTimeout(pollTimer);
+  pollTimer = undefined;
+}
+function stopView() {
+  clearPoll();
+  activeTicketId = 0;
+  viewGeneration++;
+  userSearchSequence++;
+}
+function schedule(id: number, generation: number) {
+  clearPoll();
+  if (current(id, generation) && !document.hidden)
+    pollTimer = window.setTimeout(() => void poll(id, generation), 5000);
+}
+async function poll(id: number, generation: number) {
+  if (!current(id, generation)) return;
+  clearPoll();
+  if (document.hidden) return;
+  try {
+    if (
+      !saving.value &&
+      !sending.value &&
+      !loadingOlder.value &&
+      latestRequest?.generation !== generation
+    )
+      await refresh(id, generation);
+  } catch {
+    // Keep the existing conversation and retry on the next visible poll.
+  } finally {
+    if (current(id, generation)) schedule(id, generation);
+  }
+}
+function resume() {
+  clearPoll();
+  if (activeTicketId && !document.hidden)
+    void poll(activeTicketId, viewGeneration);
+}
+onMounted(() => {
+  window.addEventListener("focus", resume);
+  document.addEventListener("visibilitychange", resume);
+});
+onBeforeUnmount(() => {
+  stopView();
+  window.removeEventListener("focus", resume);
+  document.removeEventListener("visibilitychange", resume);
+});
 const [StateForm, stateApi] = useVbenForm({
   showDefaultActions: false,
   wrapperClass: "grid-cols-1",
@@ -85,7 +150,7 @@ const [MessageForm, messageApi] = useVbenForm({
       fieldName: "content",
       label: "回复客户",
       component: "Textarea",
-      componentProps: { rows: 3, placeholder: "填写回复内容，或添加附件" },
+      componentProps: { rows: 3, placeholder: "填写回复内容" },
     },
   ],
   commonConfig: { labelWidth: 88, componentProps: { class: "w-full" } },
@@ -94,52 +159,97 @@ const [Modal, modalApi] = useVbenModal({
   title: "客服工单",
   showConfirmButton: false,
   onOpenChange: async (open: boolean) => {
+    stopView();
     if (!open) return;
     const data = modalApi.getData<{ id: number }>();
+    const generation = viewGeneration;
+    activeTicketId = data.id;
     ticket.value = null;
     messages.value = [];
-    attachment.value = "";
+    nextBeforeId.value = 0;
+    loadingOlder.value = false;
+    saving.value = false;
+    sending.value = false;
     draftKey = "";
     draftSignature = "";
     modalApi.setState({ loading: true });
     try {
       statuses.value =
         await useDictStore().getDictOptionsAsync("l3dp_ticket_status");
+      if (!current(data.id, generation)) return;
       stateApi.updateSchema([
         { fieldName: "status", componentProps: { options: statuses.value } },
       ]);
-      await refresh(data.id);
+      await refresh(data.id, generation, true);
+      if (!current(data.id, generation)) return;
       if (canWrite.value) await messageApi.resetForm();
+      if (!current(data.id, generation)) return;
       if (canWrite.value && hasAccessByCodes(["system:user:query"]))
         await searchUsers("");
     } finally {
-      modalApi.setState({ loading: false });
+      if (current(data.id, generation)) {
+        modalApi.setState({ loading: false });
+        schedule(data.id, generation);
+      }
     }
   },
 });
-async function refresh(id: number) {
-  const result = await getTicket(id);
-  ticket.value = result.ticket;
-  messages.value = result.messages;
-  nextBeforeId.value = result.nextBeforeId;
-  if (!canWrite.value) return;
-  await nextTick();
-  await stateApi.setValues({
-    status: result.ticket.status,
-    assignedTo: result.ticket.assignedTo || undefined,
-    resolution: result.ticket.resolution,
-  });
+onDeactivated(() => {
+  stopView();
+  void modalApi.close();
+});
+function mergeMessages(items: ServiceMessage[]) {
+  const merged = new Map(messages.value.map((item) => [item.id, item]));
+  for (const item of items) merged.set(item.id, item);
+  messages.value = [...merged.values()];
+}
+async function refresh(id: number, generation: number, hydrateForm = false) {
+  const previous =
+    latestRequest?.generation === generation
+      ? latestRequest.promise
+      : Promise.resolve();
+  const pending = previous
+    .catch(() => {})
+    .then(async () => {
+      if (!current(id, generation)) return;
+      const result = await getTicket(id);
+      if (!current(id, generation)) return;
+      const hadMessages = messages.value.length > 0;
+      ticket.value = result.ticket;
+      mergeMessages(result.messages);
+      if (!hadMessages) nextBeforeId.value = result.nextBeforeId;
+      if (!hydrateForm || !canWrite.value) return;
+      await nextTick();
+      if (!current(id, generation)) return;
+      await stateApi.setValues({
+        status: result.ticket.status,
+        resolution: result.ticket.resolution,
+      });
+      if (current(id, generation) && hasAccessByCodes(["system:user:query"]))
+        await stateApi.setFieldValue(
+          "assignedTo",
+          result.ticket.assignedTo || null,
+        );
+    });
+  latestRequest = { generation, promise: pending };
+  try {
+    await pending;
+  } finally {
+    if (latestRequest?.promise === pending) latestRequest = undefined;
+  }
 }
 async function searchUsers(keyword: string) {
   if (!hasAccessByCodes(["system:user:query"])) return;
   const sequence = ++userSearchSequence;
+  const id = activeTicketId,
+    generation = viewGeneration;
   const result = await userList({
     pageNum: 1,
     pageSize: 30,
     username: keyword || undefined,
     status: 1,
   });
-  if (sequence !== userSearchSequence) return;
+  if (sequence !== userSearchSequence || !current(id, generation)) return;
   stateApi.updateSchema([
     {
       fieldName: "assignedTo",
@@ -154,6 +264,8 @@ async function searchUsers(keyword: string) {
 }
 async function saveState() {
   if (!ticket.value || !canWrite.value) return;
+  const id = ticket.value.id,
+    generation = viewGeneration;
   const { valid } = await stateApi.validate();
   if (!valid) return;
   const values = await stateApi.getValues<{
@@ -161,6 +273,7 @@ async function saveState() {
     assignedTo?: string;
     resolution: string;
   }>();
+  if (!current(id, generation)) return;
   if (
     ["resolved", "closed"].includes(values.status) &&
     !values.resolution?.trim()
@@ -170,73 +283,68 @@ async function saveState() {
   }
   saving.value = true;
   try {
-    await updateTicket(ticket.value.id, {
+    await updateTicket(id, {
       status: values.status,
       ...(hasAccessByCodes(["system:user:query"])
         ? { assignedTo: values.assignedTo || "" }
         : {}),
       resolution: values.resolution?.trim() || "",
     });
-    await refresh(ticket.value.id);
+    await refresh(id, generation, true);
+    if (!current(id, generation)) return;
     message.success("工单处理已更新");
     emit("reload");
   } finally {
-    saving.value = false;
+    if (current(id, generation)) saving.value = false;
   }
 }
 async function send() {
   if (!ticket.value || !canWrite.value) return;
+  const id = ticket.value.id,
+    generation = viewGeneration;
   const values = await messageApi.getValues<{ content?: string }>();
+  if (!current(id, generation)) return;
   const content = values.content?.trim() || "";
-  const file = Array.isArray(attachment.value)
-    ? attachment.value[0]
-    : attachment.value;
-  if (!content && !file) {
-    message.warning("请填写回复内容或添加附件");
+  if (!content) {
+    message.warning("请填写回复内容");
     return;
   }
-  const signature = JSON.stringify({ content, file });
+  const signature = content;
   if (signature !== draftSignature) {
     draftSignature = signature;
     draftKey = crypto.randomUUID();
   }
   sending.value = true;
   try {
-    await sendMessage(ticket.value.id, {
+    await sendMessage(id, {
       content,
-      attachmentFileId: file || undefined,
       clientMessageKey: draftKey,
     });
-    await refresh(ticket.value.id);
+    await refresh(id, generation);
+    if (!current(id, generation)) return;
     await messageApi.resetForm();
-    attachment.value = "";
     draftSignature = "";
     draftKey = "";
     message.success("回复已发送");
     emit("reload");
   } finally {
-    sending.value = false;
+    if (current(id, generation)) sending.value = false;
   }
 }
 async function more() {
-  if (!ticket.value || !nextBeforeId.value) return;
+  if (!ticket.value || !nextBeforeId.value || loadingOlder.value) return;
+  const id = ticket.value.id,
+    generation = viewGeneration;
+  const beforeId = nextBeforeId.value;
   loadingOlder.value = true;
   try {
-    const result = await olderMessages(ticket.value.id, nextBeforeId.value);
-    const known = new Set(messages.value.map((item) => item.id));
-    messages.value.push(
-      ...result.messages.filter((item) => !known.has(item.id)),
-    );
+    const result = await olderMessages(id, beforeId);
+    if (!current(id, generation)) return;
+    mergeMessages(result.messages);
     nextBeforeId.value = result.nextBeforeId;
   } finally {
-    loadingOlder.value = false;
+    if (current(id, generation)) loadingOlder.value = false;
   }
-}
-async function download(id: string) {
-  const blob = await requestClient.download(
-    `/file/${encodeURIComponent(id)}/download`,
-  );
-  downloadBlob(blob, `客服附件-${id}`);
 }
 </script>
 
@@ -285,75 +393,42 @@ async function download(id: string) {
             >
           </div>
           <div
-            class="max-h-[390px] space-y-4 overflow-auto bg-muted/15 p-4 sm:p-5"
+            class="max-h-[390px] overflow-auto"
+            data-testid="l3dp-ticket-messages"
           >
-            <article
-              v-for="item in chronological"
-              :key="item.id"
-              class="rounded-[10px] border p-4"
-              :class="
-                item.senderType === 'operator'
-                  ? 'border-primary/15 bg-primary/[0.035]'
-                  : 'border-border bg-card'
-              "
+            <List
+              :data-source="chronological"
+              :locale="{ emptyText: '暂无沟通记录' }"
             >
-              <div
-                class="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
-              >
-                <span
-                  class="font-medium"
-                  :class="
-                    item.senderType === 'operator'
-                      ? 'text-primary'
-                      : 'text-foreground'
-                  "
-                  >{{
-                    item.senderType === "customer"
-                      ? `客户 #${item.customerId}`
-                      : item.senderType === "operator"
-                        ? `客服 #${item.operatorId}`
-                        : "系统"
-                  }}</span
-                >
-                <time class="tabular-nums text-muted-foreground">{{
-                  formatTimestamp(item.createdAt)
-                }}</time>
-              </div>
-              <div class="whitespace-pre-wrap break-words text-sm leading-7">
-                {{ item.content }}
-              </div>
-              <Button
-                v-if="
-                  item.attachmentFileId &&
-                  hasAccessByCodes(['system:file:download'])
-                "
-                type="link"
-                size="small"
-                class="mt-2 !px-0"
-                @click="download(item.attachmentFileId)"
-                >下载附件</Button
-              >
-            </article>
-            <Empty
-              v-if="!messages.length"
-              description="暂无沟通记录"
-              :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            />
+              <template #renderItem="{ item }">
+                <ListItem :key="item.id" :data-message-id="item.id">
+                  <ListItemMeta>
+                    <template #title>
+                      {{
+                        item.senderType === "customer"
+                          ? `客户 #${item.customerId}`
+                          : item.senderType === "operator"
+                            ? `客服 #${item.operatorId}`
+                            : "系统"
+                      }}
+                    </template>
+                    <template #description>
+                      <div class="whitespace-pre-wrap break-words">
+                        {{ item.content }}
+                      </div>
+                    </template>
+                  </ListItemMeta>
+                  <template #extra>
+                    <time class="text-xs tabular-nums text-muted-foreground">{{
+                      formatTimestamp(item.createdAt)
+                    }}</time>
+                  </template>
+                </ListItem>
+              </template>
+            </List>
           </div>
           <div v-if="canWrite" class="border-t border-border p-4 sm:p-5">
             <MessageForm />
-            <div
-              v-if="hasAccessByCodes(['system:file:upload'])"
-              class="mt-1 rounded-lg border border-dashed border-border bg-muted/15 p-3"
-            >
-              <FileUpload
-                v-model:value="attachment"
-                :max-count="1"
-                :max-size="10"
-                :enable-drag-upload="true"
-                scene="other"
-              />
-            </div>
             <div class="mt-4 flex justify-end">
               <Button type="primary" :loading="sending" @click="send"
                 >发送回复</Button

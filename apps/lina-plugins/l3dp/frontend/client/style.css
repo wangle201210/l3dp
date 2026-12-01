@@ -24,9 +24,6 @@ a,
 input {
   -webkit-tap-highlight-color: transparent;
 }
-button {
-  font: inherit;
-}
 a {
   color: inherit;
   text-decoration: none;
@@ -78,13 +75,7 @@ a:focus-visible {
   font-weight: 700;
   margin-bottom: 12px;
 }
-.surface {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-}
-.section-pad {
-  padding: 24px;
+.card-section {
   margin-bottom: 18px;
 }
 .section-heading {
@@ -106,21 +97,6 @@ a:focus-visible {
 }
 .ant-alert {
   margin-bottom: 18px;
-}
-.ant-modal .ant-alert {
-  margin-top: 16px;
-}
-.ant-modal .ant-form {
-  margin-top: 20px;
-}
-.ant-btn {
-  box-shadow: none;
-}
-.ant-btn-primary {
-  box-shadow: 0 4px 12px #1764e814;
-}
-.ant-form-item-label label {
-  color: #4d5f77 !important;
 }
 .app-header {
   height: 80px;
@@ -164,14 +140,6 @@ a:focus-visible {
   gap: 8px;
   margin: auto;
 }
-.desktop-nav .ant-btn {
-  min-width: 85px;
-}
-.header-account {
-  max-width: 190px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .app-main {
   max-width: 1120px;
   margin: 0 auto;
@@ -212,32 +180,6 @@ a:focus-visible {
   display: block;
   padding: 120px 0;
 }
-.access-panel {
-  padding: 80px 24px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-}
-.access-panel h2,
-.access-panel p {
-  margin: 0;
-}
-.access-panel p {
-  max-width: 500px;
-  color: var(--muted);
-}
-.access-icon {
-  font-size: 44px;
-  color: var(--blue);
-  margin-bottom: 12px;
-}
-.access-panel .ant-checkbox-wrapper {
-  max-width: 500px;
-  text-align: left;
-  line-height: 1.8;
-}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -274,11 +216,6 @@ a:focus-visible {
   font-size: 16px;
   color: #6c7d95;
   margin-bottom: 28px;
-}
-.hero-copy .ant-btn {
-  height: 48px;
-  font-size: 15px;
-  padding: 0 24px;
 }
 .hero-formats {
   font-size: 11px;
@@ -351,25 +288,6 @@ a:focus-visible {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
-.material-tile,
-.craft-tile {
-  padding: 25px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  text-align: left;
-  min-width: 0;
-}
-.material-tile {
-  cursor: pointer;
-  transition:
-    border-color 0.18s,
-    transform 0.18s;
-}
-.material-tile:hover {
-  border-color: #9cbefa;
-  transform: translateY(-3px);
-}
 .material-glyph {
   display: block;
   color: #6b95da;
@@ -399,22 +317,10 @@ a:focus-visible {
   margin: 12px 0;
   min-height: 44px;
 }
-.material-tile > strong {
-  font-size: 21px;
-  color: var(--blue);
-}
-.material-tile > strong small {
-  font-weight: 400;
-  color: var(--muted);
-}
 .craft-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 20px;
-}
-.craft-tile {
-  padding: 30px;
-  position: relative;
 }
 .how-section {
   display: grid;
@@ -461,25 +367,7 @@ a:focus-visible {
   padding: 20px 24px 34px;
 }
 .quote-page .ant-upload-drag {
-  background: white;
-  border: 1px dashed #a9c1e8;
-  border-radius: 16px;
   margin-bottom: 20px;
-}
-.quote-page .ant-upload-drag .ant-upload {
-  padding: 35px 20px;
-}
-.upload-icon {
-  color: var(--blue);
-  font-size: 44px;
-  margin-bottom: 10px;
-}
-.quote-page .ant-upload-drag h2 {
-  font-size: 22px;
-  margin-bottom: 6px;
-}
-.quote-page .ant-upload-drag p:not(.upload-icon) {
-  font-size: 13px;
 }
 .quote-page .ant-upload-drag .ant-btn {
   margin-top: 12px;
@@ -522,10 +410,6 @@ a:focus-visible {
   display: block;
   margin-top: 5px;
 }
-.model-row .ant-tag {
-  margin: 0;
-  white-space: nowrap;
-}
 .step-actions {
   display: flex;
   align-items: center;
@@ -547,12 +431,6 @@ a:focus-visible {
 }
 .parameter-grid + p {
   margin: 14px 0 0;
-}
-.service-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px 24px;
-  margin: 12px 0 24px;
 }
 .service-line {
   display: flex;
@@ -576,9 +454,6 @@ a:focus-visible {
 .checkout-summary {
   position: sticky;
   top: 20px;
-}
-.checkout-summary > .ant-btn-primary {
-  margin-top: 20px;
 }
 .fee-row {
   display: flex;
@@ -636,14 +511,6 @@ a:focus-visible {
   flex-direction: column;
   gap: 14px;
 }
-.address-options .ant-radio-wrapper {
-  padding: 12px 0;
-  align-items: start;
-  line-height: 1.7;
-}
-.address-options .ant-radio {
-  margin-top: 4px;
-}
 .address-options strong {
   font-size: 14px;
 }
@@ -667,30 +534,15 @@ a:focus-visible {
 .order-filter {
   width: 220px;
 }
-.empty-pad {
-  padding: 60px 24px;
-}
 .order-card {
   margin-bottom: 16px;
   overflow: hidden;
 }
-.order-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--muted);
-}
-.order-card-head .ant-tag {
-  margin: 0;
-}
 .order-card-body {
+  margin-bottom: 16px;
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 22px 24px;
 }
 .order-amount {
   font-size: 22px;
@@ -702,7 +554,6 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 24px 18px;
 }
 .list-pagination {
   display: flex;
@@ -710,7 +561,6 @@ a:focus-visible {
   margin: 28px 0;
 }
 .order-state {
-  padding: 28px 30px;
   margin-bottom: 22px;
 }
 .order-state h2 {
@@ -718,21 +568,11 @@ a:focus-visible {
   margin-bottom: 10px;
   color: var(--blue);
 }
-.order-state > p {
-  color: #78869b;
-  font-size: 14px;
-  margin-bottom: 12px;
-}
 .order-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 24px;
-}
-.detail-grid .ant-timeline {
-  margin-top: 24px;
-  font-size: 12px;
-  color: #6d7e94;
 }
 .shipping-number {
   display: flex;
@@ -756,10 +596,6 @@ a:focus-visible {
   background: #eaf1ff;
   margin-bottom: 20px;
 }
-.profile-banner .ant-avatar {
-  color: var(--blue);
-  background: #d6e5ff;
-}
 .profile-banner .eyebrow {
   margin-bottom: 8px;
 }
@@ -772,154 +608,21 @@ a:focus-visible {
   font-size: 12px;
   margin: 0;
 }
-.profile-banner .ant-tag {
-  margin-left: 10px;
-}
-.personal-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border: 1px solid var(--line);
-  background: white;
-  border-radius: 14px;
-  margin-bottom: 22px;
-  padding: 24px;
-}
-.personal-stats button {
-  border: 0;
-  border-right: 1px solid var(--line);
-  background: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-}
-.personal-stats button:last-child {
-  border-right: 0;
-}
-.personal-stats strong {
-  color: var(--blue);
-  font-size: 25px;
-  line-height: 1.2;
-  font-weight: 600;
-}
-.personal-stats span {
-  font-size: 12px;
-  color: var(--muted);
-}
 .mine-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;
   gap: 20px;
-}
-.service-link.ant-btn {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 58px;
-  padding: 0 4px;
-  gap: 14px;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  text-align: left;
-  color: #587296;
-}
-.service-link.ant-btn:last-child {
-  border-bottom: 0;
-}
-.service-link.ant-btn > .anticon:first-child {
-  font-size: 19px;
-  color: var(--blue);
-}
-.service-link.ant-btn > span:nth-child(2) {
-  flex: 1;
-  color: var(--ink);
-}
-.address-card {
-  display: flex;
-  gap: 18px;
-  padding: 25px;
-  margin-bottom: 16px;
-}
-.address-icon {
-  font-size: 24px;
-  color: #6e92c9;
-  padding-top: 5px;
-}
-.address-card > div {
-  flex: 1;
-  min-width: 0;
-}
-.address-card h3 {
-  font-size: 16px;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.address-card h3 small {
-  font-weight: 400;
-  color: var(--muted);
-}
-.address-card p {
-  color: #7a879a;
-  font-size: 13px;
-  margin-bottom: 15px;
-  overflow-wrap: anywhere;
-}
-.address-actions {
-  display: flex;
-  gap: 10px;
 }
 .address-region {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 12px;
 }
-.notice-link.ant-btn {
-  width: 100%;
-  height: auto;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 0;
-  text-align: left;
-  white-space: normal;
-}
-.notice-link > span:nth-child(2) {
-  flex: 1;
-  font-size: 15px;
-}
-.notice-link small {
-  display: block;
-  font-size: 12px;
-  color: var(--muted);
-  margin-top: 6px;
-}
 .notice-body {
   border: 0;
   width: 100%;
   height: 60dvh;
   background: white;
-}
-.ticket-card {
-  padding: 24px;
-  margin-bottom: 16px;
-}
-.ticket-card > div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.ticket-card h3 {
-  flex: 1;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-.ticket-card p {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 12px 0;
 }
 .messages {
   max-height: 45dvh;
@@ -985,8 +688,6 @@ a:focus-visible {
   }
   .header-account {
     margin-left: auto;
-    max-width: 150px;
-    font-size: 12px;
   }
   .app-main {
     padding: 10px 16px 24px;
@@ -1011,6 +712,9 @@ a:focus-visible {
     backdrop-filter: blur(12px);
   }
   .bottom-nav button {
+    font: inherit;
+    justify-content: center;
+    padding: 0;
     background: none;
     border: 0;
     display: flex;
@@ -1059,11 +763,6 @@ a:focus-visible {
   .hero-copy > p {
     font-size: 14px;
     margin-bottom: 22px;
-  }
-  .hero-copy .ant-btn {
-    font-size: 14px;
-    height: 44px;
-    padding: 0 16px;
   }
   .hero-formats {
     font-size: 10px;
@@ -1115,11 +814,6 @@ a:focus-visible {
     flex-wrap: wrap;
     gap: 10px;
   }
-  .home-section .section-heading > .ant-btn {
-    padding: 0;
-    height: 28px;
-    font-size: 12px;
-  }
   .home-section .section-heading {
     margin-bottom: 18px;
   }
@@ -1128,9 +822,6 @@ a:focus-visible {
     gap: 12px;
   }
   .material-tile,
-  .craft-tile {
-    padding: 18px 15px;
-  }
   .material-tile h3,
   .craft-tile h3 {
     font-size: 16px;
@@ -1144,9 +835,6 @@ a:focus-visible {
   .craft-tile p {
     font-size: 11px;
     min-height: 50px;
-  }
-  .material-tile > strong {
-    font-size: 20px;
   }
   .material-glyph {
     width: 42px;
@@ -1174,47 +862,15 @@ a:focus-visible {
   .how-section p {
     font-size: 11px;
   }
-  .section-pad {
-    padding: 20px 18px;
+  .card-section {
     margin-bottom: 14px;
-  }
-  .surface {
-    border-radius: 12px;
   }
   h2 {
     font-size: 17px;
     margin-bottom: 18px;
   }
-  .access-panel {
-    padding: 52px 22px;
-    gap: 18px;
-  }
-  .access-panel p {
-    font-size: 13px;
-  }
-  .access-panel .ant-checkbox-wrapper {
-    font-size: 12px;
-  }
   .quote-steps {
     padding: 12px 0 26px;
-  }
-  .quote-steps .ant-steps-item-title {
-    font-size: 12px !important;
-  }
-  .quote-steps .ant-steps-item-icon {
-    margin-inline-end: 5px !important;
-  }
-  .quote-page .ant-upload-drag .ant-upload {
-    padding: 28px 14px;
-  }
-  .quote-page .ant-upload-drag h2 {
-    font-size: 20px;
-  }
-  .quote-page .ant-upload-drag p:not(.upload-icon) {
-    font-size: 11px;
-  }
-  .upload-icon {
-    font-size: 36px;
   }
   .model-row {
     gap: 10px;
@@ -1233,22 +889,12 @@ a:focus-visible {
   .model-info p {
     font-size: 11px;
   }
-  .model-row .ant-tag {
-    font-size: 10px;
-    margin-left: auto;
-  }
   .parameter-grid {
     grid-template-columns: minmax(0, 2fr) minmax(80px, 1fr);
     gap: 12px;
   }
   .parameter-grid label {
     font-size: 12px;
-  }
-  .service-options {
-    gap: 16px;
-  }
-  .service-options .ant-checkbox-wrapper {
-    margin-inline-start: 0;
   }
   .checkout-grid,
   .detail-grid,
@@ -1262,53 +908,30 @@ a:focus-visible {
   .quote-page .step-actions {
     margin-bottom: 14px;
   }
-  .checkout-summary > .ant-btn {
-    height: 44px;
-  }
   .fee-row {
     font-size: 12px;
   }
-  .order-card-head {
-    padding: 14px 16px;
-    font-size: 11px;
-  }
   .order-card-body {
-    padding: 20px 16px;
     gap: 12px;
     flex-wrap: wrap;
   }
   .order-amount {
     font-size: 20px;
   }
-  .order-card-foot {
-    padding: 0 16px 16px;
-  }
   .order-card-foot .small {
     font-size: 10px;
     max-width: 55%;
     line-height: 1.7;
   }
-  .order-card-foot .ant-btn {
-    font-size: 12px;
-  }
   .order-card-body .file-tile {
     width: 38px;
     height: 44px;
   }
-  .order-state {
-    padding: 24px 20px;
-  }
   .order-state h2 {
     font-size: 25px;
   }
-  .order-state > p {
-    font-size: 13px;
-  }
   .order-actions {
     gap: 10px;
-  }
-  .order-actions > .ant-btn {
-    font-size: 12px;
   }
   .profile-banner {
     padding: 24px 20px;
@@ -1317,56 +940,8 @@ a:focus-visible {
   .profile-banner h2 {
     font-size: 23px;
   }
-  .profile-banner .ant-avatar {
-    width: 48px !important;
-    height: 48px !important;
-    line-height: 48px !important;
-    font-size: 23px !important;
-  }
-  .profile-banner .ant-tag {
-    margin-left: 0;
-    margin-top: 6px;
-  }
-  .personal-stats {
-    padding: 20px 6px;
-    gap: 0;
-  }
-  .personal-stats strong {
-    font-size: 23px;
-  }
-  .personal-stats span {
-    font-size: 11px;
-  }
-  .address-card {
-    padding: 20px 16px;
-    gap: 12px;
-  }
-  .address-card h3 {
-    font-size: 15px;
-    gap: 8px;
-  }
   .address-region {
     gap: 8px;
-  }
-  .ticket-card {
-    padding: 20px 18px;
-  }
-  .notice-link > span:nth-child(2) {
-    font-size: 14px;
-  }
-  .ant-modal {
-    max-width: calc(100vw - 24px) !important;
-    margin: 12px auto !important;
-    top: 30px;
-  }
-  .ant-modal-content {
-    padding: 22px 20px !important;
-  }
-  .ant-modal-title {
-    font-size: 17px !important;
-  }
-  .ant-radio-wrapper {
-    white-space: normal;
   }
 }
 @media (prefers-reduced-motion: reduce) {

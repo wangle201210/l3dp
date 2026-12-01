@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { Alert, Button, Empty, Tag } from "ant-design-vue";
+import { Alert, Button, Card, Empty, Tag } from "ant-design-vue";
 import {
   ArrowRightOutlined,
   CloudUploadOutlined,
@@ -38,7 +38,8 @@ onMounted(async () => {
           size="large"
           data-testid="l3dp-h5-start-print"
           @click="go('quote')"
-          ><CloudUploadOutlined />上传模型，开始打印<ArrowRightOutlined
+          ><template #icon><CloudUploadOutlined /></template
+          >上传模型，开始打印<ArrowRightOutlined
         /></Button>
         <div class="hero-formats">
           STL / STEP / STP / OBJ / 3MF <span>每单最高 500MiB</span>
@@ -103,47 +104,47 @@ onMounted(async () => {
           <span class="eyebrow">MATERIAL & PROCESS</span>
           <h2>为你的作品，选对材料</h2>
         </div>
-        <Button type="text" @click="session ? go('quote') : $emit('login')"
+        <Button
+          type="text"
+          size="middle"
+          @click="session ? go('quote') : $emit('login')"
           >{{ session ? "查看材料与报价" : "登录查看实时报价"
           }}<ArrowRightOutlined
         /></Button>
       </div>
       <Alert v-if="error" :message="error" type="error" show-icon />
       <div v-if="materials.length" class="material-grid">
-        <button
-          v-for="m in materials.slice(0, 6)"
-          :key="m.id"
-          class="material-tile"
-          @click="go('quote')"
+        <a href="#/quote" v-for="m in materials.slice(0, 6)" :key="m.id"
+          ><Card hoverable class="material-tile">
+            <span class="material-glyph"><ExperimentOutlined /></span
+            ><Tag>{{ label("print_process", m.processCode) }}</Tag>
+            <h3>
+              {{ m.name }}<small>{{ m.color }}</small>
+            </h3>
+            <p>{{ m.description || "上传模型后，按实际用料获取报价。" }}</p>
+            <strong
+              >{{ unitPrice(m.pricePerGramFen) }}<small> / 克</small></strong
+            >
+          </Card></a
         >
-          <span class="material-glyph"><ExperimentOutlined /></span
-          ><Tag>{{ label("print_process", m.processCode) }}</Tag>
-          <h3>
-            {{ m.name }}<small>{{ m.color }}</small>
-          </h3>
-          <p>{{ m.description || "上传模型后，按实际用料获取报价。" }}</p>
-          <strong
-            >{{ unitPrice(m.pricePerGramFen) }}<small> / 克</small></strong
-          >
-        </button>
       </div>
       <div v-else-if="!session" class="craft-grid">
-        <div class="craft-tile">
+        <Card class="craft-tile">
           <span class="material-glyph"><ExperimentOutlined /></span
           ><Tag>FDM</Tag>
           <h3>结构验证，轻松起步</h3>
           <p>
             适用于创意模型、功能结构件、原型与装配验证。登录后查看当前可选材料。
           </p>
-        </div>
-        <div class="craft-tile">
+        </Card>
+        <Card class="craft-tile">
           <span class="material-glyph"><ExperimentOutlined /></span
           ><Tag>SLA</Tag>
           <h3>精细表达，还原细节</h3>
           <p>
             适用于外观手板、展示模型与精细作品。材料和价格以下单时配置为准。
           </p>
-        </div>
+        </Card>
       </div>
       <Empty v-else description="暂无可选材料" />
     </section>

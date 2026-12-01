@@ -5,7 +5,6 @@ import (
 	"context"
 
 	"github.com/gogf/gf/v2/errors/gerror"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
@@ -49,7 +48,7 @@ type Service interface {
 	CustomerMessages(ctx context.Context, id, beforeID int64, limit int) (MessagePage, error)
 	// PlatformMessages reads an older authorized conversation page without per-message host queries.
 	PlatformMessages(ctx context.Context, id, beforeID int64, limit int) (MessagePage, error)
-	// CustomerSend appends an idempotent message to an owned, nonclosed ticket and validates attachment visibility.
+	// CustomerSend appends an idempotent message to an owned, nonclosed ticket and requires nonblank text.
 	CustomerSend(ctx context.Context, id int64, input MessageInput) (int64, error)
 	// PlatformSend appends an authorized operator message, preserving all customer-authored messages.
 	PlatformSend(ctx context.Context, id int64, input MessageInput) (int64, error)
@@ -63,21 +62,20 @@ type Service interface {
 	Moderate(ctx context.Context, id int64, input ModerateInput) error
 }
 
-// serviceImpl reuses startup-owned identity, attachment and user-visibility boundaries.
+// serviceImpl reuses startup-owned identity and user-visibility boundaries.
 type serviceImpl struct {
 	access access.Service
-	files  filecap.Service
 	users  usercap.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
-// New requires official attachment/user capabilities and the plugin identity boundary.
-func New(a access.Service, files filecap.Service, users usercap.Service) (Service, error) {
-	if a == nil || files == nil || users == nil {
-		return nil, gerror.New("support requires access, official files and official users")
+// New requires the official user capability and the plugin identity boundary.
+func New(a access.Service, users usercap.Service) (Service, error) {
+	if a == nil || users == nil {
+		return nil, gerror.New("support requires access and official users")
 	}
-	return &serviceImpl{access: a, files: files, users: users}, nil
+	return &serviceImpl{access: a, users: users}, nil
 }
 
 // Query defines bounded, indexed ticket filtering; customer IDs are used only by the platform method.
@@ -106,10 +104,9 @@ type CreateInput struct {
 	MessageInput
 }
 
-// MessageInput includes an attachment reference and an idempotency key scoped by its real sender.
+// MessageInput requires text and an idempotency key scoped by its real sender; this phase accepts no attachments.
 type MessageInput struct {
-	Content          string `json:"content" dc:"消息正文，最多10000字符；正文与附件至少提供一项" eg:"请问这种模型适合什么材料？"`
-	AttachmentFileID string `json:"attachmentFileId" dc:"官方文件中心标识，须对发送者可见" eg:"12"`
+	Content          string `json:"content" v:"required|length:1,10000" dc:"消息正文，必填且不能全为空白，最多10000字符；本期只支持纯文字" eg:"请问这种模型适合什么材料？"`
 	ClientMessageKey string `json:"clientMessageKey" dc:"发送方本次消息的稳定幂等键，1至64字符" eg:"message-20261130-1"`
 }
 
@@ -137,16 +134,15 @@ type Ticket struct {
 	UpdatedAt  int64        `json:"updatedAt" dc:"更新时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
 }
 
-// Message keeps its true sender and file reference while hiding internal idempotency keys.
+// Message projects text and its true sender; historical attachment columns are neither exposed nor modified.
 type Message struct {
-	ID               int64  `json:"id" dc:"消息主键" eg:"1"`
-	TicketID         int64  `json:"ticketId" dc:"工单主键" eg:"1"`
-	SenderType       string `json:"senderType" dc:"customer客户、operator客服、system系统" eg:"customer"`
-	CustomerID       int64  `json:"customerId" dc:"客户发送者主键，其他主体为0" eg:"1"`
-	OperatorID       string `json:"operatorId" dc:"客服发送者宿主用户域标识，其他主体为空" eg:"1"`
-	Content          string `json:"content" dc:"消息正文" eg:"已收到您的咨询"`
-	AttachmentFileID string `json:"attachmentFileId" dc:"官方文件中心附件标识，无附件为空" eg:"12"`
-	CreatedAt        int64  `json:"createdAt" dc:"发送时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+	ID         int64  `json:"id" dc:"消息主键" eg:"1"`
+	TicketID   int64  `json:"ticketId" dc:"工单主键" eg:"1"`
+	SenderType string `json:"senderType" dc:"customer客户、operator客服、system系统" eg:"customer"`
+	CustomerID int64  `json:"customerId" dc:"客户发送者主键，其他主体为0" eg:"1"`
+	OperatorID string `json:"operatorId" dc:"客服发送者宿主用户域标识，其他主体为空" eg:"1"`
+	Content    string `json:"content" dc:"消息正文" eg:"已收到您的咨询"`
+	CreatedAt  int64  `json:"createdAt" dc:"发送时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
 }
 
 // MessagePage returns newest-first messages and a cursor for the next older page.

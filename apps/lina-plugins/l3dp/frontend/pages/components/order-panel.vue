@@ -174,7 +174,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     height: "auto",
-    pagerConfig: {},
+    pagerConfig: {
+      layouts: ["Total", "Sizes", "PrevPage", "Number", "NextPage"],
+      pagerCount: 5,
+    },
     rowConfig: { keyField: "id", height: 80 },
     proxyConfig: {
       autoLoad: false,
@@ -303,8 +306,7 @@ function detail(row: Order) {
     <div class="l3dp-status-filters" data-testid="l3dp-order-status-shortcuts">
       <Button
         size="small"
-        type="text"
-        :class="{ 'is-active': !selectedStatus }"
+        :type="!selectedStatus ? 'primary' : 'text'"
         :aria-pressed="!selectedStatus"
         @click="shortcut('')"
         >全部 {{ filteredTotal }}</Button
@@ -313,8 +315,7 @@ function detail(row: Order) {
         v-for="bucket in quickStatuses"
         :key="bucket.status"
         size="small"
-        type="text"
-        :class="{ 'is-active': selectedStatus === bucket.status }"
+        :type="selectedStatus === bucket.status ? 'primary' : 'text'"
         :aria-pressed="selectedStatus === bucket.status"
         :data-testid="`l3dp-order-state-${bucket.status}`"
         @click="shortcut(bucket.status)"

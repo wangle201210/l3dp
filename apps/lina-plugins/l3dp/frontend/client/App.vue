@@ -8,6 +8,8 @@ import {
   Form,
   Input,
   Modal,
+  Result,
+  Space,
   Spin,
   message,
 } from "ant-design-vue";
@@ -207,13 +209,12 @@ onUnmounted(() => {
 <template>
   <ConfigProvider
     :locale="zhCN"
+    component-size="large"
     :theme="{
       token: {
         colorPrimary: '#1764e8',
-        borderRadius: 10,
         fontFamily:
           '-apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei, sans-serif',
-        controlHeight: 42,
       },
     }"
   >
@@ -234,11 +235,18 @@ onUnmounted(() => {
         </nav>
         <Button v-if="!session" class="header-account" @click="authOpen = true"
           >登录 / 注册</Button
-        ><Button v-else type="text" class="header-account" @click="go('mine')"
-          ><UserOutlined />{{
-            account.profile?.nickname || account.profile?.username || "我的账号"
-          }}</Button
-        >
+        ><Button
+          v-else
+          type="text"
+          shape="circle"
+          class="header-account"
+          aria-label="我的账号"
+          :title="
+            account.profile?.nickname || account.profile?.username || '我的账号'
+          "
+          @click="go('mine')"
+          ><template #icon><UserOutlined /></template
+        ></Button>
       </header>
       <main class="app-main">
         <div v-if="top !== 'home'" class="page-heading">
@@ -251,8 +259,8 @@ onUnmounted(() => {
               type="text"
               aria-label="返回"
               @click="go(top === 'orders' ? 'orders' : 'mine')"
-              ><ArrowLeftOutlined
-            /></Button>
+              ><template #icon><ArrowLeftOutlined /></template
+            ></Button>
             <h1>{{ title }}</h1>
           </div>
           <span
@@ -271,51 +279,48 @@ onUnmounted(() => {
           @close="pageError = ''"
         />
         <Spin v-if="starting" class="page-loading" tip="正在加载…" />
-        <section
+        <Result
           v-else-if="protectedPage && !session"
-          class="access-panel surface"
+          title="登录后，开启你的打印计划"
+          sub-title="保存模型，查看报价，随时跟进制作进度。"
         >
-          <CloudUploadOutlined class="access-icon" />
-          <h2>登录后，开启你的打印计划</h2>
-          <p>保存模型，查看报价，随时跟进制作进度。</p>
-          <Button
-            type="primary"
-            size="large"
-            data-testid="l3dp-h5-open-login"
-            @click="authOpen = true"
-            >{{ wechat ? "微信登录" : "账号登录 / 注册" }}</Button
+          <template #icon><CloudUploadOutlined /></template
+          ><template #extra
+            ><Button
+              type="primary"
+              size="large"
+              data-testid="l3dp-h5-open-login"
+              @click="authOpen = true"
+              >{{ wechat ? "微信登录" : "账号登录 / 注册" }}</Button
+            ></template
           >
-        </section>
-        <section
+        </Result>
+        <Result
           v-else-if="top === 'quote' && !account.registration?.registeredAt"
-          class="access-panel surface"
+          title="欢迎使用速立印"
+          sub-title="确认注册后即可上传模型和下单。昵称可选，联系电话在收货地址填写。"
           data-testid="l3dp-h5-registration-state"
         >
-          <CloudUploadOutlined class="access-icon" />
-          <h2>欢迎使用速立印</h2>
-          <p>
-            确认注册后即可上传模型和下单。昵称可选，联系电话在收货地址填写。
-          </p>
-          <Checkbox v-model:checked="agreed"
-            >我确认开通打印服务，知晓先付款后审图、审图通过后不可退款</Checkbox
-          ><Button
-            type="primary"
-            :disabled="!agreed"
-            :loading="busy"
-            data-testid="l3dp-h5-registration-confirm"
-            @click="confirmRegistration"
-            >确认注册，开始打印</Button
+          <template #icon><CloudUploadOutlined /></template
+          ><template #extra
+            ><Space direction="vertical" size="middle"
+              ><Checkbox v-model:checked="agreed"
+                >我确认开通打印服务，知晓先付款后审图、审图通过后不可退款</Checkbox
+              ><Button
+                type="primary"
+                :disabled="!agreed"
+                :loading="busy"
+                data-testid="l3dp-h5-registration-confirm"
+                @click="confirmRegistration"
+                >确认注册，开始打印</Button
+              ></Space
+            ></template
           >
-        </section>
+        </Result>
         <Spin
           v-else-if="top === 'notices' && !capabilities.notices"
           class="page-loading"
           tip="正在加载…"
-        />
-        <Spin
-          v-else-if="top === 'notices' && !capabilities.notices"
-          class="page-loading"
-          tip="正在加载服务状态…"
         />
         <Home
           v-else-if="top === 'home'"
@@ -335,10 +340,11 @@ onUnmounted(() => {
           @logout="logout"
         />
         <Support v-else-if="top === 'support'" :key="account.revision" />
-        <section v-else class="access-panel">
-          <h2>页面不存在</h2>
-          <Button @click="go('home')">回到首页</Button>
-        </section>
+        <Result v-else status="404" title="页面不存在"
+          ><template #extra
+            ><Button @click="go('home')">回到首页</Button></template
+          ></Result
+        >
       </main>
       <footer class="app-footer">速立印 · 从一份模型，到一件作品</footer>
       <nav class="bottom-nav" aria-label="手机导航">

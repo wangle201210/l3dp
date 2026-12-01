@@ -53,6 +53,26 @@ export class L3dpOperationsPage {
     await this.dialog.getByLabel("回复客户").fill(content);
     await this.dialog.getByRole("button", { name: "发送回复" }).click();
   }
+  async draftReply(content: string) {
+    await this.dialog.getByLabel("回复客户").fill(content);
+  }
+  async loadEarlierMessages() {
+    await this.dialog.getByRole("button", { name: "加载更早消息" }).click();
+  }
+  async revealMessage(content: string) {
+    await this.dialog
+      .getByText(content, { exact: true })
+      .scrollIntoViewIfNeeded();
+  }
+  async prepareConversationBacktrack() {
+    const nav = new L3dpNavigationPage(this.page);
+    await nav.clickSidebar("settlements");
+    await nav.clickSidebar("support");
+  }
+  async leaveConversationViaBack() {
+    await this.page.goBack();
+    await new L3dpNavigationPage(this.page).ready("settlements");
+  }
   async state(label: string) {
     await this.dialog.getByLabel("处理状态").press("ArrowDown");
     await this.page

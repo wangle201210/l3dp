@@ -137,7 +137,8 @@ onMounted(() => {
             </p>
           </div>
           <Button size="small" @click="load"
-            ><IconifyIcon icon="lucide:refresh-cw" class="mr-1" />刷新</Button
+            ><template #icon><IconifyIcon icon="lucide:refresh-cw" /></template
+            >刷新</Button
           >
         </header>
         <Alert
@@ -188,10 +189,9 @@ onMounted(() => {
                     class="rounded bg-white p-2"
                   />
                   <Button @click="downloadQRCode"
-                    ><IconifyIcon
-                      icon="lucide:download"
-                      class="mr-1"
-                    />下载接单码</Button
+                    ><template #icon
+                      ><IconifyIcon icon="lucide:download" /></template
+                    >下载接单码</Button
                   >
                 </template>
                 <template v-else>

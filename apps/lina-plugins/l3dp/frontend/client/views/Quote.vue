@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   Alert,
   Button,
+  Card,
   Checkbox,
   Empty,
   Input,
@@ -11,6 +12,7 @@ import {
   Drawer,
   Select,
   Spin,
+  Space,
   Steps,
   Tag,
   Upload,
@@ -297,19 +299,21 @@ onUnmounted(() => {
           :disabled="uploading"
           :before-upload="upload"
           data-testid="l3dp-h5-model-input"
-          ><p class="upload-icon"><CloudUploadOutlined /></p>
-          <h2>
+          ><p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
+          <p class="ant-upload-text">
             {{ uploading ? "模型上传中，请稍候" : "把你的想法，放在这里" }}
-          </h2>
-          <p>点击或拖入模型文件，系统将解析尺寸与体积</p>
-          <p class="muted">
+          </p>
+          <p class="ant-upload-hint">
+            点击或拖入模型文件，系统将解析尺寸与体积
+          </p>
+          <p class="ant-upload-hint">
             STL / STP / STEP / OBJ / 3MF · 单次及每单最高 500MiB
           </p>
           <Button type="primary" :loading="uploading"
             >选择模型文件</Button
           ></Upload.Dragger
         >
-        <section class="surface section-pad">
+        <Card class="card-section">
           <div class="section-heading">
             <h2>
               我的模型
@@ -379,7 +383,7 @@ onUnmounted(() => {
             {{ (bytes / 1024 / 1024).toFixed(2) }} / 500
             MiB，打印数量不重复计算文件大小。
           </p>
-        </section>
+        </Card>
         <div class="step-actions">
           <span class="muted">已选 {{ chosen.length }} 个模型</span
           ><Button
@@ -392,7 +396,7 @@ onUnmounted(() => {
         </div>
       </template>
       <template v-else-if="step === 1">
-        <section v-for="m in chosen" :key="m.id" class="surface section-pad">
+        <Card v-for="m in chosen" :key="m.id" class="card-section">
           <h2>
             <FileOutlined /> {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
           </h2>
@@ -427,10 +431,10 @@ onUnmounted(() => {
             {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
             耗材估重由模型体积、材料密度及配置系数计算
           </p>
-        </section>
-        <section class="surface section-pad">
+        </Card>
+        <Card class="card-section">
           <h2>服务选项</h2>
-          <div class="service-options">
+          <Space wrap size="middle">
             <Checkbox
               v-for="p in policy?.postProcesses || []"
               :key="p.code"
@@ -448,7 +452,7 @@ onUnmounted(() => {
                 {{ money(p.unitAmountFen) }} / 件</span
               ></Checkbox
             >
-          </div>
+          </Space>
           <Empty
             v-if="!policy?.postProcesses?.length"
             :image="Empty.PRESENTED_IMAGE_SIMPLE"
@@ -465,10 +469,10 @@ onUnmounted(() => {
             每件开机 {{ money(policy?.startFeePerPieceFen) }} · 顺丰配送
             {{ money(policy?.shippingFeeFen) }} / 单
           </p>
-        </section>
+        </Card>
         <div class="step-actions">
           <Button data-testid="l3dp-h5-quote-back" @click="step = 0"
-            ><ArrowLeftOutlined />返回上传</Button
+            ><template #icon><ArrowLeftOutlined /></template>返回上传</Button
           ><Button
             type="primary"
             :loading="calculating"
@@ -481,7 +485,7 @@ onUnmounted(() => {
       <template v-else-if="quotation">
         <div class="checkout-grid">
           <div>
-            <section class="surface section-pad">
+            <Card class="card-section">
               <div class="section-heading">
                 <h2>收货地址</h2>
                 <Button
@@ -513,12 +517,12 @@ onUnmounted(() => {
                   type="primary"
                   :disabled="uncertain || submitting"
                   @click="addressOpen = true"
-                  ><PlusOutlined />添加地址</Button
+                  ><template #icon><PlusOutlined /></template>添加地址</Button
                 ></Empty
               >
               <p class="muted small">平台安排顺丰从工厂取件，寄送至以上地址</p>
-            </section>
-            <section class="surface section-pad">
+            </Card>
+            <Card class="card-section">
               <h2>打印清单</h2>
               <div
                 v-for="item in quotation.items"
@@ -545,9 +549,9 @@ onUnmounted(() => {
                 placeholder="可填写包装、装配等需求"
                 :disabled="uncertain || submitting"
               />
-            </section>
+            </Card>
           </div>
-          <section class="surface section-pad checkout-summary">
+          <Card class="card-section checkout-summary">
             <h2>费用明细</h2>
             <template
               v-if="
@@ -619,7 +623,7 @@ onUnmounted(() => {
               @click="step = 1"
               >返回修改</Button
             >
-          </section>
+          </Card>
         </div>
       </template>
     </Spin>

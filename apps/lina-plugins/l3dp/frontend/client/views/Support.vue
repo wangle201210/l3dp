@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { onMounted, onUnmounted, reactive, ref } from "vue";
 import {
   Alert,
   Button,
-  Empty,
+  Card,
   Form,
   Input,
+  List,
+  ListItemMeta,
   Modal,
   Select,
+  Space,
   Spin,
   Tag,
   message,
@@ -17,12 +20,16 @@ import {
   MessageOutlined,
   SendOutlined,
 } from "@ant-design/icons-vue";
-import { api, date, errorText, key, label } from "../client";
+import { api, date, errorText, key, label, RequestError } from "../client";
 import type { Page, Ticket, TicketDetail } from "../types";
 const tickets = ref<Ticket[]>([]),
   total = ref(0),
   page = ref(1),
   selected = ref<TicketDetail | null>(null),
+  activeTicket = ref(0),
+  conversationError = ref(""),
+  reading = ref(false),
+  loadingOlder = ref(false),
   creating = ref(false),
   loading = ref(false),
   saving = ref(false),
@@ -40,6 +47,13 @@ const form = reactive({
 });
 let createKey = key(),
   messageKey = key();
+function supportErrorText(e: unknown, sending = false) {
+  if (e instanceof RequestError && (e.status === 0 || e.status >= 500))
+    return sending
+      ? "消息发送结果待确认，可重试本次发送或等待消息刷新。"
+      : "消息暂未更新，将自动重试。";
+  return errorText(e);
+}
 async function load() {
   loading.value = true;
   try {
@@ -49,16 +63,121 @@ async function load() {
     tickets.value = result.items || [];
     total.value = result.total;
   } catch (e) {
-    error.value = errorText(e);
+    error.value = supportErrorText(e);
   } finally {
     loading.value = false;
   }
 }
-async function open(id: number) {
+// Only the open conversation owns a timer; manual actions cancel in-flight reads.
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let dialogEpoch = 0;
+let disposed = false;
+let readController: AbortController | undefined;
+let pendingRead: Promise<void> | undefined;
+function current(id: number, epoch: number) {
+  return !disposed && activeTicket.value === id && dialogEpoch === epoch;
+}
+function stopPolling() {
+  clearTimeout(pollTimer);
+  pollTimer = undefined;
+}
+function mergeMessages(
+  previous: TicketDetail["messages"],
+  incoming: TicketDetail["messages"],
+) {
+  const byID = new Map(previous.map((message) => [message.id, message]));
+  for (const message of incoming) byID.set(message.id, message);
+  return [...byID.values()];
+}
+async function readConversation(id: number, epoch: number) {
+  if (!current(id, epoch) || document.hidden) return;
+  const controller = new AbortController();
+  readController = controller;
+  reading.value = true;
   try {
-    selected.value = await api<TicketDetail>(`customer/tickets/${id}`);
+    const result = await api<TicketDetail>(`customer/tickets/${id}`, {
+      signal: controller.signal,
+    });
+    if (!current(id, epoch)) return;
+    const previous = selected.value;
+    selected.value = {
+      ...result,
+      messages: mergeMessages(previous?.messages || [], result.messages),
+      nextBeforeId: previous ? previous.nextBeforeId : result.nextBeforeId,
+    };
+    conversationError.value = "";
   } catch (e) {
-    error.value = errorText(e);
+    if (current(id, epoch) && !controller.signal.aborted)
+      conversationError.value = supportErrorText(e);
+  } finally {
+    if (current(id, epoch)) reading.value = false;
+    if (readController === controller) readController = undefined;
+  }
+}
+function refreshConversation(epoch = dialogEpoch) {
+  const id = activeTicket.value;
+  if (!current(id, epoch) || reading.value) return Promise.resolve();
+  const operation = readConversation(id, epoch);
+  pendingRead = operation;
+  return operation.finally(() => {
+    if (pendingRead === operation) pendingRead = undefined;
+  });
+}
+function schedulePolling(epoch: number) {
+  if (epoch !== dialogEpoch) return;
+  stopPolling();
+  if (
+    !activeTicket.value ||
+    disposed ||
+    document.hidden ||
+    epoch !== dialogEpoch
+  )
+    return;
+  pollTimer = setTimeout(async () => {
+    if (!saving.value && !loadingOlder.value && !reading.value)
+      await refreshConversation(epoch);
+    schedulePolling(epoch);
+  }, 5000);
+}
+function closeConversation() {
+  dialogEpoch++;
+  activeTicket.value = 0;
+  selected.value = null;
+  reading.value = false;
+  loadingOlder.value = false;
+  conversationError.value = "";
+  readController?.abort();
+  stopPolling();
+}
+async function open(id: number) {
+  closeConversation();
+  activeTicket.value = id;
+  text.value = "";
+  messageKey = key();
+  const epoch = dialogEpoch;
+  await pendingRead;
+  await refreshConversation(epoch);
+  schedulePolling(epoch);
+}
+async function visibilityChanged() {
+  stopPolling();
+  if (document.hidden) {
+    readController?.abort();
+    return;
+  }
+  if (activeTicket.value) {
+    const epoch = dialogEpoch;
+    if (saving.value || loadingOlder.value) {
+      schedulePolling(epoch);
+      return;
+    }
+    await pendingRead;
+    if (saving.value || loadingOlder.value) {
+      schedulePolling(epoch);
+      return;
+    }
+    await refreshConversation(epoch);
+    schedulePolling(epoch);
   }
 }
 async function create() {
@@ -77,44 +196,92 @@ async function create() {
     await open(result.id);
     message.success("问题已提交");
   } catch (e) {
-    error.value = errorText(e);
+    error.value = supportErrorText(e, true);
   } finally {
     saving.value = false;
   }
 }
 async function send() {
-  if (!selected.value || !text.value.trim()) return;
+  if (!selected.value || !text.value.trim() || saving.value) return;
+  const id = activeTicket.value,
+    epoch = dialogEpoch;
+  const content = text.value;
+  const clientMessageKey = messageKey;
   saving.value = true;
+  stopPolling();
+  readController?.abort();
   try {
-    await api(`customer/tickets/${selected.value.ticket.id}/messages`, {
+    await pendingRead;
+    if (!current(id, epoch)) return;
+    await api(`customer/tickets/${id}/messages`, {
       method: "POST",
-      body: { content: text.value, clientMessageKey: messageKey },
+      body: { content, clientMessageKey },
     });
+    if (!current(id, epoch)) return;
     messageKey = key();
     text.value = "";
-    await open(selected.value.ticket.id);
+    await refreshConversation(epoch);
   } catch (e) {
-    error.value = errorText(e);
+    if (current(id, epoch)) conversationError.value = supportErrorText(e, true);
   } finally {
     saving.value = false;
+    if (current(id, epoch)) schedulePolling(epoch);
   }
 }
 async function older() {
-  if (!selected.value?.nextBeforeId) return;
-  try {
-    const result = await api<{
-      messages: TicketDetail["messages"];
-      nextBeforeId: number;
-    }>(
-      `customer/tickets/${selected.value.ticket.id}/messages?beforeId=${selected.value.nextBeforeId}&limit=50`,
-    );
-    selected.value.messages.push(...result.messages);
-    selected.value.nextBeforeId = result.nextBeforeId;
-  } catch (e) {
-    error.value = errorText(e);
-  }
+  if (!selected.value?.nextBeforeId || loadingOlder.value || saving.value)
+    return;
+  const id = activeTicket.value,
+    epoch = dialogEpoch,
+    beforeId = selected.value.nextBeforeId;
+  loadingOlder.value = true;
+  stopPolling();
+  readController?.abort();
+  await pendingRead;
+  if (!current(id, epoch)) return;
+  const controller = new AbortController();
+  readController = controller;
+  reading.value = true;
+  const operation = (async () => {
+    try {
+      const result = await api<{
+        messages: TicketDetail["messages"];
+        nextBeforeId: number;
+      }>(`customer/tickets/${id}/messages?beforeId=${beforeId}&limit=50`, {
+        signal: controller.signal,
+      });
+      if (!current(id, epoch) || !selected.value) return;
+      selected.value.messages = mergeMessages(
+        selected.value.messages,
+        result.messages,
+      );
+      selected.value.nextBeforeId = result.nextBeforeId;
+      conversationError.value = "";
+    } catch (e) {
+      if (current(id, epoch) && !controller.signal.aborted)
+        conversationError.value = supportErrorText(e);
+    } finally {
+      if (current(id, epoch)) {
+        reading.value = false;
+        loadingOlder.value = false;
+      }
+      if (readController === controller) readController = undefined;
+    }
+  })();
+  pendingRead = operation;
+  await operation;
+  if (pendingRead === operation) pendingRead = undefined;
+  if (current(id, epoch)) schedulePolling(epoch);
 }
-onMounted(load);
+onMounted(() => {
+  void load();
+  document.addEventListener("visibilitychange", visibilityChanged);
+});
+onUnmounted(() => {
+  disposed = true;
+  closeConversation();
+  document.removeEventListener("visibilitychange", visibilityChanged);
+});
 </script>
 <template>
   <div data-testid="l3dp-h5-page-support">
@@ -125,29 +292,32 @@ onMounted(load);
         type="primary"
         data-testid="l3dp-h5-support-new"
         @click="creating = true"
-        ><PlusOutlined />提交问题</Button
+        ><template #icon><PlusOutlined /></template>提交问题</Button
       >
     </div>
-    <Spin :spinning="loading"
-      ><Empty
-        v-if="!tickets.length && !loading"
-        class="surface empty-pad"
-        description="暂无咨询或售后记录"
-      />
-      <article
-        v-for="t in tickets"
-        :key="t.id"
-        class="surface ticket-card"
-        :data-testid="`l3dp-h5-ticket-${t.id}`"
+    <Card>
+      <List
+        :data-source="tickets"
+        :loading="loading"
+        :locale="{ emptyText: '暂无咨询或售后记录' }"
       >
-        <div>
-          <MessageOutlined />
-          <h3>{{ t.title }}</h3>
-          <Tag>{{ label("ticket_status", t.status) }}</Tag>
-        </div>
-        <p>{{ t.ticketNo }} · {{ date(t.createdAt) }}</p>
-        <Button @click="open(t.id)">查看沟通</Button>
-      </article>
+        <template #renderItem="{ item: t }">
+          <List.Item :data-testid="`l3dp-h5-ticket-${t.id}`">
+            <ListItemMeta :description="`${t.ticketNo} · ${date(t.createdAt)}`">
+              <template #avatar><MessageOutlined /></template>
+              <template #title
+                ><Space wrap
+                  ><span>{{ t.title }}</span
+                  ><Tag>{{ label("ticket_status", t.status) }}</Tag></Space
+                ></template
+              >
+            </ListItemMeta>
+            <template #actions
+              ><Button @click="open(t.id)">查看沟通</Button></template
+            >
+          </List.Item>
+        </template>
+      </List>
       <div v-if="total > page * 10" class="list-pagination">
         <Button
           @click="
@@ -156,8 +326,8 @@ onMounted(load);
           "
           >下一页</Button
         >
-      </div></Spin
-    >
+      </div>
+    </Card>
     <Modal v-model:open="creating" title="提交咨询 / 售后" :footer="null"
       ><Form layout="vertical" :model="form" @finish="create"
         ><Form.Item label="问题类型"
@@ -197,12 +367,21 @@ onMounted(load);
       ></Modal
     >
     <Modal
-      :open="!!selected"
-      :title="selected?.ticket.title"
+      :open="!!activeTicket"
+      :title="selected?.ticket.title || '客服沟通'"
       :footer="null"
       :width="640"
-      @cancel="selected = null"
-      ><template v-if="selected"
+      @cancel="closeConversation"
+      data-testid="l3dp-h5-conversation"
+      ><Alert
+        v-if="conversationError"
+        :message="conversationError"
+        type="error"
+        show-icon
+        data-testid="l3dp-h5-conversation-error"
+      />
+      <Spin v-if="!selected && reading" tip="正在加载沟通…" />
+      <template v-if="selected"
         ><Alert
           v-if="selected.ticket.resolution"
           :message="selected.ticket.resolution"
@@ -213,6 +392,7 @@ onMounted(load);
           <article
             v-for="m in [...selected.messages].sort((a, b) => a.id - b.id)"
             :key="m.id"
+            :data-testid="`l3dp-h5-message-${m.id}`"
             :class="{ own: m.senderType === 'customer' }"
           >
             <span
@@ -222,7 +402,13 @@ onMounted(load);
             <p>{{ m.content }}</p>
           </article>
         </div>
-        <Button v-if="selected.nextBeforeId" size="small" @click="older"
+        <Button
+          v-if="selected.nextBeforeId"
+          size="small"
+          :loading="loadingOlder"
+          :disabled="saving"
+          data-testid="l3dp-h5-messages-older"
+          @click="older"
           >加载更早记录</Button
         ><Form
           v-if="selected.ticket.status !== 'closed'"
@@ -231,6 +417,7 @@ onMounted(load);
           ><Form.Item name="content"
             ><Input.TextArea
               v-model:value="text"
+              :disabled="saving"
               :maxlength="10000"
               :rows="3"
               placeholder="补充问题或回复客服"
@@ -241,7 +428,7 @@ onMounted(load);
             :disabled="!text.trim()"
             :loading="saving"
             data-testid="l3dp-h5-message-send"
-            ><SendOutlined />发送消息</Button
+            ><template #icon><SendOutlined /></template>发送消息</Button
           ></Form
         ></template
       ></Modal

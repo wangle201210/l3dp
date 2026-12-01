@@ -4,11 +4,16 @@ import {
   Alert,
   Avatar,
   Button,
+  Card,
+  Col,
   Form,
   Input,
   List,
+  ListItemMeta,
   Modal,
+  Row,
   Spin,
+  Statistic,
   Tag,
   message,
 } from "ant-design-vue";
@@ -100,33 +105,38 @@ onMounted(async () => {
   <div v-else-if="view === 'notices'" data-testid="l3dp-h5-page-notices">
     <Alert v-if="error" :message="error" type="error" show-icon /><Spin
       :spinning="loading"
-      ><List
-        class="surface section-pad"
-        :data-source="notices"
-        :locale="{ emptyText: '暂无公告' }"
-        :pagination="
-          total > 10
-            ? {
-                total,
-                pageSize: 10,
-                current: page,
-                onChange: (p: number) => {
-                  page = p;
-                  loadNotices();
-                },
-              }
-            : false
-        "
-        ><template #renderItem="{ item }"
-          ><List.Item
-            ><Button
-              type="text"
-              class="notice-link"
-              :data-testid="`l3dp-h5-notice-${item.id}`"
-              @click="selected = item"
-              ><NotificationOutlined /><span
-                >{{ item.title }}<small>{{ date(item.updatedAt) }}</small></span
-              ><RightOutlined /></Button></List.Item></template></List></Spin
+      ><Card class="card-section"
+        ><List
+          :data-source="notices"
+          :locale="{ emptyText: '暂无公告' }"
+          :pagination="
+            total > 10
+              ? {
+                  total,
+                  pageSize: 10,
+                  current: page,
+                  onChange: (p: number) => {
+                    page = p;
+                    loadNotices();
+                  },
+                }
+              : false
+          "
+          ><template #renderItem="{ item }"
+            ><List.Item
+              ><ListItemMeta
+                :title="item.title"
+                :description="date(item.updatedAt)"
+                ><template #avatar
+                  ><NotificationOutlined /></template></ListItemMeta
+              ><template #actions
+                ><Button
+                  type="text"
+                  :aria-label="item.title"
+                  :data-testid="`l3dp-h5-notice-${item.id}`"
+                  @click="selected = item"
+                  ><template #icon
+                    ><RightOutlined /></template></Button></template></List.Item></template></List></Card></Spin
     ><Modal
       :open="!!selected"
       :title="selected?.title"
@@ -139,7 +149,7 @@ onMounted(async () => {
   <div v-else data-testid="l3dp-h5-page-mine">
     <Alert v-if="error" :message="error" type="error" show-icon />
     <section class="profile-banner">
-      <Avatar :size="60"
+      <Avatar :size="{ xs: 48, sm: 60 }"
         ><template #icon><UserOutlined /></template
       ></Avatar>
       <div>
@@ -149,59 +159,76 @@ onMounted(async () => {
             account.profile?.nickname || account.profile?.username || "打印用户"
           }}
         </h2>
-        <p data-testid="l3dp-h5-registration-state">
-          {{
-            account.registration?.registeredAt
-              ? "已开通打印服务"
-              : "尚未确认打印业务注册"
-          }}<Tag v-if="account.registration?.shopId">{{
+        <Space wrap data-testid="l3dp-h5-registration-state"
+          ><span>
+            {{
+              account.registration?.registeredAt
+                ? "已开通打印服务"
+                : "尚未确认打印业务注册"
+            }}</span
+          ><Tag v-if="account.registration?.shopId">{{
             account.shopName || "已绑定合作门店"
           }}</Tag>
-        </p>
+        </Space>
       </div>
     </section>
-    <div class="personal-stats">
-      <button v-for="t in tiles" :key="t.status" @click="go('orders')">
-        <strong>{{ t.count }}</strong
-        ><span>{{ label("order_status", t.status) }}</span>
-      </button>
-    </div>
+    <Card class="card-section"
+      ><Row :gutter="[16, 16]">
+        <Col v-for="t in tiles" :key="t.status" :xs="12" :sm="6">
+          <a href="#/orders">
+            <Statistic
+              :title="label('order_status', t.status)"
+              :value="t.count"
+            />
+          </a>
+        </Col> </Row
+    ></Card>
     <div class="mine-grid">
-      <section class="surface section-pad">
+      <Card class="card-section">
         <h2>常用服务</h2>
-        <Button
-          v-for="item in [
-            { route: 'address', label: '收货地址', icon: EnvironmentOutlined },
-            {
-              route: 'quote',
-              label: '我的模型与在线打印',
-              icon: CloudUploadOutlined,
-            },
-            {
-              route: 'support',
-              label: '帮助与客服',
-              icon: CustomerServiceOutlined,
-            },
-            ...(capabilities.notices
-              ? [
-                  {
-                    route: 'notices',
-                    label: '平台公告',
-                    icon: NotificationOutlined,
-                  },
-                ]
-              : []),
-          ]"
-          :key="item.route"
-          type="text"
-          class="service-link"
-          :data-testid="`l3dp-h5-nav-${item.route}`"
-          @click="go(item.route)"
-          ><component :is="item.icon" /><span>{{ item.label }}</span
-          ><RightOutlined
-        /></Button>
-      </section>
-      <section class="surface section-pad">
+        <List>
+          <List.Item
+            v-for="item in [
+              {
+                route: 'address',
+                label: '收货地址',
+                icon: EnvironmentOutlined,
+              },
+              {
+                route: 'quote',
+                label: '我的模型与在线打印',
+                icon: CloudUploadOutlined,
+              },
+              {
+                route: 'support',
+                label: '帮助与客服',
+                icon: CustomerServiceOutlined,
+              },
+              ...(capabilities.notices
+                ? [
+                    {
+                      route: 'notices',
+                      label: '平台公告',
+                      icon: NotificationOutlined,
+                    },
+                  ]
+                : []),
+            ]"
+            :key="item.route"
+            ><ListItemMeta :title="item.label"
+              ><template #avatar
+                ><component :is="item.icon" /></template></ListItemMeta
+            ><template #actions
+              ><Button
+                type="text"
+                :aria-label="item.label"
+                :data-testid="`l3dp-h5-nav-${item.route}`"
+                @click="go(item.route)"
+                ><template #icon><RightOutlined /></template></Button></template
+          ></List.Item>
+        </List>
+      </Card>
+      <Card class="card-section">
         <h2>个人资料</h2>
         <Form layout="vertical" :model="{ nickname }" @finish="saveProfile"
           ><Form.Item label="昵称（选填）" name="nickname"
@@ -225,7 +252,7 @@ onMounted(async () => {
           @click="$emit('logout')"
           >退出登录</Button
         >
-      </section>
+      </Card>
     </div>
   </div>
 </template>

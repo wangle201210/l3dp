@@ -97,7 +97,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: "action",
         title: "操作",
         align: "center",
-        width: props.merchant ? 110 : 160,
+        width: props.merchant ? 130 : 160,
         fixed: "right",
         slots: { default: "action" },
       },
@@ -156,7 +156,8 @@ async function confirm(row: Statement) {
           type="primary"
           data-testid="l3dp-generate-settlement"
           @click="generateApi.open()"
-          ><IconifyIcon icon="lucide:plus" class="mr-1" />生成周结单</a-button
+          ><template #icon><IconifyIcon icon="lucide:plus" /></template
+          >生成周结单</a-button
         ></template
       >
       <template #statement="{ row }"

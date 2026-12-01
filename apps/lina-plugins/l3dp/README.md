@@ -66,7 +66,7 @@ Plugin browser cases live in `hack/tests/e2e/`; use the official `lina-e2e` runn
 
 Actual public-account OAuth, JSAPI/H5 payment/refunds and production `SF` credentials need live account validation. Merchant QR codes are generated locally and point to the stable H5 entry. Local protocol tests exercise genuine signatures and encrypted callbacks against controlled HTTP fixtures; they do not move real funds. `SF` progress uses authenticated queries; unverified pushes are rejected.
 
-The file owner publishes `OpenMine` and `EnsureMineVisible`. Customer upload reuses the host upload capability; model registration and customer attachments require exact uploader and tenant ownership. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
+The file owner publishes `OpenMine` and `EnsureMineVisible`. Customer upload reuses the host upload capability; model registration requires exact uploader and tenant ownership. Customer conversations accept text only; the active conversation refreshes every five seconds and stops when closed or left. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
 
 The current workspace uses real business queues and the official personal inbox. Automated payment/refund/shipment/settlement/support notifications are not implemented: `notifycap.Send` requires a current user and does not provide system-publisher/idempotent-delivery semantics. That gap is recorded in the [reuse audit](../../../官方能力复用核对.md); no fake messages, extra inbox, outbox, delivery markers or notification cron were added.
 

@@ -122,7 +122,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := support.New(a, h.Files(), h.Users())
+	s, err := support.New(a, h.Users())
 	if err != nil {
 		return nil, err
 	}

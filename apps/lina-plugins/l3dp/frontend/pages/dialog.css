@@ -1,17 +1,7 @@
 /* Shared portal styles for l3dp dialogs; host and other plugin components stay untouched. */
-.l3dp-dialog {
-  color: hsl(var(--foreground));
-  background: hsl(var(--card));
-  border-color: hsl(var(--border));
-  border-radius: 8px;
-}
-
 .l3dp-dialog .l3dp-dialog-section {
   min-width: 0;
   overflow: hidden;
-  background: hsl(var(--card));
-  border: 0;
-  border-radius: 0;
 }
 
 .l3dp-dialog .l3dp-dialog-section-heading {
@@ -39,16 +29,12 @@
 
 .l3dp-dialog .l3dp-dialog-record {
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
   overflow-wrap: anywhere;
 }
 
 .l3dp-dialog .l3dp-dialog-summary {
   padding: 0 0 12px;
-  background: transparent;
-  border: 0;
   border-bottom: 1px solid hsl(var(--border));
-  border-radius: 0;
 }
 
 .l3dp-dialog .l3dp-dialog-note {
@@ -56,8 +42,6 @@
   font-size: 12px;
   line-height: 20px;
   color: hsl(var(--muted-foreground));
-  background: transparent;
-  border-radius: 0;
 }
 
 .l3dp-dialog .l3dp-dialog-facts {
@@ -82,19 +66,6 @@
   font-size: 14px;
   line-height: 22px;
   overflow-wrap: anywhere;
-}
-
-.l3dp-dialog .l3dp-form-divider {
-  min-height: 0;
-  margin-top: 4px;
-  margin-bottom: 0;
-}
-
-.l3dp-dialog .l3dp-form-divider .ant-divider {
-  margin: 4px 0 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: hsl(var(--foreground));
 }
 
 .l3dp-dialog .vxe-table .col--right .vxe-cell {

@@ -3,8 +3,11 @@ import { onMounted, reactive, ref } from "vue";
 import {
   Alert,
   Button,
+  Card,
+  List,
+  ListItemMeta,
+  Space,
   Checkbox,
-  Empty,
   Form,
   Input,
   Modal,
@@ -96,48 +99,50 @@ onMounted(load);
     <div class="section-heading">
       <p class="muted">常用收货信息，下单时一键选择</p>
       <Button type="primary" data-testid="l3dp-h5-address-add" @click="edit()"
-        ><PlusOutlined />新增地址</Button
+        ><template #icon><PlusOutlined /></template>新增地址</Button
       >
     </div>
     <Alert v-if="error" :message="error" type="error" show-icon /><Spin
       :spinning="loading"
-      ><Empty
-        v-if="!items.length && !loading"
-        class="surface empty-pad"
-        description="还没有收货地址"
-      />
-      <article
-        v-for="a in items"
-        :key="a.id"
-        class="surface address-card"
-        :data-testid="`l3dp-h5-address-${a.id}`"
-      >
-        <EnvironmentOutlined class="address-icon" />
-        <div>
-          <h3>
-            {{ a.receiverName }} <small>{{ a.receiverPhone }}</small
-            ><Tag v-if="a.isDefault" color="blue">默认</Tag>
-          </h3>
-          <p>{{ a.province }} {{ a.city }} {{ a.district }} {{ a.address }}</p>
-          <div class="address-actions">
-            <Button
-              size="small"
-              :data-testid="`l3dp-h5-address-edit-${a.id}`"
-              @click="edit(a)"
-              >编辑</Button
-            ><Popconfirm
-              title="删除这个收货地址？历史订单地址不会改变。"
-              @confirm="remove(a.id)"
-              ><Button
-                size="small"
-                danger
-                :data-testid="`l3dp-h5-address-delete-${a.id}`"
-                >删除</Button
-              ></Popconfirm
-            >
-          </div>
-        </div>
-      </article></Spin
+      ><Card class="card-section"
+        ><List :data-source="items" :locale="{ emptyText: '还没有收货地址' }">
+          <template #renderItem="{ item: a }"
+            ><List.Item :data-testid="`l3dp-h5-address-${a.id}`">
+              <ListItemMeta
+                ><template #avatar><EnvironmentOutlined /></template>
+                <template #title
+                  ><Space wrap
+                    ><strong>{{ a.receiverName }}</strong
+                    ><span>{{ a.receiverPhone }}</span
+                    ><Tag v-if="a.isDefault" color="blue">默认</Tag></Space
+                  ></template
+                >
+                <template #description
+                  >{{ a.province }} {{ a.city }} {{ a.district }}
+                  {{ a.address }}</template
+                >
+              </ListItemMeta>
+              <template #actions
+                ><Button
+                  size="middle"
+                  :data-testid="`l3dp-h5-address-edit-${a.id}`"
+                  @click="edit(a)"
+                  >编辑</Button
+                ><Popconfirm
+                  title="删除这个收货地址？历史订单地址不会改变。"
+                  @confirm="remove(a.id)"
+                  ><Button
+                    size="middle"
+                    danger
+                    :data-testid="`l3dp-h5-address-delete-${a.id}`"
+                    >删除</Button
+                  ></Popconfirm
+                ></template
+              >
+            </List.Item></template
+          >
+        </List></Card
+      ></Spin
     >
     <Modal
       v-model:open="open"
