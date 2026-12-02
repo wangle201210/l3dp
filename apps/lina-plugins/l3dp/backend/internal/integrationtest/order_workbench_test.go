@@ -28,7 +28,7 @@ type workbenchQuotes struct{ *transactionQuotes }
 
 // integrationPayment is an already-authenticated provider projection for the real local payment owner.
 func integrationPayment(number string, amount int64) integration.PaymentResult {
-	return integration.PaymentResult{Number: number, AmountFen: amount, State: string(domain.Success), TransactionID: "workbench-" + number, PaidAt: time.Now().UTC()}
+	return integration.PaymentResult{Number: number, AmountFen: amount, State: string(domain.Success), TransactionID: "gateway-" + number, PaidAt: time.Now().UTC()}
 }
 
 func (q workbenchQuotes) Quote(ctx context.Context, in []modeling.QuoteItemInput, expedited bool) (modeling.Quotation, error) {
@@ -73,7 +73,7 @@ func TestOrderWorkbenchFilters(t *testing.T) {
 		requireNoError(t, err)
 		first, err := orders.Place(f.ctx, f.selection("workbench-first"))
 		requireNoError(t, err)
-		paid, err := f.payments.Create(f.ctx, first.ID, payservice.CreateInput{Channel: "jsapi"})
+		paid, err := f.payments.Create(f.ctx, first.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
 		requireNoError(t, f.payments.ApplyPayment(f.ctx, integrationPayment(paid.Number, 2700)))
 		second, err := orders.Place(f.ctx, f.selection("workbench-second"))

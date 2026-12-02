@@ -1,4 +1,4 @@
-// This file proves the H5 API cannot supply its own amount, payer identity or IP.
+// This file proves the payment API cannot supply its own amount, payer identity or IP.
 package payment
 
 import (
@@ -27,15 +27,15 @@ func (s *routePayment) PayerIP(_ context.Context, peer string, _ http.Header) (s
 func (s *routePayment) Create(_ context.Context, id int64, in service.CreateInput) (service.Payment, error) {
 	s.input = in
 	s.calls++
-	return service.Payment{ID: 1, OrderID: id, Channel: in.Channel, AmountFen: 2700, H5URL: "https://wx.tenpay.com/pay"}, nil
+	return service.Payment{ID: 1, OrderID: id, Channel: in.Channel, AmountFen: 2700, PayURL: "https://openapi.alipay.com/gateway.do?fixture=1"}, nil
 }
-func TestPaymentH5RouteUsesServerAddress(t *testing.T) {
+func TestPaymentRouteUsesServerAddress(t *testing.T) {
 	owner := &routePayment{}
 	controller, err := NewV1(owner, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := ghttp.GetServer("payment-h5-" + rand.Text())
+	server := ghttp.GetServer("payment-web-" + rand.Text())
 	server.SetAddr("127.0.0.1:0")
 	server.SetDumpRouterMap(false)
 	server.Group("/x", func(g *ghttp.RouterGroup) {
@@ -55,7 +55,7 @@ func TestPaymentH5RouteUsesServerAddress(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	request := httptest.NewRequest("POST", "/x/customer/orders/5/payment", strings.NewReader(`{"channel":"h5","clientIp":"1.2.3.4","payer_client_ip":"1.2.3.4","openId":"client-identity","amountFen":1}`)).WithContext(t.Context())
+	request := httptest.NewRequest("POST", "/x/customer/orders/5/payment", strings.NewReader(`{"channel":"ali_wap","clientIp":"1.2.3.4","payer_client_ip":"1.2.3.4","openId":"client-identity","amountFen":1}`)).WithContext(t.Context())
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Forwarded-For", "6.6.6.6")
 	request.RemoteAddr = "192.0.2.5:1234"
@@ -65,7 +65,7 @@ func TestPaymentH5RouteUsesServerAddress(t *testing.T) {
 	if err = json.Unmarshal(response.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if response.Code != 200 || owner.calls != 1 || owner.input.Channel != "h5" || owner.input.ClientIP != "203.0.113.8" || owner.peer != "192.0.2.5:1234" || out.AmountFen != 2700 || out.H5URL == "" {
+	if response.Code != 200 || owner.calls != 1 || owner.input.Channel != "ali_wap" || owner.input.ClientIP != "203.0.113.8" || owner.peer != "192.0.2.5:1234" || out.AmountFen != 2700 || out.PayURL == "" {
 		t.Fatalf("client values crossed server boundary %+v %+v %s", owner, out, response.Body.String())
 	}
 }

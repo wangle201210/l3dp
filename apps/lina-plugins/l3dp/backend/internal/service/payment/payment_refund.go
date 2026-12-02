@@ -5,9 +5,11 @@ package payment
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/logger"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -23,7 +25,7 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 		return domain.Database(err)
 	}
 	if found == nil {
-		return domain.NotFound()
+		return s.observeExternalRefund(ctx, result)
 	}
 	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var o *entity.Order
@@ -41,7 +43,7 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 		if err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: r.PaymentId}).Scan(&p); err != nil {
 			return domain.Database(err)
 		}
-		if p == nil || p.Status != string(domain.Success) || result.PaymentNumber != p.PaymentNo || result.AmountFen != r.AmountFen || r.AmountFen != p.AmountFen || o.ReviewStatus == string(domain.ReviewApproved) {
+		if p == nil || p.Status != string(domain.Success) || !refundPaymentMatches(result, p) || result.AmountFen != r.AmountFen || r.AmountFen != p.AmountFen || o.ReviewStatus == string(domain.ReviewApproved) {
 			return domain.Conflict()
 		}
 		if r.Status == string(domain.Success) {
@@ -70,8 +72,16 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 				return domain.Database(err)
 			}
 			return nil
-		case domain.Processing, domain.Unknown, domain.Failed:
-			if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: domain.Status(result.State), ProviderRefundNo: result.RefundID, NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); err != nil {
+		case domain.Created, domain.ReviewPending, domain.Processing, domain.Unknown, domain.Failed:
+			state := domain.Status(result.State)
+			if state == domain.Created {
+				state = domain.Unknown
+			}
+			message := ""
+			if result.State == string(domain.Failed) {
+				message = "支付平台确认退款失败，原退款号不会重新执行，请平台人工核对"
+			}
+			if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, ProviderRefundNo: result.RefundID, LastError: message, NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); err != nil {
 				return domain.Database(err)
 			}
 			return nil
@@ -102,7 +112,9 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
 		}
 		result, err := s.remote.QueryPayment(ctx, p.PaymentNo)
-		if err == nil {
+		if bizerr.Is(err, domain.CodeNotFound) && (p.Status == string(domain.Created) || p.Status == string(domain.Unknown)) {
+			_, err = s.createAttempt(ctx, p, "")
+		} else if err == nil {
 			err = s.ApplyPayment(ctx, result)
 		}
 		if dbErr := s.recoveryAttempt(ctx, p.Id, false, err); dbErr != nil {
@@ -144,13 +156,25 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 	}
 	var result integration.RefundResult
 	var err error
-	if r.Status == string(domain.ReviewPending) || r.Status == string(domain.Failed) {
-		if _, err = dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: domain.Unknown}).Update(); err != nil {
-			return domain.Database(err)
+	if r.Status == string(domain.ReviewPending) {
+		claimed, claimErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Status: domain.ReviewPending, Version: r.Version}).Data(do.Refund{Status: domain.Unknown, Version: gdb.Raw("version + 1")}).Update()
+		if claimErr != nil {
+			return domain.Database(claimErr)
+		}
+		changed, claimErr := claimed.RowsAffected()
+		if claimErr != nil {
+			return domain.Database(claimErr)
+		}
+		if changed != 1 {
+			return nil
 		}
 		result, err = s.remote.Refund(ctx, integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason})
 	} else {
 		result, err = s.remote.QueryRefund(ctx, r.RefundNo)
+	}
+	if err != nil && r.Status == string(domain.Unknown) && bizerr.Is(err, domain.CodeNotFound) {
+		// This exact refund number was reserved locally before dispatch. A confirmed missing same-app order is retried under that same idempotency key.
+		result, err = s.remote.Refund(ctx, integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason})
 	}
 	if err != nil {
 		return err
@@ -162,7 +186,7 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, isRefund bool, attemptErr error) error {
 	now := utcNow()
 	next := now.Add(time.Minute)
-	message := ""
+	var message any
 	if attemptErr != nil {
 		message = "第三方处理未完成，请检查集成配置及查询结果"
 		next = now.Add(5 * time.Minute)
@@ -176,5 +200,33 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, isRefund bo
 			return domain.Database(err)
 		}
 	}
+	return nil
+}
+
+// refundPaymentMatches accepts callback gateway correlation or a query's verified merchant payment number, never an absent association.
+func refundPaymentMatches(result integration.RefundResult, p *entity.Payment) bool {
+	if result.PaymentNumber == "" && result.PaymentID == "" {
+		return false
+	}
+	return (result.PaymentNumber == "" || result.PaymentNumber == p.PaymentNo) && (result.PaymentID == "" || result.PaymentID == p.ProviderTradeNo)
+}
+
+// observeExternalRefund acknowledges a verified platform-assisted refund only for a known successful payment.
+// Its commercial meaning is not defined by this product; retain an operator warning without inventing a local refund or changing settlement facts.
+func (s *serviceImpl) observeExternalRefund(ctx context.Context, result integration.RefundResult) error {
+	if !strings.HasPrefix(result.Number, "ADM") || result.PaymentID == "" || result.RefundID == "" || result.AmountFen <= 0 {
+		return domain.NotFound()
+	}
+	var p *entity.Payment
+	if err := dao.Payment.Ctx(ctx).Where(do.Payment{ProviderTradeNo: result.PaymentID, Status: domain.Success}).Scan(&p); err != nil {
+		return domain.Database(err)
+	}
+	if p == nil || result.AmountFen > p.AmountFen {
+		return domain.NotFound()
+	}
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{LastError: "收到支付平台协助退款通知，请人工核对；本系统订单、退款及周结事实未自动修改"}).Update(); err != nil {
+		return domain.Database(err)
+	}
+	logger.Warningf(ctx, "l3dp external assisted refund needs reconciliation payment=%s refund=%s", p.PaymentNo, result.Number)
 	return nil
 }

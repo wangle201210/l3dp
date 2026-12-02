@@ -215,9 +215,11 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
             clientPath(`customer/orders/${order.id}/payment`) &&
           r.request().method() === "POST",
       );
-      await ui.item("detail-payment").click();
+      await ui.openPayment();
+      await ui.payChannel("wx_native");
       expect((await (await paying).json()).code).not.toBe(0);
-      await expect(ui.item("order-error")).toBeVisible();
+      await expect(ui.item("payment-error")).toBeVisible();
+      await expect(ui.item("payment-error")).toBeInViewport();
       await expect(ui.item("detail-status")).toHaveText("待支付");
       const stillUnpaid = await clientSuccess<{
         order: { status: string; paidAmountFen: number };

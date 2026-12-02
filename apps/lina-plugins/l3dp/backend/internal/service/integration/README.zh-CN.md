@@ -1,12 +1,30 @@
 # 经验证的集成协议
 
-本组件适配普通商户`WeChat Pay v3`和顺丰标准服务。授权、持久化重试与商业状态转换由调用方负责。缺少凭证、未验签回调和不确定的远端结果均拒绝处理。
+本组件接入三润商户支付、微信公众号网页授权身份与顺丰标准服务。调用方拥有鉴权、不可变商户单号、持久化重试、金额核对、账务幂等和商业状态迁移；私有协议不访问业务DAO，也不创建认证会话存储。
 
-## 回调地址
+## 三润支付契约
 
-微信通知应配置由部署方控制的公网`HTTPS`地址，路径分别以`/x/l3dp/api/v1/callbacks/wechat/payment`和`/x/l3dp/api/v1/callbacks/wechat/refund`结尾。原始协议路由先验证签名并解密资源，再更新原交易；接受通知返回`HTTP 204`，不套用管理接口的`JSON`响应包装。非法报文返回错误，不能改变资金状态。
+已于`2026-12-02`通过`Accept: text/html`核对[官方商户接入指南](https://apipay.sanrun.fun/docs)。只实现`WX_NATIVE`／`wx_native`与`ALI_WAP`／`ali_wap`。删除微信支付v3商户证书、JSAPI／H5支付及支付OpenID依赖；OAuth身份和顺丰行为独立保留。
 
-`/x/l3dp/api/v1/callbacks/sf`目前拒绝未认证推送，物流进度使用标准查询接口。启用推送更新前必须先核实账号专属的认证契约。
+`integration.New(config, httpClient, cache, lock)`接收现有启动期共享HTTP客户端与官方`cachecap.Service`／`lockcap.Service`。缺能力依赖则启动失败，缺支付凭据则调用时拒绝。`SanrunConfig`包含`baseUrl`、`appKey`、`appSecret`、`appId`、`merchantNo`、`signSecret`、固定`paymentNotifyUrl`／`refundNotifyUrl`／`returnUrl`及`sandboxMode`，不复制配置、缓存、锁或令牌权威系统。
+
+客户端按缓存有效期复用`POST /oauth/token`结果，在插件作用域锁内再次核对官方缓存并提前刷新；缓存键摘要覆盖接口／应用／凭据身份，隔离换发凭据。`401`只允许刷新重试一次，每次用新随机串和时间戳，其他请求已刷新的令牌会被复用。缓存丢失重新交换凭据；缓存或锁失败明确拒绝。生产能力实例须复用宿主部署与租户治理，不新增进程内令牌缓存或互斥锁。
+
+请求按六段原文签名：应用ID、秒时间戳、随机串、大写方法、完整路径与查询串、原始JSON请求体；HMAC-SHA256签名串末尾没有换行。HTTP超时、禁止重定向与2MiB响应限制继续有效。只有鉴权后的`404`表示单据不存在；其他HTTP或传输失败不会制造支付／退款事实。关单失败（包括附带已支付单的`409`）由账务调用方继续查询；确认的`closed`或`failed`表示不再活动，但后到的可信成功仍由账务所有者处理。
+
+每个支付结果要求匹配配置应用和商户、正整数分、商户付款号及网关`payOrderId`；调用方还要按本地不可变支付尝试核对金额、单号和网关ID。未知状态或必需事实缺失拒绝。创建返回非空可信`Result`，合法`created`可以没有前端凭证，不能只凭HTTP成功改成待支付或已付款。
+
+正式凭证只在`waiting`返回：微信只允许`weixin://wxpay/bizpayurl`且`pr`非空；支付宝只允许HTTPS的`openapi.alipay.com`或`mapi.alipay.com`及`/gateway.do`路径。拒绝用户信息、fragment、原始HTML和其它调起目标。显式`sandboxMode=true`代表整套独立测试应用，创建／查询／回调结果都标记沙箱，`sandbox://`等占位URL不返回用于调起。正式模式拒绝已声明的沙箱凭证或订单；指南的标记为字符串`"sandbox":"true"`。正式和测试应用凭据必须分开。
+
+## 通知与退款
+
+账务所有者的统一三润回调入口只用不可信`orderType`选择`VerifyPayment`或`VerifyRefund`，所选方法再次认证类型。协议要求JSON值全为字符串，拒绝重复键；仅排除`sign`及空值，把其余全部键（含未知字段）排序，用未URL编码的原值连接，再常时比较HMAC。调用方限制原始请求大小，并只在账务决定后返回纯文本`SUCCESS`。指南没有回调时间戳，不臆造时效窗口；重放安全由持久化业务幂等负责。
+
+退款通知中的`mchOrderNo`是商户退款号，`orderId`是网关退款ID，`payOrderId`保留为`RefundResult.PaymentID`。通知不含原始商户付款号，因此`PaymentNumber`留空，不猜测；创建退款可保留已知请求付款号。当前业务契约只暴露原金额全额退款，不实现网关部分退款、分账、提现或账簿功能。
+
+公开指南把查询记录省略为`{...}`。当前要求付款查询包含`payOrderId/mchOrderNo/appId/mchNo/state/amount`，退款查询包含`orderId/mchRefundNo/payOrderId/appId/mchNo/state/refundAmount`。完整wire字段仍须在实际服务商沙箱确认后才可正式启用；必需身份或金额事实缺失时拒绝，本地`httptest`不代表真实凭据或省略字段已联调验证。
+
+指南没有付款／退款发生时间。`PaidAt`／`RefundedAt`明确表示本系统核实观察时间；账务所有者在重复通知或查询时保留首次成功观察，不得把这些字段描述成渠道发生时间。
 
 ## 顺丰订单不存在
 
@@ -18,10 +36,8 @@
 
 真实商户凭证及账号专属回调验签仍需部署联调。未经验证的顺丰推送不能推进物流状态。
 
-## H5身份与支付
+## H5身份与商户接单码
 
-[公众号网页授权](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html)使用`snsapi_base`，随机`state`绑定已签名的`HttpOnly`／`SameSite=Lax`浏览器Cookie，回调位置固定在同源插件路径。服务端兑换一次性`code`，由`extidcap`准备身份并调用宿主签发会话；官方身份所有者创建一次性`handoff`，H5跳转只携带该交接码。微信访问凭证、应用密钥及宿主JWT均不进入跳转URL。浏览器失败仅返回固定`authError`值`wechat_unavailable`或`wechat_login_failed`。官方现有交接存储绑定进程，多实例部署须将回调与兑换请求路由至同一实例。
+[公众号网页授权](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html)继续仅交换身份，其密钥和令牌不作为支付身份或浏览器支付参数。宿主会话、外部身份handoff和同源登录状态仍由既有组件负责。
 
-[JSAPI](https://pay.wechatpay.cn/doc/v3/merchant/4012791856)从已认证用户在当前AppID下的已核验身份读取OpenID。[H5下单](https://pay.wechatpay.cn/doc/v3/merchant/4012791834)使用部署配置的`Wap`场景和服务端取得的`payer_client_ip`，不信任客户端金额、OpenID或IP。仅在连接对端属于`payment.trustedProxyCidrs`时，从右向左解析`X-Forwarded-For`。已验签响应中的`h5_url`原样返回、不持久化，有效期为五分钟；从微信返回页面不能证明已付款。资金事实继续由已核验回调、查单、关单及退款流程确认。同一活动支付单号不可改变已存`channel`。
-
-商户二维码为本地编码的普通PNG，内容是`h5.siteUrl`加`/x/l3dp/h5?shopCode=...`，无需微信凭证，复用官方文件与存储能力。稳定入口跳转当前插件清单版本的公开H5资源。网页授权与支付仍需真实凭证和域名配置，缺少配置明确不可用；小程序登录与小程序码协议已移除。
+商户接单码继续通过官方Files／Storage指向带商户编码的稳定H5入口，不绑定资源版本。网关支付需要真实已配置凭据及HTTPS回调／返回域；协议测试不写真实提供方，也不读取真实密钥。

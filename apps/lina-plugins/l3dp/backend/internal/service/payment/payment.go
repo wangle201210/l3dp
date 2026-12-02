@@ -1,4 +1,4 @@
-// Package payment coordinates persisted WeChat payment attempts and full refunds through the official identity domain.
+// Package payment coordinates persisted Sanrun payment attempts and original full refunds without coupling payment to a login provider.
 package payment
 
 import (
@@ -8,22 +8,16 @@ import (
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
-	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
-	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
 
-// Provider is the plugin-owned verified WeChat identity namespace; subject includes the official-account app ID.
-const Provider = "l3dp-wechat"
-
-// Config binds payment to its configured app; it never accepts payer identity from a request body.
+// Config defines deployment-owned trusted proxies; merchant credentials belong to the protocol owner.
 type Config struct {
-	AppID             string
 	TrustedProxyCIDRs []string `json:"trustedProxyCidrs"`
 }
 
-// Channel is the payment attempt's immutable official transaction scenario.
+// Channel is the payment attempt's immutable Sanrun transaction scenario.
 type Channel = integration.PaymentChannel
 
 // CreateInput contains a selected protocol and an address derived by the HTTP adapter, never a JSON payer identity.
@@ -32,22 +26,23 @@ type CreateInput struct {
 	ClientIP string
 }
 
-// Payment projects current local status and optionally the official client invocation parameters.
+// Payment projects current local status and short-lived gateway credentials without exposing merchant secrets.
 type Payment struct {
-	Channel    Channel           `json:"channel" dc:"支付场景：jsapi公众号内支付、h5微信外支付" eg:"h5"`
-	H5URL      string            `json:"h5Url,omitempty" dc:"微信签名响应的短期H5调起地址；返回页面不代表支付成功" eg:"https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=example"`
-	ID         int64             `json:"id" dc:"业务记录主键" eg:"1"`
-	Number     string            `json:"paymentNo" dc:"微信支付业务单号，查询及恢复使用原号" eg:"P20261130001"`
-	OrderID    int64             `json:"orderId" dc:"所属订单主键" eg:"1"`
-	Status     string            `json:"status" dc:"支付状态：created已创建、waiting待支付、unknown待核实、success已付款、closed已关闭、failed失败" eg:"waiting"`
-	AmountFen  int64             `json:"amountFen" dc:"支付总金额，须等于订单应付，整数分" eg:"120"`
-	PaidAt     int64             `json:"paidAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	Parameters map[string]string `json:"parameters,omitempty" dc:"微信JSAPI原始调用参数；仅发起成功时返回" eg:"{}"`
+	Channel   Channel `json:"channel" dc:"支付方式：wx_native微信扫码、ali_wap支付宝网页" eg:"wx_native"`
+	CodeURL   string  `json:"codeUrl,omitempty" dc:"仅创建接口返回的微信扫码地址；展示二维码不代表付款成功" eg:"weixin://wxpay/bizpayurl?pr=example"`
+	PayURL    string  `json:"payUrl,omitempty" dc:"仅创建接口返回的支付宝HTTPS网页地址；返回页面不代表付款成功" eg:"https://openapi.alipay.com/gateway.do"`
+	Sandbox   bool    `json:"sandbox" dc:"true为不涉及真实资金的沙箱凭据，不得调起真实支付" eg:"false"`
+	ID        int64   `json:"id" dc:"业务记录主键" eg:"1"`
+	Number    string  `json:"paymentNo" dc:"本系统商户支付单号，查询及重试保持原号" eg:"P20261130001"`
+	OrderID   int64   `json:"orderId" dc:"所属订单主键" eg:"1"`
+	Status    string  `json:"status" dc:"支付状态：created已创建、waiting待支付、unknown待核实、success已核实收款、closed已关闭、failed失败；关闭或失败后仍可能收到迟到收款事实" eg:"waiting"`
+	AmountFen int64   `json:"amountFen" dc:"支付总金额，须等于订单应付，整数分" eg:"120"`
+	PaidAt    int64   `json:"paidAt" dc:"本系统首次核实收款时刻，非渠道发生时间；Unix timestamp in milliseconds，0表示未核实" eg:"1795996800000"`
 }
 
 // Service owns local correlation and amount verification, leaving cryptographic protocol work to integration.
 type Service interface {
-	// Create starts or returns the single active owned order payment and uses a verified app-scoped payer identity.
+	// Create starts or returns the single active owned order payment and does not require a WeChat identity; both methods work for any authenticated owned order.
 	Create(context.Context, int64, CreateInput) (Payment, error)
 	// PayerIP derives an address from the socket peer and an explicitly trusted proxy chain.
 	PayerIP(context.Context, string, http.Header) (string, error)
@@ -63,22 +58,19 @@ type Service interface {
 	ProcessPending(context.Context, int) error
 }
 
-// serviceImpl shares startup identity, provider enablement and protocol clients rather than copying identity storage.
+// serviceImpl shares startup authorization and protocol clients; it owns neither identity storage nor credentials.
 type serviceImpl struct {
 	access         access.Service
 	remote         integration.Service
-	identities     extidcap.Service
-	plugins        plugincap.Service
-	config         Config
 	trustedProxies []netip.Prefix
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New validates all startup dependencies while allowing deployment credentials to remain absent until call time.
-func New(a access.Service, r integration.Service, ids extidcap.Service, p plugincap.Service, c Config) (Service, error) {
-	if a == nil || r == nil || ids == nil || p == nil {
-		return nil, gerror.New("payment requires access, protocol, official identity and plugin governance")
+func New(a access.Service, r integration.Service, c Config) (Service, error) {
+	if a == nil || r == nil {
+		return nil, gerror.New("payment requires access and the shared protocol client")
 	}
 	var trusted []netip.Prefix
 	for _, raw := range c.TrustedProxyCIDRs {
@@ -88,7 +80,7 @@ func New(a access.Service, r integration.Service, ids extidcap.Service, p plugin
 		}
 		trusted = append(trusted, prefix.Masked())
 	}
-	return &serviceImpl{access: a, remote: r, identities: ids, plugins: p, config: c, trustedProxies: trusted}, nil
+	return &serviceImpl{access: a, remote: r, trustedProxies: trusted}, nil
 }
 
 // utcNow is kept explicit at each business fact boundary.

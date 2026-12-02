@@ -17,58 +17,57 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-l3dp/backend/internal/service/shopcode"
-	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 	"testing"
 	"time"
 )
 
-type h5Remote struct {
+type webPaymentRemote struct {
 	integration.Service
 	inputs []integration.PaymentRequest
 }
 
-func (r *h5Remote) CreatePayment(_ context.Context, in integration.PaymentRequest) (integration.PaymentCreated, error) {
+func (r *webPaymentRemote) CreatePayment(_ context.Context, in integration.PaymentRequest) (integration.PaymentCreated, error) {
 	r.inputs = append(r.inputs, in)
-	return integration.PaymentCreated{H5URL: "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=verified"}, nil
+	return integration.PaymentCreated{PrepayID: "gateway-" + in.Number, PayURL: "https://openapi.alipay.com/gateway.do?fixture=verified", Result: &integration.PaymentResult{Number: in.Number, State: string(domain.Waiting), TransactionID: "gateway-" + in.Number, AmountFen: in.AmountFen}}, nil
 }
 
-// TestH5PaymentChannelIsolation proves H5 never requests an OpenID, active numbers retain their scenario and callback facts remain immutable.
-func TestH5PaymentChannelIsolation(t *testing.T) {
+// TestWebPaymentChannelIsolation proves web payments need no identity provider, active numbers retain their scenario and callback facts remain immutable.
+func TestWebPaymentChannelIsolation(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		order, err := f.orders.Place(f.ctx, f.selection("h5-channel"))
 		requireNoError(t, err)
-		remote := &h5Remote{}
-		// An embedded, unused identity owner would panic if the H5 flow attempted identity lookup.
-		svc, err := payment.New(f.actor, remote, struct{ extidcap.Service }{}, transactionPlugins{}, payment.Config{AppID: "wx-fixture"})
+		remote := &webPaymentRemote{}
+		// No identity or provider-governance dependency is provided to the payment service.
+		svc, err := payment.New(f.actor, remote, payment.Config{})
 		requireNoError(t, err)
-		created, err := svc.Create(f.ctx, order.ID, payment.CreateInput{Channel: "h5", ClientIP: "203.0.113.8"})
+		created, err := svc.Create(f.ctx, order.ID, payment.CreateInput{Channel: "ali_wap", ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
-		if created.Channel != "h5" || created.H5URL == "" || len(created.Parameters) != 0 || len(remote.inputs) != 1 || remote.inputs[0].OpenID != "" || remote.inputs[0].AmountFen != 2700 || remote.inputs[0].ClientIP != "203.0.113.8" {
+		if created.Channel != "ali_wap" || created.PayURL == "" || created.CodeURL != "" || len(remote.inputs) != 1 || remote.inputs[0].AmountFen != 2700 || remote.inputs[0].ClientIP != "203.0.113.8" {
 			t.Fatalf("invalid H5 request/result %+v %+v", created, remote.inputs)
 		}
-		again, err := svc.Create(f.ctx, order.ID, payment.CreateInput{Channel: "h5", ClientIP: "203.0.113.8"})
+		again, err := svc.Create(f.ctx, order.ID, payment.CreateInput{Channel: "ali_wap", ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
 		if again.Number != created.Number || len(remote.inputs) != 2 || remote.inputs[1].Number != created.Number {
 			t.Fatal("H5 repeat allocated another merchant number")
 		}
 		var stored *entity.Payment
 		requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: created.ID}).Scan(&stored))
-		if stored.Channel != "h5" || stored.PrepayReference != "" {
-			t.Fatalf("H5 URL was persisted as prepay id %+v", stored)
+		if stored.Channel != "ali_wap" || stored.PrepayReference != "gateway-"+created.Number {
+			t.Fatalf("gateway identity was not persisted %+v", stored)
 		}
-		_, err = f.payments.Create(f.ctx, order.ID, payment.CreateInput{Channel: "jsapi"})
+		_, err = f.payments.Create(f.ctx, order.ID, payment.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireCode(t, err, domain.CodeConflict)
 		if len(f.remote.payments) != 0 {
 			t.Fatal("changed payment channel reached external provider")
 		}
-		other, err := payment.New(f.other, remote, struct{ extidcap.Service }{}, transactionPlugins{}, payment.Config{AppID: "wx-fixture"})
+		other, err := payment.New(f.other, remote, payment.Config{})
 		requireNoError(t, err)
-		_, err = other.Create(f.ctx, order.ID, payment.CreateInput{Channel: "h5", ClientIP: "203.0.113.8"})
+		_, err = other.Create(f.ctx, order.ID, payment.CreateInput{Channel: "ali_wap", ClientIP: "203.0.113.8"})
 		requireCode(t, err, domain.CodeNotFound)
-		paid := integration.PaymentResult{Number: created.Number, State: string(domain.Success), AmountFen: 2700, TransactionID: "verified-h5-transaction", PaidAt: time.Now().UTC()}
+		paid := integration.PaymentResult{Number: created.Number, State: string(domain.Success), AmountFen: 2700, TransactionID: "gateway-" + created.Number, PaidAt: time.Now().UTC()}
 		requireNoError(t, svc.ApplyPayment(f.ctx, paid))
 		requireNoError(t, svc.ApplyPayment(f.ctx, paid))
-		requireNoError(t, svc.ApplyPayment(f.ctx, integration.PaymentResult{Number: created.Number, State: string(domain.Waiting)}))
+		requireNoError(t, svc.ApplyPayment(f.ctx, integration.PaymentResult{Number: created.Number, State: string(domain.Waiting), AmountFen: 2700}))
 		updated := f.order(t, order.ID)
 		if updated.Status != string(domain.PendingReview) || updated.PaidGoodsAmountFen != 2500 || updated.CommissionAmountFen != 250 {
 			t.Fatalf("H5 facts changed settlement basis %+v", updated)

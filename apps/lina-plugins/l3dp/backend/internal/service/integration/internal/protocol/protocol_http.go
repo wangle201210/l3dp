@@ -4,6 +4,8 @@ package protocol
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"io"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -49,4 +51,13 @@ func (s *Client) remote(ctx context.Context, method, target string, body io.Read
 // cleanNumber accepts printable merchant identifiers without URL path/query delimiter ambiguity.
 func cleanNumber(number string, maxBytes int) bool {
 	return number != "" && len(number) <= maxBytes && !strings.ContainsAny(number, "/?#\n\r\t\x00")
+}
+
+// nonce produces a fresh, unpredictable identifier for every gateway and SF request.
+func nonce() (string, error) {
+	data := make([]byte, 16)
+	if _, err := rand.Read(data); err != nil {
+		return "", domain.Unavailable(err)
+	}
+	return hex.EncodeToString(data), nil
 }

@@ -7,7 +7,7 @@
 - Shops, merchant account mappings, factory process capabilities, materials, permanent customer attribution and owned address books.
 - WeChat web OAuth inside WeChat with manual switching to host account login/registration, and host accounts outside WeChat, followed by explicit printing registration confirmation; optional nickname uses the host self-profile API, and phone belongs to the shipping address. Upload and checkout require confirmed registration.
 - Actual `STL`, `OBJ`, `3MF`, `STP` and `STEP` geometry through one pinned `volume3D` SDK worker, exact-decimal weight/price calculation and one immutable archive per model.
-- Confirmed quotation checkout, `WeChat Pay v3`, human review, pre-review/rejected full refunds and persisted recovery.
+- Confirmed quotation checkout, Sanrun WeChat QR / Alipay web payments, human review, pre-review/rejected full refunds and persisted recovery.
 - Platform-created `SF` pickup requests, factory handover, production progress and explicit completion after delivery.
 - Goods-paid commission snapshots, Shanghai natural-week settlements, missed-order catch-up and separate payout references.
 - Customer-service conversations, after-sales tickets, order reviews and merchant workspaces.
@@ -64,7 +64,7 @@ Plugin browser cases live in `hack/tests/e2e/`; use the official `lina-e2e` runn
 
 ## Remaining integration boundaries
 
-Actual public-account OAuth, JSAPI/H5 payment/refunds and production `SF` credentials need live account validation. Merchant QR codes are generated locally and point to the stable H5 entry. Local protocol tests exercise genuine signatures and encrypted callbacks against controlled HTTP fixtures; they do not move real funds. `SF` progress uses authenticated queries; unverified pushes are rejected.
+Actual public-account OAuth, Sanrun payments/refunds and production `SF` credentials need live account validation. Merchant QR codes are generated locally and point to the stable H5 entry. Local protocol tests exercise request and callback signatures against controlled HTTP fixtures; they do not move real funds. `SF` progress uses authenticated queries; unverified pushes are rejected.
 
 The file owner publishes `OpenMine` and `EnsureMineVisible`. Customer upload reuses the host upload capability; model registration requires exact uploader and tenant ownership. Customer conversations accept text only; the active conversation refreshes every five seconds and stops when closed or left. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
 
@@ -80,4 +80,4 @@ Run `make build dir=apps/lina-plugins/l3dp` before `make dev` to generate embedd
 
 Open `http://127.0.0.1:15667/x/l3dp/h5` (or core port `19120`). Merchant links append `?shopCode=YOUR_CODE`. The stable entry redirects to the current versioned asset; do not store versioned URLs in merchant QR codes. Configure `h5.siteUrl` with the deployed public origin; HTTPS is required outside local development.
 
-Inside WeChat the client offers public-account web OAuth and manual switching to host account login/registration; users can switch back to WeChat login. OAuth exchanges a one-time official handoff for host tokens. Outside WeChat the client uses host account login/registration. Both paths require explicit printing registration confirmation. Payments select JSAPI or H5 by browser; the client never declares success from a redirect or bridge callback. Live credentials, authorized domains and real payment validation remain deployment prerequisites. See the [H5 integration guide](../../../H5客户端接入.md).
+Inside WeChat the client offers public-account web OAuth and manual switching to host account login/registration; users can switch back to WeChat login. OAuth exchanges a one-time official handoff for host tokens. Outside WeChat the client uses host account login/registration. Both paths require explicit printing registration confirmation. Payments use Sanrun WeChat QR or Alipay web without requiring a public-account payer identity; displaying a QR code or returning from a redirect never declares success. See the [Sanrun integration guide](../../../三润支付接入.md). Live credentials, authorized domains and real payment validation remain deployment prerequisites. See the [H5 integration guide](../../../H5客户端接入.md).

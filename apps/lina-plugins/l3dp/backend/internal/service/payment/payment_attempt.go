@@ -1,16 +1,16 @@
-// This file claims a single owned payment attempt, invokes JSAPI and reconciles authenticated results.
+// This file claims a single owned payment attempt, invokes Sanrun and reconciles authenticated results.
 
 package payment
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"lina-core/pkg/logger"
 	"net/netip"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
-	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -18,45 +18,9 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 )
 
-// payer checks the owner plugin's enabled state and reads the current user's verified app-scoped identity.
-func (s *serviceImpl) payer(ctx context.Context) (string, error) {
-	if s.config.AppID == "" {
-		return "", domain.Unavailable(nil)
-	}
-	enabled, err := s.plugins.State().IsProviderEnabled(ctx, plugincap.PluginID("linapro-extlogin-core"))
-	if err != nil {
-		return "", err
-	}
-	if !enabled {
-		return "", domain.Unavailable(nil)
-	}
-	u, err := s.access.User(ctx)
-	if err != nil {
-		return "", err
-	}
-	id, err := strconv.Atoi(u)
-	if err != nil {
-		return "", domain.Denied()
-	}
-	links, err := s.identities.Linkage().ListByUser(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	prefix := s.config.AppID + ":"
-	for _, l := range links {
-		if l.Provider == Provider && strings.HasPrefix(l.Subject, prefix) {
-			value := strings.TrimPrefix(l.Subject, prefix)
-			if value != "" {
-				return value, nil
-			}
-		}
-	}
-	return "", domain.Unavailable(nil)
-}
-
 // project preserves integer fen and never exposes raw callbacks, keys or payer identity.
 func project(r *entity.Payment) Payment {
-	return Payment{Channel: Channel(r.Channel), ID: r.Id, Number: r.PaymentNo, OrderID: r.OrderId, Status: r.Status, AmountFen: r.AmountFen, PaidAt: domain.Milli(r.PaidAt)}
+	return Payment{Channel: Channel(r.Channel), ID: r.Id, Number: r.PaymentNo, OrderID: r.OrderId, Status: r.Status, Sandbox: r.IsSandbox, AmountFen: r.AmountFen, PaidAt: domain.Milli(r.PaidAt)}
 }
 
 // Create persists the recovery source before issuing external I/O, and reuses the exact live merchant number.
@@ -65,16 +29,10 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	if err != nil {
 		return Payment{}, err
 	}
-	if in.Channel != integration.ChannelJSAPI && in.Channel != integration.ChannelH5 {
+	if in.Channel != integration.ChannelWXNative && in.Channel != integration.ChannelAliWap {
 		return Payment{}, domain.Invalid()
 	}
-	var openid string
-	if in.Channel == integration.ChannelJSAPI {
-		openid, err = s.payer(ctx)
-		if err != nil {
-			return Payment{}, err
-		}
-	} else if _, err = netip.ParseAddr(in.ClientIP); err != nil {
+	if _, err = netip.ParseAddr(in.ClientIP); err != nil {
 		return Payment{}, domain.Invalid()
 	}
 	var row *entity.Payment
@@ -137,20 +95,39 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	if err != nil {
 		return Payment{}, err
 	}
-	created, err := s.remote.CreatePayment(ctx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: in.ClientIP, Number: row.PaymentNo, OpenID: openid, AmountFen: row.AmountFen, Description: "3D打印订单"})
+	return s.createAttempt(ctx, row, in.ClientIP)
+}
+
+// createAttempt is shared by customer initiation and confirmed-missing recovery; it never invents a user context or merchant number.
+func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, clientIP string) (Payment, error) {
+	created, err := s.remote.CreatePayment(ctx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: clientIP, Number: row.PaymentNo, AmountFen: row.AmountFen, Description: "3D打印订单"})
 	if err != nil {
 		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown}).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); dbErr != nil {
 			return Payment{}, domain.Database(dbErr)
 		}
 		return Payment{}, err
 	}
-	if _, err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown}).Data(do.Payment{Status: domain.Waiting, PrepayReference: created.PrepayID}).Update(); err != nil {
+	if created.Result == nil || created.Result.Number != row.PaymentNo || created.Result.AmountFen != row.AmountFen || created.PrepayID == "" || created.Result.TransactionID != created.PrepayID {
+		return Payment{}, domain.Conflict()
+	}
+	if created.Sandbox || created.Result.Sandbox {
+		if _, err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).Data(do.Payment{IsSandbox: true}).Update(); err != nil {
+			return Payment{}, domain.Database(err)
+		}
+	}
+	if err = s.ApplyPayment(ctx, *created.Result); err != nil {
+		return Payment{}, err
+	}
+	if _, err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).Data(do.Payment{PrepayReference: created.PrepayID}).Update(); err != nil {
+		return Payment{}, domain.Database(err)
+	}
+	if err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).Scan(&row); err != nil {
 		return Payment{}, domain.Database(err)
 	}
 	out := project(row)
-	out.Status = string(domain.Waiting)
-	out.Parameters = created.Parameters
-	out.H5URL = created.H5URL
+	if row.Status == string(domain.Created) || row.Status == string(domain.Waiting) || row.Status == string(domain.Unknown) {
+		out.CodeURL, out.PayURL = created.CodeURL, created.PayURL
+	}
 	return out, nil
 }
 
@@ -170,7 +147,7 @@ func (s *serviceImpl) Get(ctx context.Context, number string) (Payment, error) {
 	if row == nil {
 		return Payment{}, domain.NotFound()
 	}
-	if row.Status != string(domain.Success) && row.Status != string(domain.Closed) {
+	if row.Status != string(domain.Success) {
 		result, err := s.remote.QueryPayment(ctx, number)
 		if err != nil {
 			return Payment{}, err
@@ -206,53 +183,41 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 		if o == nil || p == nil {
 			return domain.NotFound()
 		}
+		if result.AmountFen != p.AmountFen || p.AmountFen != o.TotalAmountFen || (p.PrepayReference != "" && result.TransactionID != "" && p.PrepayReference != result.TransactionID) {
+			return domain.Conflict()
+		}
+		if result.Sandbox && !p.IsSandbox {
+			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{IsSandbox: true}).Update(); err != nil {
+				return domain.Database(err)
+			}
+		}
 		if p.Status == string(domain.Success) {
-			if result.State == string(domain.Success) && (p.ProviderTradeNo != result.TransactionID || p.AmountFen != result.AmountFen) {
+			if result.State == string(domain.Success) && p.ProviderTradeNo != result.TransactionID {
 				return domain.Conflict()
 			}
 			return nil
 		}
 		switch domain.Status(result.State) {
 		case domain.Success:
-			if result.AmountFen != p.AmountFen || result.AmountFen != o.TotalAmountFen || result.TransactionID == "" || o.Status != string(domain.PendingPayment) {
-				return domain.Conflict()
-			}
-			at := result.PaidAt
-			if at.IsZero() {
-				return domain.Invalid()
-			}
-			at = at.UTC()
-			commission, err := domain.Commission(o.GoodsAmountFen-o.DiscountAmountFen, o.CommissionRateBps)
-			if err != nil {
-				return err
-			}
-			if _, err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: domain.Success, ProviderTradeNo: result.TransactionID, PaidAt: &at, Version: gdb.Raw("version + 1")}).Update(); err != nil {
-				return domain.Database(err)
-			}
-			if _, err = dao.Order.Ctx(ctx).Where(do.Order{Id: o.Id, Version: o.Version}).Data(do.Order{Status: domain.PendingReview, PaidAt: &at, PaidAmountFen: p.AmountFen, PaidGoodsAmountFen: o.GoodsAmountFen - o.DiscountAmountFen, CommissionAmountFen: commission, Version: gdb.Raw("version + 1")}).Update(); err != nil {
-				return domain.Database(err)
-			}
-			_, err = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: o.Id, EventKey: "paid:" + p.PaymentNo, EventType: domain.EventPaid, FromStatus: o.Status, ToStatus: domain.PendingReview, ActorType: domain.ActorSystem}).Insert()
-			if err != nil {
-				return domain.Database(err)
-			}
-			return nil
+			return applyReceipt(ctx, o, p, result)
 		case domain.Closed:
 			now := utcNow()
+			if p.Status == string(domain.Closed) {
+				return nil
+			}
 			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: domain.Closed, ClosedAt: &now, Version: gdb.Raw("version + 1")}).Update(); err != nil {
 				return domain.Database(err)
 			}
 			return nil
-		case domain.Waiting, domain.Unknown, domain.Failed:
-			if p.Status == string(domain.Closed) {
+		case domain.Created, domain.Waiting, domain.Unknown, domain.Failed:
+			if p.Status == string(domain.Closed) || p.Status == string(domain.Failed) {
 				return nil
 			}
-			state := domain.Status(result.State)
-			if state == domain.Failed {
-				// PAYERROR is not proof of merchant-order closure. Keep the original active key until a verified CLOSED result.
-				state = domain.Unknown
+			message := ""
+			if result.State == string(domain.Failed) {
+				message = "支付平台已确认失败，重新付款将创建新的商户单号"
 			}
-			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: state, NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); err != nil {
+			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: domain.Status(result.State), LastError: message, NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); err != nil {
 				return domain.Database(err)
 			}
 			return nil
@@ -260,6 +225,49 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 			return domain.Conflict()
 		}
 	})
+}
+
+// applyReceipt runs under the caller's order-then-attempt locks, preserving every verified receipt while accepting commercial payment at most once.
+func applyReceipt(ctx context.Context, o *entity.Order, p *entity.Payment, result integration.PaymentResult) error {
+	if result.TransactionID == "" || result.PaidAt.IsZero() {
+		return domain.Invalid()
+	}
+	at := result.PaidAt.UTC()
+	accepted := o.Status == string(domain.PendingPayment) && o.PaidAmountFen == 0 && o.PaidAt == nil
+	note := ""
+	if !accepted {
+		note = "已核实迟到或重复收款，订单不自动恢复，请平台人工核对原交易"
+	}
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: domain.Success, ProviderTradeNo: result.TransactionID, PaidAt: &at, LastError: note, Version: gdb.Raw("version + 1")}).Update(); err != nil {
+		return domain.Database(err)
+	}
+	if !accepted {
+		detail, err := json.Marshal(struct {
+			PaymentNo         string `json:"paymentNo"`
+			ProviderPaymentID string `json:"providerPaymentId"`
+			AmountFen         int64  `json:"amountFen"`
+			ManualReview      bool   `json:"manualReview"`
+		}{p.PaymentNo, result.TransactionID, p.AmountFen, true})
+		if err != nil {
+			return domain.Database(err)
+		}
+		if _, err = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: o.Id, EventKey: "late_paid:" + p.PaymentNo, EventType: domain.EventPaid, FromStatus: o.Status, ToStatus: o.Status, ActorType: domain.ActorSystem, Note: note, Detail: string(detail)}).Insert(); err != nil {
+			return domain.Database(err)
+		}
+		logger.Warningf(ctx, "l3dp late or duplicate receipt needs reconciliation payment=%s order=%d", p.PaymentNo, o.Id)
+		return nil
+	}
+	commission, err := domain.Commission(o.GoodsAmountFen-o.DiscountAmountFen, o.CommissionRateBps)
+	if err != nil {
+		return err
+	}
+	if _, err = dao.Order.Ctx(ctx).Where(do.Order{Id: o.Id, Version: o.Version}).Data(do.Order{Status: domain.PendingReview, PaidAt: &at, PaidAmountFen: p.AmountFen, PaidGoodsAmountFen: o.GoodsAmountFen - o.DiscountAmountFen, CommissionAmountFen: commission, Version: gdb.Raw("version + 1")}).Update(); err != nil {
+		return domain.Database(err)
+	}
+	if _, err = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: o.Id, EventKey: "paid:" + p.PaymentNo, EventType: domain.EventPaid, FromStatus: o.Status, ToStatus: domain.PendingReview, ActorType: domain.ActorSystem}).Insert(); err != nil {
+		return domain.Database(err)
+	}
+	return nil
 }
 
 // Close verifies ownership and queries before and after a close, preserving any concurrently successful payment.
@@ -310,13 +318,14 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 	if result.State == string(domain.Success) {
 		return false, nil
 	}
+	if result.State == string(domain.Failed) {
+		return true, nil
+	}
 	if result.State != string(domain.Closed) {
-		if err = s.remote.ClosePayment(ctx, p.PaymentNo); err != nil {
-			return false, err
-		}
+		closeErr := s.remote.ClosePayment(ctx, p.PaymentNo)
 		result, err = s.remote.QueryPayment(ctx, p.PaymentNo)
 		if err != nil {
-			return false, err
+			return false, errors.Join(closeErr, err)
 		}
 		if result.Number != p.PaymentNo {
 			return false, domain.Conflict()
@@ -324,6 +333,12 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 		if err = s.ApplyPayment(ctx, result); err != nil {
 			return false, err
 		}
+		if result.State == string(domain.Success) {
+			return false, nil
+		}
+		if closeErr != nil && result.State != string(domain.Closed) && result.State != string(domain.Failed) {
+			return false, closeErr
+		}
 	}
-	return result.State == string(domain.Closed), nil
+	return result.State == string(domain.Closed) || result.State == string(domain.Failed), nil
 }

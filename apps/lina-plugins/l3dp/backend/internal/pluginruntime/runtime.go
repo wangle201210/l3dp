@@ -58,8 +58,8 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if shared != nil {
 		return shared, nil
 	}
-	if h == nil || h.BizCtx() == nil || h.Auth() == nil || h.Auth().Authz() == nil || h.Auth().ExternalLogin() == nil || h.Users() == nil || h.Files() == nil || h.Storage() == nil || h.Plugins() == nil {
-		return nil, gerror.New("l3dp requires official context, authorization, external login, users, files, storage and plugin governance")
+	if h == nil || h.BizCtx() == nil || h.Auth() == nil || h.Auth().Authz() == nil || h.Auth().ExternalLogin() == nil || h.Users() == nil || h.Files() == nil || h.Storage() == nil || h.Cache() == nil || h.Lock() == nil || h.Plugins() == nil {
+		return nil, gerror.New("l3dp requires official context, authorization, external login, users, files, storage, cache, lock and plugin governance")
 	}
 	cfg := h.Plugins().Config()
 	if cfg == nil {
@@ -69,7 +69,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	remote, err := integration.New(protocolConfig, nil)
+	remote, err := integration.New(protocolConfig, nil, h.Cache(), h.Lock())
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +113,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err = cfg.Scan(ctx, "payment", &paymentConfig); err != nil {
 		return nil, err
 	}
-	paymentConfig.AppID = protocolConfig.Wechat.AppID
-	p, err := payment.New(a, remote, ids, h.Plugins(), paymentConfig)
+	p, err := payment.New(a, remote, paymentConfig)
 	if err != nil {
 		return nil, err
 	}

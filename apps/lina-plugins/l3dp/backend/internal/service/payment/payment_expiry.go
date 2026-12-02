@@ -37,7 +37,7 @@ func (s *serviceImpl) expireDue(ctx context.Context, limit int) error {
 // expireOrder performs remote work before the final order-first transaction and retains original merchant numbers.
 func (s *serviceImpl) expireOrder(ctx context.Context, id int64) error {
 	var attempts []*entity.Payment
-	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereNot("status", domain.Closed).OrderAsc("id").Limit(10).Scan(&attempts); err != nil {
+	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).OrderAsc("id").Limit(10).Scan(&attempts); err != nil {
 		return domain.Database(err)
 	}
 	for _, attempt := range attempts {
@@ -65,7 +65,7 @@ func cancelExpired(ctx context.Context, id int64) error {
 		if order.Status != string(domain.PendingPayment) || order.PaymentExpiresAt == nil || order.PaymentExpiresAt.After(utcNow()) {
 			return nil
 		}
-		open, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereNot("status", domain.Closed).Count()
+		open, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).Count()
 		if err != nil {
 			return domain.Database(err)
 		}

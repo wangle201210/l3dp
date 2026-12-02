@@ -1,23 +1,28 @@
-# Deployment values only. Never commit real app secrets, API v3 keys, merchant private keys or SF checkwords.
+# Deployment values only. Never commit real app secrets, Sanrun signing keys, tokens or SF checkwords.
 integration:
   timeout: "15s"
+  sanrun:
+    baseUrl: "https://apipay.sanrun.fun"
+    # Open-platform credentials used only by the backend to obtain its application token.
+    appKey: ""
+    appSecret: ""
+    # Payment application ID (distinct from appKey), merchant number and HMAC signing secret.
+    appId: ""
+    merchantNo: ""
+    signSecret: ""
+    # Both may use https://YOUR_DOMAIN/x/l3dp/api/v1/callbacks/sanrun.
+    paymentNotifyUrl: ""
+    refundNotifyUrl: ""
+    # Fixed deployment-owned return page, e.g. https://YOUR_DOMAIN/x/l3dp/h5.
+    returnUrl: ""
+    # True means the entire application is a separate sandbox: every receipt remains marked as test data.
+    # Production false rejects sandbox credentials. Never mix the two application types.
+    sandboxMode: false
+  # Optional WeChat login only. Payments do not use the public-account identity.
   wechat:
     appId: ""
     appSecret: ""
-    merchantId: ""
-    merchantSerial: ""
-    merchantPrivateKeyFile: ""
-    apiV3Key: ""
-    # Platform certificate serial or WeChat public-key ID => deployment-owned PEM path.
-    # Keep current and next trusted keys during a platform rotation.
-    platformKeyFiles: {}
-    paymentNotifyUrl: ""
-    refundNotifyUrl: ""
-    apiBaseUrl: "https://api.mch.weixin.qq.com"
     identityBaseUrl: "https://api.weixin.qq.com"
-    # Deployment-owned Wap scene; H5 payment remains unavailable until both are set.
-    h5SceneName: ""
-    h5SiteUrl: ""
   sf:
     partnerId: ""
     checkword: ""

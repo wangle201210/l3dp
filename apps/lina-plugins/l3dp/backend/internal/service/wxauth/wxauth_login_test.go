@@ -9,7 +9,6 @@ import (
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/service/integration"
-	"lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
 
@@ -82,14 +81,14 @@ func TestLoginTrustBoundaries(t *testing.T) {
 			}}
 			owner := identityOwner{prepare: func(_ context.Context, in extidcap.LoginPrepareInput) (*extidcap.LoginPrepareResult, error) {
 				prepared++
-				if in.Identity == nil || in.Identity.Provider != payment.Provider || in.Identity.Subject != "wx-app:verified-openid" || in.Identity.AppContext != "wx-app" || in.Identity.PluginID != "l3dp" || !in.AllowAutoProvision || len(in.Identity.SecondarySubjects) != 1 || in.Identity.SecondarySubjects[0].Value != "verified-unionid" {
+				if in.Identity == nil || in.Identity.Provider != Provider || in.Identity.Subject != "wx-app:verified-openid" || in.Identity.AppContext != "wx-app" || in.Identity.PluginID != "l3dp" || !in.AllowAutoProvision || len(in.Identity.SecondarySubjects) != 1 || in.Identity.SecondarySubjects[0].Value != "verified-unionid" {
 					t.Fatalf("unverified or unscoped identity: %+v", in)
 				}
 				return &extidcap.LoginPrepareResult{Outcome: scenario.outcome, UserID: 1}, nil
 			}}
 			host := hostSession{login: func(_ context.Context, in extlogin.LoginInput) (*extlogin.LoginOutput, error) {
 				exchanged++
-				if in.Provider != payment.Provider || in.Subject != "wx-app:verified-openid" || in.AllowAutoProvision {
+				if in.Provider != Provider || in.Subject != "wx-app:verified-openid" || in.AllowAutoProvision {
 					t.Fatalf("host exchange bypassed owner preparation: %+v", in)
 				}
 				return &extlogin.LoginOutput{AccessToken: "host-access", RefreshToken: "host-refresh", PreToken: scenario.preToken}, nil

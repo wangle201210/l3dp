@@ -1,12 +1,12 @@
-// Package protocol implements verified WeChat Pay v3 and SF standard-service protocol clients.
+// Package protocol implements Sanrun payment, official-account OAuth and SF standard-service protocol clients.
 // It owns no authentication sessions, business database records, retries or order state transitions.
 package protocol
 
 import (
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/cachecap"
+	"lina-core/pkg/plugin/capability/lockcap"
 	"net/http"
 	"time"
 )
@@ -14,27 +14,30 @@ import (
 // Config contains deployment-owned endpoints and credentials. Missing integration credentials fail closed at call time.
 type Config struct {
 	Wechat  WechatConfig  `json:"wechat"`
+	Sanrun  SanrunConfig  `json:"sanrun"`
 	SF      SFConfig      `json:"sf"`
 	Timeout time.Duration `json:"timeout"`
 }
 
-// WechatConfig supplies an ordinary merchant app, signing key and explicitly trusted platform verification keys.
+// WechatConfig supplies only official-account OAuth identity settings, independently from payment.
 type WechatConfig struct {
-	AppID                  string            `json:"appId"`
-	AppSecret              string            `json:"appSecret"`
-	MerchantID             string            `json:"merchantId"`
-	MerchantSerial         string            `json:"merchantSerial"`
-	MerchantPrivateKeyPEM  string            `json:"merchantPrivateKeyPem"`
-	MerchantPrivateKeyFile string            `json:"merchantPrivateKeyFile"`
-	APIv3Key               string            `json:"apiV3Key"`
-	PlatformKeys           map[string]string `json:"platformKeys"`
-	PlatformKeyFiles       map[string]string `json:"platformKeyFiles"`
-	PaymentNotifyURL       string            `json:"paymentNotifyUrl"`
-	RefundNotifyURL        string            `json:"refundNotifyUrl"`
-	APIBaseURL             string            `json:"apiBaseUrl"`
-	IdentityBaseURL        string            `json:"identityBaseUrl"`
-	H5SceneName            string            `json:"h5SceneName"`
-	H5SiteURL              string            `json:"h5SiteUrl"`
+	AppID           string `json:"appId"`
+	AppSecret       string `json:"appSecret"`
+	IdentityBaseURL string `json:"identityBaseUrl"`
+}
+
+// SanrunConfig holds the two authentication layers and fixed deployment-owned callback/return targets.
+type SanrunConfig struct {
+	BaseURL          string `json:"baseUrl"`
+	AppKey           string `json:"appKey"`
+	AppSecret        string `json:"appSecret"`
+	AppID            string `json:"appId"`
+	MerchantNo       string `json:"merchantNo"`
+	SignSecret       string `json:"signSecret"`
+	PaymentNotifyURL string `json:"paymentNotifyUrl"`
+	RefundNotifyURL  string `json:"refundNotifyUrl"`
+	ReturnURL        string `json:"returnUrl"`
+	SandboxMode      bool   `json:"sandboxMode"`
 }
 
 // SFConfig supplies the partner digital-signature credentials and contracted account/product settings.
@@ -56,34 +59,37 @@ type Identity struct {
 type PaymentChannel string
 
 const (
-	ChannelJSAPI PaymentChannel = "jsapi"
-	ChannelH5    PaymentChannel = "h5"
+	ChannelWXNative PaymentChannel = "wx_native"
+	ChannelAliWap   PaymentChannel = "ali_wap"
 )
 
 // PaymentRequest is populated only from a persisted local commercial order.
 type PaymentRequest struct {
 	Number      string
 	Channel     PaymentChannel
-	OpenID      string
 	ClientIP    string
 	AmountFen   int64
 	Description string
 }
 
-// PaymentCreated contains the official prepay reference and JSAPI parameters to sign client invocation.
+// PaymentCreated holds a gateway identity, validated browser credential and verified gateway state.
 type PaymentCreated struct {
-	PrepayID   string
-	Parameters map[string]string
-	H5URL      string
+	PrepayID string
+	CodeURL  string
+	PayURL   string
+	Sandbox  bool
+	Result   *PaymentResult
 }
 
 // PaymentResult is a verified provider projection; State is normalized to the plugin's business machine vocabulary.
 type PaymentResult struct {
+	Sandbox       bool
 	Number        string
 	State         string
 	TransactionID string
 	AmountFen     int64
-	PaidAt        time.Time
+	// PaidAt is this system's verification-observation time, not an undocumented provider occurrence time.
+	PaidAt time.Time
 }
 
 // RefundRequest allows only a full original-amount refund, with one stable merchant refund number.
@@ -98,10 +104,13 @@ type RefundRequest struct {
 type RefundResult struct {
 	Number        string
 	PaymentNumber string
-	State         string
-	RefundID      string
-	AmountFen     int64
-	RefundedAt    time.Time
+	// PaymentID is the gateway payOrderId when notifications do not carry the original merchant payment number.
+	PaymentID string
+	State     string
+	RefundID  string
+	AmountFen int64
+	// RefundedAt is this system's verification-observation time; callers preserve their first observation.
+	RefundedAt time.Time
 }
 
 // ShipmentRequest supplies official contact/package values from server-owned snapshots, never caller-assigned waybill numbers.
@@ -136,17 +145,20 @@ type ShipmentEvent struct {
 	Description string
 }
 
-// Client keeps one startup-created HTTP client and immutable parsed verification keys.
+// Client shares startup-owned HTTP, governed cache and distributed lock capabilities.
+// Tokens are lossy acceleration data; order/refund authority remains with the caller's ledger and authenticated gateway.
 type Client struct {
-	config               Config
-	http                 *http.Client
-	merchantKey          *rsa.PrivateKey
-	platformKeys         map[string]*rsa.PublicKey
-	platformCertificates map[string]*x509.Certificate
+	config Config
+	http   *http.Client
+	cache  cachecap.Service
+	lock   lockcap.Service
 }
 
-// New initializes protocol clients with explicit HTTP injection for tests and shared startup ownership.
-func New(config Config, client *http.Client) (*Client, error) {
+// New validates startup dependencies and transport. Missing provider credentials fail closed when used.
+func New(config Config, client *http.Client, cache cachecap.Service, lock lockcap.Service) (*Client, error) {
+	if cache == nil || lock == nil {
+		return nil, gerror.New("integration requires host cache and lock capabilities")
+	}
 	if config.Timeout <= 0 {
 		config.Timeout = 15 * time.Second
 	}
@@ -158,11 +170,11 @@ func New(config Config, client *http.Client) (*Client, error) {
 		transport.Timeout = config.Timeout
 	}
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if config.Wechat.APIBaseURL == "" {
-		config.Wechat.APIBaseURL = "https://api.mch.weixin.qq.com"
-	}
 	if config.Wechat.IdentityBaseURL == "" {
 		config.Wechat.IdentityBaseURL = "https://api.weixin.qq.com"
+	}
+	if config.Sanrun.BaseURL == "" {
+		config.Sanrun.BaseURL = "https://apipay.sanrun.fun"
 	}
 	if config.SF.BaseURL == "" {
 		config.SF.BaseURL = "https://sfapi.sf-express.com/std/service"
@@ -170,12 +182,8 @@ func New(config Config, client *http.Client) (*Client, error) {
 	if config.SF.PayMethod == 0 {
 		config.SF.PayMethod = 1
 	}
-	if !safeEndpoint(config.Wechat.APIBaseURL) || !safeEndpoint(config.Wechat.IdentityBaseURL) || !safeEndpoint(config.SF.BaseURL) {
+	if !safeEndpoint(config.Wechat.IdentityBaseURL) || !safeEndpoint(config.Sanrun.BaseURL) || !safeEndpoint(config.SF.BaseURL) {
 		return nil, gerror.New("integration endpoints require HTTPS, except loopback test servers")
 	}
-	s := &Client{config: config, http: &transport, platformKeys: make(map[string]*rsa.PublicKey), platformCertificates: make(map[string]*x509.Certificate)}
-	if err := s.loadWechatKeys(); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return &Client{config: config, http: &transport, cache: cache, lock: lock}, nil
 }

@@ -25,12 +25,12 @@ type RefundColumns struct {
 	OrderId          string // 订单一笔全额退款；重试复用原记录
 	PaymentId        string // 原成功支付记录
 	RefundNo         string // 平台退款单号，重试不变
-	ProviderRefundNo string // 微信退款号
+	ProviderRefundNo string // 经应用及商户验证的三润退款订单标识
 	AmountFen        string // 原支付全额，含已收运费和加急费
 	ReasonType       string // before_review_cancel、review_rejected
 	Reason           string // 退款原因
 	Status           string // pending、processing、unknown、success、failed
-	RefundedAt       string // 退款确认成功时间
+	RefundedAt       string // 本系统首次核实原单全额退款成功的时刻
 	LastError        string // 第三方错误或查询信息
 	NextActionAt     string // 宿主调度器下次查询或重试的时刻
 	AttemptCount     string // 本业务操作尝试次数；通用执行记录由宿主任务日志负责

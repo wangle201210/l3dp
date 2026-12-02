@@ -1,9 +1,11 @@
-// Package integration exposes the printing plugin's verified WeChat Pay and SF protocol contract.
+// Package integration exposes the printing plugin's Sanrun payment, OAuth identity and SF protocol contract.
 // Its private protocol component owns HTTP, encoding and cryptography; callers own authorization, persistence and retries.
 package integration
 
 import (
 	"context"
+	"lina-core/pkg/plugin/capability/cachecap"
+	"lina-core/pkg/plugin/capability/lockcap"
 	"net/http"
 
 	"lina-plugin-l3dp/backend/internal/service/integration/internal/protocol"
@@ -12,8 +14,11 @@ import (
 // Config defines deployment configuration.
 type Config = protocol.Config
 
-// WechatConfig defines WeChat application and merchant configuration.
+// WechatConfig defines official-account OAuth identity settings.
 type WechatConfig = protocol.WechatConfig
+
+// SanrunConfig defines the payment gateway authentication and fixed callback targets.
+type SanrunConfig = protocol.SanrunConfig
 
 // SFConfig defines SF partner configuration.
 type SFConfig = protocol.SFConfig
@@ -25,14 +30,14 @@ type Identity = protocol.Identity
 type PaymentChannel = protocol.PaymentChannel
 
 const (
-	ChannelJSAPI PaymentChannel = protocol.ChannelJSAPI
-	ChannelH5    PaymentChannel = protocol.ChannelH5
+	ChannelWXNative PaymentChannel = protocol.ChannelWXNative
+	ChannelAliWap   PaymentChannel = protocol.ChannelAliWap
 )
 
 // PaymentRequest defines persisted merchant payment request.
 type PaymentRequest = protocol.PaymentRequest
 
-// PaymentCreated defines verified prepay reference and client parameters.
+// PaymentCreated defines verified gateway reference, safe client URLs and initial financial state.
 type PaymentCreated = protocol.PaymentCreated
 
 // PaymentResult defines verified payment facts.
@@ -57,7 +62,7 @@ type ShipmentEvent = protocol.ShipmentEvent
 type Service interface {
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
-	// CreatePayment signs an ordinary-merchant JSAPI or H5 transaction and verifies the response before returning invocation data.
+	// CreatePayment signs an ordinary-merchant WX_NATIVE or ALI_WAP transaction and verifies the response before returning invocation data.
 	CreatePayment(context.Context, PaymentRequest) (PaymentCreated, error)
 	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state.
 	QueryPayment(context.Context, string) (PaymentResult, error)
@@ -73,9 +78,9 @@ type Service interface {
 	QueryShipment(context.Context, string) (ShipmentResult, error)
 	// CancelShipment requests official cancellation and returns success only after provider acceptance.
 	CancelShipment(context.Context, string) (ShipmentResult, error)
-	// VerifyPayment validates signed headers, decrypts AES-GCM resource and verifies the configured app/merchant.
+	// VerifyPayment validates all nonempty string fields including unknown fields with HMAC and verifies orderType/app/merchant.
 	VerifyPayment(context.Context, http.Header, []byte) (PaymentResult, error)
-	// VerifyRefund validates signed headers and decrypts the official refund resource.
+	// VerifyRefund validates the refund HMAC projection, retaining its gateway PaymentID for ledger correlation.
 	VerifyRefund(context.Context, http.Header, []byte) (RefundResult, error)
 	// VerifyShipment rejects unverified SF pushes: public RoutePushService has no universally specified signature contract.
 	VerifyShipment(context.Context, http.Header, []byte) (ShipmentResult, error)
@@ -89,8 +94,8 @@ type serviceImpl struct {
 var _ Service = (*serviceImpl)(nil)
 
 // New creates the startup-owned protocol client with explicit HTTP injection; missing credentials fail closed when used.
-func New(config Config, client *http.Client) (Service, error) {
-	provider, err := protocol.New(config, client)
+func New(config Config, client *http.Client, cache cachecap.Service, lock lockcap.Service) (Service, error) {
+	provider, err := protocol.New(config, client, cache, lock)
 	if err != nil {
 		return nil, err
 	}

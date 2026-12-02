@@ -5,12 +5,14 @@ import {
   Button,
   Card,
   Empty,
+  Descriptions,
   Flex,
   Form,
   Input,
   Modal,
   Pagination,
   Popconfirm,
+  QRCode,
   Rate,
   Select,
   Spin,
@@ -24,8 +26,15 @@ import {
   ArrowRightOutlined,
   ReloadOutlined,
 } from "@ant-design/icons-vue";
-import { api, date, errorText, go, key, label, money, wechat } from "../client";
-import type { OrderDetail, OrderPage, Payment, Shipment } from "../types";
+import { api, date, errorText, go, label, money } from "../client";
+import { paymentCredentialURL, validatePayment } from "../payment";
+import type {
+  OrderDetail,
+  OrderPage,
+  Payment,
+  PaymentChannel,
+  Shipment,
+} from "../types";
 const props = defineProps<{ orderId: number }>();
 const page = ref(1),
   status = ref(""),
@@ -36,6 +45,11 @@ const page = ref(1),
   acting = ref(false),
   error = ref(""),
   paymentNotice = ref("");
+const paymentOpen = ref(false),
+  payment = ref<Payment | null>(null),
+  paymentError = ref(""),
+  paymentCodeUrl = ref(""),
+  activeChannel = ref<PaymentChannel | null>(null);
 const reviewOpen = ref(false),
   review = reactive({ score: 5, content: "" }),
   reviewError = ref(""),
@@ -113,79 +127,122 @@ async function action(type: "refund" | "complete" | "cancel") {
     acting.value = false;
   }
 }
+function openPayment() {
+  paymentError.value = "";
+  paymentOpen.value = true;
+}
+function pendingPaymentNotice(value: Payment) {
+  const prefix = value.sandbox
+    ? "沙箱／测试支付，仅用于验证，不会调起真实支付应用。"
+    : "";
+  const notice =
+    value.status === "created"
+      ? "支付请求已受理，付款信息正在生成，请稍后查询，请勿重复支付。"
+      : value.status === "closed"
+        ? "本次支付已关闭。若仍需付款，请重新选择支付方式。"
+        : value.status === "failed"
+          ? "本次支付未成功，请查询确认后重新选择支付方式。"
+          : value.status === "unknown"
+            ? "付款结果暂未确认，请稍后查询，请勿重复支付。"
+            : value.status === "success"
+              ? "收款结果正在同步，请稍后查询订单，请勿重复支付。"
+              : "暂未确认付款成功；如已付款，请稍后再次查询，请勿重复支付。";
+  return prefix + notice;
+}
+function confirmedPaymentNotice() {
+  const prefix = payment.value?.sandbox ? "沙箱／测试支付。" : "";
+  return (
+    prefix +
+    (order.value?.status === "pending_review"
+      ? "服务端已确认收款，请等待人工审图。"
+      : "服务端已确认收款，订单状态已更新。")
+  );
+}
 async function checkPayment() {
-  if (!props.orderId) return;
+  if (!order.value || acting.value) return;
   acting.value = true;
   error.value = "";
+  paymentError.value = "";
   try {
     const number = sessionStorage.getItem(`l3dp.h5.payment.${props.orderId}`);
-    if (number)
-      await api<Payment>(`customer/payments/${encodeURIComponent(number)}`);
+    if (number) {
+      const latest = await api<Payment>(
+        `customer/payments/${encodeURIComponent(number)}`,
+      );
+      validatePayment(
+        latest,
+        order.value.id,
+        order.value.totalAmountFen,
+        payment.value?.channel,
+      );
+      if (latest.paymentNo !== number)
+        throw new Error("付款信息与当前订单不一致，请刷新后重试。");
+      // A query carries facts, not a fresh launch credential. Never turn a test credential into a live one.
+      if (
+        payment.value?.paymentNo === latest.paymentNo &&
+        payment.value.sandbox
+      )
+        latest.sandbox = true;
+      payment.value = latest;
+      if (!["created", "waiting"].includes(latest.status) || latest.sandbox)
+        paymentCodeUrl.value = "";
+    }
     await load();
-    paymentNotice.value = order.value?.paidAt
-      ? "服务端已确认收款，请等待人工审图。"
-      : "暂未确认付款成功；如已付款，请稍后再次查询，请勿重复支付。";
+    if (order.value?.paidAt) {
+      paymentNotice.value = confirmedPaymentNotice();
+      paymentCodeUrl.value = "";
+      paymentOpen.value = false;
+    } else
+      paymentNotice.value = payment.value
+        ? pendingPaymentNotice(payment.value)
+        : "暂未确认付款成功；如已付款，请稍后再次查询，请勿重复支付。";
   } catch (e) {
-    error.value = errorText(e);
+    if (paymentOpen.value) paymentError.value = errorText(e);
+    else error.value = errorText(e);
   } finally {
     acting.value = false;
   }
 }
-async function pay() {
+async function pay(channel: PaymentChannel) {
   if (!order.value || acting.value) return;
   acting.value = true;
-  error.value = "";
+  activeChannel.value = channel;
+  paymentError.value = "";
   paymentNotice.value = "";
+  paymentCodeUrl.value = "";
   try {
-    const payment = await api<Payment>(
+    const created = await api<Payment>(
       `customer/orders/${order.value.id}/payment`,
-      { method: "POST", body: { channel: wechat ? "jsapi" : "h5" } },
+      { method: "POST", body: { channel } },
     );
-    const number = payment.paymentNo || payment.number;
-    if (number)
-      sessionStorage.setItem(`l3dp.h5.payment.${order.value.id}`, number);
-    if (payment.status === "success") {
+    validatePayment(
+      created,
+      order.value.id,
+      order.value.totalAmountFen,
+      channel,
+    );
+    payment.value = created;
+    sessionStorage.setItem(
+      `l3dp.h5.payment.${order.value.id}`,
+      created.paymentNo,
+    );
+    if (created.status === "success") {
       await load();
+      if (order.value?.paidAt) {
+        paymentOpen.value = false;
+        paymentNotice.value = confirmedPaymentNotice();
+      } else paymentNotice.value = pendingPaymentNotice(created);
       return;
     }
-    if (wechat) {
-      const bridge = (
-        window as unknown as {
-          WeixinJSBridge?: {
-            invoke: (
-              name: string,
-              parameters: Payment["parameters"],
-              callback: (response: { err_msg: string }) => void,
-            ) => void;
-          };
-        }
-      ).WeixinJSBridge;
-      if (!bridge || !payment.parameters?.paySign)
-        throw new Error("微信支付尚未就绪，请在微信内重新打开页面后重试。");
-      await new Promise<void>((resolve) =>
-        bridge.invoke(
-          "getBrandWCPayRequest",
-          payment.parameters,
-          (response) => {
-            paymentNotice.value = response.err_msg.includes("cancel")
-              ? "已取消支付，订单仍保留。"
-              : "正在核实付款结果，请以服务端查询为准。";
-            resolve();
-          },
-        ),
-      );
-      if (number) await api(`customer/payments/${encodeURIComponent(number)}`);
-      await load();
-    } else {
-      if (!payment.h5Url) throw new Error("微信支付暂不可用，请稍后重试。");
-      const url = new URL(payment.h5Url);
-      if (url.protocol !== "https:" || url.hostname !== "wx.tenpay.com")
-        throw new Error("支付地址校验失败，请联系客服。");
-      url.searchParams.set("redirect_url", location.href);
-      location.assign(url.href);
+    if (created.sandbox || created.status !== "waiting") {
+      paymentNotice.value = pendingPaymentNotice(created);
+      return;
     }
+    const url = paymentCredentialURL(created);
+    if (channel === "wx_native") paymentCodeUrl.value = url;
+    else location.assign(url);
   } catch (e) {
-    error.value = errorText(e);
+    paymentError.value = errorText(e);
   } finally {
     acting.value = false;
   }
@@ -233,7 +290,7 @@ onMounted(async () => {
       show-icon
       data-testid="l3dp-h5-order-error"
     /><Alert
-      v-if="paymentNotice"
+      v-if="paymentNotice && !paymentOpen"
       :message="paymentNotice"
       :type="order?.paidAt ? 'success' : 'info'"
       show-icon
@@ -355,9 +412,12 @@ onMounted(async () => {
                 type="primary"
                 :loading="acting"
                 data-testid="l3dp-h5-detail-payment"
-                @click="pay"
-                >立即支付 {{ money(order.totalAmountFen) }}</Button
-              ><Button :loading="acting" @click="checkPayment"
+                @click="openPayment"
+                >选择支付方式 {{ money(order.totalAmountFen) }}</Button
+              ><Button
+                :loading="acting"
+                data-testid="l3dp-h5-detail-payment-query"
+                @click="checkPayment"
                 >查询付款结果</Button
               ><Popconfirm
                 title="取消这个未付款订单？"
@@ -490,6 +550,82 @@ onMounted(async () => {
           </div>
         </div>
       </template> </Spin
+    ><Modal
+      v-model:open="paymentOpen"
+      title="支付订单"
+      :footer="null"
+      :closable="!acting"
+      :mask-closable="!acting"
+      :keyboard="!acting"
+      ><Flex v-if="order" vertical gap="middle">
+        <Alert
+          v-if="paymentError"
+          :message="paymentError"
+          type="error"
+          show-icon
+          data-testid="l3dp-h5-payment-error"
+        />
+        <Alert
+          v-if="paymentNotice"
+          :message="paymentNotice"
+          :type="payment?.sandbox ? 'warning' : 'info'"
+          show-icon
+          data-testid="l3dp-h5-payment-notice"
+        />
+        <Descriptions :column="1" size="small" bordered>
+          <Descriptions.Item label="订单号">{{
+            order.orderNo
+          }}</Descriptions.Item>
+          <Descriptions.Item label="应付金额"
+            ><strong data-testid="l3dp-h5-payment-amount">{{
+              money(order.totalAmountFen)
+            }}</strong></Descriptions.Item
+          >
+          <Descriptions.Item v-if="payment" label="支付单号">{{
+            payment.paymentNo
+          }}</Descriptions.Item>
+        </Descriptions>
+        <Flex gap="small" wrap="wrap">
+          <Button
+            type="primary"
+            :loading="acting && activeChannel === 'wx_native'"
+            :disabled="acting"
+            data-testid="l3dp-h5-payment-wx-native"
+            @click="pay('wx_native')"
+            >微信扫码支付</Button
+          >
+          <Button
+            :loading="acting && activeChannel === 'ali_wap'"
+            :disabled="acting"
+            data-testid="l3dp-h5-payment-ali-wap"
+            @click="pay('ali_wap')"
+            >支付宝网页支付</Button
+          >
+        </Flex>
+        <template v-if="paymentCodeUrl && !payment?.sandbox">
+          <Flex justify="center"
+            ><QRCode
+              type="svg"
+              :value="paymentCodeUrl"
+              data-testid="l3dp-h5-payment-qrcode"
+          /></Flex>
+          <Alert
+            type="info"
+            show-icon
+            message="请使用另一台设备上的微信扫描二维码。"
+            description="展示二维码或返回网页都不代表付款成功，请查询付款结果。"
+          />
+        </template>
+        <Flex gap="small" wrap="wrap">
+          <Button
+            :loading="acting"
+            data-testid="l3dp-h5-payment-query"
+            @click="checkPayment"
+            >查询付款结果</Button
+          >
+          <Button :disabled="acting" @click="paymentOpen = false">关闭</Button>
+        </Flex>
+      </Flex> </Modal
     ><Modal
       v-model:open="reviewOpen"
       title="评价这次打印"

@@ -320,3 +320,114 @@ test("material unit prices preserve fractional fen without rounding", () => {
     );
   }
 });
+
+// These projections validate the client boundary only. No provider or financial transaction is invoked.
+const paymentSource = new URL(
+  "../../frontend/client/payment.ts",
+  import.meta.url,
+);
+const paymentExports = {};
+vm.runInNewContext(
+  ts.transpileModule(readFileSync(paymentSource, "utf8"), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+    },
+  }).outputText,
+  { exports: paymentExports, URL },
+  { filename: fileURLToPath(paymentSource) },
+);
+const paymentProjection = {
+  id: 1,
+  paymentNo: "CLIENT_BOUNDARY_ONLY",
+  orderId: 7,
+  channel: "wx_native",
+  status: "waiting",
+  amountFen: 1234,
+  paidAt: 0,
+  sandbox: false,
+  codeUrl: "weixin://wxpay/bizpayurl?pr=NOT_A_REAL_PAYMENT",
+};
+
+test("payment credentials are bound to the selected order, exact fen and channel", () => {
+  assert.doesNotThrow(() =>
+    paymentExports.validatePayment(paymentProjection, 7, 1234, "wx_native"),
+  );
+  for (const changed of [
+    { orderId: 8 },
+    { amountFen: 1235 },
+    { amountFen: 12.34 },
+    { amountFen: 0 },
+    { amountFen: Number.MAX_SAFE_INTEGER + 1 },
+    { paymentNo: "" },
+    { channel: "ali_wap" },
+    { status: "unverified-success" },
+    { sandbox: undefined },
+  ])
+    assert.throws(() =>
+      paymentExports.validatePayment(
+        { ...paymentProjection, ...changed },
+        7,
+        1234,
+        "wx_native",
+      ),
+    );
+});
+
+test("payment URL validation rejects arbitrary redirects, HTML and application schemes", () => {
+  assert.equal(
+    paymentExports.paymentCredentialURL(paymentProjection),
+    paymentProjection.codeUrl,
+  );
+  for (const codeUrl of [
+    "javascript:alert(1)",
+    "https://wxpay/bizpayurl?pr=fake",
+    "weixin://other/bizpayurl?pr=fake",
+    "weixin://wxpay/other?pr=fake",
+    "weixin://wxpay/bizpayurl?pr=",
+    "weixin://user@wxpay/bizpayurl?pr=fake",
+    "weixin://wxpay:123/bizpayurl?pr=fake",
+    "weixin://wxpay/bizpayurl?pr=fake#fragment",
+  ])
+    assert.throws(() =>
+      paymentExports.paymentCredentialURL({ ...paymentProjection, codeUrl }),
+    );
+  for (const hostname of ["openapi.alipay.com", "mapi.alipay.com"])
+    assert.equal(
+      paymentExports.paymentCredentialURL({
+        ...paymentProjection,
+        channel: "ali_wap",
+        payUrl: `https://${hostname}/gateway.do?out_trade_no=UI_ONLY`,
+      }),
+      `https://${hostname}/gateway.do?out_trade_no=UI_ONLY`,
+    );
+  for (const payUrl of [
+    '<form action="https://openapi.alipay.com/gateway.do"></form>',
+    "javascript:alert(1)",
+    "http://openapi.alipay.com/gateway.do",
+    "https://openapi.alipay.com.attacker.test/gateway.do",
+    "https://openapi.alipay.com@attacker.test/gateway.do",
+    "https://attacker@openapi.alipay.com/gateway.do",
+    "https://openapi.alipay.com:8443/gateway.do",
+    "https://openapi.alipay.com/other",
+    "https://openapi.alipay.com/gateway.do#fragment",
+  ])
+    assert.throws(() =>
+      paymentExports.paymentCredentialURL({
+        ...paymentProjection,
+        channel: "ali_wap",
+        payUrl,
+      }),
+    );
+  for (const channel of ["wx_native", "ali_wap"])
+    assert.throws(
+      () =>
+        paymentExports.paymentCredentialURL({
+          ...paymentProjection,
+          channel,
+          sandbox: true,
+          payUrl: "https://openapi.alipay.com/gateway.do?test=1",
+        }),
+      /沙箱／测试支付/,
+    );
+});

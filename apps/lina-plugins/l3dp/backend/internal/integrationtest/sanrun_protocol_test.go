@@ -1,0 +1,247 @@
+// This file connects the production Sanrun token/HMAC HTTP client to the real PostgreSQL payment/refund lifecycle.
+// Its loopback gateway uses only test credentials and already-documented wire fields; no external network or real funds are involved.
+
+package integrationtest
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"lina-core/pkg/plugin/capability/cachecap"
+	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/service/integration"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
+)
+
+// gatewayTokenCache is an explicitly constructed owner-capability fixture, never a production cache implementation.
+type gatewayTokenCache struct {
+	cachecap.Service
+	mu    sync.Mutex
+	items map[string]cachecap.CacheItem
+}
+
+func (c *gatewayTokenCache) Get(_ context.Context, namespace, key string) (*cachecap.CacheItem, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	item, ok := c.items[namespace+":"+key]
+	return &item, ok, nil
+}
+func (c *gatewayTokenCache) Set(_ context.Context, namespace, key, value string, ttl time.Duration) (*cachecap.CacheItem, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	expires := time.Now().Add(ttl)
+	item := cachecap.CacheItem{Key: key, Value: value, ExpireAt: &expires}
+	c.items[namespace+":"+key] = item
+	return &item, nil
+}
+
+// gatewayTokenLock validates owner ticket reuse for the single-test token refresh.
+type gatewayTokenLock struct{ lockcap.Service }
+
+func (gatewayTokenLock) Acquire(context.Context, lockcap.AcquireInput) (*lockcap.AcquireOutput, error) {
+	return &lockcap.AcquireOutput{Acquired: true, Ticket: "fixture-ticket"}, nil
+}
+func (gatewayTokenLock) Release(_ context.Context, in lockcap.ReleaseInput) error {
+	if in.Ticket != "fixture-ticket" {
+		return domain.Conflict()
+	}
+	return nil
+}
+
+// gatewayMAC reproduces only the public wire signature in an independent HTTP peer.
+func gatewayMAC(secret, message string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(message))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// gatewayNotification signs every nonempty original string, including an extra field that must not be silently dropped.
+func gatewayNotification(t *testing.T, fields map[string]string) []byte {
+	t.Helper()
+	keys := make([]string, 0, len(fields))
+	for k, v := range fields {
+		if k != "sign" && v != "" {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+fields[k])
+	}
+	fields["sign"] = gatewayMAC("fixture-sign-secret", strings.Join(parts, "&"))
+	body, err := json.Marshal(fields)
+	requireNoError(t, err)
+	return body
+}
+
+// TestSanrunHTTPToPostgresLifecycle proves real wire signatures, cached tokens, verified callbacks, exact amounts and full refund persistence together.
+func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		var (
+			mu                                               sync.Mutex
+			tokenCalls, createCalls, queryCalls, refundCalls int
+			merchantNumber, refundNumber                     string
+			paid                                             bool
+			nonces                                           = make(map[string]bool)
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read gateway request: %v", err)
+				w.WriteHeader(400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			write := func(v any) {
+				if err := json.NewEncoder(w).Encode(v); err != nil {
+					t.Errorf("encode test gateway: %v", err)
+				}
+			}
+			if r.URL.Path == "/oauth/token" {
+				var credentials struct {
+					AppKey    string `json:"appKey"`
+					AppSecret string `json:"appSecret"`
+				}
+				if json.Unmarshal(body, &credentials) != nil || credentials.AppKey != "fixture-key" || credentials.AppSecret != "fixture-secret" {
+					t.Error("wrong token credentials")
+					w.WriteHeader(401)
+					return
+				}
+				tokenCalls++
+				write(map[string]any{"accessToken": "fixture-token", "tokenType": "app", "expiresIn": 3600})
+				return
+			}
+			ts, nonce := r.Header.Get("X-Pay-Timestamp"), r.Header.Get("X-Pay-Nonce")
+			signed := strings.Join([]string{"fixture-app", ts, nonce, r.Method, r.URL.RequestURI(), string(body)}, "\n")
+			seconds, err := strconv.ParseInt(ts, 10, 64)
+			if err != nil || time.Since(time.Unix(seconds, 0)) > time.Minute || nonce == "" || nonces[nonce] || r.Header.Get("Authorization") != "Bearer fixture-token" || r.Header.Get("X-Pay-App-Id") != "fixture-app" || !hmac.Equal([]byte(r.Header.Get("X-Pay-Signature")), []byte(gatewayMAC("fixture-sign-secret", signed))) {
+				t.Error("real client did not authenticate exact method/URI/body with a fresh nonce")
+				w.WriteHeader(401)
+				return
+			}
+			nonces[nonce] = true
+			order := func() map[string]any {
+				state := "paying"
+				if paid {
+					state = "success"
+				}
+				return map[string]any{"payOrderId": "gateway-" + merchantNumber, "mchOrderNo": merchantNumber, "appId": "fixture-app", "mchNo": "fixture-merchant", "state": state, "amount": 2700}
+			}
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/api/pay/v1/orders":
+				var in struct {
+					Number   string `json:"mchOrderNo"`
+					Amount   int64  `json:"amount"`
+					Way      string `json:"wayCode"`
+					ClientIP string `json:"clientIp"`
+				}
+				if json.Unmarshal(body, &in) != nil || in.Amount != 2700 || in.Way != "WX_NATIVE" || in.ClientIP != "203.0.113.8" {
+					t.Error("wire creation lost server-owned amount, channel or address")
+					w.WriteHeader(400)
+					return
+				}
+				if merchantNumber != "" && merchantNumber != in.Number {
+					t.Error("creation retry allocated a different merchant number")
+				}
+				merchantNumber = in.Number
+				createCalls++
+				write(map[string]any{"order": order(), "credential": map[string]string{"codeUrl": "weixin://wxpay/bizpayurl?pr=fixture"}, "idempotent": createCalls > 1})
+			case r.Method == http.MethodGet && r.URL.Path == "/api/pay/v1/orders/"+merchantNumber:
+				queryCalls++
+				write(map[string]any{"order": order()})
+			case r.Method == http.MethodPost && r.URL.Path == "/api/pay/v1/refunds":
+				var in struct {
+					Number  string `json:"mchRefundNo"`
+					Payment string `json:"mchOrderNo"`
+					Amount  int64  `json:"refundAmount"`
+				}
+				if json.Unmarshal(body, &in) != nil || in.Payment != merchantNumber || in.Amount != 2700 {
+					t.Error("wire refund was not the full original payment")
+					w.WriteHeader(400)
+					return
+				}
+				refundNumber = in.Number
+				refundCalls++
+				write(map[string]any{"refund": map[string]any{"orderId": "gateway-" + refundNumber, "mchRefundNo": refundNumber, "payOrderId": "gateway-" + merchantNumber, "appId": "fixture-app", "mchNo": "fixture-merchant", "state": "processing", "refundAmount": 2700}})
+			default:
+				t.Errorf("unexpected production protocol request %s %s", r.Method, r.URL.RequestURI())
+				w.WriteHeader(404)
+			}
+		}))
+		defer server.Close()
+		remote, err := integration.New(integration.Config{Sanrun: integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture-key", AppSecret: "fixture-secret", AppID: "fixture-app", MerchantNo: "fixture-merchant", SignSecret: "fixture-sign-secret", PaymentNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", RefundNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun"}}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
+		requireNoError(t, err)
+		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		requireNoError(t, err)
+		o, err := f.orders.Place(f.ctx, f.selection("real-sanrun-http"))
+		requireNoError(t, err)
+		p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		again, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		if p.Number != again.Number || p.CodeURL == "" || p.Status != string(domain.Waiting) {
+			t.Fatalf("real gateway creation did not converge: %+v %+v", p, again)
+		}
+		mu.Lock()
+		paid = true
+		mu.Unlock()
+		verified, err := svc.Get(f.ctx, p.Number)
+		requireNoError(t, err)
+		if verified.Status != string(domain.Success) || verified.AmountFen != 2700 || f.order(t, o.ID).Status != string(domain.PendingReview) {
+			t.Fatal("verified HTTP query did not persist payment")
+		}
+		payBody := gatewayNotification(t, map[string]string{"orderType": "pay", "orderId": "gateway-" + p.Number, "mchNo": "fixture-merchant", "mchOrderNo": p.Number, "appId": "fixture-app", "state": "success", "amount": "2700", "notifyUrl": "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", "extra": "signed-extra"})
+		payResult, err := remote.VerifyPayment(f.ctx, make(http.Header), payBody)
+		requireNoError(t, err)
+		requireNoError(t, svc.ApplyPayment(f.ctx, payResult))
+		if after, err := svc.Get(f.ctx, p.Number); err != nil || after.PaidAt != verified.PaidAt {
+			t.Fatal("callback replay replaced first local verification time", err)
+		}
+		requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "original full refund"))
+		r := f.refundRow(t, o.ID)
+		isolateRecoveryQueues(t, f, o.ID, 0)
+		past := time.Now().UTC().Add(-time.Minute)
+		_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{NextActionAt: &past}).Update()
+		requireNoError(t, err)
+		requireNoError(t, svc.ProcessPending(f.ctx, 10))
+		if f.refundRow(t, o.ID).Status != string(domain.Processing) {
+			t.Fatal("real gateway refund request did not persist processing")
+		}
+		refundBody := gatewayNotification(t, map[string]string{"orderType": "refund", "orderId": "gateway-" + r.RefundNo, "mchOrderNo": r.RefundNo, "payOrderId": "gateway-" + p.Number, "appId": "fixture-app", "mchNo": "fixture-merchant", "state": "success", "amount": "2700"})
+		refundResult, err := remote.VerifyRefund(f.ctx, make(http.Header), refundBody)
+		requireNoError(t, err)
+		if refundResult.PaymentNumber != "" || refundResult.PaymentID != "gateway-"+p.Number {
+			t.Fatal("notification correlation invented an absent merchant payment number")
+		}
+		requireNoError(t, svc.ApplyRefund(f.ctx, refundResult))
+		requireNoError(t, svc.ApplyRefund(f.ctx, refundResult))
+		if f.order(t, o.ID).Status != string(domain.Refunded) {
+			t.Fatal("verified gateway refund notification did not finish the commercial refund")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if tokenCalls != 1 || createCalls != 2 || queryCalls != 1 || refundCalls != 1 {
+			t.Fatalf("wire flow or token reuse wrong: token=%d create=%d query=%d refund=%d", tokenCalls, createCalls, queryCalls, refundCalls)
+		}
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}), 1)
+		assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventType: domain.EventRefunded}), 1)
+	})
+}

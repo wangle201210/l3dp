@@ -20,7 +20,7 @@ import (
 	loginctrl "lina-plugin-l3dp/backend/internal/controller/wxauth"
 	"lina-plugin-l3dp/backend/internal/pluginruntime"
 	"lina-plugin-l3dp/backend/internal/service/cron"
-	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/wxauth"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
 
@@ -32,10 +32,10 @@ func init() {
 	p := pluginhost.NewDeclarations(pluginID)
 	menuFilter := &navigationMenuFilter{}
 	p.Assets().UseEmbeddedFiles(assets.EmbeddedFiles)
-	if err := p.Providers().ProvideExternalIdentity(payment.Provider); err != nil {
+	if err := p.Providers().ProvideExternalIdentity(wxauth.Provider); err != nil {
 		panic(err)
 	}
-	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: payment.Provider, DisplayName: "微信公众号", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true}, Protocols: []string{"wechat-oauth"}})
+	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: wxauth.Provider, DisplayName: "微信公众号", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true}, Protocols: []string{"wechat-oauth"}})
 	if err := p.HTTP().RegisterRoutes(pluginhost.ExtensionPointHTTPRouteRegister, pluginhost.CallbackExecutionModeBlocking, func(ctx context.Context, registrar pluginhost.HTTPRegistrar) error {
 		return registerRoutes(ctx, registrar, menuFilter)
 	}); err != nil {

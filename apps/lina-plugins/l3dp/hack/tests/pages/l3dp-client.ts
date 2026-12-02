@@ -160,6 +160,18 @@ export class L3dpClientPage {
   async orderDirect(id: number) {
     await this.goto(`orders/${id}`);
   }
+  async openPayment() {
+    await this.item("detail-payment").click();
+    await expect(
+      this.page.getByRole("dialog", { name: "支付订单", exact: true }),
+    ).toBeVisible();
+  }
+  async payChannel(channel: "wx_native" | "ali_wap") {
+    await this.item(`payment-${channel.replaceAll("_", "-")}`).click();
+  }
+  async queryPayment(inModal = true) {
+    await this.item(inModal ? "payment-query" : "detail-payment-query").click();
+  }
   async review(content: string) {
     await this.openReview(content);
     await this.submitReview();

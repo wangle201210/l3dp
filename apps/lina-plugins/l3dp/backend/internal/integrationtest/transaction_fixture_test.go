@@ -19,7 +19,6 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/bizerr"
-	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -31,7 +30,6 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/ordering"
 	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-l3dp/backend/internal/service/pricing"
-	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
 
 // transactionAccess selects genuine fixture identities; this test does not replace the production service's ownership filters.
@@ -89,30 +87,12 @@ type transactionRemote struct {
 
 func (r *transactionRemote) CreatePayment(_ context.Context, input integration.PaymentRequest) (integration.PaymentCreated, error) {
 	r.payments = append(r.payments, input)
-	return integration.PaymentCreated{PrepayID: "fixture-prepay-" + input.Number, Parameters: map[string]string{"package": "prepay_id=fixture-" + input.Number}}, nil
+	return integration.PaymentCreated{PrepayID: "gateway-" + input.Number, CodeURL: "weixin://wxpay/bizpayurl?pr=fixture", Result: &integration.PaymentResult{Number: input.Number, State: string(domain.Waiting), TransactionID: "gateway-" + input.Number, AmountFen: input.AmountFen}}, nil
 }
 
 func (r *transactionRemote) CreateShipment(_ context.Context, input integration.ShipmentRequest) (integration.ShipmentResult, error) {
 	r.shipments = append(r.shipments, input)
 	return integration.ShipmentResult{Number: input.Number, CarrierOrderNo: input.Number, TrackingNo: "SF-" + input.Number, State: string(domain.Ordered)}, nil
-}
-
-// transactionIdentity implements exactly the official linkage surface exercised by payment creation.
-type transactionIdentity struct{ extidcap.Service }
-type transactionLinkage struct{ extidcap.LinkageService }
-
-func (transactionIdentity) Linkage() extidcap.LinkageService { return transactionLinkage{} }
-func (transactionLinkage) ListByUser(_ context.Context, userID int) ([]extidcap.LinkageDetail, error) {
-	return []extidcap.LinkageDetail{{UserID: userID, Provider: payservice.Provider, Subject: "wx-fixture:openid-" + strconv.Itoa(userID)}}, nil
-}
-
-// transactionPlugins exposes provider enablement through the public owner capability instead of a production bypass.
-type transactionPlugins struct{ plugincap.Service }
-type transactionPluginState struct{ plugincap.StateService }
-
-func (transactionPlugins) State() plugincap.StateService { return transactionPluginState{} }
-func (transactionPluginState) IsProviderEnabled(context.Context, plugincap.PluginID) (bool, error) {
-	return true, nil
 }
 
 // transactionFixture retains only current-test identities and shared service instances.
@@ -206,7 +186,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 	}
 	f.orders, err = ordering.New(f.actor, f.quotes, ordering.Config{})
 	requireNoError(t, err)
-	f.payments, err = payservice.New(f.actor, f.remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
+	f.payments, err = payservice.New(f.actor, f.remote, payservice.Config{})
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)
@@ -233,16 +213,16 @@ func (f *transactionFixture) placeAndPay(t *testing.T, key string) (ordering.Ord
 	t.Helper()
 	o, err := f.orders.Place(f.ctx, f.selection(key))
 	requireNoError(t, err)
-	p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: "jsapi"})
+	p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 	requireNoError(t, err)
 	if p.Status != string(domain.Waiting) || p.AmountFen != 2700 || len(f.remote.payments) == 0 {
 		t.Fatalf("payment creation did not persist the real commercial amount: %+v", p)
 	}
 	last := f.remote.payments[len(f.remote.payments)-1]
-	if last.OpenID != "openid-"+f.actor.user || last.Number != p.Number || last.AmountFen != 2700 {
-		t.Fatalf("payer was not resolved through the official app-scoped linkage: %+v", last)
+	if last.ClientIP != "203.0.113.8" || last.Number != p.Number || last.AmountFen != 2700 {
+		t.Fatalf("server-owned amount and trusted payer address were not preserved: %+v", last)
 	}
-	result := integration.PaymentResult{Number: p.Number, State: string(domain.Success), TransactionID: "wx-" + p.Number, AmountFen: 2700, PaidAt: time.Now().UTC()}
+	result := integration.PaymentResult{Number: p.Number, State: string(domain.Success), TransactionID: "gateway-" + p.Number, AmountFen: 2700, PaidAt: time.Now().UTC()}
 	requireNoError(t, f.payments.ApplyPayment(f.ctx, result))
 	o = f.order(t, o.ID)
 	if o.Status != string(domain.PendingReview) || o.PaidGoodsAmountFen != 2500 || o.CommissionAmountFen != 250 {

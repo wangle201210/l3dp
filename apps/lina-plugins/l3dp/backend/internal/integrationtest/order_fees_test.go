@@ -11,6 +11,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
 	"lina-plugin-l3dp/backend/internal/service/pricing"
@@ -61,7 +62,7 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		if placed.GoodsAmountFen != 2060 || placed.ShippingAmountFen != 50 || placed.RushAmountFen != 100 || placed.TotalAmountFen != 2210 || !json.Valid(placed.FeesSnapshot) {
 			t.Fatalf("fees not frozen in commercial order: %+v", placed)
 		}
-		payment, err := f.payments.Create(f.ctx, placed.ID, payservice.CreateInput{Channel: "jsapi"})
+		payment, err := f.payments.Create(f.ctx, placed.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
 		requireNoError(t, f.payments.ApplyPayment(f.ctx, integrationPayment(payment.Number, 2210)))
 		current, err := orders.Get(f.ctx, placed.ID, ordering.Customer)

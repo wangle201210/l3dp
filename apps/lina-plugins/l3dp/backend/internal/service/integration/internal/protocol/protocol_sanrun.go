@@ -1,0 +1,290 @@
+// This file projects Sanrun's exact integer-fen payment/refund facts; it never makes ledger transitions or trusts browser returns.
+package protocol
+
+import (
+	"context"
+	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// sanrunState preserves gateway states before projecting them into the local vocabulary.
+type sanrunState string
+
+const (
+	sanrunCreated    sanrunState = "created"
+	sanrunPaying     sanrunState = "paying"
+	sanrunProcessing sanrunState = "processing"
+	sanrunSuccess    sanrunState = "success"
+	sanrunFailed     sanrunState = "failed"
+	sanrunClosed     sanrunState = "closed"
+)
+
+// sanrunWay retains the two agreed gateway trade scenarios separately from local channels.
+type sanrunWay string
+
+const (
+	sanrunWXNative sanrunWay = "WX_NATIVE"
+	sanrunAliWap   sanrunWay = "ALI_WAP"
+)
+
+// sanrunSandbox names the provider's declared test interface without treating other interfaces as payment authority.
+const sanrunSandbox = "sandbox"
+
+// sanrunOrder requires financial identity/state facts from the gateway query. The public guide elides part of the schema; missing required facts fail closed and must be confirmed in deployment sandbox integration.
+type sanrunOrder struct {
+	ID         string      `json:"payOrderId"`
+	Number     string      `json:"mchOrderNo"`
+	AppID      string      `json:"appId"`
+	MerchantNo string      `json:"mchNo"`
+	State      sanrunState `json:"state"`
+	Amount     int64       `json:"amount"`
+	IfCode     string      `json:"ifCode"`
+}
+
+// sanrunRefund retains the original-payment identifier separately from the merchant refund number. The guide elides the query schema; these required identity/amount fields must be confirmed with the provider before live activation.
+type sanrunRefund struct {
+	ID         string      `json:"orderId"`
+	Number     string      `json:"mchRefundNo"`
+	PaymentID  string      `json:"payOrderId"`
+	AppID      string      `json:"appId"`
+	MerchantNo string      `json:"mchNo"`
+	State      sanrunState `json:"state"`
+	Amount     int64       `json:"refundAmount"`
+	IfCode     string      `json:"ifCode"`
+}
+
+type sanrunOrderReply struct {
+	Order      sanrunOrder `json:"order"`
+	Credential struct {
+		CodeURL string `json:"codeUrl"`
+		PayURL  string `json:"payUrl"`
+		Sandbox string `json:"sandbox"`
+	} `json:"credential"`
+	Pending bool `json:"pending"`
+}
+type sanrunRefundReply struct {
+	Refund  sanrunRefund `json:"refund"`
+	Pending bool         `json:"pending"`
+}
+
+// paymentProjection validates configured ownership, exact integral amount and both stable identities, including terminal states.
+func (s *Client) paymentProjection(row sanrunOrder, pending bool) (PaymentResult, error) {
+	c := s.config.Sanrun
+	if row.AppID != c.AppID || row.MerchantNo != c.MerchantNo || !cleanNumber(row.ID, 128) || !cleanNumber(row.Number, 64) || row.Amount <= 0 || (row.IfCode == sanrunSandbox && !c.SandboxMode) {
+		return PaymentResult{}, domain.Invalid()
+	}
+	result := PaymentResult{Number: row.Number, TransactionID: row.ID, AmountFen: row.Amount, Sandbox: c.SandboxMode}
+	switch row.State {
+	case sanrunCreated:
+		result.State = string(domain.Created)
+	case sanrunPaying:
+		result.State = string(domain.Waiting)
+	case sanrunSuccess:
+		result.State = string(domain.Success)
+	case sanrunFailed:
+		result.State = string(domain.Failed)
+	case sanrunClosed:
+		result.State = string(domain.Closed)
+	default:
+		return PaymentResult{}, domain.Invalid()
+	}
+	if pending {
+		if result.State == string(domain.Success) || result.State == string(domain.Failed) || result.State == string(domain.Closed) {
+			return PaymentResult{}, domain.Invalid()
+		}
+		result.State = string(domain.Unknown)
+	}
+	// The guide supplies no channel occurrence timestamp; this is a local verification observation only.
+	if result.State == string(domain.Success) {
+		result.PaidAt = time.Now().UTC()
+	}
+	return result, nil
+}
+
+// CreatePayment accepts only the two agreed browser channels and signs the single serialized request body.
+func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentCreated, error) {
+	if !cleanNumber(in.Number, 64) || in.AmountFen <= 0 || in.Description == "" || len(in.Description) > 512 || (in.ClientIP != "" && net.ParseIP(in.ClientIP) == nil) {
+		return PaymentCreated{}, domain.Invalid()
+	}
+	c := s.config.Sanrun
+	if c.PaymentNotifyURL == "" || !safeEndpoint(c.PaymentNotifyURL) || (c.ReturnURL != "" && !safeEndpoint(c.ReturnURL)) {
+		return PaymentCreated{}, domain.Unavailable(nil)
+	}
+	var way sanrunWay
+	switch in.Channel {
+	case ChannelWXNative:
+		way = sanrunWXNative
+	case ChannelAliWap:
+		way = sanrunAliWap
+	default:
+		return PaymentCreated{}, domain.Invalid()
+	}
+	input := struct {
+		Number    string    `json:"mchOrderNo"`
+		Way       sanrunWay `json:"wayCode"`
+		Amount    int64     `json:"amount"`
+		Subject   string    `json:"subject"`
+		ClientIP  string    `json:"clientIp,omitempty"`
+		NotifyURL string    `json:"notifyUrl"`
+		ReturnURL string    `json:"returnUrl,omitempty"`
+	}{in.Number, way, in.AmountFen, in.Description, in.ClientIP, c.PaymentNotifyURL, c.ReturnURL}
+	var reply sanrunOrderReply
+	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders", input, &reply); err != nil {
+		return PaymentCreated{}, err
+	}
+	result, err := s.paymentProjection(reply.Order, reply.Pending)
+	if err != nil || result.Number != in.Number || result.AmountFen != in.AmountFen {
+		return PaymentCreated{}, domain.Invalid()
+	}
+	if reply.Credential.Sandbox != "" && reply.Credential.Sandbox != "true" && reply.Credential.Sandbox != "false" {
+		return PaymentCreated{}, domain.Invalid()
+	}
+	sandbox := c.SandboxMode || reply.Credential.Sandbox == "true" || reply.Order.IfCode == sanrunSandbox
+	if sandbox && !c.SandboxMode {
+		return PaymentCreated{}, domain.Invalid()
+	}
+	result.Sandbox = sandbox
+	out := PaymentCreated{PrepayID: result.TransactionID, Sandbox: sandbox, Result: &result}
+	// A dedicated sandbox app returns placeholder credentials. Never expose or launch
+	// sandbox:// values; its verified state remains observable through queries.
+	if sandbox {
+		return out, nil
+	}
+	if result.State == string(domain.Waiting) {
+		if in.Channel == ChannelWXNative {
+			if !validNativeURL(reply.Credential.CodeURL) {
+				return PaymentCreated{}, domain.Invalid()
+			}
+			out.CodeURL = reply.Credential.CodeURL
+		} else {
+			if !validAliURL(reply.Credential.PayURL) {
+				return PaymentCreated{}, domain.Invalid()
+			}
+			out.PayURL = reply.Credential.PayURL
+		}
+	}
+	return out, nil
+}
+
+// validNativeURL permits only WeChat's documented native credential, never arbitrary app links or an HTML payload.
+func validNativeURL(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && u.Scheme == "weixin" && u.Host == "wxpay" && u.Path == "/bizpayurl" && u.User == nil && u.Fragment == "" && u.Opaque == "" && u.Query().Get("pr") != ""
+}
+
+// validAliURL permits only the exact official HTTPS gateway hosts/path configured for this ALI_WAP integration.
+func validAliURL(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && u.Scheme == "https" && (u.Host == "openapi.alipay.com" || u.Host == "mapi.alipay.com") && u.Path == "/gateway.do" && u.User == nil && u.Fragment == "" && u.Opaque == ""
+}
+
+// QueryPayment validates ownership on an authenticated lookup; an unknown provider state is never success.
+func (s *Client) QueryPayment(ctx context.Context, number string) (PaymentResult, error) {
+	if !cleanNumber(number, 64) {
+		return PaymentResult{}, domain.Invalid()
+	}
+	var reply sanrunOrderReply
+	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/orders/"+url.PathEscape(number), nil, &reply); err != nil {
+		return PaymentResult{}, err
+	}
+	out, err := s.paymentProjection(reply.Order, reply.Pending)
+	if err != nil || out.Number != number {
+		return PaymentResult{}, domain.Invalid()
+	}
+	return out, nil
+}
+
+// ClosePayment never interprets an HTTP error as closure; the ledger owner queries 409/unknown results.
+func (s *Client) ClosePayment(ctx context.Context, number string) error {
+	if !cleanNumber(number, 64) {
+		return domain.Invalid()
+	}
+	var reply sanrunOrderReply
+	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders/"+url.PathEscape(number)+"/close", nil, &reply); err != nil {
+		return err
+	}
+	out, err := s.paymentProjection(reply.Order, reply.Pending)
+	if err != nil || out.Number != number || (out.State != string(domain.Closed) && out.State != string(domain.Failed)) {
+		return domain.Unavailable(gerror.New("Sanrun has not confirmed closure"))
+	}
+	return nil
+}
+
+// refundProjection validates refund identity and returns the gateway payment ID without guessing a merchant payment number.
+func (s *Client) refundProjection(row sanrunRefund, pending bool) (RefundResult, error) {
+	c := s.config.Sanrun
+	if row.AppID != c.AppID || row.MerchantNo != c.MerchantNo || !cleanNumber(row.ID, 128) || !cleanNumber(row.Number, 64) || !cleanNumber(row.PaymentID, 128) || row.Amount <= 0 || (row.IfCode == sanrunSandbox && !c.SandboxMode) {
+		return RefundResult{}, domain.Invalid()
+	}
+	out := RefundResult{Number: row.Number, PaymentID: row.PaymentID, RefundID: row.ID, AmountFen: row.Amount}
+	switch row.State {
+	case sanrunCreated:
+		out.State = string(domain.Created)
+	case sanrunProcessing:
+		out.State = string(domain.Processing)
+	case sanrunSuccess:
+		out.State = string(domain.Success)
+	case sanrunFailed:
+		out.State = string(domain.Failed)
+	default:
+		return RefundResult{}, domain.Invalid()
+	}
+	if pending {
+		if out.State == string(domain.Success) || out.State == string(domain.Failed) {
+			return RefundResult{}, domain.Invalid()
+		}
+		out.State = string(domain.Unknown)
+	}
+	if out.State == string(domain.Success) {
+		out.RefundedAt = time.Now().UTC()
+	}
+	return out, nil
+}
+
+// Refund submits the caller's immutable full amount. Partial-refund policy stays with the ledger owner.
+func (s *Client) Refund(ctx context.Context, in RefundRequest) (RefundResult, error) {
+	if !cleanNumber(in.Number, 64) || !cleanNumber(in.PaymentNumber, 64) || in.AmountFen <= 0 || len(in.Reason) > 1000 {
+		return RefundResult{}, domain.Invalid()
+	}
+	c := s.config.Sanrun
+	if c.RefundNotifyURL == "" || !safeEndpoint(c.RefundNotifyURL) {
+		return RefundResult{}, domain.Unavailable(nil)
+	}
+	input := struct {
+		Number        string `json:"mchRefundNo"`
+		PaymentNumber string `json:"mchOrderNo"`
+		Amount        int64  `json:"refundAmount"`
+		Reason        string `json:"reason"`
+		NotifyURL     string `json:"notifyUrl"`
+	}{in.Number, in.PaymentNumber, in.AmountFen, in.Reason, c.RefundNotifyURL}
+	var reply sanrunRefundReply
+	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/refunds", input, &reply); err != nil {
+		return RefundResult{}, err
+	}
+	out, err := s.refundProjection(reply.Refund, reply.Pending)
+	if err != nil || out.Number != in.Number || out.AmountFen != in.AmountFen {
+		return RefundResult{}, domain.Invalid()
+	}
+	out.PaymentNumber = in.PaymentNumber
+	return out, nil
+}
+
+// QueryRefund uses the original merchant refund number; PaymentNumber remains empty when absent from the documented gateway projection.
+func (s *Client) QueryRefund(ctx context.Context, number string) (RefundResult, error) {
+	if !cleanNumber(number, 64) {
+		return RefundResult{}, domain.Invalid()
+	}
+	var reply sanrunRefundReply
+	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/refunds/"+url.PathEscape(number), nil, &reply); err != nil {
+		return RefundResult{}, err
+	}
+	out, err := s.refundProjection(reply.Refund, reply.Pending)
+	if err != nil || out.Number != number {
+		return RefundResult{}, domain.Invalid()
+	}
+	return out, nil
+}

@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// Provider is the stable namespace for verified WeChat login identities; payment does not depend on it.
+const Provider = "l3dp-wechat"
+
 // StateCookieName is scoped to this plugin's OAuth endpoints and contains no provider or host credentials.
 const StateCookieName = "l3dp_wechat_oauth"
 const cookiePath = "/x/l3dp/api/v1/auth/wechat"

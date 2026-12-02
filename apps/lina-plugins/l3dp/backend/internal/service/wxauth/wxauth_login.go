@@ -8,7 +8,6 @@ import (
 	"lina-core/pkg/plugin/capability/authcap/extlogin/extidspi"
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/domain"
-	"lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 	"strings"
 	"time"
@@ -36,7 +35,7 @@ func (s *serviceImpl) exchange(ctx context.Context, code string) (*extlogin.Logi
 	if identity.OpenID == "" {
 		return nil, domain.Invalid()
 	}
-	principal := &extidcap.VerifiedIdentity{Provider: payment.Provider, Subject: s.config.AppID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: time.Now().UTC()}
+	principal := &extidcap.VerifiedIdentity{Provider: Provider, Subject: s.config.AppID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: time.Now().UTC()}
 	if identity.UnionID != "" {
 		principal.SecondarySubjects = []extidspi.SecondarySubject{{Kind: extidspi.SubjectKindUnionID, Value: identity.UnionID}}
 	}
@@ -47,7 +46,7 @@ func (s *serviceImpl) exchange(ctx context.Context, code string) (*extlogin.Logi
 	if prepared == nil || (prepared.Outcome != extidcap.LoginOutcomeLinked && prepared.Outcome != extidcap.LoginOutcomeProvisioned) {
 		return nil, domain.Denied()
 	}
-	out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: payment.Provider, Subject: principal.Subject})
+	out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: Provider, Subject: principal.Subject})
 	if err != nil {
 		return nil, err
 	}

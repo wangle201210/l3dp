@@ -133,20 +133,25 @@ export interface OrderPage extends Page<Order> {
   filteredTotal: number;
   statusCounts: Array<{ status: string; count: number }>;
 }
+export type PaymentChannel = "wx_native" | "ali_wap";
+export type PaymentStatus =
+  | "created"
+  | "waiting"
+  | "unknown"
+  | "success"
+  | "closed"
+  | "failed";
 export interface Payment {
-  number: string;
-  paymentNo?: string;
-  status: string;
-  channel: string;
-  h5Url: string;
-  parameters: {
-    appId: string;
-    timeStamp: string;
-    nonceStr: string;
-    package: string;
-    signType: string;
-    paySign: string;
-  };
+  id: number;
+  paymentNo: string;
+  orderId: number;
+  status: PaymentStatus;
+  channel: PaymentChannel;
+  amountFen: number;
+  paidAt: number;
+  sandbox: boolean;
+  codeUrl?: string;
+  payUrl?: string;
 }
 export interface Shipment {
   shipment: { trackingNo: string; status: string; deliveredAt: number };

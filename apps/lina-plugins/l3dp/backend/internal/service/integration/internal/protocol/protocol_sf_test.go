@@ -56,7 +56,7 @@ func TestSFQueryOnlyClassifiesExplicitAbsence(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			client, err := New(Config{SF: SFConfig{PartnerID: "partner", Checkword: "secret", BaseURL: server.URL}}, server.Client())
+			client, err := New(Config{SF: SFConfig{PartnerID: "partner", Checkword: "secret", BaseURL: server.URL}}, server.Client(), newTestCache(), &testLock{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +89,7 @@ func TestSFUnacceptedClassificationRejectsOtherServices(t *testing.T) {
 
 // TestSFQueryNetworkFailureStaysUnknown demonstrates transport errors never produce the explicit absence projection.
 func TestSFQueryNetworkFailureStaysUnknown(t *testing.T) {
-	client, err := New(Config{SF: SFConfig{PartnerID: "partner", Checkword: "secret", BaseURL: "http://127.0.0.1:1"}}, &http.Client{Timeout: time.Second})
+	client, err := New(Config{SF: SFConfig{PartnerID: "partner", Checkword: "secret", BaseURL: "http://127.0.0.1:1"}}, &http.Client{Timeout: time.Second}, newTestCache(), &testLock{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestBoundedTransportAndNoRetries(t *testing.T) {
 			}
 		})
 	}
-	client, err := New(Config{}, nil)
+	client, err := New(Config{}, nil, newTestCache(), &testLock{})
 	if err != nil {
 		t.Fatal(err)
 	}

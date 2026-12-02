@@ -1,0 +1,414 @@
+// This file verifies gateway idempotency, terminal creation, late receipts and full-refund recovery using rollback-only PostgreSQL records.
+// The remote fixture supplies already-verified protocol facts; protocol HMAC and wire parsing have separate owner tests.
+
+package integrationtest
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
+	payservice "lina-plugin-l3dp/backend/internal/service/payment"
+)
+
+// gatewayRemote preserves original gateway numbers and controls each verified operation outcome independently.
+type gatewayRemote struct {
+	integration.Service
+	state          domain.Status
+	payments       map[string]integration.PaymentResult
+	creates        []integration.PaymentRequest
+	queryErr       error
+	closeErr       error
+	payOnClose     bool
+	refund         integration.RefundResult
+	refundQueryErr error
+	refundCreates  []integration.RefundRequest
+	refundQueries  []string
+	sandbox        bool
+}
+
+func (r *gatewayRemote) CreatePayment(_ context.Context, in integration.PaymentRequest) (integration.PaymentCreated, error) {
+	r.creates = append(r.creates, in)
+	if r.payments == nil {
+		r.payments = make(map[string]integration.PaymentResult)
+	}
+	result, exists := r.payments[in.Number]
+	if !exists {
+		state := r.state
+		if state == "" {
+			state = domain.Waiting
+		}
+		result = integration.PaymentResult{Number: in.Number, State: string(state), AmountFen: in.AmountFen, TransactionID: "gateway-" + in.Number}
+		result.Sandbox = r.sandbox
+		if state == domain.Success {
+			result.PaidAt = time.Now().UTC()
+		}
+		r.payments[in.Number] = result
+	}
+	out := integration.PaymentCreated{PrepayID: result.TransactionID, Result: &result, Sandbox: r.sandbox}
+	if in.Channel == integration.ChannelWXNative {
+		out.CodeURL = "weixin://wxpay/bizpayurl?pr=fixture"
+	} else {
+		out.PayURL = "https://openapi.alipay.com/gateway.do?fixture=1"
+	}
+	return out, nil
+}
+
+// TestSandboxSnapshotSurvivesTerminalQueries never labels an independently configured test application's receipt as a real payment.
+func TestSandboxSnapshotSurvivesTerminalQueries(t *testing.T) {
+	for _, state := range []domain.Status{domain.Waiting, domain.Success} {
+		t.Run(string(state), func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("sandbox-"+string(state)))
+				requireNoError(t, err)
+				remote := &gatewayRemote{state: state, sandbox: true}
+				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				requireNoError(t, err)
+				created, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+				requireNoError(t, err)
+				if !created.Sandbox {
+					t.Fatalf("creation dropped sandbox snapshot: %+v", created)
+				}
+				result := remote.payments[created.Number]
+				result.Sandbox = false
+				remote.payments[created.Number] = result
+				read, err := svc.Get(f.ctx, created.Number)
+				requireNoError(t, err)
+				if !read.Sandbox {
+					t.Fatalf("query or terminal projection cleared sandbox fact: %+v", read)
+				}
+			})
+		})
+	}
+}
+
+func (r *gatewayRemote) QueryPayment(_ context.Context, number string) (integration.PaymentResult, error) {
+	if r.queryErr != nil {
+		return integration.PaymentResult{}, r.queryErr
+	}
+	if result, ok := r.payments[number]; ok {
+		return result, nil
+	}
+	return integration.PaymentResult{}, domain.NotFound()
+}
+
+func (r *gatewayRemote) ClosePayment(_ context.Context, number string) error {
+	result, ok := r.payments[number]
+	if !ok {
+		return domain.NotFound()
+	}
+	if r.payOnClose {
+		result.State = string(domain.Success)
+		result.PaidAt = time.Now().UTC()
+	} else if r.closeErr == nil {
+		result.State = string(domain.Closed)
+	}
+	r.payments[number] = result
+	return r.closeErr
+}
+
+func (r *gatewayRemote) Refund(_ context.Context, in integration.RefundRequest) (integration.RefundResult, error) {
+	r.refundCreates = append(r.refundCreates, in)
+	if r.refund.Number == "" {
+		r.refund = integration.RefundResult{Number: in.Number, PaymentNumber: in.PaymentNumber, PaymentID: "gateway-" + in.PaymentNumber, State: string(domain.Processing), RefundID: "gateway-" + in.Number, AmountFen: in.AmountFen}
+	}
+	return r.refund, nil
+}
+
+func (r *gatewayRemote) QueryRefund(_ context.Context, number string) (integration.RefundResult, error) {
+	r.refundQueries = append(r.refundQueries, number)
+	if r.refundQueryErr != nil {
+		return integration.RefundResult{}, r.refundQueryErr
+	}
+	if r.refund.Number != number {
+		return integration.RefundResult{}, domain.NotFound()
+	}
+	return r.refund, nil
+}
+
+// TestGatewayCreationUsesReturnedState must not turn idempotent success, failed or closed gateway orders into local waiting.
+func TestGatewayCreationUsesReturnedState(t *testing.T) {
+	for _, state := range []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success, domain.Failed, domain.Closed} {
+		t.Run(string(state), func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("gateway-create-"+string(state)))
+				requireNoError(t, err)
+				remote := &gatewayRemote{state: state}
+				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				requireNoError(t, err)
+				p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+				requireNoError(t, err)
+				if p.Status != string(state) {
+					t.Fatalf("gateway state fabricated waiting: %+v", p)
+				}
+				actual := f.order(t, o.ID)
+				if state == domain.Success {
+					if actual.Status != string(domain.PendingReview) || actual.PaidAmountFen != 2700 || p.CodeURL != "" || p.PayURL != "" {
+						t.Fatalf("terminal creation did not apply payment: %+v %+v", p, actual)
+					}
+				} else if actual.Status != string(domain.PendingPayment) || actual.PaidAmountFen != 0 {
+					t.Fatalf("non-success creation invented commercial payment: %+v", actual)
+				}
+				if state == domain.Created || state == domain.Waiting || state == domain.Unknown {
+					again, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+					requireNoError(t, err)
+					if again.Number != p.Number || len(remote.creates) != 2 || remote.creates[1].Number != p.Number {
+						t.Fatal("gateway duplicate creation changed its idempotency key")
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestLateReceiptsPreserveFinancialFacts captures valid money after cancellation or a different accepted attempt, without resurrecting the commercial order.
+func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
+	for _, scenario := range []string{"cancelled", "failed-expired", "different-paid-attempt"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("late-"+scenario))
+				requireNoError(t, err)
+				remote := &gatewayRemote{}
+				if scenario == "failed-expired" {
+					remote.state = domain.Failed
+				}
+				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				requireNoError(t, err)
+				first, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+				requireNoError(t, err)
+				if scenario == "failed-expired" {
+					past := time.Now().UTC().Add(-time.Minute)
+					_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID}).Data(do.Order{PaymentExpiresAt: &past}).Update()
+					requireNoError(t, err)
+					isolateRecoveryQueues(t, f, o.ID, 0)
+					requireNoError(t, svc.ProcessPending(f.ctx, 10))
+					if f.order(t, o.ID).Status != string(domain.Cancelled) {
+						t.Fatal("terminal failed payment prevented automatic expiry")
+					}
+				} else {
+					requireNoError(t, svc.Close(f.ctx, o.ID))
+				}
+				if scenario == "cancelled" {
+					requireNoError(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer))
+				} else if scenario == "different-paid-attempt" {
+					remote.state = domain.Success
+					second, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelAliWap, ClientIP: "203.0.113.8"})
+					requireNoError(t, err)
+					if second.Number == first.Number || second.Status != string(domain.Success) {
+						t.Fatal("new accepted attempt was not separate")
+					}
+				}
+				before := f.order(t, o.ID)
+				at := time.Now().UTC()
+				late := integration.PaymentResult{Number: first.Number, State: string(domain.Success), TransactionID: "gateway-" + first.Number, AmountFen: 2700, PaidAt: at}
+				requireNoError(t, svc.ApplyPayment(f.ctx, late))
+				late.PaidAt = at.Add(time.Hour)
+				requireNoError(t, svc.ApplyPayment(f.ctx, late))
+				after := f.order(t, o.ID)
+				if after.Status != before.Status || after.Version != before.Version || after.PaidAmountFen != before.PaidAmountFen || after.CommissionAmountFen != before.CommissionAmountFen {
+					t.Fatalf("late receipt changed fulfilment or commission: before=%+v after=%+v", before, after)
+				}
+				var stored *entity.Payment
+				requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: first.ID}).Scan(&stored))
+				if stored.Status != string(domain.Success) || stored.PaidAt == nil || stored.PaidAt.Sub(at).Abs() > time.Microsecond || stored.LastError == "" {
+					t.Fatalf("late money was lost or first observed time changed: %+v", stored)
+				}
+				assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "late_paid:" + first.Number}), 1)
+				assertRows(t, dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: o.ID}), 0)
+			})
+		})
+	}
+}
+
+// TestCloseConflictStillAppliesSuccessfulQuery handles the gateway's 409 response without cancelling a concurrently paid order.
+func TestCloseConflictStillAppliesSuccessfulQuery(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, err := f.orders.Place(f.ctx, f.selection("close-conflict-success"))
+		requireNoError(t, err)
+		remote := &gatewayRemote{closeErr: domain.Conflict(), payOnClose: true}
+		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		requireNoError(t, err)
+		_, err = svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		requireCode(t, svc.Close(f.ctx, o.ID), domain.CodeConflict)
+		if actual := f.order(t, o.ID); actual.Status != string(domain.PendingReview) || actual.PaidAmountFen != 2700 {
+			t.Fatalf("409 close lost concurrent successful payment: %+v", actual)
+		}
+	})
+}
+
+// TestClosedPaymentQueryCapturesLateSuccess queries the original closed number when a successful notification was missed.
+func TestClosedPaymentQueryCapturesLateSuccess(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, err := f.orders.Place(f.ctx, f.selection("closed-query-late"))
+		requireNoError(t, err)
+		remote := &gatewayRemote{}
+		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		requireNoError(t, err)
+		p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		requireNoError(t, svc.Close(f.ctx, o.ID))
+		requireNoError(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer))
+		before := f.order(t, o.ID)
+		late := remote.payments[p.Number]
+		late.State = string(domain.Success)
+		late.PaidAt = time.Now().UTC()
+		remote.payments[p.Number] = late
+		read, err := svc.Get(f.ctx, p.Number)
+		requireNoError(t, err)
+		if read.Status != string(domain.Success) || read.PaidAt == 0 {
+			t.Fatalf("closed lookup hid actual late receipt: %+v", read)
+		}
+		after := f.order(t, o.ID)
+		if after.Status != string(domain.Cancelled) || after.Version != before.Version || after.PaidAmountFen != 0 || after.CommissionAmountFen != 0 {
+			t.Fatalf("late lookup resurrected cancellation or invented commission: %+v", after)
+		}
+		assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "late_paid:" + p.Number}), 1)
+	})
+}
+
+// TestRefundSelectsAcceptedAttempt uses the commercial acceptance event rather than the incidental order of successful receipt rows.
+func TestRefundSelectsAcceptedAttempt(t *testing.T) {
+	for _, lateBefore := range []bool{true, false} {
+		name := "after-refund-request"
+		if lateBefore {
+			name = "before-refund-request"
+		}
+		t.Run(name, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("accepted-refund-"+name))
+				requireNoError(t, err)
+				remote := &gatewayRemote{}
+				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				requireNoError(t, err)
+				old, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+				requireNoError(t, err)
+				requireNoError(t, svc.Close(f.ctx, o.ID))
+				remote.state = domain.Success
+				accepted, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelAliWap, ClientIP: "203.0.113.8"})
+				requireNoError(t, err)
+				late := integration.PaymentResult{Number: old.Number, TransactionID: "gateway-" + old.Number, AmountFen: 2700, State: string(domain.Success), PaidAt: time.Now().UTC()}
+				if lateBefore {
+					requireNoError(t, svc.ApplyPayment(f.ctx, late))
+				}
+				requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "accepted original refund"))
+				if !lateBefore {
+					requireNoError(t, svc.ApplyPayment(f.ctx, late))
+				}
+				r := f.refundRow(t, o.ID)
+				if r.PaymentId != accepted.ID || r.PaymentId == old.ID {
+					t.Fatalf("refund selected an incidental late receipt: %+v accepted=%+v old=%+v", r, accepted, old)
+				}
+				wrong := integration.RefundResult{Number: r.RefundNo, PaymentID: "gateway-" + old.Number, State: string(domain.Success), RefundID: "gateway-refund", AmountFen: 2700, RefundedAt: time.Now().UTC()}
+				requireCode(t, svc.ApplyRefund(f.ctx, wrong), domain.CodeConflict)
+				wrong.PaymentID = "gateway-" + accepted.Number
+				requireNoError(t, svc.ApplyRefund(f.ctx, wrong))
+				if f.order(t, o.ID).Status != string(domain.Refunded) {
+					t.Fatal("accepted full original refund did not complete")
+				}
+				var oldRow *entity.Payment
+				requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: old.ID}).Scan(&oldRow))
+				if oldRow.Status != string(domain.Success) || oldRow.LastError == "" {
+					t.Fatal("business refund rewrote an unrelated late receipt")
+				}
+			})
+		})
+	}
+}
+
+// TestGatewayRefundCorrelationAndAssistedWarning separates verified original full refunds from unknown platform-admin refund facts.
+func TestGatewayRefundCorrelationAndAssistedWarning(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, p, _ := f.placeAndPay(t, "gateway-refund-correlation")
+		before := f.order(t, o.ID)
+		assisted := integration.RefundResult{Number: "ADM-fixture", PaymentID: "gateway-" + p.Number, State: string(domain.Success), RefundID: "admin-refund", AmountFen: 100, RefundedAt: time.Now().UTC()}
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, assisted))
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, assisted))
+		assertRows(t, dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: o.ID}), 0)
+		if after := f.order(t, o.ID); after.Status != before.Status || after.Version != before.Version || after.CommissionAmountFen != before.CommissionAmountFen {
+			t.Fatal("external assisted refund invented commercial or commission changes")
+		}
+		var stored *entity.Payment
+		requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Scan(&stored))
+		if stored.LastError == "" {
+			t.Fatal("external assisted refund has no operator warning")
+		}
+		assisted.PaymentID = "unknown-gateway-payment"
+		requireCode(t, f.payments.ApplyRefund(f.ctx, assisted), domain.CodeNotFound)
+		requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "full before review"))
+		r := f.refundRow(t, o.ID)
+		result := integration.RefundResult{Number: r.RefundNo, PaymentID: "gateway-" + p.Number, State: string(domain.Success), RefundID: "gateway-refund", AmountFen: 2700, RefundedAt: time.Now().UTC()}
+		wrong := result
+		wrong.PaymentID = "wrong-original-payment"
+		requireCode(t, f.payments.ApplyRefund(f.ctx, wrong), domain.CodeConflict)
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, result))
+		if f.order(t, o.ID).Status != string(domain.Refunded) {
+			t.Fatal("gateway-only payment correlation did not finish a valid full refund")
+		}
+	})
+}
+
+// TestGatewayRefundFailureIsNotResubmitted keeps failed refund history and only retries an unknown confirmed-missing original number.
+func TestGatewayRefundFailureIsNotResubmitted(t *testing.T) {
+	for _, state := range []domain.Status{domain.Failed, domain.Unknown} {
+		t.Run(string(state), func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, p, _ := f.placeAndPay(t, "refund-recover-"+string(state))
+				requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "full before review"))
+				r := f.refundRow(t, o.ID)
+				past := time.Now().UTC().Add(-time.Minute)
+				_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, NextActionAt: &past}).Update()
+				requireNoError(t, err)
+				isolateRecoveryQueues(t, f, o.ID, 0)
+				_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{NextActionAt: &past}).Update()
+				requireNoError(t, err)
+				remote := &gatewayRemote{}
+				if state == domain.Failed {
+					remote.refund = integration.RefundResult{Number: r.RefundNo, PaymentID: "gateway-" + p.Number, State: string(domain.Failed), RefundID: "gateway-refund", AmountFen: 2700}
+				} else {
+					remote.refundQueryErr = domain.NotFound()
+				}
+				svc, err := payservice.New(&systemOnlyAccess{}, remote, payservice.Config{})
+				requireNoError(t, err)
+				requireNoError(t, svc.ProcessPending(f.ctx, 10))
+				if state == domain.Failed {
+					if len(remote.refundCreates) != 0 || f.refundRow(t, o.ID).LastError == "" {
+						t.Fatal("failed refund was recreated or lost manual warning")
+					}
+				} else if len(remote.refundCreates) != 1 || remote.refundCreates[0].Number != r.RefundNo || remote.refundCreates[0].PaymentNumber != p.Number || remote.refundCreates[0].AmountFen != 2700 {
+					t.Fatalf("missing uncertain refund did not retain the original idempotency scope: %+v", remote.refundCreates)
+				}
+			})
+		})
+	}
+}
+
+// TestMissingGatewayPaymentRecoversSameNumber covers a crash between the local reservation and provider dispatch without a user identity.
+func TestMissingGatewayPaymentRecoversSameNumber(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, err := f.orders.Place(f.ctx, f.selection("missing-provider-create"))
+		requireNoError(t, err)
+		p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		past := time.Now().UTC().Add(-time.Minute)
+		isolateRecoveryQueues(t, f, o.ID, 0)
+		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{Status: domain.Unknown, NextActionAt: &past, Version: gdb.Raw("version + 1")}).Update()
+		requireNoError(t, err)
+		remote := &gatewayRemote{}
+		actor := &systemOnlyAccess{}
+		svc, err := payservice.New(actor, remote, payservice.Config{})
+		requireNoError(t, err)
+		requireNoError(t, svc.ProcessPending(f.ctx, 10))
+		if len(remote.creates) != 1 || remote.creates[0].Number != p.Number || remote.creates[0].AmountFen != 2700 || remote.creates[0].ClientIP != "" || actor.calls != 0 {
+			t.Fatalf("recovery invented identity, IP, amount or number: %+v", remote.creates)
+		}
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}), 1)
+	})
+}

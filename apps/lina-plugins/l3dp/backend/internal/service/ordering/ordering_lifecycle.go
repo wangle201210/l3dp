@@ -54,8 +54,19 @@ func update(ctx context.Context, r *entity.Order, data do.Order, kind domain.Eve
 
 // refund creates only the original successful payment's full amount; it cannot allocate a second refund record.
 func refund(ctx context.Context, r *entity.Order, reasonType domain.RefundReason, reason string) error {
+	var events []*entity.OrderEvent
+	if err := dao.OrderEvent.Ctx(ctx).Fields(dao.OrderEvent.Columns().EventKey).Where(do.OrderEvent{OrderId: r.Id, EventType: domain.EventPaid}).WhereLike(dao.OrderEvent.Columns().EventKey, "paid:%").Limit(2).Scan(&events); err != nil {
+		return domain.Database(err)
+	}
+	if len(events) != 1 {
+		return domain.Conflict()
+	}
+	number, ok := strings.CutPrefix(events[0].EventKey, "paid:")
+	if !ok || number == "" {
+		return domain.Conflict()
+	}
 	var p *entity.Payment
-	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: r.Id, Status: domain.Success}).LockUpdate().Scan(&p); err != nil {
+	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: r.Id, PaymentNo: number, Status: domain.Success}).LockUpdate().Scan(&p); err != nil {
 		return domain.Database(err)
 	}
 	if p == nil || p.AmountFen != r.TotalAmountFen {

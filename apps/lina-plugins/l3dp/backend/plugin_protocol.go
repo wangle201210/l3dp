@@ -3,6 +3,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"github.com/gogf/gf/v2/net/ghttp"
 	"io"
 	"lina-core/pkg/logger"
@@ -12,6 +13,14 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/payment"
 	"net/http"
+)
+
+// notificationKind is used only to choose the verifier; its value is untrusted until that verifier succeeds.
+type notificationKind string
+
+const (
+	notificationPay    notificationKind = "pay"
+	notificationRefund notificationKind = "refund"
 )
 
 // protocolHandlers shares the startup graph; individual handlers never create dependencies.
@@ -27,8 +36,7 @@ func registerProtocolRoutes(routes pluginhost.RouteRegistrar, remote integration
 	h := protocolHandlers{remote: remote, payments: payments, shipments: shipments}
 	routes.Group(routes.APIPrefix()+"/api/v1", func(g pluginhost.RouteGroup) {
 		g.Middleware(m.NeverDoneCtx(), m.Ctx(), m.CORS(), m.RequestBodyLimit())
-		g.POST("/callbacks/wechat/payment", h.payment)
-		g.POST("/callbacks/wechat/refund", h.refund)
+		g.POST("/callbacks/sanrun", h.sanrun)
 		g.POST("/callbacks/sf", h.shipment)
 	})
 }
@@ -45,42 +53,44 @@ func callbackBody(r *ghttp.Request) ([]byte, error) {
 	return body, nil
 }
 
-// payment authenticates WeChat's callback before changing any commercial state.
-func (h protocolHandlers) payment(r *ghttp.Request) {
+// sanrun uses untrusted orderType only for dispatch; each branch verifies every signed field before applying facts.
+// Gateway acknowledgements are plain text and sent only after the local transaction or assisted-refund warning succeeds.
+func (h protocolHandlers) sanrun(r *ghttp.Request) {
 	body, err := callbackBody(r)
 	if err != nil {
 		r.Response.WriteStatus(http.StatusBadRequest)
 		return
 	}
-	result, err := h.remote.VerifyPayment(r.Context(), r.Header, body)
-	if err == nil {
-		err = h.payments.ApplyPayment(r.Context(), result)
+	var envelope struct {
+		OrderType notificationKind `json:"orderType"`
 	}
-	if err != nil {
-		logger.Warningf(r.Context(), "l3dp payment callback rejected: %v", err)
+	if err = json.Unmarshal(body, &envelope); err != nil {
 		r.Response.WriteStatus(http.StatusBadRequest)
 		return
 	}
-	r.Response.WriteStatus(http.StatusNoContent)
-}
-
-// refund accepts only signed/decrypted original-payment refund facts.
-func (h protocolHandlers) refund(r *ghttp.Request) {
-	body, err := callbackBody(r)
+	switch envelope.OrderType {
+	case notificationPay:
+		var result integration.PaymentResult
+		result, err = h.remote.VerifyPayment(r.Context(), r.Header, body)
+		if err == nil {
+			err = h.payments.ApplyPayment(r.Context(), result)
+		}
+	case notificationRefund:
+		var result integration.RefundResult
+		result, err = h.remote.VerifyRefund(r.Context(), r.Header, body)
+		if err == nil {
+			err = h.payments.ApplyRefund(r.Context(), result)
+		}
+	default:
+		err = domain.Invalid()
+	}
 	if err != nil {
+		logger.Warningf(r.Context(), "l3dp Sanrun callback rejected: %v", err)
 		r.Response.WriteStatus(http.StatusBadRequest)
 		return
 	}
-	result, err := h.remote.VerifyRefund(r.Context(), r.Header, body)
-	if err == nil {
-		err = h.payments.ApplyRefund(r.Context(), result)
-	}
-	if err != nil {
-		logger.Warningf(r.Context(), "l3dp refund callback rejected: %v", err)
-		r.Response.WriteStatus(http.StatusBadRequest)
-		return
-	}
-	r.Response.WriteStatus(http.StatusNoContent)
+	r.Response.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	r.Response.WriteStatus(http.StatusOK, "SUCCESS")
 }
 
 // shipment fails closed unless an account-specific SF callback contract authenticates the input.

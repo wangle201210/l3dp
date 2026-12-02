@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/cachecap"
+	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -71,7 +73,7 @@ func TestSFOfficialAbsenceRecovery(t *testing.T) {
 				if scenario == "network-error" {
 					server.Close()
 				}
-				remote, err := integration.New(integration.Config{SF: integration.SFConfig{PartnerID: "fixture-partner", Checkword: "fixture-checkword", BaseURL: server.URL}}, server.Client())
+				remote, err := integration.New(integration.Config{SF: integration.SFConfig{PartnerID: "fixture-partner", Checkword: "fixture-checkword", BaseURL: server.URL}}, server.Client(), struct{ cachecap.Service }{}, struct{ lockcap.Service }{})
 				requireNoError(t, err)
 				actor := &systemOnlyAccess{}
 				workerOrders, err := ordering.New(actor, f.quotes, ordering.Config{})
@@ -182,7 +184,7 @@ func (r *recoveryProvider) ClosePayment(_ context.Context, number string) error 
 	}
 	if r.payDuringClose {
 		r.payment.State = string(domain.Success)
-		r.payment.TransactionID = "late-paid-" + number
+		r.payment.TransactionID = "gateway-" + number
 		r.payment.PaidAt = time.Now().UTC()
 	} else if !r.stillUncertain {
 		r.payment.State = string(domain.Closed)
@@ -234,7 +236,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				requireNoError(t, err)
 				remote := &recoveryProvider{}
 				if scenario != "no-attempt" {
-					p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: "jsapi"})
+					p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 					requireNoError(t, err)
 					remote.payment = integration.PaymentResult{Number: p.Number, State: string(domain.Waiting), AmountFen: p.AmountFen}
 					// The regular payment queue is deliberately not due: only the order-expiry scan can resolve this case.
@@ -245,7 +247,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				switch scenario {
 				case "already-paid":
 					remote.payment.State = string(domain.Success)
-					remote.payment.TransactionID = "late-provider-success"
+					remote.payment.TransactionID = "gateway-" + remote.payment.Number
 					remote.payment.PaidAt = time.Now().UTC()
 				case "paid-during-close":
 					remote.payDuringClose = true
@@ -266,10 +268,10 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				requireNoError(t, err)
 				isolateRecoveryQueues(t, f, o.ID, 0)
 				actor := &systemOnlyAccess{}
-				worker, err := payservice.New(actor, remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
+				worker, err := payservice.New(actor, remote, payservice.Config{})
 				requireNoError(t, err)
 				err = worker.ProcessPending(f.ctx, 10)
-				if scenario == "query-unavailable" || scenario == "close-unavailable" || scenario == "provider-failed-close-unavailable" {
+				if scenario == "query-unavailable" || scenario == "close-unavailable" {
 					requireCode(t, err, domain.CodeUnavailable)
 				} else {
 					requireNoError(t, err)
@@ -279,7 +281,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				}
 				o = f.order(t, o.ID)
 				switch scenario {
-				case "no-attempt", "confirmed-closed", "provider-failed-close":
+				case "no-attempt", "confirmed-closed", "provider-failed-close", "provider-failed-close-unavailable":
 					if o.Status != string(domain.Cancelled) || o.PaidAt != 0 {
 						t.Fatalf("confirmed unpaid expiry not cancelled: %+v", o)
 					}
@@ -304,9 +306,9 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 					t.Fatal("known successful payment was sent to close")
 				}
 				if scenario == "provider-failed-close-unavailable" {
-					assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID, Status: domain.Unknown}), 1)
-					if len(remote.closes) != 1 {
-						t.Fatal("verified PAYERROR did not reach the original merchant-order close attempt")
+					assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID, Status: domain.Failed}), 1)
+					if len(remote.closes) != 0 {
+						t.Fatal("verified terminal failure unnecessarily issued an external close")
 					}
 				}
 			})
@@ -314,12 +316,12 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 	}
 }
 
-// TestFailedPaymentKeepsOriginalAttempt proves a nonexpired PAYERROR result never frees the live-payment unique key.
-func TestFailedPaymentKeepsOriginalAttempt(t *testing.T) {
+// TestFailedPaymentAllowsNewMerchantNumber preserves the gateway terminal failure and starts a genuinely new attempt on explicit retry.
+func TestFailedPaymentAllowsNewMerchantNumber(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		order, err := f.orders.Place(f.ctx, f.selection("provider-payerror"))
 		requireNoError(t, err)
-		original, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
+		original, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
 		past := time.Now().UTC().Add(-time.Minute)
 		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: original.ID}).Data(do.Payment{NextActionAt: &past}).Update()
@@ -327,19 +329,19 @@ func TestFailedPaymentKeepsOriginalAttempt(t *testing.T) {
 		isolateRecoveryQueues(t, f, order.ID, 0)
 		remote := &recoveryProvider{payment: integration.PaymentResult{Number: original.Number, State: string(domain.Failed), AmountFen: original.AmountFen}}
 		actor := &systemOnlyAccess{}
-		worker, err := payservice.New(actor, remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
+		worker, err := payservice.New(actor, remote, payservice.Config{})
 		requireNoError(t, err)
 		requireNoError(t, worker.ProcessPending(f.ctx, 10))
-		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID, Status: domain.Unknown}), 1)
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID, Status: domain.Failed}), 1)
 		if actual := f.order(t, order.ID); actual.Status != string(domain.PendingPayment) || actual.PaidAt != 0 {
 			t.Fatalf("PAYERROR invented commercial cancellation or payment: %+v", actual)
 		}
-		again, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
+		again, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
-		if again.ID != original.ID || again.Number != original.Number || actor.calls != 0 {
-			t.Fatalf("PAYERROR allocated a replacement instead of keeping the original: %+v %+v", original, again)
+		if again.ID == original.ID || again.Number == original.Number || actor.calls != 0 {
+			t.Fatalf("terminal failed payment did not preserve history and allocate a new attempt: %+v %+v", original, again)
 		}
-		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID}), 1)
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID}), 2)
 	})
 }
 

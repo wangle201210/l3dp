@@ -33,7 +33,7 @@ func TestCommercialLifecycle(t *testing.T) {
 				assertRows(t, dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: o.ID}), 0)
 				// Replayed and delayed payment notifications must not reset an approved order to pending_review.
 				requireNoError(t, f.payments.ApplyPayment(f.ctx, paid))
-				requireNoError(t, f.payments.ApplyPayment(f.ctx, integration.PaymentResult{Number: p.Number, State: string(domain.Waiting)}))
+				requireNoError(t, f.payments.ApplyPayment(f.ctx, integration.PaymentResult{Number: p.Number, State: string(domain.Waiting), AmountFen: p.AmountFen}))
 				afterReplay := f.order(t, o.ID)
 				if afterReplay.Status != o.Status || afterReplay.Version != o.Version {
 					t.Fatalf("late payment callback regressed the order: before=%+v after=%+v", o, afterReplay)
@@ -188,14 +188,14 @@ func TestCustomerIsolation(t *testing.T) {
 		ownerInput.AddressID = f.otherAddressID
 		_, err = f.orders.Place(f.ctx, ownerInput)
 		requireCode(t, err, domain.CodeNotFound)
-		otherPayments, err := payservice.New(f.other, f.remote, transactionIdentity{}, transactionPlugins{}, payservice.Config{AppID: "wx-fixture"})
+		otherPayments, err := payservice.New(f.other, f.remote, payservice.Config{})
 		requireNoError(t, err)
-		_, err = otherPayments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
+		_, err = otherPayments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireCode(t, err, domain.CodeNotFound)
 		if len(f.remote.payments) != 0 {
 			t.Fatal("cross-customer create reached the provider")
 		}
-		payment, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: "jsapi"})
+		payment, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
 		_, err = otherPayments.Get(f.ctx, payment.Number)
 		requireCode(t, err, domain.CodeNotFound)
@@ -275,7 +275,7 @@ func TestPaymentReviewQualification(t *testing.T) {
 		requireNoError(t, err)
 		requireCode(t, f.orders.Review(f.ctx, o.ID, o.Version, true, "unpaid"), domain.CodeConflict)
 		requireCode(t, f.orders.RequestRefund(f.ctx, o.ID, "unpaid"), domain.CodeConflict)
-		p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: "jsapi"})
+		p, err := f.payments.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
 		wrong := integration.PaymentResult{Number: p.Number, State: string(domain.Success), TransactionID: "wx-payment", AmountFen: 2500, PaidAt: time.Now().UTC()}
 		requireCode(t, f.payments.ApplyPayment(f.ctx, wrong), domain.CodeConflict)

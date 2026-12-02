@@ -1,12 +1,30 @@
 # Verified integration protocols
 
-This component adapts ordinary-merchant `WeChat Pay v3` and `SF` standard services. Callers own authorization, persisted retries and commercial transitions. Missing credentials, unsigned callbacks and uncertain remote results fail closed.
+This component implements Sanrun merchant payments, WeChat official-account OAuth identity and SF standard services. Callers own authorization, immutable merchant numbers, persisted retries, amount comparison, ledger idempotency and commercial transitions. The private protocol has no business DAO or authentication-session store.
 
-## Callback URLs
+## Sanrun payment contract
 
-Set deployment-owned, public HTTPS URLs ending in `/x/l3dp/api/v1/callbacks/wechat/payment` and `/x/l3dp/api/v1/callbacks/wechat/refund` for WeChat notifications. These raw protocol routes verify signatures and encrypted resources before updating the original transaction; accepted notifications return HTTP `204`, without the management API JSON envelope. Invalid payloads return an error and cannot change financial state.
+The [official merchant guide](https://apipay.sanrun.fun/docs) was checked on `2026-12-02` with `Accept: text/html`. Only `WX_NATIVE` / `wx_native` and `ALI_WAP` / `ali_wap` are implemented. Direct WeChat Pay v3 merchant certificates, JSAPI/H5 payment and OpenID payment dependencies are removed; OAuth identity and SF behavior remain separate.
 
-`/x/l3dp/api/v1/callbacks/sf` currently rejects unauthenticated pushes. Configure the standard query API for shipment progress; an account-specific push contract must be reviewed before enabling push-driven updates.
+`integration.New(config, httpClient, cache, lock)` receives the existing startup-owned HTTP client and official `cachecap.Service` / `lockcap.Service`. Missing capabilities fail startup; missing payment credentials fail closed when used. `SanrunConfig` holds `baseUrl`, `appKey`, `appSecret`, `appId`, `merchantNo`, `signSecret`, fixed `paymentNotifyUrl`, `refundNotifyUrl`, `returnUrl` and `sandboxMode`. It creates no second configuration, cache, lock or token authority.
+
+The client exchanges `POST /oauth/token` once per cached token lifetime, rechecks the governed cache under a plugin-scoped lock, and refreshes before expiry. Cache keys hash endpoint/app/credential identity to isolate rotations. A `401` permits one refresh retry with a new nonce and timestamp; an already-refreshed token is reused. Cache loss re-exchanges credentials; cache/lock failures fail closed. Production cache/lock instances must share the host's deployment/tenant governance; no process-local token cache or mutex is added.
+
+Requests sign the six original segments (App-ID, seconds, nonce, uppercase method, exact path plus query, original JSON body) with HMAC-SHA256 and no trailing newline. HTTP timeouts, disabled redirects and a 2 MiB response limit remain enforced. Only authenticated `404` establishes absence; other transport or HTTP failures do not manufacture a payment/refund result. A close error, including a gateway `409` carrying paid state, must be followed by the ledger owner's query. Confirmed `closed` or `failed` are inactive facts, while late verified success can still be processed by the ledger owner.
+
+Every payment result requires the expected configured app and merchant, positive integral fen, merchant payment number and gateway `payOrderId`. The caller must additionally compare the returned amount/number/ID with its immutable local attempt. Unknown states and missing mandatory facts reject. Creation returns a nonnil verified `Result`, including valid `created` states without browser credentials; HTTP success alone never becomes `waiting` or paid.
+
+Live credentials are returned only for `waiting`: WeChat accepts only `weixin://wxpay/bizpayurl` with a nonempty `pr`; Alipay accepts only HTTPS `openapi.alipay.com` or `mapi.alipay.com` at `/gateway.do`. Userinfo, fragments, raw HTML and other launch targets reject. An explicitly dedicated `sandboxMode=true` application marks all creation/query/callback facts as sandbox; placeholder URLs such as `sandbox://` are never returned for launch. Production mode rejects declared sandbox credentials/orders. The guide's credential flag is the string `"sandbox":"true"`. Production and sandbox application credentials must be separate.
+
+## Notifications and refunds
+
+The ledger-owned common Sanrun callback route dispatches untrusted `orderType` only to select `VerifyPayment` or `VerifyRefund`; the selected method authenticates it again. The protocol requires all JSON field values to be strings, rejects duplicate keys, excludes only `sign` and empty values, sorts all remaining keys (including unknown fields), joins original values without URL encoding and compares HMAC in constant time. The caller bounds the raw request and returns plain `SUCCESS` only after its ledger decision. The guide specifies no callback timestamp, so no invented freshness window is applied; replay safety stays in persisted business idempotency.
+
+Refund callbacks use `mchOrderNo` as the merchant refund number, `orderId` as the gateway refund ID and `payOrderId` as `RefundResult.PaymentID`. They do not contain the original merchant payment number; `PaymentNumber` stays empty instead of being guessed. Creation can retain the known requested payment number. Only full original-amount refund requests are exposed by this business contract; gateway partial-refund, division, withdrawal and account-book features are not implemented.
+
+The public guide abbreviates query records with `{...}`. The required query projection currently expects payment `payOrderId/mchOrderNo/appId/mchNo/state/amount` and refund `orderId/mchRefundNo/payOrderId/appId/mchNo/state/refundAmount`. These complete wire schemas still require confirmation with the actual provider sandbox before live activation. Missing required identity or amount facts fail closed; local `httptest` fixtures are not evidence that live credentials or omitted schema fields have been validated.
+
+The guide does not provide payment/refund occurrence timestamps. `PaidAt` / `RefundedAt` are explicitly this system's verification-observation time. The ledger preserves its first successful observation across repeated callbacks and queries; these fields must not be described as a channel occurrence time.
 
 ## SF order absence
 
@@ -18,10 +36,8 @@ The [official business error table](https://open.sf-express.com/developSupport/9
 
 Actual merchant credentials and account-specific callback authentication still require deployment validation. No unverified `SF` push can advance shipment state.
 
-## H5 identity and payment
+## H5 OAuth and merchant QR codes
 
-[Official-account OAuth](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html) uses `snsapi_base`, a random state bound to a signed `HttpOnly`/`SameSite=Lax` browser cookie, and the fixed same-origin callback. The server exchanges the one-use code, prepares the identity through `extidcap`, and requests a host session. The official identity owner creates the one-use `handoff`; only that code reaches the H5 redirect. Provider access tokens, app secrets and host JWTs never enter redirect URLs. Browser failures return one of the fixed `authError` values, `wechat_unavailable` or `wechat_login_failed`. The existing owner handoff store is process-bound, so multi-instance deployments must route callback and exchange to the same instance.
+[Official-account OAuth](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html) remains an identity-only code exchange. Its credentials and provider tokens never become payment payer identity or browser payment parameters. Host session creation, external identity handoff and same-origin login state remain owned by their existing components.
 
-[JSAPI](https://pay.wechatpay.cn/doc/v3/merchant/4012791856) reads the payer OpenID from the authenticated user's verified identity under the configured AppID. [H5 transactions](https://pay.wechatpay.cn/doc/v3/merchant/4012791834) use the deployment-owned `Wap` scene and a server-derived `payer_client_ip`; no client amount, OpenID or IP is trusted. Forwarded addresses are used only when the socket peer matches `payment.trustedProxyCidrs`, walking `X-Forwarded-For` from right to left. The signed provider `h5_url` is returned intact and is not persisted; it expires after five minutes. Returning from WeChat is not proof of payment. Existing verified callbacks, queries, close and refund operations remain the financial authority. An active merchant payment number cannot change its persisted `channel`.
-
-Merchant QR codes are ordinary locally encoded PNGs for `h5.siteUrl` plus `/x/l3dp/h5?shopCode=...`. They require no WeChat credentials and reuse official Files/Storage. The stable entry redirects to the current manifest-version public H5 asset. OAuth and payment require real configured credentials and domains; missing configuration fails closed. Mini Program login and QR protocols are removed.
+Merchant QR codes continue to point to the manifest-version-independent H5 entry with a shop code, using official Files/Storage. Gateway payment credentials require real configured credentials and HTTPS callback/return domains. No real provider write or real key is used in protocol tests.
