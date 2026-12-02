@@ -188,8 +188,8 @@ async function changed() {
     header-class="border-b border-border px-5 py-4 sm:px-6"
     footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
-    <template v-if="detail">
-      <div class="mb-6 flex flex-wrap items-start justify-between gap-5">
+    <Flex v-if="detail" vertical gap="large">
+      <div class="flex flex-wrap items-start justify-between gap-5">
         <div class="min-w-0">
           <div class="mb-2 flex flex-wrap items-center gap-3">
             <DictTag
@@ -215,7 +215,7 @@ async function changed() {
         </div>
         <Button v-if="!merchant" @click="refresh()">刷新详情</Button>
       </div>
-      <div class="l3dp-dialog-summary mb-5">
+      <div class="l3dp-dialog-summary">
         <div
           class="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
         >
@@ -255,7 +255,7 @@ async function changed() {
       </div>
       <section
         v-if="detail.order.feesSnapshot?.policyVersion !== undefined"
-        class="l3dp-dialog-section mb-5"
+        class="l3dp-dialog-section"
         data-testid="l3dp-order-fees"
       >
         <div class="l3dp-dialog-section-heading">
@@ -295,7 +295,6 @@ async function changed() {
       <Card
         v-if="hasOrderActions"
         size="small"
-        class="mb-5"
         data-testid="l3dp-order-actions"
       >
         <Flex wrap="wrap" align="center" justify="space-between" gap="small">
@@ -353,12 +352,11 @@ async function changed() {
       </Card>
       <Alert
         v-if="detail.order.reviewNote"
-        class="mb-5 rounded-lg"
         type="info"
         show-icon
         :message="`审图说明：${detail.order.reviewNote}`"
       />
-      <section class="l3dp-dialog-section mb-5">
+      <section class="l3dp-dialog-section">
         <div class="l3dp-dialog-section-heading"><h3>履约信息</h3></div>
         <div class="p-4 sm:p-5">
           <Descriptions
@@ -459,7 +457,7 @@ async function changed() {
         :merchant="merchant"
         @reload="changed"
       />
-      <section class="l3dp-dialog-section mt-5">
+      <section class="l3dp-dialog-section">
         <div class="l3dp-dialog-section-heading">
           <h3>订单进度记录</h3>
           <span class="text-xs text-muted-foreground"
@@ -493,7 +491,7 @@ async function changed() {
           </Timeline>
         </div>
       </section>
-    </template>
+    </Flex>
     <Review @saved="changed" /><Factory @saved="changed" />
   </Modal>
 </template>

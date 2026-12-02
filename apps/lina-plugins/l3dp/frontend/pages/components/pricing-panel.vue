@@ -9,6 +9,7 @@ import {
   Button,
   Descriptions,
   DescriptionsItem,
+  Flex,
   message,
   Popconfirm,
   Space,
@@ -165,91 +166,88 @@ onMounted(load);
 </script>
 <template>
   <div class="l3dp-panel l3dp-pricing-panel" data-testid="l3dp-pricing-panel">
-    <Alert
-      v-if="failed"
-      type="error"
-      show-icon
-      message="计价规则读取失败"
-      class="mb-5"
-      ><template #description
-        ><Button size="small" @click="load">重新加载</Button></template
-      ></Alert
-    >
-    <Spin wrapper-class-name="l3dp-pricing-content" :spinning="loading">
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-sm font-semibold">基础收费</h2>
-        <Button size="small" :disabled="saving" @click="load"
-          ><template #icon><IconifyIcon icon="lucide:refresh-cw" /></template
-          >重新读取</Button
-        >
-      </div>
-      <Form v-show="canWrite" />
-      <Descriptions
-        v-if="!canWrite && policy"
-        size="small"
-        :column="{ xs: 1, sm: 3 }"
-        class="mb-5"
+    <Flex vertical gap="middle" class="min-h-0 flex-1">
+      <Alert v-if="failed" type="error" show-icon message="计价规则读取失败"
+        ><template #description
+          ><Button size="small" @click="load">重新加载</Button></template
+        ></Alert
       >
-        <DescriptionsItem label="每件开机费"
-          >¥{{ fenToYuan(policy.startFeePerPieceFen) }}</DescriptionsItem
+      <Spin wrapper-class-name="l3dp-pricing-content" :spinning="loading">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-sm font-semibold">基础收费</h2>
+          <Button size="small" :disabled="saving" @click="load"
+            ><template #icon><IconifyIcon icon="lucide:refresh-cw" /></template
+            >重新读取</Button
+          >
+        </div>
+        <Form v-show="canWrite" />
+        <Descriptions
+          v-if="!canWrite && policy"
+          size="small"
+          :column="{ xs: 1, sm: 3 }"
+          class="mb-5"
         >
-        <DescriptionsItem label="每单运费"
-          >¥{{ fenToYuan(policy.shippingFeeFen) }}</DescriptionsItem
+          <DescriptionsItem label="每件开机费"
+            >¥{{ fenToYuan(policy.startFeePerPieceFen) }}</DescriptionsItem
+          >
+          <DescriptionsItem label="每单运费"
+            >¥{{ fenToYuan(policy.shippingFeeFen) }}</DescriptionsItem
+          >
+          <DescriptionsItem label="每单加急费"
+            >¥{{ fenToYuan(policy.expeditedFeeFen) }}</DescriptionsItem
+          >
+        </Descriptions>
+        <p class="mb-5 text-xs text-muted-foreground">
+          开机与后处理按件计费；运费、加急按单计费且不计佣。0表示不收费。
+        </p>
+        <Grid
+          class="l3dp-pricing-grid"
+          table-title="后处理服务"
+          :separator="false"
+          grid-class="p-0"
+          ><template #toolbar-tools
+            ><Button
+              v-if="canWrite && posts.length < 50"
+              data-testid="l3dp-pricing-post-add"
+              @click="edit()"
+              ><template #icon><IconifyIcon icon="lucide:plus" /></template
+              >新增后处理</Button
+            ></template
+          ><template #state="{ row }"
+            ><Tag :color="row.enabled ? 'green' : 'default'">{{
+              row.enabled ? "启用" : "停用"
+            }}</Tag></template
+          ><template #action="{ row }"
+            ><Space v-if="canWrite" :size="8"
+              ><ghost-button @click="edit(row)">编辑</ghost-button
+              ><Popconfirm
+                title="移除此后处理选项？已成交订单保持原快照。"
+                @confirm="remove(row.code)"
+                ><ghost-button danger>移除</ghost-button></Popconfirm
+              ></Space
+            ><span v-else class="text-xs text-muted-foreground"
+              >只读</span
+            ></template
+          ></Grid
         >
-        <DescriptionsItem label="每单加急费"
-          >¥{{ fenToYuan(policy.expeditedFeeFen) }}</DescriptionsItem
+        <div
+          class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"
+          data-testid="l3dp-pricing-footer"
         >
-      </Descriptions>
-      <p class="mb-5 text-xs text-muted-foreground">
-        开机与后处理按件计费；运费、加急按单计费且不计佣。0表示不收费。
-      </p>
-      <Grid
-        class="l3dp-pricing-grid"
-        table-title="后处理服务"
-        :separator="false"
-        grid-class="p-0"
-        ><template #toolbar-tools
+          <span class="text-xs text-muted-foreground"
+            >修改仅影响新报价，已有订单保持原价</span
           ><Button
-            v-if="canWrite && posts.length < 50"
-            data-testid="l3dp-pricing-post-add"
-            @click="edit()"
-            ><template #icon><IconifyIcon icon="lucide:plus" /></template
-            >新增后处理</Button
-          ></template
-        ><template #state="{ row }"
-          ><Tag :color="row.enabled ? 'green' : 'default'">{{
-            row.enabled ? "启用" : "停用"
-          }}</Tag></template
-        ><template #action="{ row }"
-          ><Space v-if="canWrite" :size="8"
-            ><ghost-button @click="edit(row)">编辑</ghost-button
-            ><Popconfirm
-              title="移除此后处理选项？已成交订单保持原快照。"
-              @confirm="remove(row.code)"
-              ><ghost-button danger>移除</ghost-button></Popconfirm
-            ></Space
-          ><span v-else class="text-xs text-muted-foreground"
-            >只读</span
-          ></template
-        ></Grid
-      >
-      <div
-        class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"
-        data-testid="l3dp-pricing-footer"
-      >
-        <span class="text-xs text-muted-foreground"
-          >修改仅影响新报价，已有订单保持原价</span
-        ><Button
-          v-if="canWrite"
-          type="primary"
-          :loading="saving"
-          :disabled="loading || failed"
-          data-testid="l3dp-pricing-save"
-          @click="save"
-          >保存计价规则</Button
-        >
-      </div>
-    </Spin>
-    <Editor @saved="savePost" />
+            v-if="canWrite"
+            type="primary"
+            :loading="saving"
+            :disabled="loading || failed"
+            data-testid="l3dp-pricing-save"
+            @click="save"
+            >保存计价规则</Button
+          >
+        </div>
+      </Spin>
+      <Editor @saved="savePost" />
+    </Flex>
   </div>
 </template>

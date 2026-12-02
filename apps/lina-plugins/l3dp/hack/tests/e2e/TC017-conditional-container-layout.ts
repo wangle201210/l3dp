@@ -5,7 +5,7 @@ import { ClientFixture } from "../support/l3dp-client-fixture";
 import { L3dpConditionalLayoutPage } from "../pages/L3dpConditionalLayoutPage";
 
 test.describe("TC-17 管理端条件操作栏与外框布局", () => {
-  test("TC-17a~d: 各业务动作组合的控件在容器内居中且无空操作栏", async ({
+  test("TC-17a~d: 条件分区保留间距、动作居中且无空操作栏", async ({
     adminPage,
   }) => {
     test.setTimeout(240000);
@@ -87,6 +87,9 @@ test.describe("TC-17 管理端条件操作栏与外框布局", () => {
           execPgSQL(
             `UPDATE plugin_l3dp_order SET factory_id=${factory.id},assigned_at=CURRENT_TIMESTAMP${c.key === "producing" ? ",status='producing',production_started_at=CURRENT_TIMESTAMP" : ""} WHERE id=${id}`,
           );
+        execPgSQL(
+          `UPDATE plugin_l3dp_order SET review_note='${c.key === "unpaid" || c.key === "completed" ? "" : c.key === "signed" ? "模型规格已确认，进入平台工厂协调流程。".repeat(8) : "模型规格已确认，进入平台工厂协调流程。"}' WHERE id=${id}`,
+        );
         return { ...c, id };
       });
       const ui = new L3dpConditionalLayoutPage(adminPage);
@@ -94,6 +97,14 @@ test.describe("TC-17 管理端条件操作栏与外框布局", () => {
         await adminPage.setViewportSize({ width, height: 960 });
         for (const item of records) {
           await ui.goto(item.id);
+          const sectionGaps = await ui.inspectSections();
+          expect(sectionGaps.length).toBeGreaterThan(3);
+          for (const pair of sectionGaps)
+            expect(
+              pair.gap,
+              JSON.stringify({ width, state: item.key, ...pair }),
+            ).toBeGreaterThanOrEqual(23);
+          evidence.push({ width, state: item.key, sectionGaps });
           if (!item.actions.length) await expect(ui.actionBar()).toHaveCount(0);
           else {
             for (const name of item.actions)

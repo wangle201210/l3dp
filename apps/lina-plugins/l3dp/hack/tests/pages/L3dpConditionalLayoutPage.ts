@@ -17,6 +17,26 @@ export class L3dpConditionalLayoutPage extends L3dpOrderPage {
   actionBar(): Locator {
     return this.detail.getByTestId("l3dp-order-actions");
   }
+  async inspectSections() {
+    const layout = this.detail.locator(".ant-flex-vertical").first();
+    await expect(layout).toBeVisible();
+    return layout.evaluate((root) => {
+      const blocks = [...root.children].filter((node) => {
+        const r = node.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      return blocks.slice(1).map((node, index) => {
+        const previous = blocks[index],
+          a = previous.getBoundingClientRect(),
+          b = node.getBoundingClientRect();
+        return {
+          before: previous.className,
+          after: node.className,
+          gap: b.top - a.bottom,
+        };
+      });
+    });
+  }
   async inspectActions() {
     await expect
       .poll(() =>

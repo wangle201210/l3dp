@@ -50,6 +50,14 @@ export class L3dpPricingPage {
           ),
           grid: box(grid),
           body: box(body),
+          horizontalScrollbar: box(
+            grid.querySelector(".vxe-table--scroll-x-virtual"),
+          ),
+          hostFooter: box(
+            Array.from(document.querySelectorAll("footer")).find(
+              (element) => element.getBoundingClientRect().height > 0,
+            ) || null,
+          ),
           footer: box(
             panel.querySelector('[data-testid="l3dp-pricing-footer"]'),
           ),
@@ -57,6 +65,7 @@ export class L3dpPricingPage {
           descriptions: box(panel.querySelector(".ant-descriptions")),
         };
       });
+    let settled: Awaited<ReturnType<typeof measure>> | undefined;
     await expect
       .poll(
         async () => {
@@ -75,11 +84,35 @@ export class L3dpPricingPage {
           )
             return JSON.stringify(out);
           if (
+            Math.abs(
+              out.grid.bottom -
+                out.body.bottom -
+                (out.horizontalScrollbar?.height || 0),
+            ) > 2
+          )
+            return JSON.stringify({
+              issue: "VXE body has not filled the resized grid budget",
+              ...out,
+            });
+          if (
             Math.abs(out.panel.bottom - out.paddingBottom - out.footer.bottom) >
             2
           )
             return JSON.stringify(out);
           if (out.viewport.width >= 1280 && out.viewport.height >= 720) {
+            if (
+              Math.abs(
+                out.content.bottom -
+                  (out.viewport.height - (out.hostFooter?.height || 0)),
+              ) > 2 ||
+              (out.hostFooter &&
+                Math.abs(out.hostFooter.bottom - out.viewport.height) > 2)
+            )
+              return JSON.stringify({
+                issue:
+                  "Framework Page content has not caught up with viewport and host footer",
+                ...out,
+              });
             if (Math.abs(out.panel.bottom - (out.content.bottom - 16)) > 3)
               return JSON.stringify(out);
             if (
@@ -94,6 +127,7 @@ export class L3dpPricingPage {
               : !!out.save || !out.descriptions
           )
             return JSON.stringify(out);
+          settled = out;
           return "table-and-footer-fit";
         },
         {
@@ -102,7 +136,7 @@ export class L3dpPricingPage {
         },
       )
       .toBe("table-and-footer-fit");
-    return measure();
+    return settled!;
   }
   async heightSeries(write: boolean, screenshotPrefix: string) {
     const readings = [];
@@ -131,12 +165,13 @@ export class L3dpPricingPage {
     return readings;
   }
   async scrollPostsToEnd(lastName: string, write: boolean) {
+    // A viewport resize returns before the framework Page applies its new height.
+    // Capture the scroll baseline only after the existing full layout contract holds.
+    const before = await this.layout(write);
     const body = this.panel.locator(
       ".vxe-table--main-wrapper .vxe-table--body-wrapper",
     );
-    const footerBefore = await this.panel
-      .getByTestId("l3dp-pricing-footer")
-      .boundingBox();
+    const footerBefore = before.footer!;
     const scroller = this.panel.locator(".vxe-table--scroll-y-handle");
     const scroll = await scroller.evaluate((element) => {
       return {
@@ -171,7 +206,7 @@ export class L3dpPricingPage {
     await expect(body.getByText(lastName, { exact: true })).toBeInViewport();
     const layout = await this.layout(write);
     expect(
-      Math.abs(layout.footer!.top - footerBefore!.y),
+      Math.abs(layout.footer!.top - footerBefore.top),
       "滚表体不能移动或遮挡保存区",
     ).toBeLessThanOrEqual(1);
     return { ...layout, scroll };

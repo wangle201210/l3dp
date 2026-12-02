@@ -99,7 +99,7 @@ async function act(action: "retry" | "cancel" | "handover") {
 }
 </script>
 <template>
-  <section class="l3dp-dialog-section my-5" data-testid="l3dp-order-shipment">
+  <section class="l3dp-dialog-section" data-testid="l3dp-order-shipment">
     <div class="l3dp-dialog-section-heading">
       <h3>顺丰寄件与物流</h3>
       <Space
