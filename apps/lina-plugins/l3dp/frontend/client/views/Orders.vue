@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Empty,
+  Flex,
   Form,
   Input,
   Modal,
@@ -417,20 +418,24 @@ onMounted(async () => {
                 {{ order.receiver.province }} {{ order.receiver.city }}
                 {{ order.receiver.district }} {{ order.receiver.address }}
               </p>
-              <template v-if="shipment?.shipment?.trackingNo"
-                ><div class="shipping-number">
+              <Flex v-if="shipment?.shipment?.trackingNo" vertical gap="middle"
+                ><div
+                  class="shipping-number"
+                  data-testid="l3dp-h5-shipment-summary"
+                >
                   顺丰速运 <strong>{{ shipment.shipment.trackingNo }}</strong
                   ><Tag>{{
                     label("shipment_status", shipment.shipment.status)
                   }}</Tag>
                 </div>
-                <Timeline
-                  :items="
-                    shipment.events.map((e) => ({
-                      children: `${date(e.at)}　${e.description}`,
-                    }))
-                  "
-              /></template>
+                <Timeline data-testid="l3dp-h5-shipment-events">
+                  <Timeline.Item
+                    v-for="(e, index) in shipment.events"
+                    :key="`${e.at}-${index}`"
+                    >{{ date(e.at) }}　{{ e.description }}</Timeline.Item
+                  >
+                </Timeline></Flex
+              >
               <p v-else class="muted small">发货后在此显示运单与物流轨迹</p>
             </Card>
           </div>
@@ -463,15 +468,15 @@ onMounted(async () => {
                 已通过人工审图，不再支持退款。
               </p>
             </Card>
-            <Card class="card-section">
-              <h2>订单记录</h2>
-              <Timeline
-                :items="
-                  (detail?.events || []).map((e) => ({
-                    children: `${date(e.createdAt)}　${label('order_event', e.type)}${e.note ? `：${e.note}` : ''}`,
-                  }))
-                "
-              />
+            <Card class="card-section" title="订单记录">
+              <Timeline data-testid="l3dp-h5-order-events">
+                <Timeline.Item
+                  v-for="(e, index) in detail?.events || []"
+                  :key="`${e.createdAt}-${index}`"
+                  >{{ date(e.createdAt) }}　{{ label("order_event", e.type)
+                  }}{{ e.note ? `：${e.note}` : "" }}</Timeline.Item
+                >
+              </Timeline>
             </Card>
           </div>
         </div>

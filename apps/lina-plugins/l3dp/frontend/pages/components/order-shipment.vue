@@ -14,6 +14,7 @@ import {
   Space,
   Timeline,
   TimelineItem,
+  TypographyText,
 } from "ant-design-vue";
 import { DictTag } from "#/components/dict";
 import { useDictStore } from "#/store/dict";
@@ -125,8 +126,13 @@ async function act(action: "retry" | "cancel" | "handover") {
         show-icon
         message="暂时无法读取物流信息，请刷新后重试。"
       />
-      <template v-else-if="detail?.shipment.id">
-        <div class="mb-4 flex flex-wrap items-start justify-between gap-4">
+      <Flex v-else-if="detail?.shipment.id" vertical gap="middle">
+        <Flex
+          wrap="wrap"
+          justify="space-between"
+          align="flex-start"
+          gap="middle"
+        >
           <div class="space-y-2">
             <div class="flex items-center gap-3">
               <DictTag
@@ -174,23 +180,17 @@ async function act(action: "retry" | "cancel" | "handover") {
               ></Popconfirm
             ></Flex
           >
-        </div>
-        <p
-          v-if="detail.shipment.handedOverAt"
-          class="mb-4 text-xs text-muted-foreground"
-        >
+        </Flex>
+        <TypographyText v-if="detail.shipment.handedOverAt" type="secondary">
           工厂交件登记：{{ formatTimestamp(detail.shipment.handedOverAt) }}
-        </p>
+        </TypographyText>
         <Alert
           v-if="detail.shipment.lastError && !merchant"
-          class="mb-4"
           type="warning"
           show-icon
           :message="detail.shipment.lastError"
         />
-        <Timeline
-          v-if="detail.events.length"
-          class="mt-5 rounded-lg bg-muted/25 px-4 pb-1 pt-5"
+        <Timeline v-if="detail.events.length"
           ><TimelineItem
             v-for="(item, index) in detail.events"
             :key="`${item.at}-${index}`"
@@ -210,10 +210,10 @@ async function act(action: "retry" | "cancel" | "handover") {
             </p></TimelineItem
           ></Timeline
         >
-        <p v-else class="mb-0 text-sm text-muted-foreground">
+        <TypographyText v-else type="secondary">
           暂无物流轨迹。签收后仍需客户或平台确认订单完成。
-        </p>
-      </template>
+        </TypographyText>
+      </Flex>
       <Empty
         v-else
         description="尚未预约寄件"
