@@ -537,6 +537,12 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
             Authorization: `Bearer ${mixedLogin.data.accessToken}`,
           },
         });
+        const beforeColdInfo = (
+          await (await conflictAPI.get("user/info")).json()
+        ).data;
+        expect(beforeColdInfo.permissions).toEqual(
+          expect.arrayContaining(["l3dp:shop:view", "l3dp:orders:read"]),
+        );
         // Invalidate the host permission revision after login to exercise a cold snapshot.
         const revisionChanged = await api.put(`role/${conflictRoleId}`, {
           data: {
@@ -557,6 +563,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         expect(mixedInfo.permissions).toEqual(
           expect.arrayContaining(["l3dp:shop:view", "l3dp:orders:read"]),
         );
+        expect(
+          [...mixedInfo.permissions].sort(),
+          "Navigation-first rebuilding must preserve the full pre-invalidation permission snapshot",
+        ).toEqual([...beforeColdInfo.permissions].sort());
         await identityDenied(conflictAPI.get(pluginApiPath("l3dp", "shop")));
         await identityDenied(
           conflictAPI.get(pluginApiPath("l3dp", "platform/orders")),

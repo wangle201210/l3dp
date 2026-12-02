@@ -36,11 +36,12 @@ func (s *serviceImpl) Generate(ctx context.Context, shopID int64, start string) 
 	if _, err := s.access.Operator(ctx, "l3dp:finance:write"); err != nil {
 		return Statement{}, err
 	}
-	return s.generate(ctx, shopID, start)
+	return s.generate(ctx, shopID, start, false)
 }
 
 // generate serializes one merchant so competing periods cannot reserve the same order twice.
-func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string) (Statement, error) {
+// Automatic recovery requires orders; a stale candidate returns a zero statement without creating an empty record.
+func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, requireOrders bool) (Statement, error) {
 	a, b, err := s.week(start, time.Now())
 	if err != nil {
 		return Statement{}, err
@@ -63,6 +64,15 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string) 
 			out = projection(existing)
 			return nil
 		}
+		if requireOrders {
+			eligible, err := unsettledOrders(ctx, shopID, b.UTC()).Exist()
+			if err != nil {
+				return domain.Database(err)
+			}
+			if !eligible {
+				return nil
+			}
+		}
 		number, err := domain.Number("S")
 		if err != nil {
 			return err
@@ -77,7 +87,7 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string) 
 		var goods, commission int64
 		for {
 			var rows []*entity.Order
-			m := dao.Order.Ctx(ctx).Fields("id", "completed_at", "paid_goods_amount_fen", "commission_rate_bps", "commission_amount_fen").Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereLT("completed_at", cutoff).WhereGT("id", cursor).WhereNotIn("id", dao.SettlementItem.Ctx(ctx).Fields("order_id")).OrderAsc("id").Limit(200)
+			m := unsettledOrders(ctx, shopID, cutoff).Fields("id", "completed_at", "paid_goods_amount_fen", "commission_rate_bps", "commission_amount_fen").WhereGT("id", cursor).OrderAsc("id").Limit(200)
 			if err := m.Scan(&rows); err != nil {
 				return domain.Database(err)
 			}
@@ -108,19 +118,32 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string) 
 	return out, err
 }
 
-// GenerateClosedWeek walks merchants in bounded pages; per-merchant transactions limit lock duration and rollback scope.
+// unsettledOrders keeps the locked eligibility check and reservation batches on the same cutoff and unique-reservation predicate.
+func unsettledOrders(ctx context.Context, shopID int64, cutoff time.Time) *gdb.Model {
+	return dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereLT("completed_at", cutoff).WhereNotIn("id", dao.SettlementItem.Ctx(ctx).Fields("order_id"))
+}
+
+// GenerateClosedWeek recovers eligible merchants without this closed week's statement; existing statements remain immutable.
 func (s *serviceImpl) GenerateClosedWeek(ctx context.Context) error {
+	start, end, err := s.week("", time.Now())
+	if err != nil {
+		return err
+	}
+	periodStart, periodEnd := start.Format(time.DateOnly), end.Format(time.DateOnly)
 	var cursor int64
 	for {
 		var shops []*entity.Shop
-		if err := dao.Shop.Ctx(ctx).Unscoped().Fields("id").WhereGT("id", cursor).OrderAsc("id").Limit(100).Scan(&shops); err != nil {
+		// Existing indexed set predicates skip processed and empty merchants before any per-merchant transaction.
+		eligible := dao.Order.Ctx(ctx).Fields("shop_id").Where(do.Order{Status: domain.Completed}).WhereNotNull("shop_id").WhereLT("completed_at", end.UTC()).WhereNotIn("id", dao.SettlementItem.Ctx(ctx).Fields("order_id"))
+		existing := dao.Settlement.Ctx(ctx).Fields("shop_id").Where(do.Settlement{PeriodStart: periodStart, PeriodEnd: periodEnd})
+		if err := dao.Shop.Ctx(ctx).Unscoped().Fields("id").WhereGT("id", cursor).WhereIn("id", eligible).WhereNotIn("id", existing).OrderAsc("id").Limit(100).Scan(&shops); err != nil {
 			return domain.Database(err)
 		}
 		if len(shops) == 0 {
 			return nil
 		}
 		for _, shop := range shops {
-			if _, err := s.generate(ctx, shop.Id, ""); err != nil {
+			if _, err := s.generate(ctx, shop.Id, periodStart, true); err != nil {
 				return err
 			}
 			cursor = shop.Id

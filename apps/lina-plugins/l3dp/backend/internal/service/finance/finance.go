@@ -62,7 +62,7 @@ type Service interface {
 	Confirm(ctx context.Context, id int64) error
 	// MarkPaid requires financial authorization, an exact version and a real transaction reference.
 	MarkPaid(ctx context.Context, id int64, version int, reference string) error
-	// GenerateClosedWeek is the bounded scheduler entry for the most recent closed week.
+	// GenerateClosedWeek recovers the latest closed week for merchants with eligible orders and no current statement, including stopped or deleted shops. Persisted statements and unique order reservations prevent duplicates. This system entry needs no operator session; errors are returned for a later host tick to retry.
 	GenerateClosedWeek(ctx context.Context) error
 }
 

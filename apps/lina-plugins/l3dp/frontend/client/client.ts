@@ -87,6 +87,7 @@ const printingErrors: Record<string, string> = {
   L3DP_DATABASE: "数据处理暂未完成，请稍后重试。",
   L3DP_UNAVAILABLE: "服务暂未配置或暂时不可用，请稍后重试或联系客服。",
   L3DP_REGISTRATION_REQUIRED: "请先确认打印业务注册，再上传模型或下单。",
+  L3DP_MODEL_TOO_SMALL: "模型过小，请核对文件单位和尺寸后重新上传。",
 };
 let refreshing: Promise<void> | null = null;
 async function refresh() {

@@ -20,7 +20,17 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gogf/gf/v2/database/gdb"
 )
+
+// correctedModelData retains the generated DO while allowing explicit SQL NULL for its concrete pointer time fields.
+// Nil generated *time.Time fields would be omitted by GoFrame rather than clearing a previous parser attempt.
+type correctedModelData struct {
+	do.Model
+	ParsedAt      any `orm:"parsed_at"`
+	LastAttemptAt any `orm:"last_attempt_at"`
+}
 
 // readSource enforces a resource budget while always closing the host-owned stream.
 func readSource(r io.ReadCloser, limit int64) ([]byte, error) {
@@ -69,37 +79,11 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 		return Model{}, domain.Database(err)
 	}
 	if existing != nil {
-		return modelProjection(existing)
+		return s.recoverFailedRegistration(ctx, existing, fileID, extension, data, digest)
 	}
 	archivePath := fmt.Sprintf("models/%d/%s/source.%s", cid, hash, extension)
-	// Reentrant registration can leave a verified object before the row insert; reuse only identical bytes.
-	stored, err := s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
-	if err != nil {
-		return Model{}, domain.Unavailable(err)
-	}
-	if stored != nil && stored.Found && stored.Body != nil {
-		original, err := readSource(stored.Body, s.config.MaxBytes)
-		if err != nil {
-			return Model{}, err
-		}
-		if sha256.Sum256(original) != digest {
-			return Model{}, domain.Conflict()
-		}
-	} else {
-		if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: archivePath, Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: "application/octet-stream", Overwrite: false}); err != nil {
-			// Another registration may have archived these exact bytes after the initial read.
-			winner, readErr := s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
-			if readErr != nil || winner == nil || !winner.Found || winner.Body == nil {
-				return Model{}, domain.Unavailable(err)
-			}
-			original, readErr := readSource(winner.Body, s.config.MaxBytes)
-			if readErr != nil {
-				return Model{}, readErr
-			}
-			if sha256.Sum256(original) != digest {
-				return Model{}, domain.Conflict()
-			}
-		}
+	if err = s.ensureModelArchive(ctx, archivePath, data, digest); err != nil {
+		return Model{}, err
 	}
 	now := time.Now().UTC()
 	if _, err = dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SizeBytes: int64(len(data)), Sha256: hash, Extension: extension, ArchiveStoragePath: archivePath, ArchivedAt: &now}).OnConflict(dao.Model.Columns().CustomerId, dao.Model.Columns().Sha256).InsertIgnore(); err != nil {
@@ -111,7 +95,78 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 	if existing == nil {
 		return Model{}, domain.NotFound()
 	}
-	return modelProjection(existing)
+	// A competing first upload may already have failed under a different extension.
+	return s.recoverFailedRegistration(ctx, existing, fileID, extension, data, digest)
+}
+
+// ensureModelArchive preserves one immutable source object and verifies reentrant writes by content.
+func (s *serviceImpl) ensureModelArchive(ctx context.Context, archivePath string, data []byte, digest [sha256.Size]byte) error {
+	// Reentrant registration can leave a verified object before the row insert; reuse only identical bytes.
+	stored, err := s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
+	if err != nil {
+		return domain.Unavailable(err)
+	}
+	if stored != nil && stored.Found && stored.Body != nil {
+		original, err := readSource(stored.Body, s.config.MaxBytes)
+		if err != nil {
+			return err
+		}
+		if sha256.Sum256(original) != digest {
+			return domain.Conflict()
+		}
+	} else {
+		if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: archivePath, Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: "application/octet-stream", Overwrite: false}); err != nil {
+			// Another registration may have archived these exact bytes after the initial read.
+			winner, readErr := s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
+			if readErr != nil || winner == nil || !winner.Found || winner.Body == nil {
+				return domain.Unavailable(err)
+			}
+			original, readErr := readSource(winner.Body, s.config.MaxBytes)
+			if readErr != nil {
+				return readErr
+			}
+			if sha256.Sum256(original) != digest {
+				return domain.Conflict()
+			}
+		}
+	}
+	return nil
+}
+
+// recoverFailedRegistration permits explicit format correction only after terminal failure.
+// The content is unchanged, so the original private object remains valid regardless of its path suffix.
+// A versioned write prevents competing uploads or late parser results from replacing a newer claim.
+func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, extension string, data []byte, digest [sha256.Size]byte) (Model, error) {
+	if row.ParseStatus != string(domain.Failed) || row.Extension == extension {
+		return modelProjection(row)
+	}
+	archivePath := row.ArchiveStoragePath
+	if archivePath == "" {
+		archivePath = fmt.Sprintf("models/%d/%s/source.%s", row.CustomerId, row.Sha256, extension)
+	}
+	if err := s.ensureModelArchive(ctx, archivePath, data, digest); err != nil {
+		return Model{}, err
+	}
+	now := time.Now().UTC()
+	if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId, Sha256: row.Sha256, ParseStatus: domain.Failed, Extension: row.Extension, Version: row.Version}).Data(correctedModelData{
+		Model: do.Model{
+			SourceFileId: fileID, SizeBytes: int64(len(data)), Extension: extension,
+			ArchiveStoragePath: archivePath, ArchivedAt: &now,
+			ParseStatus: domain.ReviewPending, ParseVersion: "", ParseError: "", BaseMetrics: "{}",
+			PreviewFileId: gdb.Raw("NULL"), AttemptCount: 0, NextActionAt: &now, Version: gdb.Raw("version + 1"),
+		},
+		ParsedAt: gdb.Raw("NULL"), LastAttemptAt: gdb.Raw("NULL"),
+	}).Update(); err != nil {
+		return Model{}, domain.Database(err)
+	}
+	var current *entity.Model
+	if err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId}).Scan(&current); err != nil {
+		return Model{}, domain.Database(err)
+	}
+	if current == nil {
+		return Model{}, domain.NotFound()
+	}
+	return modelProjection(current)
 }
 
 // modelProjection uses decimal geometry and Unix milliseconds while keeping archive paths private.

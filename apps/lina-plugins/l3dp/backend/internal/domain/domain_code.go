@@ -16,6 +16,7 @@ var (
 	CodeStorage              = bizerr.MustDefine("L3DP_DATABASE", "Printing data operation failed", gcode.CodeDbOperationError)
 	CodeUnavailable          = bizerr.MustDefine("L3DP_UNAVAILABLE", "Printing integration is not configured or unavailable", gcode.CodeInvalidConfiguration)
 	CodeRegistrationRequired = bizerr.MustDefine("L3DP_REGISTRATION_REQUIRED", "Confirm printing registration before uploading models or ordering", gcode.CodeInvalidOperation)
+	CodeModelTooSmall        = bizerr.MustDefine("L3DP_MODEL_TOO_SMALL", "Model weight is below quotation precision; check the file units and dimensions", gcode.CodeInvalidParameter)
 )
 
 // Invalid reports malformed parameters without exposing internal implementation details.
@@ -32,6 +33,9 @@ func Conflict() error { return bizerr.NewCode(CodeConflict) }
 
 // RegistrationRequired distinguishes an authenticated new user from a confirmed printing customer.
 func RegistrationRequired() error { return bizerr.NewCode(CodeRegistrationRequired) }
+
+// ModelTooSmall rejects positive source geometry whose weight rounds to zero at the existing quotation precision.
+func ModelTooSmall() error { return bizerr.NewCode(CodeModelTooSmall) }
 
 // Database wraps infrastructure failures with a stable public code and preserved cause.
 func Database(err error) error { return bizerr.WrapCode(err, CodeStorage) }

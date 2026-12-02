@@ -190,3 +190,24 @@ func navigationTestRequest(t *testing.T, server *ghttp.Server, method, path, act
 	}
 	return keys
 }
+
+// TestNavigationMenuPermissionPurposeSamePath keeps raw grants intact on a navigation cold-cache rebuild.
+func TestNavigationMenuPermissionPurposeSamePath(t *testing.T) {
+	var (
+		service = &menuIdentityService{}
+		filter  = &navigationMenuFilter{}
+	)
+	if err := filter.bind(service); err != nil {
+		t.Fatal(err)
+	}
+	server := navigationTestServer(t, func(ctx context.Context, menu pluginhost.MenuDescriptor) (bool, error) {
+		return filter.keep(pluginhost.WithMenuFilterPurpose(ctx, pluginhost.MenuFilterPurposePermission), menu)
+	})
+	got := navigationTestRequest(t, server, http.MethodGet, navigationMenuPath, "merchant")
+	if len(got) != len(navigationTestMenus()) {
+		t.Fatalf("permission assembly changed menu grants: %v", got)
+	}
+	if calls := service.calls.Load(); calls != 0 {
+		t.Fatalf("permission assembly queried identity %d times", calls)
+	}
+}

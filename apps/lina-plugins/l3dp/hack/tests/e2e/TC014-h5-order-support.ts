@@ -97,20 +97,83 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
       await ui.complete();
       await clientSuccess(completing);
       await expect(ui.item("detail-status")).toHaveText("已完成");
-      const completed = await clientSuccess<{ order: { status: string } }>(
-        actor.api.get(clientPath(`customer/orders/${signed}`)),
-      );
+      const completed = await clientSuccess<{
+        order: { status: string };
+        hasReview: boolean;
+      }>(actor.api.get(clientPath(`customer/orders/${signed}`)));
       expect(completed.order.status).toBe("completed");
+      expect(completed.hasReview).toBe(false);
       const reviewText = `H5客户原始评价${fixture.stamp}`;
+      const releaseReviewFailure = await ui.failReviewNetwork(
+        clientPath(`customer/orders/${signed}/review`),
+      );
+      try {
+        await ui.review(reviewText);
+        const modal = page.getByRole("dialog");
+        await expect(modal.getByTestId("l3dp-h5-review-error")).toContainText(
+          "网络连接中断",
+        );
+        await expect(
+          modal.getByTestId("l3dp-h5-review-error"),
+        ).toBeInViewport();
+        await expect(modal.locator("textarea")).toHaveValue(reviewText);
+        await expect(
+          modal.getByRole("button", { name: "提交评价" }),
+        ).toBeEnabled();
+        expect(
+          (
+            await clientSuccess<{ hasReview: boolean }>(
+              actor.api.get(clientPath(`customer/orders/${signed}`)),
+            )
+          ).hasReview,
+        ).toBe(false);
+        await ui.capture(fixture.image("review-network-error-in-modal"));
+      } finally {
+        await releaseReviewFailure();
+      }
       const reviewing = page.waitForResponse(
         (r) =>
           new URL(r.url()).pathname ===
             clientPath(`customer/orders/${signed}/review`) &&
           r.request().method() === "POST",
       );
-      await ui.review(reviewText);
+      await ui.submitReview();
       const review = await clientSuccess<{ id: number }>(reviewing);
       expect(review.id).toBeGreaterThan(0);
+      await expect(ui.item("detail-review")).toHaveText("已评价");
+      await expect(ui.item("detail-review")).toBeDisabled();
+      await ui.reloadOrder();
+      await expect(ui.item("detail-review")).toHaveText("已评价");
+      await expect(ui.item("detail-review")).toBeDisabled();
+      expect(
+        (
+          await clientSuccess<{ hasReview: boolean }>(
+            actor.api.get(clientPath(`customer/orders/${signed}`)),
+          )
+        ).hasReview,
+      ).toBe(true);
+      await clientDenied(
+        other.api.get(clientPath(`customer/orders/${signed}`)),
+      );
+      await clientDenied(
+        other.api.post(clientPath(`customer/orders/${signed}/review`), {
+          data: { score: 1, content: "另一客户不可评价" },
+        }),
+      );
+      await clientDenied(
+        actor.api.post(clientPath(`customer/orders/${signed}/review`), {
+          data: { score: 1, content: "不可覆盖原评价" },
+        }),
+      );
+      expect(
+        (
+          await clientSuccess<{ id: number }>(
+            actor.api.post(clientPath(`customer/orders/${signed}/review`), {
+              data: { score: 5, content: reviewText },
+            }),
+          )
+        ).id,
+      ).toBe(review.id);
       const saved = await clientSuccess<{
         items: Array<{ content: string; score: number }>;
       }>(
@@ -122,6 +185,62 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
         expect.objectContaining({ content: reviewText, score: 5 }),
       ]);
       await ui.capture(fixture.image("order-completed-reviewed"));
+
+      // Another same-customer session can submit while this detail remains stale.
+      // The backend rejects an overwrite, and the current modal must keep its draft and show the real error.
+      const race = fixture.commercialOrder(
+        customer.customerId,
+        "REVIEWRACE",
+        "completed",
+        material.id,
+        factory.id,
+      );
+      await ui.orderDirect(race);
+      const staleDraft = `当前弹窗尚未提交的评价${fixture.stamp}`;
+      await ui.openReview(staleDraft);
+      const firstContent = `另一会话已保存的原评价${fixture.stamp}`;
+      await clientSuccess(
+        actor.api.post(clientPath(`customer/orders/${race}/review`), {
+          data: { score: 4, content: firstContent },
+        }),
+      );
+      const duplicateResponse = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+            clientPath(`customer/orders/${race}/review`) &&
+          response.request().method() === "POST",
+      );
+      await ui.submitReview();
+      expect((await (await duplicateResponse).json()).code).not.toBe(0);
+      const duplicateModal = page.getByRole("dialog");
+      await expect(
+        duplicateModal.getByTestId("l3dp-h5-review-error"),
+      ).toHaveText("内容已更新或当前状态不支持此操作，请刷新后重试。");
+      await expect(
+        duplicateModal.getByTestId("l3dp-h5-review-error"),
+      ).toBeInViewport();
+      await expect(duplicateModal.locator("textarea")).toHaveValue(staleDraft);
+      await ui.capture(fixture.image("review-duplicate-error-in-modal"));
+      await ui.closeModal();
+      await ui.openReview(staleDraft);
+      await expect(
+        page.getByRole("dialog").getByTestId("l3dp-h5-review-error"),
+      ).toHaveCount(0);
+      await ui.closeModal();
+      await ui.reloadOrder();
+      await expect(ui.item("detail-review")).toHaveText("已评价");
+      await expect(ui.item("detail-review")).toBeDisabled();
+      const originalRace = await clientSuccess<{
+        items: Array<{ content: string; score: number }>;
+      }>(
+        fixture.admin.get(clientPath("platform/reviews"), {
+          params: { orderId: race, page: 1, pageSize: 20 },
+        }),
+      );
+      expect(originalRace.items).toEqual([
+        expect.objectContaining({ content: firstContent, score: 4 }),
+      ]);
+      await ui.orderDirect(signed);
       await ui.orderSupport();
       const creating = page.waitForResponse(
         (r) =>

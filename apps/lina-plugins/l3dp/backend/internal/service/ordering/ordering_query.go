@@ -180,5 +180,11 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	if err != nil {
 		return Detail{}, err
 	}
-	return Detail{Order: list[0], Items: items, Events: events}, nil
+	// The review's unique order_id gives one bounded existence query after order authorization.
+	// Keep this detail projection local to avoid a reverse dependency on support workflows.
+	hasReview, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{OrderId: id}).Exist()
+	if err != nil {
+		return Detail{}, domain.Database(err)
+	}
+	return Detail{Order: list[0], Items: items, Events: events, HasReview: hasReview}, nil
 }

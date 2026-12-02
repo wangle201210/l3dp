@@ -38,7 +38,9 @@ const page = ref(1),
   paymentNotice = ref("");
 const reviewOpen = ref(false),
   review = reactive({ score: 5, content: "" }),
-  reviewed = ref(false);
+  reviewError = ref(""),
+  reviewSubmitting = ref(false);
+const reviewed = computed(() => detail.value?.hasReview === true);
 const reviewSubmitButtonProps = {
   htmlType: "button" as const,
   "data-testid": "l3dp-h5-review-submit",
@@ -189,21 +191,28 @@ async function pay() {
   }
 }
 async function submitReview() {
-  if (!order.value) return;
-  acting.value = true;
+  if (!order.value || reviewSubmitting.value) return;
+  const id = order.value.id;
+  reviewSubmitting.value = true;
+  reviewError.value = "";
   try {
-    await api(`customer/orders/${order.value.id}/review`, {
+    await api(`customer/orders/${id}/review`, {
       method: "POST",
       body: review,
     });
-    reviewed.value = true;
+    if (detail.value?.order.id === id) detail.value.hasReview = true;
     reviewOpen.value = false;
     message.success("感谢评价，已保存");
   } catch (e) {
-    error.value = errorText(e);
+    reviewError.value = errorText(e);
   } finally {
-    acting.value = false;
+    reviewSubmitting.value = false;
   }
+}
+function openReview() {
+  if (reviewed.value || reviewSubmitting.value) return;
+  reviewError.value = "";
+  reviewOpen.value = true;
 }
 onMounted(async () => {
   await load();
@@ -377,9 +386,9 @@ onMounted(async () => {
               ></Popconfirm
             ><Button
               v-if="order.status === 'completed'"
-              :disabled="reviewed"
+              :disabled="reviewed || reviewSubmitting"
               data-testid="l3dp-h5-detail-review"
-              @click="reviewOpen = true"
+              @click="openReview"
               >{{ reviewed ? "已评价" : "评价作品" }}</Button
             ><Button @click="go(`support?orderId=${order.id}`)"
               >联系客服 / 售后</Button
@@ -486,20 +495,29 @@ onMounted(async () => {
       title="评价这次打印"
       :ok-button-props="reviewSubmitButtonProps"
       ok-text="提交评价"
-      :confirm-loading="acting"
+      :confirm-loading="reviewSubmitting"
       @ok="submitReview"
-      ><Form layout="vertical"
-        ><Form.Item label="满意度"
-          ><Rate
-            data-testid="l3dp-h5-review-score"
-            v-model:value="review.score"
-            :allow-clear="false" /></Form.Item
-        ><Form.Item label="说说你的体验"
-          ><Input.TextArea
-            data-testid="l3dp-h5-review-content"
-            v-model:value="review.content"
-            :maxlength="2000"
-            :rows="4" /></Form.Item></Form
+      ><Flex vertical gap="middle">
+        <Alert
+          v-if="reviewError"
+          :message="reviewError"
+          type="error"
+          show-icon
+          data-testid="l3dp-h5-review-error"
+        />
+        <Form layout="vertical"
+          ><Form.Item label="满意度"
+            ><Rate
+              data-testid="l3dp-h5-review-score"
+              v-model:value="review.score"
+              :allow-clear="false" /></Form.Item
+          ><Form.Item label="说说你的体验"
+            ><Input.TextArea
+              data-testid="l3dp-h5-review-content"
+              v-model:value="review.content"
+              :maxlength="2000"
+              :rows="4" /></Form.Item
+        ></Form> </Flex
     ></Modal>
   </div>
 </template>

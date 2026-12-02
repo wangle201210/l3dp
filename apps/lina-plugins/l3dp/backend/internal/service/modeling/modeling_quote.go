@@ -265,6 +265,9 @@ func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material
 		return QuoteItem{}, domain.Invalid()
 	}
 	weightText := exactWeight.FloatString(6)
+	if weightText == "0.000000" {
+		return QuoteItem{}, domain.ModelTooSmall()
+	}
 	weight, err := domain.PositiveDecimal(weightText)
 	if err != nil {
 		return QuoteItem{}, err

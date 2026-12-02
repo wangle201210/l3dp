@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { config } from "@host-tests/fixtures/config";
 
@@ -133,12 +133,29 @@ export class L3dpClientPage {
     await this.goto(`orders/${id}`);
   }
   async review(content: string) {
+    await this.openReview(content);
+    await this.submitReview();
+  }
+  async openReview(content: string) {
     await this.item("detail-review").click();
     const modal = this.page.getByRole("dialog");
     await expect(modal).toBeVisible();
     await modal.locator(".ant-rate-star").last().click();
     await modal.locator("textarea").fill(content);
+  }
+  async submitReview() {
+    const modal = this.page.getByRole("dialog");
     await modal.getByRole("button", { name: /提交评价/ }).click();
+  }
+  async failReviewNetwork(pathname: string) {
+    const matcher = (url: URL) => url.pathname === pathname;
+    const handler = (route: Route) => route.abort("failed");
+    await this.page.route(matcher, handler);
+    return () => this.page.unroute(matcher, handler);
+  }
+  async reloadOrder() {
+    await this.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(this.item("detail-status")).toBeVisible();
   }
   async consultation(title: string, content: string) {
     await this.item("support-new").click();

@@ -51,6 +51,9 @@ func (f *navigationMenuFilter) bind(service access.Service) error {
 // keep narrows only the navigation projection, including the host super-admin path.
 // Raw menu administration, role grants and permission snapshots must stay unchanged.
 func (f *navigationMenuFilter) keep(ctx context.Context, menu pluginhost.MenuDescriptor) (bool, error) {
+	if pluginhost.MenuFilterPurposeFromContext(ctx) == pluginhost.MenuFilterPurposePermission {
+		return true, nil
+	}
 	r := ghttp.RequestFromCtx(ctx)
 	if r == nil || r.Method != http.MethodGet || r.URL.Path != navigationMenuPath {
 		return true, nil

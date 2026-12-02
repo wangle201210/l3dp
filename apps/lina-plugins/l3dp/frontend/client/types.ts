@@ -111,6 +111,7 @@ export interface Order {
 }
 export interface OrderDetail {
   order: Order;
+  hasReview: boolean;
   items: Array<{
     id: number;
     modelId: number;

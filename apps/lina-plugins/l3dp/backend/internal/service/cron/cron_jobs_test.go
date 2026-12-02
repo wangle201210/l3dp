@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/pluginhost"
@@ -81,29 +80,40 @@ func TestRecoveryRegistration(t *testing.T) {
 	}
 }
 
-// TestSettlementShanghaiBoundary checks UTC callers and the full midnight minute without depending on the test machine's zone.
-func TestSettlementShanghaiBoundary(t *testing.T) {
-	zone, err := time.LoadLocation("Asia/Shanghai")
+// testFinance records reconciliations without replacing the official scheduler or the finance owner's clock rules.
+type testFinance struct {
+	finance.Service
+	run func() error
+}
+
+func (s testFinance) GenerateClosedWeek(context.Context) error { return s.run() }
+
+// TestSettlementRecoveryTicks proves a failed tick is observable and the next tick retries without a Monday-midnight gate.
+func TestSettlementRecoveryTicks(t *testing.T) {
+	var calls int
+	failure := gerror.New("statement transaction unavailable")
+	jobs := testRegistrar{handlers: make(map[string]pluginhost.JobHandler)}
+	svc, err := New(jobs, &testModels{}, &testPayments{}, &testShipments{}, testFinance{run: func() error {
+		calls++
+		if calls == 1 {
+			return failure
+		}
+		return nil
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := serviceImpl{zone: zone}
-	for _, input := range []struct {
-		utc  string
-		want bool
-	}{
-		{"2026-11-29T15:59:59Z", false},
-		{"2026-11-29T16:00:00Z", true},
-		{"2026-11-29T16:00:59Z", true},
-		{"2026-11-29T16:01:00Z", false},
-		{"2026-11-30T16:00:00Z", false},
-	} {
-		instant, err := time.Parse(time.RFC3339, input.utc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := svc.settlementDue(instant); got != input.want {
-			t.Fatalf("UTC %s due=%v, want=%v", input.utc, got, input.want)
-		}
+	if err := svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	handler := jobs.handlers["l3dp-weekly-settlement"]
+	if handler == nil {
+		t.Fatal("weekly recovery job was not registered")
+	}
+	if err := handler(t.Context()); !errors.Is(err, failure) {
+		t.Fatalf("failed reconciliation was hidden: %v", err)
+	}
+	if err := handler(t.Context()); err != nil || calls != 2 {
+		t.Fatalf("subsequent tick did not recover: calls=%d error=%v", calls, err)
 	}
 }

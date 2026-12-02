@@ -125,9 +125,10 @@ type Event struct {
 
 // Detail bundles one visible order with immutable lines and a bounded event timeline.
 type Detail struct {
-	Order  Order   `json:"order" dc:"当前可见订单摘要" eg:"{}"`
-	Items  []Item  `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
-	Events []Event `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
+	Order     Order   `json:"order" dc:"当前可见订单摘要" eg:"{}"`
+	Items     []Item  `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
+	Events    []Event `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
+	HasReview bool    `json:"hasReview" dc:"该可见订单是否已有客户评价；false表示尚未评价，平台隐藏评价不改变此事实" eg:"false"`
 }
 
 // Page returns one fully assembled page without requiring per-row shop/factory calls.
@@ -166,7 +167,7 @@ type Service interface {
 	List(context.Context, Query, View) (Page, error)
 	// Export applies platform export permission and the same filters; more than 10000 visible orders are rejected before producing a CSV download.
 	Export(context.Context, Query) (ExportFile, error)
-	// Get returns only a visible order; merchant projections omit customer contact details.
+	// Get returns one visible order and its persisted review-existence fact; merchant projections omit customer contact details.
 	Get(context.Context, int64, View) (Detail, error)
 	// ReviewModel returns an immutable model archive reference only after platform read authorization and exact order-item membership checks.
 	ReviewModel(context.Context, int64, int64) (ModelArchive, error)

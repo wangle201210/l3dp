@@ -1,4 +1,6 @@
 import { test, expect } from "@host-tests/fixtures/auth";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { L3dpClientPage } from "../pages/l3dp-client";
 import {
   ClientFixture,
@@ -9,10 +11,10 @@ import {
 } from "../support/l3dp-client-fixture";
 
 test.describe("TC-13 H5真实模型三步报价下单", () => {
-  test("TC-13a~f: SDK解析、服务端费用和地址确认生成待付订单，保持本人隔离", async ({
+  test("TC-13a~f: 误标格式纠正后复用原模型，SDK报价下单并保持本人隔离", async ({
     page,
   }) => {
-    test.setTimeout(240000);
+    test.setTimeout(360000);
     const fixture = await ClientFixture.create();
     try {
       const actor = await fixture.actor("quote"),
@@ -43,13 +45,39 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           new URL(r.url()).pathname === clientPath("customer/models") &&
           r.request().method() === "POST",
       );
-      await ui.upload(`h5-cube-${fixture.stamp}.obj`, closedCubeOBJ);
+      // The bytes are a valid OBJ. The initial wrong extension must genuinely fail in the SDK.
+      await ui.upload(`h5-cube-${fixture.stamp}.stl`, closedCubeOBJ);
       const file = await clientSuccess<{ fileId: string; sizeBytes: number }>(
         uploaded,
       );
       fixture.files.add(file.fileId);
       expect(file.sizeBytes).toBe(closedCubeOBJ.length);
-      const model = await clientSuccess<{ id: number }>(registered);
+      const mistaken = await clientSuccess<{ id: number }>(registered);
+      await expect(ui.item(`model-status-${mistaken.id}`)).toContainText(
+        "解析失败",
+        { timeout: 100000 },
+      );
+      await ui.capture(fixture.image("model-wrong-extension-failed"));
+      const correctedUpload = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/files") &&
+          r.request().method() === "POST",
+      );
+      const correctedRegistration = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/models") &&
+          r.request().method() === "POST",
+      );
+      await ui.upload(`h5-cube-${fixture.stamp}.obj`, closedCubeOBJ);
+      const correctedFile = await clientSuccess<{ fileId: string }>(
+        correctedUpload,
+      );
+      fixture.files.add(correctedFile.fileId);
+      const model = await clientSuccess<{ id: number; extension: string }>(
+        correctedRegistration,
+      );
+      expect(model.id).toBe(mistaken.id);
+      expect(model.extension).toBe("obj");
       await expect(ui.item(`model-status-${model.id}`)).toContainText(
         "解析完成",
         { timeout: 100000 },
@@ -60,6 +88,12 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       }>(actor.api.get(clientPath(`customer/models/${model.id}`)));
       expect(parsed.status).toBe("ready");
       expect(Number(parsed.metrics.volumeCm3)).toBe(1);
+      const ownedModels = await clientSuccess<{ total: number }>(
+        actor.api.get(clientPath("customer/models"), {
+          params: { page: 1, pageSize: 100 },
+        }),
+      );
+      expect(ownedModels.total).toBe(1);
       await clientDenied(
         other.api.get(clientPath(`customer/models/${model.id}`)),
       );
@@ -193,6 +227,72 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         paidAmountFen: 0,
       });
       await ui.capture(fixture.image("checkout-awaiting-payment"));
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test("TC-13g: SDK已解析的极小模型明确提示核对单位尺寸，不生成报价或订单", async ({
+    page,
+  }) => {
+    test.setTimeout(240000);
+    const fixture = await ClientFixture.create();
+    try {
+      const actor = await fixture.actor("tiny");
+      await fixture.register(actor);
+      await fixture.material();
+      const tinySource = await readFile(
+        path.resolve(
+          process.cwd(),
+          "../../apps/lina-plugins/l3dp/backend/internal/service/modeling/internal/geometry/testdata/thin_box.obj",
+        ),
+      );
+      const ui = new L3dpClientPage(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await ui.goto();
+      await ui.login(actor.username, actor.password);
+      await ui.nav("quote");
+      const uploading = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/files") &&
+          r.request().method() === "POST",
+      );
+      const registering = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/models") &&
+          r.request().method() === "POST",
+      );
+      await ui.upload(`thin-${fixture.stamp}.obj`, tinySource);
+      fixture.files.add(
+        (await clientSuccess<{ fileId: string }>(uploading)).fileId,
+      );
+      const model = await clientSuccess<{ id: number }>(registering);
+      await expect(ui.item(`model-status-${model.id}`)).toContainText(
+        "解析完成",
+        { timeout: 100000 },
+      );
+      await ui.next();
+      await ui.selectMaterial(model.id, `H5真实计价材料${fixture.stamp}`);
+      const quotation = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/quotation") &&
+          r.request().method() === "GET",
+      );
+      await ui.next();
+      const rejected = await (await quotation).json();
+      expect(rejected.code).not.toBe(0);
+      expect(rejected.errorCode).toBe("L3DP_MODEL_TOO_SMALL");
+      await expect(ui.item("checkout-error")).toHaveText(
+        /模型过小，请核对文件单位和尺寸后重新上传。/,
+      );
+      await expect(ui.item("quote-step")).toHaveText("2");
+      await expect(ui.item("order-submit")).toHaveCount(0);
+      const orders = await clientSuccess<{ total: number }>(
+        actor.api.get(clientPath("customer/orders")),
+      );
+      expect(orders.total).toBe(0);
+      await ui.bounds();
+      await ui.capture(fixture.image("model-too-small-actionable-error"));
     } finally {
       await fixture.dispose();
     }
