@@ -3,6 +3,7 @@ package protocol
 
 import (
 	"context"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/cachecap"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"net/http"
@@ -38,26 +39,35 @@ func (c *testCache) Set(_ context.Context, ns, key, value string, ttl time.Durat
 	return &v, nil
 }
 
-// testLock models scoped lock ownership without a real backend.
+// testLock models ownership and the host's 64-byte limit after this platform-only plugin's scope is added.
 type testLock struct {
 	lockcap.Service
 	mu   sync.Mutex
 	held bool
+	name string
 }
 
-func (l *testLock) Acquire(context.Context, lockcap.AcquireInput) (*lockcap.AcquireOutput, error) {
+func (l *testLock) Acquire(_ context.Context, in lockcap.AcquireInput) (*lockcap.AcquireOutput, error) {
+	if len("plugin:l3dp:tenant=0:"+in.Name) > lockcap.MaxNameBytes {
+		return nil, gerror.New("plugin-scoped lock exceeds host name limit")
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held {
 		return &lockcap.AcquireOutput{}, nil
 	}
 	l.held = true
+	l.name = in.Name
 	return &lockcap.AcquireOutput{Acquired: true, Ticket: "opaque-test-ticket"}, nil
 }
-func (l *testLock) Release(context.Context, lockcap.ReleaseInput) error {
+func (l *testLock) Release(_ context.Context, in lockcap.ReleaseInput) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !l.held || in.Name != l.name || in.Ticket != "opaque-test-ticket" {
+		return gerror.New("lock release must match the acquired scope and ticket")
+	}
 	l.held = false
+	l.name = ""
 	return nil
 }
 

@@ -71,7 +71,8 @@ func (s *Client) sanrunToken(ctx context.Context, rejected string) (token string
 	ctx, cancel := context.WithTimeout(ctx, s.config.Timeout)
 	defer cancel()
 	key := s.tokenKey()
-	name := "sanrun-token:" + key[:48]
+	// Keep 128 digest bits and leave room for the host's plugin/tenant prefix (60 bytes total for l3dp platform scope).
+	name := "sanrun:" + key[:32]
 	for {
 		cached, e := s.cachedToken(ctx, key)
 		if e != nil {

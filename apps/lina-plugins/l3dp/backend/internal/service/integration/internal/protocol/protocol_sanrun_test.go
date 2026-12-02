@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -256,6 +257,39 @@ func TestSanrun401BoundAndExactGETURI(t *testing.T) {
 				t.Fatalf("GET failed %v", err)
 			}
 		})
+	}
+}
+
+// TestSanrunTokenExpiredCacheRefresh checks cold/hit/expired refreshes against the same scoped host lock contract.
+func TestSanrunTokenExpiredCacheRefresh(t *testing.T) {
+	var tokens atomic.Int64
+	c := newProviderFixture(t).client(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth/token" {
+			t.Errorf("unexpected request path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(t, w, map[string]any{"accessToken": "token-" + strconv.FormatInt(tokens.Add(1), 10), "tokenType": "app", "expiresIn": 3600})
+	})
+	first, err := c.sanrunToken(t.Context(), "")
+	if err != nil || first != "token-1" {
+		t.Fatalf("cold token refresh failed: %v", err)
+	}
+	cached, err := c.sanrunToken(t.Context(), "")
+	if err != nil || cached != first || tokens.Load() != 1 {
+		t.Fatalf("valid token was not reused: calls=%d err=%v", tokens.Load(), err)
+	}
+	cache := c.cache.(*testCache)
+	cache.mu.Lock()
+	key := sanrunTokenNamespace + c.tokenKey()
+	item := cache.values[key]
+	expired := time.Now().Add(-time.Second)
+	item.ExpireAt = &expired
+	cache.values[key] = item
+	cache.mu.Unlock()
+	refreshed, err := c.sanrunToken(t.Context(), "")
+	if err != nil || refreshed != "token-2" || tokens.Load() != 2 {
+		t.Fatalf("expired token refresh failed: calls=%d err=%v", tokens.Load(), err)
 	}
 }
 
