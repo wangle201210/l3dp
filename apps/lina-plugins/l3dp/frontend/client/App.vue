@@ -61,6 +61,7 @@ const title = computed(
     })[top.value || "home"] || "速立印",
 );
 const authOpen = ref(false),
+  accountLogin = ref(!wechat),
   busy = ref(false),
   starting = ref(true),
   registering = ref(false),
@@ -139,6 +140,13 @@ function authorize() {
   location.assign(
     `${path("auth/wechat/authorize")}?${new URLSearchParams(pendingShopCode.value ? { shopCode: pendingShopCode.value } : {})}`,
   );
+}
+function switchLoginMode(useAccount: boolean) {
+  if (busy.value) return;
+  accountLogin.value = useAccount;
+  registering.value = false;
+  authError.value = "";
+  credentials.password = "";
 }
 async function confirmRegistration() {
   busy.value = true;
@@ -291,7 +299,9 @@ onUnmounted(() => {
               size="large"
               data-testid="l3dp-h5-open-login"
               @click="authOpen = true"
-              >{{ wechat ? "微信登录" : "账号登录 / 注册" }}</Button
+              >{{
+                wechat && !accountLogin ? "微信登录" : "账号登录 / 注册"
+              }}</Button
             ></template
           >
         </Result>
@@ -372,12 +382,18 @@ onUnmounted(() => {
           show-icon
           data-testid="l3dp-h5-login-error"
         />
-        <template v-if="wechat"
+        <template v-if="!accountLogin"
           ><p class="muted">
             使用微信网页授权登录，首次登录后确认打印业务注册。
           </p>
           <Button type="primary" block size="large" @click="authorize"
             >微信授权登录</Button
+          ><Button
+            type="link"
+            block
+            data-testid="l3dp-h5-login-account-mode"
+            @click="switchLoginMode(true)"
+            >使用账号登录</Button
           ></template
         >
         <Form v-else layout="vertical" :model="credentials" @finish="login"
@@ -422,11 +438,20 @@ onUnmounted(() => {
           ><Button
             type="link"
             block
+            :disabled="busy"
             @click="
               registering = !registering;
               authError = '';
             "
             >{{ registering ? "已有账号，去登录" : "还没有账号？注册" }}</Button
+          ><Button
+            v-if="wechat"
+            type="link"
+            block
+            :disabled="busy"
+            data-testid="l3dp-h5-login-wechat-mode"
+            @click="switchLoginMode(false)"
+            >使用微信登录</Button
           ></Form
         >
       </Modal>

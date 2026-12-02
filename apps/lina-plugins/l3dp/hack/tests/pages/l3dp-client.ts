@@ -40,6 +40,34 @@ export class L3dpClientPage {
       ).toBeVisible();
     else await expect(this.item(`page-${route}`)).toBeVisible();
   }
+  async openLogin() {
+    await this.page
+      .getByRole("button", { name: "登录 / 注册", exact: true })
+      .click();
+    await expect(this.page.getByRole("dialog")).toBeVisible();
+  }
+  async useAccountLogin() {
+    await this.item("login-account-mode").click();
+    await expect(this.item("login-username")).toBeVisible();
+  }
+  async useWechatLogin() {
+    await this.item("login-wechat-mode").click();
+    await expect(
+      this.page
+        .getByRole("dialog")
+        .getByRole("button", { name: "微信授权登录", exact: true }),
+    ).toBeVisible();
+    await expect(this.item("login-username")).toBeHidden();
+  }
+  async openAccountRegistration() {
+    await this.page
+      .getByRole("dialog")
+      .getByRole("button", { name: "还没有账号？注册", exact: true })
+      .click();
+    await expect(
+      this.page.getByRole("dialog").getByLabel("邮箱"),
+    ).toBeVisible();
+  }
   async login(username: string, password: string, success = true) {
     if (!(await this.item("login-username").isVisible()))
       await this.page

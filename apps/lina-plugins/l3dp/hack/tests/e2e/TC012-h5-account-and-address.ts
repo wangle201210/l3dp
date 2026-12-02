@@ -160,4 +160,135 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await fixture.dispose();
     }
   });
+
+  test("TC-12f: 微信内手动切换账号及注册入口，失败后清错并保留注册前置和永久归属", async ({
+    browser,
+  }) => {
+    test.setTimeout(120000);
+    const fixture = await ClientFixture.create();
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.49",
+    });
+    try {
+      const actor = await fixture.actor("wechatmode"),
+        first = await fixture.shop("WXFirst"),
+        second = await fixture.shop("WXSecond"),
+        page = await context.newPage(),
+        ui = new L3dpClientPage(page, config.baseURL),
+        authenticationRequests: string[] = [];
+      page.on("request", (request) => {
+        const pathname = new URL(request.url()).pathname;
+        if (
+          [
+            "/api/v1/auth/login",
+            "/api/v1/auth/register",
+            clientPath("auth/wechat/authorize"),
+          ].includes(pathname)
+        )
+          authenticationRequests.push(pathname);
+      });
+      await ui.goto("home", first.code);
+      await ui.openLogin();
+      await expect(
+        page.getByRole("button", { name: "微信授权登录", exact: true }),
+      ).toBeVisible();
+      await expect(ui.item("login-account-mode")).toHaveText("使用账号登录");
+      await expect(ui.item("login-username")).toBeHidden();
+      await ui.capture(fixture.image("wechat-default-login"));
+
+      await ui.useAccountLogin();
+      await expect(ui.item("login-wechat-mode")).toHaveText("使用微信登录");
+      await expect(ui.item("login-submit")).toHaveText(/^登\s*录$/);
+      await ui.openAccountRegistration();
+      await expect(ui.item("login-submit")).toHaveText("创建账号并登录");
+      await ui.capture(fixture.image("wechat-account-registration"));
+      await ui.useWechatLogin();
+      await ui.useAccountLogin();
+      await expect(page.getByRole("dialog").getByLabel("邮箱")).toBeHidden();
+      await expect(ui.item("login-submit")).toHaveText(/^登\s*录$/);
+      await expect(ui.item("login-password")).toHaveValue("");
+      expect(
+        authenticationRequests,
+        "切换登录方式及打开注册表单不能触发账号注册、登录或微信授权请求",
+      ).toEqual([]);
+
+      const failedLogin = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/v1/auth/login" &&
+          response.request().method() === "POST",
+      );
+      await ui.login(actor.username, "WrongPassword123", false);
+      expect((await (await failedLogin).json()).code).not.toBe(0);
+      await expect(ui.item("login-error")).toBeVisible();
+      await expect(ui.item("login-error")).toContainText("用户名或密码错误");
+      await ui.capture(fixture.image("wechat-account-invalid"));
+      await ui.useWechatLogin();
+      await expect(ui.item("login-error")).toBeHidden();
+      await ui.useAccountLogin();
+      await expect(ui.item("login-password")).toHaveValue("");
+      await expect(ui.item("login-username")).toHaveValue(actor.username);
+      await expect(ui.item("login-error")).toBeHidden();
+      await expect(ui.item("login-submit")).toHaveText(/^登\s*录$/);
+      expect(authenticationRequests).toEqual(["/api/v1/auth/login"]);
+      await ui.capture(fixture.image("wechat-account-error-cleared"));
+
+      await ui.login(actor.username, actor.password);
+      expect(authenticationRequests).toEqual([
+        "/api/v1/auth/login",
+        "/api/v1/auth/login",
+      ]);
+      await ui.nav("quote");
+      await expect(ui.item("registration-confirm")).toBeVisible();
+      await expect(ui.item("model-input")).toBeHidden();
+      const before = await clientSuccess<{
+        registeredAt: number;
+        shopId: number;
+        boundAt: number;
+      }>(actor.api.get(clientPath("customer/registration")));
+      expect(before.registeredAt).toBe(0);
+      expect(before.shopId).toBe(first.id);
+      expect(before.boundAt).toBeGreaterThan(0);
+      const rejected = await actor.api.post(clientPath("customer/files"), {
+        multipart: {
+          file: {
+            name: "before-wechat-account-confirmation.obj",
+            mimeType: "application/octet-stream",
+            buffer: closedCubeOBJ,
+          },
+        },
+      });
+      expect((await rejected.json()).errorCode).toBe(
+        "L3DP_REGISTRATION_REQUIRED",
+      );
+      await ui.confirmRegistration();
+      const registered = await clientSuccess<{
+        registeredAt: number;
+        shopId: number;
+        boundAt: number;
+      }>(actor.api.get(clientPath("customer/registration")));
+      expect(registered.registeredAt).toBeGreaterThan(0);
+      expect(registered.shopId).toBe(first.id);
+      expect(registered.boundAt).toBe(before.boundAt);
+      await ui.goto("home", second.code);
+      await ui.nav("mine");
+      await expect(ui.item("bound-shop")).toContainText("H5归属门店WXFirst");
+      await expect(ui.item("bound-shop")).not.toContainText("WXSecond");
+      expect(
+        await clientSuccess(actor.api.get(clientPath("customer/registration"))),
+      ).toEqual(expect.objectContaining(registered));
+      await ui.nav("quote");
+      await expect(ui.item("model-input")).toBeVisible();
+      await expect(ui.item("registration-confirm")).toBeHidden();
+      await ui.bounds();
+      await ui.capture(fixture.image("wechat-account-registered"));
+    } finally {
+      try {
+        await context.close();
+      } finally {
+        await fixture.dispose();
+      }
+    }
+  });
 });
