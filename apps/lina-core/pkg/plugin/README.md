@@ -311,3 +311,11 @@ host upload limit and stream reads; larger dynamic files need a separately revie
 streaming transport, not an unbounded response or raw storage keys.
 
 `Files().EnsureMineVisible` / `files.mine.visible.ensure` checks up to 200 current-user metadata IDs in one query and rejects the whole batch on any hidden ID; no file bytes are read. Customer attachments should use it; operator management paths retain `EnsureVisible`.
+
+### Source menu-filter operation purpose
+
+`MenuFilterHandler` keeps its existing signature and runs for both menu listings and permission assembly. Read `pluginhost.MenuFilterPurposeFromContext(ctx)` to distinguish `MenuFilterPurposeNavigation` from `MenuFilterPurposePermission`. The host marks each operation with a child context; rebuilding permissions inside `/menus/all` therefore remains a permission operation. Unmarked direct calls default to navigation.
+
+Navigation-only filters must return `true, nil` for permission purpose before reading actor data or request-local navigation memos. This preserves role assignment and token permission snapshots. Filters that intentionally govern permissions can retain their existing behavior. Purpose is not an authorization grant; API services must enforce identity and permission boundaries independently.
+
+This callback is an existing source-plugin declaration under `Access().RegisterMenuFilter`. Dynamic plugins currently do not receive menu-filter callbacks through the guest bridge; this additive context label introduces no dynamic host-service method or new source-only domain capability.

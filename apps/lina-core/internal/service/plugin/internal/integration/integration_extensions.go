@@ -142,6 +142,7 @@ func (s *serviceImpl) DispatchPluginHookEvent(
 
 // FilterMenus filters disabled plugin menus by menu_key prefix "plugin:<plugin-id>".
 func (s *serviceImpl) FilterMenus(ctx context.Context, menus []*entity.SysMenu) []*entity.SysMenu {
+	ctx = pluginhost.WithMenuFilterPurpose(ctx, pluginhost.MenuFilterPurposeNavigation)
 	if len(menus) == 0 {
 		return menus
 	}
@@ -156,6 +157,7 @@ func (s *serviceImpl) FilterMenus(ctx context.Context, menus []*entity.SysMenu) 
 // FilterPermissionMenus filters permission menus based on plugin enablement and plugin-defined permission visibility.
 // It implements runtime.IntegrationService.
 func (s *serviceImpl) FilterPermissionMenus(ctx context.Context, menus []*entity.SysMenu) []*entity.SysMenu {
+	ctx = pluginhost.WithMenuFilterPurpose(ctx, pluginhost.MenuFilterPurposePermission)
 	if len(menus) == 0 {
 		return menus
 	}

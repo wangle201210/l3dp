@@ -269,3 +269,11 @@ hostServices:
 动态插件在`hostServices`声明`files.mine.open`，每次JSON字节传输上限为10 MiB。源码调用沿用宿主上传限制和流式读取；更大的动态文件必须另行审查流式协议，不能返回无界响应或原始存储键。
 
 `Files().EnsureMineVisible`和`files.mine.visible.ensure`在一次元数据查询内校验最多200个本人文件；任何隐藏ID都会拒绝整批，不读取内容。客户附件使用此契约；平台管理路径继续使用`EnsureVisible`。
+
+### 源码菜单过滤调用用途
+
+`MenuFilterHandler`保持原有签名，仍用于菜单列表和权限装配。通过`pluginhost.MenuFilterPurposeFromContext(ctx)`区分`MenuFilterPurposeNavigation`与`MenuFilterPurposePermission`。宿主使用子上下文标记每次操作，所以即使在`/menus/all`中重建权限，回调仍能识别权限用途。未标记的直接调用默认为导航用途。
+
+仅负责导航展示的过滤器应在读取身份或请求级导航缓存之前，对权限用途返回`true, nil`，保留角色授权树和令牌权限快照。原本有意参与权限治理的过滤器可以保持既有行为。用途标记不代表授权，业务接口仍须独立校验身份与权限。
+
+该回调属于既有源码插件声明`Access().RegisterMenuFilter`。动态插件当前不通过来宾桥接接收菜单过滤回调；新增上下文标签不增加动态宿主服务方法，也不引入新的仅源码领域能力。
