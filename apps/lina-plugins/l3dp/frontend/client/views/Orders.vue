@@ -323,6 +323,15 @@ onMounted(async () => {
           <p v-else-if="order.reviewStatus === 'rejected'">
             审图未通过，已申请全额退款。{{ order.reviewNote }}
           </p>
+          <p v-else-if="order.status === 'cancelled'">
+            订单已取消，可重新发起打印。
+          </p>
+          <p v-else-if="order.status === 'refunding'">
+            退款处理中，最新进度将在这里更新。
+          </p>
+          <p v-else-if="order.status === 'refunded'">
+            退款已完成，可在订单记录中查看处理结果。
+          </p>
           <p v-else-if="order.status === 'completed'">
             作品已送达，感谢你的信任。
           </p>

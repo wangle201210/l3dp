@@ -6,7 +6,9 @@ import {
   Button,
   Card,
   Col,
+  Flex,
   Form,
+  Grid,
   Input,
   List,
   ListItemMeta,
@@ -24,6 +26,7 @@ import {
   NotificationOutlined,
   RightOutlined,
   CloudUploadOutlined,
+  CloseOutlined,
 } from "@ant-design/icons-vue";
 import {
   account,
@@ -37,6 +40,7 @@ import {
 } from "../client";
 import type { Notice, OrderPage } from "../types";
 import AddressBook from "./AddressBook.vue";
+const screens = Grid.useBreakpoint();
 const props = defineProps<{ view: string }>();
 defineEmits<{ logout: [] }>();
 const nickname = ref(account.profile?.nickname || ""),
@@ -107,6 +111,8 @@ onMounted(async () => {
       :spinning="loading"
       ><Card class="card-section"
         ><List
+          class="record-list"
+          :item-layout="screens.sm ? 'horizontal' : 'vertical'"
           :data-source="notices"
           :locale="{ emptyText: '暂无公告' }"
           :pagination="
@@ -139,10 +145,21 @@ onMounted(async () => {
                     ><RightOutlined /></template></Button></template></List.Item></template></List></Card></Spin
     ><Modal
       :open="!!selected"
-      :title="selected?.title"
+      :closable="false"
       :footer="null"
       :width="760"
       @cancel="selected = null"
+      ><template #title
+        ><Flex align="start" gap="middle"
+          ><span class="dialog-title-text">{{ selected?.title }}</span
+          ><Button
+            type="text"
+            shape="circle"
+            size="small"
+            aria-label="Close"
+            @click="selected = null"
+            ><template #icon
+              ><CloseOutlined /></template></Button></Flex></template
       ><iframe :srcdoc="html" sandbox="" title="公告正文" class="notice-body"
     /></Modal>
   </div>

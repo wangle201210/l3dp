@@ -11,9 +11,9 @@ import {
   Button,
   Col,
   Empty,
+  Flex,
   Row,
   Skeleton,
-  Space,
   Statistic,
 } from "ant-design-vue";
 import { DictTag } from "#/components/dict";
@@ -230,7 +230,7 @@ onMounted(load);
       </Row>
       <section class="mb-6 border-y border-border py-4">
         <h2 class="mb-3 text-sm font-semibold">当前待办</h2>
-        <Space wrap :size="[24, 8]">
+        <Flex wrap="wrap" gap="middle" align="center">
           <template v-for="queue in queues" :key="queue.key">
             <Button
               v-if="
@@ -255,7 +255,7 @@ onMounted(load);
               }}</span>
             </span>
           </template>
-        </Space>
+        </Flex>
       </section>
       <div class="mb-6 grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <section class="min-w-0">

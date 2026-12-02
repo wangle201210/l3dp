@@ -12,6 +12,7 @@ import { userList } from "#/api/system/user";
 import { DictTag } from "#/components/dict";
 import { useDictStore } from "#/store/dict";
 import { listShopMembers, setShopMember } from "../catalog-client";
+import { createPagerConfig } from "../use-grid-layout";
 
 const { hasAccessByCodes } = useAccess();
 const shop = ref<Shop | null>(null);
@@ -55,7 +56,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     height: 280,
-    pagerConfig: {},
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "id" },
     proxyConfig: {
       autoLoad: false,
@@ -163,7 +164,7 @@ async function toggle(row: Member) {
       <Form />
     </section>
     <Grid
-      class="overflow-hidden rounded-[10px] border border-border"
+      class="h-auto overflow-hidden rounded-[10px] border border-border"
       table-title="已关联账号"
     >
       <template #status="{ row }"

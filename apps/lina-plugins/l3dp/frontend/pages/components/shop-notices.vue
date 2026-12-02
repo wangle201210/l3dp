@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createPagerConfig } from "../use-grid-layout";
 import { computed, onMounted, ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
@@ -46,7 +47,7 @@ const [Grid] = useVbenVxeGrid({
       },
     ],
     height: "auto",
-    pagerConfig: {},
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "id" },
     id: "l3dp-published-notices",
     proxyConfig: {

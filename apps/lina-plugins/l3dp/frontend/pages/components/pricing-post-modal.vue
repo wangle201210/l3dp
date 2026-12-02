@@ -47,6 +47,7 @@ const [Form, formApi] = useVbenForm({
       fieldName: "enabled",
       label: "允许选择",
       component: "Switch",
+      componentProps: { class: "w-auto" },
       defaultValue: true,
     },
   ],

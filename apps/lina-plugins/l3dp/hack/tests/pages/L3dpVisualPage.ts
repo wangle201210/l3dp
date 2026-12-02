@@ -353,7 +353,7 @@ export class L3dpVisualPage {
 
   async paginationInsideCard(scope: Locator) {
     const pager = scope.locator(".vxe-pager:visible").first();
-    const grid = scope.locator(".l3dp-grid").first();
+    const grid = scope.locator(".l3dp-grid:visible").first();
     await expect(pager).toBeVisible();
     await expect
       .poll(

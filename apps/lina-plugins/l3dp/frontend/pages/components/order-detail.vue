@@ -8,11 +8,12 @@ import { useVbenModal } from "@vben/common-ui";
 import {
   Alert,
   Button,
+  Card,
   Descriptions,
   DescriptionsItem,
+  Flex,
   message,
   Popconfirm,
-  Space,
   Timeline,
   TimelineItem,
 } from "ant-design-vue";
@@ -291,61 +292,65 @@ async function changed() {
           >
         </Descriptions>
       </section>
-      <div
+      <Card
         v-if="hasOrderActions"
-        class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border px-4 py-3"
+        size="small"
+        class="mb-5"
+        data-testid="l3dp-order-actions"
       >
-        <span class="text-xs font-medium text-muted-foreground"
-          >当前可执行</span
-        >
-        <Space wrap
-          ><Button
-            v-if="
-              detail.order.status === 'pending_review' &&
-              hasAccessByCodes(['l3dp:orders:review'])
-            "
-            type="primary"
-            @click="review(detail.order)"
-            >人工审图</Button
-          ><Button
-            v-if="
-              detail.order.status === 'pending_production' &&
-              hasAccessByCodes(['l3dp:orders:write']) &&
-              hasAccessByCodes(['l3dp:factories:read'])
-            "
-            @click="factory(detail.order)"
-            >{{ detail.order.factoryId ? "变更工厂" : "分配工厂" }}</Button
-          ><Popconfirm
-            v-if="
-              detail.order.status === 'pending_production' &&
-              detail.order.factoryId &&
-              hasAccessByCodes(['l3dp:orders:write'])
-            "
-            title="确认工厂已开始生产？"
-            @confirm="operation('producing')"
-            ><Button :loading="saving">记录开始生产</Button></Popconfirm
-          ><Popconfirm
-            v-if="
-              detail.order.status === 'producing' &&
-              hasAccessByCodes(['l3dp:orders:write'])
-            "
-            title="确认生产已完成，进入待发货？"
-            @confirm="operation('pending_shipment')"
-            ><Button :loading="saving">记录生产完成</Button></Popconfirm
-          ><Popconfirm
-            v-if="
-              detail.order.status === 'shipped' &&
-              detail.order.deliveredAt &&
-              hasAccessByCodes(['l3dp:orders:write'])
-            "
-            title="物流已签收，确认订单完成并进入商户结算范围？"
-            @confirm="operation('completed')"
-            ><Button type="primary" :loading="saving"
-              >确认订单完成</Button
-            ></Popconfirm
-          ></Space
-        >
-      </div>
+        <Flex wrap="wrap" align="center" justify="space-between" gap="small">
+          <span class="text-xs font-medium text-muted-foreground"
+            >当前可执行</span
+          >
+          <Flex wrap="wrap" gap="small" align="center"
+            ><Button
+              v-if="
+                detail.order.status === 'pending_review' &&
+                hasAccessByCodes(['l3dp:orders:review'])
+              "
+              type="primary"
+              @click="review(detail.order)"
+              >人工审图</Button
+            ><Button
+              v-if="
+                detail.order.status === 'pending_production' &&
+                hasAccessByCodes(['l3dp:orders:write']) &&
+                hasAccessByCodes(['l3dp:factories:read'])
+              "
+              @click="factory(detail.order)"
+              >{{ detail.order.factoryId ? "变更工厂" : "分配工厂" }}</Button
+            ><Popconfirm
+              v-if="
+                detail.order.status === 'pending_production' &&
+                detail.order.factoryId &&
+                hasAccessByCodes(['l3dp:orders:write'])
+              "
+              title="确认工厂已开始生产？"
+              @confirm="operation('producing')"
+              ><Button :loading="saving">记录开始生产</Button></Popconfirm
+            ><Popconfirm
+              v-if="
+                detail.order.status === 'producing' &&
+                hasAccessByCodes(['l3dp:orders:write'])
+              "
+              title="确认生产已完成，进入待发货？"
+              @confirm="operation('pending_shipment')"
+              ><Button :loading="saving">记录生产完成</Button></Popconfirm
+            ><Popconfirm
+              v-if="
+                detail.order.status === 'shipped' &&
+                detail.order.deliveredAt &&
+                hasAccessByCodes(['l3dp:orders:write'])
+              "
+              title="物流已签收，确认订单完成并进入商户结算范围？"
+              @confirm="operation('completed')"
+              ><Button type="primary" :loading="saving"
+                >确认订单完成</Button
+              ></Popconfirm
+            ></Flex
+          >
+        </Flex>
+      </Card>
       <Alert
         v-if="detail.order.reviewNote"
         class="mb-5 rounded-lg"

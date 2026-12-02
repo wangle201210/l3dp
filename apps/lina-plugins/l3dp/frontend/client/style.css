@@ -613,11 +613,6 @@ a:focus-visible {
   grid-template-columns: 1.2fr 1fr;
   gap: 20px;
 }
-.address-region {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 12px;
-}
 .notice-body {
   border: 0;
   width: 100%;
@@ -651,6 +646,35 @@ a:focus-visible {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 8px 0 0;
+}
+/* Let business text reflow without changing native control dimensions. */
+.dialog-title-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record-list .ant-list-item-meta-title,
+.record-list .ant-list-item-meta-description {
+  overflow-wrap: anywhere;
+}
+.profile-banner > .ant-avatar {
+  flex-shrink: 0;
+}
+.profile-banner > div {
+  flex: 1;
+  min-width: 0;
+}
+.profile-banner h2,
+.quote-page .ant-card-body > h2 {
+  overflow-wrap: anywhere;
+}
+.summary-line > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.summary-line > strong {
+  flex-shrink: 0;
 }
 @media (max-width: 1180px) {
   .app-main {
@@ -939,9 +963,6 @@ a:focus-visible {
   }
   .profile-banner h2 {
     font-size: 23px;
-  }
-  .address-region {
-    gap: 8px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

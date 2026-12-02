@@ -4,7 +4,9 @@ import {
   Alert,
   Button,
   Card,
+  Flex,
   Form,
+  Grid,
   Input,
   List,
   ListItemMeta,
@@ -19,9 +21,11 @@ import {
   PlusOutlined,
   MessageOutlined,
   SendOutlined,
+  CloseOutlined,
 } from "@ant-design/icons-vue";
 import { api, date, errorText, key, label, RequestError } from "../client";
 import type { Page, Ticket, TicketDetail } from "../types";
+const screens = Grid.useBreakpoint();
 const tickets = ref<Ticket[]>([]),
   total = ref(0),
   page = ref(1),
@@ -297,6 +301,8 @@ onUnmounted(() => {
     </div>
     <Card>
       <List
+        class="record-list"
+        :item-layout="screens.sm ? 'horizontal' : 'vertical'"
         :data-source="tickets"
         :loading="loading"
         :locale="{ emptyText: '暂无咨询或售后记录' }"
@@ -368,11 +374,24 @@ onUnmounted(() => {
     >
     <Modal
       :open="!!activeTicket"
-      :title="selected?.ticket.title || '客服沟通'"
+      :closable="false"
       :footer="null"
       :width="640"
       @cancel="closeConversation"
       data-testid="l3dp-h5-conversation"
+      ><template #title
+        ><Flex align="start" gap="middle"
+          ><span class="dialog-title-text">{{
+            selected?.ticket.title || "客服沟通"
+          }}</span
+          ><Button
+            type="text"
+            shape="circle"
+            size="small"
+            aria-label="Close"
+            @click="closeConversation"
+            ><template #icon
+              ><CloseOutlined /></template></Button></Flex></template
       ><Alert
         v-if="conversationError"
         :message="conversationError"

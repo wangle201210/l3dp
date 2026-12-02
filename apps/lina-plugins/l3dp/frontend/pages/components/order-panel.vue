@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useGridLayout } from "../use-grid-layout";
+import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import type { Order, OrderQuery } from "../order-client";
 
 import { computed, onMounted, ref, watch } from "vue";
@@ -174,10 +174,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     height: "auto",
-    pagerConfig: {
-      layouts: ["Total", "Sizes", "PrevPage", "Number", "NextPage"],
-      pagerCount: 5,
-    },
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "id", height: 80 },
     proxyConfig: {
       autoLoad: false,

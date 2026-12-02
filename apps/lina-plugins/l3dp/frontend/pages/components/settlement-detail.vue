@@ -8,6 +8,7 @@ import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan } from "../catalog-client";
 import { statementDetail } from "../finance-client";
+import { createPagerConfig } from "../use-grid-layout";
 
 const statement = ref<Statement | null>(null);
 const merchant = ref(false);
@@ -51,7 +52,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     height: 330,
-    pagerConfig: {},
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "orderId", height: 48 },
     proxyConfig: {
       autoLoad: false,

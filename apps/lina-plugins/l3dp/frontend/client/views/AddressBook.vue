@@ -4,14 +4,17 @@ import {
   Alert,
   Button,
   Card,
+  Col,
   List,
   ListItemMeta,
   Space,
   Checkbox,
   Form,
+  Grid,
   Input,
   Modal,
   Popconfirm,
+  Row,
   Spin,
   Tag,
   message,
@@ -19,6 +22,7 @@ import {
 import { PlusOutlined, EnvironmentOutlined } from "@ant-design/icons-vue";
 import { api, errorText } from "../client";
 import type { Address } from "../types";
+const screens = Grid.useBreakpoint();
 const emit = defineEmits<{ changed: [items: Address[]] }>();
 const items = ref<Address[]>([]),
   loading = ref(false),
@@ -105,7 +109,13 @@ onMounted(load);
     <Alert v-if="error" :message="error" type="error" show-icon /><Spin
       :spinning="loading"
       ><Card class="card-section"
-        ><List :data-source="items" :locale="{ emptyText: '还没有收货地址' }">
+        ><List
+          class="record-list"
+          size="small"
+          :item-layout="screens.sm ? 'horizontal' : 'vertical'"
+          :data-source="items"
+          :locale="{ emptyText: '还没有收货地址' }"
+        >
           <template #renderItem="{ item: a }"
             ><List.Item :data-testid="`l3dp-h5-address-${a.id}`">
               <ListItemMeta
@@ -154,58 +164,63 @@ onMounted(load);
         type="error"
         show-icon
       /><Form layout="vertical" :model="form" @finish="save"
-        ><div class="parameter-grid">
-          <Form.Item
-            label="收件人"
-            name="receiverName"
-            :rules="[{ required: true, message: '请输入收件人' }]"
-            ><Input
-              v-model:value="form.receiverName"
-              :maxlength="64"
-              autocomplete="name"
-              data-testid="l3dp-h5-address-name" /></Form.Item
-          ><Form.Item
-            label="手机号"
-            name="receiverPhone"
-            :rules="[
-              {
-                required: true,
-                pattern: /^1\d{10}$/,
-                message: '请输入11位手机号',
-              },
-            ]"
-            ><Input
-              v-model:value="form.receiverPhone"
-              inputmode="tel"
-              :maxlength="11"
-              autocomplete="tel"
-              data-testid="l3dp-h5-address-phone"
-          /></Form.Item>
-        </div>
-        <div class="address-region">
-          <Form.Item
-            label="省份"
-            name="province"
-            :rules="[{ required: true, message: '请填写省份' }]"
-            ><Input
-              v-model:value="form.province"
-              :maxlength="64"
-              data-testid="l3dp-h5-address-province" /></Form.Item
-          ><Form.Item
-            label="城市"
-            name="city"
-            :rules="[{ required: true, message: '请填写城市' }]"
-            ><Input
-              v-model:value="form.city"
-              :maxlength="64"
-              data-testid="l3dp-h5-address-city" /></Form.Item
-          ><Form.Item label="区县" name="district"
-            ><Input
-              v-model:value="form.district"
-              :maxlength="64"
-              data-testid="l3dp-h5-address-district"
-          /></Form.Item>
-        </div>
+        ><Row :gutter="16">
+          <Col :xs="24" :sm="12"
+            ><Form.Item
+              label="收件人"
+              name="receiverName"
+              :rules="[{ required: true, message: '请输入收件人' }]"
+              ><Input
+                v-model:value="form.receiverName"
+                :maxlength="64"
+                autocomplete="name"
+                data-testid="l3dp-h5-address-name" /></Form.Item></Col
+          ><Col :xs="24" :sm="12"
+            ><Form.Item
+              label="手机号"
+              name="receiverPhone"
+              :rules="[
+                {
+                  required: true,
+                  pattern: /^1\d{10}$/,
+                  message: '请输入11位手机号',
+                },
+              ]"
+              ><Input
+                v-model:value="form.receiverPhone"
+                inputmode="tel"
+                :maxlength="11"
+                autocomplete="tel"
+                data-testid="l3dp-h5-address-phone" /></Form.Item
+          ></Col>
+        </Row>
+        <Row :gutter="16">
+          <Col :xs="24" :sm="8"
+            ><Form.Item
+              label="省份"
+              name="province"
+              :rules="[{ required: true, message: '请填写省份' }]"
+              ><Input
+                v-model:value="form.province"
+                :maxlength="64"
+                data-testid="l3dp-h5-address-province" /></Form.Item></Col
+          ><Col :xs="24" :sm="8"
+            ><Form.Item
+              label="城市"
+              name="city"
+              :rules="[{ required: true, message: '请填写城市' }]"
+              ><Input
+                v-model:value="form.city"
+                :maxlength="64"
+                data-testid="l3dp-h5-address-city" /></Form.Item></Col
+          ><Col :xs="24" :sm="8"
+            ><Form.Item label="区县" name="district"
+              ><Input
+                v-model:value="form.district"
+                :maxlength="64"
+                data-testid="l3dp-h5-address-district" /></Form.Item
+          ></Col>
+        </Row>
         <Form.Item
           label="详细地址"
           name="address"

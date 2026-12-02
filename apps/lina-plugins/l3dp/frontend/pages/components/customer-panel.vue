@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useGridLayout } from "../use-grid-layout";
+import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import { ref } from "vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { formatTimestamp } from "#/utils/time";
@@ -70,7 +70,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
     ],
     height: "auto",
-    pagerConfig: {},
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {

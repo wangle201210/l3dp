@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useGridLayout } from "../use-grid-layout";
+import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import type { Review, Ticket } from "../support-client";
 
 import { nextTick, onMounted, ref } from "vue";
@@ -104,7 +104,7 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
       },
     ],
     height: "auto",
-    pagerConfig: {},
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       ajax: {
@@ -196,7 +196,7 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
       },
     ],
     height: "auto",
-    pagerConfig: {},
+    pagerConfig: createPagerConfig(),
     rowConfig: { keyField: "id", height: 64 },
     proxyConfig: {
       autoLoad: false,

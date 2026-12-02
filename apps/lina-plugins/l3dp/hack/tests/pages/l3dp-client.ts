@@ -157,7 +157,12 @@ export class L3dpClientPage {
     await expect(this.page.getByRole("dialog")).toBeVisible();
   }
   async closeModal() {
-    await this.page.locator(".ant-modal-close:visible").click();
+    await this.page
+      .getByRole("dialog")
+      .filter({ visible: true })
+      .last()
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
     await expect(this.page.locator(".ant-modal-wrap:visible")).toHaveCount(0);
   }
   async complete() {

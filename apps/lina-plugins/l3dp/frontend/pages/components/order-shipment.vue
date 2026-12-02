@@ -7,6 +7,7 @@ import {
   Alert,
   Button,
   Empty,
+  Flex,
   message,
   Popconfirm,
   Skeleton,
@@ -140,7 +141,7 @@ async function act(action: "retry" | "cancel" | "handover") {
               {{ detail.shipment.requestNo }}
             </div>
           </div>
-          <Space v-if="canWrite" wrap
+          <Flex v-if="canWrite" wrap="wrap" gap="small" align="center"
             ><Popconfirm
               v-if="
                 !detail.shipment.handedOverAt &&
@@ -171,7 +172,7 @@ async function act(action: "retry" | "cancel" | "handover") {
               ><Button size="small" danger :loading="busy"
                 >取消寄件</Button
               ></Popconfirm
-            ></Space
+            ></Flex
           >
         </div>
         <p
