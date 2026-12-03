@@ -1,7 +1,7 @@
 // This file implements SF's standard-service form signature and official create, query, route and cancellation messages.
 // SF route pushes stay disabled until the account's authenticated callback contract is supplied.
 // Primary schemas: https://qiao.sf-express.com/doc/download/丰桥平台新API接口规范.pdf
-// Primary signature example: https://qiao.sf-express.com/doc/download/SF-CSIM-EXPRESS-SDK-PHP指南-V2.1.1.pdf
+// Current authentication: https://open.sf-express.com/developSupport/976720?authId=1
 
 package protocol
 
@@ -43,6 +43,7 @@ const (
 	sfOrderMissing   sfErrorCode = "6150"
 	sfOrderNotPlaced sfErrorCode = "8024"
 	sfRoutePickedUp  sfRouteCode = "50"
+	sfRouteReceived  sfRouteCode = "54"
 	sfRouteDelivered sfRouteCode = "80"
 )
 
@@ -79,10 +80,10 @@ type sfPackage struct {
 	CargoName string `json:"cargoName"`
 }
 
-// sfDigest follows the published PHP SDK: Base64(MD5(urlencode(msgData+timestamp+checkword))).
+// sfDigest uses the account's simple-MD5 authentication mode on original UTF-8 bytes.
+// Standard-MD5's pre-encoding produces A1006 for this account; form encoding still happens once below.
 func sfDigest(data, timestamp, checkword string) string {
-	encoded := strings.ReplaceAll(url.QueryEscape(data+timestamp+checkword), "~", "%7E")
-	digest := md5.Sum([]byte(encoded))
+	digest := md5.Sum([]byte(data + timestamp + checkword))
 	return base64.StdEncoding.EncodeToString(digest[:])
 }
 
@@ -212,7 +213,7 @@ func sfParcel(data json.RawMessage) (sfPackage, error) {
 	return parcel, nil
 }
 
-// CreateShipment asks SF to notify its courier for pickup; the public standard only defines a pickup start, not an end window.
+// CreateShipment requests actual courier pickup and preserves the optional appointed end through SF's documented extension.
 func (s *Client) CreateShipment(ctx context.Context, in ShipmentRequest) (ShipmentResult, error) {
 	if !cleanNumber(in.Number, 64) || in.PickupStart.IsZero() || (!in.PickupEnd.IsZero() && !in.PickupEnd.After(in.PickupStart)) {
 		return ShipmentResult{}, domain.Invalid()
@@ -234,7 +235,7 @@ func (s *Client) CreateShipment(ctx context.Context, in ShipmentRequest) (Shipme
 		return ShipmentResult{}, err
 	}
 	c := s.config.SF
-	if c.PayMethod < 1 || c.PayMethod > 3 || (c.PayMethod == 3 && c.MonthlyCard == "") {
+	if c.PayMethod < 1 || c.PayMethod > 3 || (c.PayMethod == 3 && c.MonthlyCard == "") || (c.PayMethod == 2 && c.MonthlyCard != "") {
 		return ShipmentResult{}, domain.Unavailable(nil)
 	}
 	request := struct {
@@ -248,11 +249,21 @@ func (s *Client) CreateShipment(ctx context.Context, in ShipmentRequest) (Shipme
 		Weight      json.Number `json:"totalWeight"`
 		Pickup      string      `json:"sendStartTm"`
 		CallCourier int         `json:"isDocall"`
-		Cargo       []struct {
+		Extra       []struct {
+			Name  string `json:"attrName"`
+			Value string `json:"attrVal"`
+		} `json:"extraInfoList,omitempty"`
+		Cargo []struct {
 			Name  string `json:"name"`
 			Count int    `json:"count"`
 		} `json:"cargoDetails"`
 	}{Language: "zh-CN", Number: in.Number, Contacts: []sfContact{sender, receiver}, MonthlyCard: c.MonthlyCard, PayMethod: c.PayMethod, Product: product, ParcelQty: parcel.ParcelQty, Weight: json.Number(parcel.WeightKg), Pickup: in.PickupStart.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02 15:04:05"), CallCourier: 1}
+	if !in.PickupEnd.IsZero() {
+		request.Extra = append(request.Extra, struct {
+			Name  string `json:"attrName"`
+			Value string `json:"attrVal"`
+		}{"pickupAppointEndTime", in.PickupEnd.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02 15:04:05")})
+	}
 	request.Cargo = append(request.Cargo, struct {
 		Name  string `json:"name"`
 		Count int    `json:"count"`
@@ -325,6 +336,7 @@ func sfRouteResult(out ShipmentResult, data []byte) (ShipmentResult, error) {
 	var reply struct {
 		Results []struct {
 			Waybill string `json:"mailNo"`
+			Number  string `json:"orderId"`
 			Routes  []struct {
 				Time    string `json:"acceptTime"`
 				Address string `json:"acceptAddress"`
@@ -337,7 +349,11 @@ func sfRouteResult(out ShipmentResult, data []byte) (ShipmentResult, error) {
 		return ShipmentResult{}, domain.Unavailable(nil)
 	}
 	for _, result := range reply.Results {
-		if result.Waybill != out.TrackingNo {
+		// Order-number queries can return orderId with a null mailNo (including the official sandbox).
+		// Require at least one exact identity and reject any contradictory identity supplied alongside it.
+		if (result.Waybill == "" && result.Number == "") ||
+			(result.Waybill != "" && result.Waybill != out.TrackingNo) ||
+			(result.Number != "" && result.Number != out.Number) {
 			return ShipmentResult{}, domain.Conflict()
 		}
 		for _, route := range result.Routes {
@@ -345,7 +361,7 @@ func sfRouteResult(out ShipmentResult, data []byte) (ShipmentResult, error) {
 			if err != nil || route.Code == "" {
 				return ShipmentResult{}, domain.Conflict()
 			}
-			digest := sha256.Sum256([]byte(result.Waybill + "\n" + route.Code + "\n" + route.Time + "\n" + route.Address + "\n" + route.Remark))
+			digest := sha256.Sum256([]byte(out.TrackingNo + "\n" + route.Code + "\n" + route.Time + "\n" + route.Address + "\n" + route.Remark))
 			typeValue := sfRouteType(sfRouteCode(route.Code))
 			out.Events = append(out.Events, ShipmentEvent{Key: hex.EncodeToString(digest[:]), Type: string(typeValue), Code: route.Code, At: at, Address: route.Address, Description: route.Remark})
 			if typeValue == domain.PickedUp && (out.PickedUpAt.IsZero() || at.Before(out.PickedUpAt)) {
@@ -368,7 +384,7 @@ func sfRouteResult(out ShipmentResult, data []byte) (ShipmentResult, error) {
 // sfRouteType classifies only codes confirmed by the standard route contract; unknown codes retain their original value.
 func sfRouteType(code sfRouteCode) domain.Status {
 	switch code {
-	case sfRoutePickedUp:
+	case sfRoutePickedUp, sfRouteReceived:
 		return domain.PickedUp
 	case sfRouteDelivered:
 		return domain.Delivered

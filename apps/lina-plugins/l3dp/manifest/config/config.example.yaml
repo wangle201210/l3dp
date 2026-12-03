@@ -24,11 +24,14 @@ integration:
     appSecret: ""
     identityBaseUrl: "https://api.weixin.qq.com"
   sf:
+    # Current account uses simple-MD5 authentication (no URL encoding before MD5).
     partnerId: ""
     checkword: ""
     monthlyCard: ""
     payMethod: 1
-    baseUrl: "https://sfapi.sf-express.com/std/service"
+    # Sandbox: https://sfapi-sbox.sf-express.com/std/service, with the sandbox checkword.
+    # Production: use the production checkword AND change this endpoint, then restart the host.
+    baseUrl: "https://bspgw.sf-express.com/std/service"
     # The public standard does not specify universal route-push authentication.
     # Unauthenticated pushes are rejected. Shipment progress uses signed standard-service queries.
 

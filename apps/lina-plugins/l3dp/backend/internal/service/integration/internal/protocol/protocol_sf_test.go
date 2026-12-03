@@ -12,11 +12,127 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestSFDigest fixes the simple-MD5 wire vector independently of form escaping and implementation helpers.
+func TestSFDigest(t *testing.T) {
+	data := `{"orderId":"SHIP0001","cargo":"3D 打印 & + ~ *"}`
+	if got := sfDigest(data, "1796266500000", "fixture-secret"); got != "PLWcVu6IeRutjogS9vjCCg==" {
+		t.Fatalf("simple-MD5 digest changed: %q", got)
+	}
+}
+
+// TestSFPickupAndPaymentOptions preserves declared pickup windows and rejects contradictory carrier billing before HTTP.
+func TestSFPickupAndPaymentOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		method   int
+		card     string
+		withEnd  bool
+		accepted bool
+	}{
+		{"shipper-cash", 1, "", false, true},
+		{"shipper-monthly", 1, "fixture-card", true, true},
+		{"receiver-cash", 2, "", true, true},
+		{"third-party-monthly", 3, "fixture-card", false, true},
+		{"receiver-cannot-use-monthly", 2, "fixture-card", false, false},
+		{"third-party-needs-monthly", 3, "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProviderFixture(t)
+			f.config.SF.PayMethod, f.config.SF.MonthlyCard = tc.method, tc.card
+			calls := 0
+			c := f.client(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if err := r.ParseForm(); err != nil {
+					t.Error(err)
+					return
+				}
+				var request struct {
+					Method int    `json:"payMethod"`
+					Card   string `json:"monthlyCard"`
+					Extra  []struct {
+						Name  string `json:"attrName"`
+						Value string `json:"attrVal"`
+					} `json:"extraInfoList"`
+				}
+				if err := json.Unmarshal([]byte(r.Form.Get("msgData")), &request); err != nil {
+					t.Error(err)
+					return
+				}
+				if request.Method != tc.method || request.Card != tc.card {
+					t.Error("carrier billing changed")
+				}
+				if tc.withEnd {
+					if len(request.Extra) != 1 || request.Extra[0].Name != "pickupAppointEndTime" || request.Extra[0].Value != "2026-12-03 11:00:00" {
+						t.Error("pickup end window was lost")
+					}
+				} else if len(request.Extra) != 0 {
+					t.Error("unspecified pickup end was invented")
+				}
+				writeJSON(t, w, map[string]any{"apiResultCode": "A1000", "apiResultData": map[string]any{"success": true, "errorCode": "S0000", "msgData": map[string]any{"orderId": "SHIP0001", "filterResult": 2, "waybillNoInfoList": []map[string]any{{"waybillType": 1, "waybillNo": "SF1234567890"}}}}})
+			})
+			in := ShipmentRequest{Number: "SHIP0001", Product: "2", Sender: json.RawMessage(`{"name":"factory","phone":"13800000000","province":"广东省","city":"深圳市","address":"测试路1号"}`), Receiver: json.RawMessage(`{"name":"customer","phone":"13900000000","province":"广东省","city":"深圳市","address":"测试路2号"}`), Package: json.RawMessage(`{"weightKg":"0.125","parcelQty":1,"cargoName":"3D打印制品"}`), PickupStart: time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC)}
+			if tc.withEnd {
+				in.PickupEnd = in.PickupStart.Add(2 * time.Hour)
+			}
+			result, err := c.CreateShipment(t.Context(), in)
+			if tc.accepted {
+				if err != nil || result.State != "ordered" || calls != 1 {
+					t.Fatalf("valid carrier options rejected: %+v %v calls=%d", result, err, calls)
+				}
+			} else if err == nil || calls != 0 {
+				t.Fatalf("invalid carrier options reached SF: err=%v calls=%d", err, calls)
+			}
+		})
+	}
+}
+
+// TestSFReceivedRouteRecognizesPickup keeps the original published route code while advancing actual pickup only.
+func TestSFReceivedRouteRecognizesPickup(t *testing.T) {
+	body := []byte(`{"routeResps":[{"mailNo":"SF1234567890","routes":[{"acceptTime":"2026-12-03 10:00:00","opCode":"54","remark":"已收取快件"}]}]}`)
+	result, err := sfRouteResult(ShipmentResult{Number: "SHIP0001", TrackingNo: "SF1234567890"}, body)
+	if err != nil || result.State != "picked_up" || len(result.Events) != 1 || result.Events[0].Code != "54" || result.Events[0].Type != "picked_up" || result.PickedUpAt.IsZero() || !result.DeliveredAt.IsZero() {
+		t.Fatalf("published received route was not pickup only: %+v %v", result, err)
+	}
+}
+
+// TestSFOrderNumberRouteIdentity covers actual sandbox order-based responses without accepting uncorrelated routes.
+func TestSFOrderNumberRouteIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		identity string
+		accepted bool
+	}{
+		{"sandbox-order-only", `"mailNo":null,"orderId":"SHIP0001"`, true},
+		{"waybill-only", `"mailNo":"SF1234567890"`, true},
+		{"both-match", `"mailNo":"SF1234567890","orderId":"SHIP0001"`, true},
+		{"wrong-order", `"mailNo":null,"orderId":"OTHER"`, false},
+		{"conflicting-order", `"mailNo":"SF1234567890","orderId":"OTHER"`, false},
+		{"conflicting-waybill", `"mailNo":"SF-other","orderId":"SHIP0001"`, false},
+		{"missing-identities", `"mailNo":null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"routeResps":[{` + tc.identity + `,"routes":[{"acceptTime":"2026-12-03 10:00:00","opCode":"80","remark":"沙箱签收"}]}]}`)
+			result, err := sfRouteResult(ShipmentResult{Number: "SHIP0001", TrackingNo: "SF1234567890"}, body)
+			if tc.accepted {
+				if err != nil || result.State != "delivered" || len(result.Events) != 1 || result.DeliveredAt.IsZero() {
+					t.Fatalf("correlated route failed: %+v %v", result, err)
+				}
+				waybillBody := []byte(`{"routeResps":[{"mailNo":"SF1234567890","routes":[{"acceptTime":"2026-12-03 10:00:00","opCode":"80","remark":"沙箱签收"}]}]}`)
+				byWaybill, err := sfRouteResult(ShipmentResult{Number: "SHIP0001", TrackingNo: "SF1234567890"}, waybillBody)
+				if err != nil || result.Events[0].Key != byWaybill.Events[0].Key {
+					t.Fatalf("same route identity changed its deduplication key: %v", err)
+				}
+			} else if err == nil {
+				t.Fatal("uncorrelated route accepted")
+			}
+		})
+	}
+}
 
 // TestSFQueryOnlyClassifiesExplicitAbsence permits original-key retry only for the official order-query 6150/8024 failures.
 func TestSFQueryOnlyClassifiesExplicitAbsence(t *testing.T) {
@@ -116,9 +232,8 @@ func TestSFStandardProtocol(t *testing.T) {
 		if r.Method != http.MethodPost || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || r.Form.Get("partnerID") != "partner" || len(r.Form.Get("requestID")) != 32 || len(r.Form.Get("timestamp")) != 13 {
 			t.Errorf("invalid SF request metadata: %v", r.Form)
 		}
-		// Independent protocol calculation, including the official PHP urlencode tilde behavior.
-		encoded := strings.ReplaceAll(url.QueryEscape(r.Form.Get("msgData")+r.Form.Get("timestamp")+"checkword-保密"), "~", "%7E")
-		hash := md5.Sum([]byte(encoded))
+		// The sandbox authenticates original UTF-8 bytes; form encoding is decoded once before this calculation.
+		hash := md5.Sum([]byte(r.Form.Get("msgData") + r.Form.Get("timestamp") + "checkword-保密"))
 		if r.Form.Get("msgDigest") != base64.StdEncoding.EncodeToString(hash[:]) {
 			t.Error("invalid SF standard-service signature")
 		}

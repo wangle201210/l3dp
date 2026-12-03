@@ -177,7 +177,7 @@ func New(config Config, client *http.Client, cache cachecap.Service, lock lockca
 		config.Sanrun.BaseURL = "https://apipay.sanrun.fun"
 	}
 	if config.SF.BaseURL == "" {
-		config.SF.BaseURL = "https://sfapi.sf-express.com/std/service"
+		config.SF.BaseURL = "https://bspgw.sf-express.com/std/service"
 	}
 	if config.SF.PayMethod == 0 {
 		config.SF.PayMethod = 1

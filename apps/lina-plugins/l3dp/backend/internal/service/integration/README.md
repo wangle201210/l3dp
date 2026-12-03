@@ -34,7 +34,13 @@ The [official business error table](https://open.sf-express.com/developSupport/9
 
 `8018`, `4001`, empty data, missing waybills, HTTP/transport failures and contradictory envelopes remain unavailable or pending. Errors from create, cancel or route services do not authorize creation retries. The [official standard-service specification](https://qiao.sf-express.com/doc/download/%E4%B8%B0%E6%A1%A5%E5%B9%B3%E5%8F%B0%E6%96%B0API%E6%8E%A5%E5%8F%A3%E8%A7%84%E8%8C%83.pdf) shows an `8024` example in its cancellation chapter; the current official error table supplies the general meaning used here.
 
-Actual merchant credentials and account-specific callback authentication still require deployment validation. No unverified `SF` push can advance shipment state.
+## SF sandbox and production
+
+The account uses [simple-MD5 authentication](https://open.sf-express.com/developSupport/976720?activeIndex=641728&authId=1&digitalSignatureTab=1): Base64 of the binary MD5 digest of original UTF-8 `msgData + timestamp + checkword`. Form values are URL-encoded once for HTTP transport. The separate standard-MD5 mode documented by the older PHP guide is not this account's selected mode.
+
+On `2026-12-03`, the actual official sandbox accepted creation, order lookup, route lookup and cancellation with deployment-only credentials. Order-based sandbox routes return `orderId` with a null `mailNo`: require at least one matching identity, validate both when present, and reject any contradiction. Route keys always use the order lookup's actual waybill so identity variants cannot duplicate events. Published route codes `50` and `54` mean pickup; `80` means delivery, which still requires explicit commercial completion.
+
+Optional pickup ends use `extraInfoList` with `pickupAppointEndTime`. Billing stays deployment-owned: `1` shipper, `2` recipient, `3` third party; recipient payment with a monthly card and third-party payment without one are rejected before HTTP. See [SF setup](../../../../../../../顺丰接入.md) for endpoint and production activation details. No unverified `SF` push can advance shipment state; account-specific callback authentication remains unavailable.
 
 ## H5 OAuth and merchant QR codes
 
