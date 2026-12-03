@@ -39,7 +39,7 @@ const shortcuts = [
 const flow = [
   {
     title: "上传模型，真实解析",
-    description: "支持 STL、STP、STEP、OBJ、3MF 五种格式",
+    description: "支持 STL/STP/STEP/OBJ/3MF 格式",
   },
   {
     title: "选择材料，确认费用",
