@@ -20,7 +20,6 @@ import {
   FileTextOutlined,
   UserOutlined,
   ArrowLeftOutlined,
-  AppstoreOutlined,
 } from "@ant-design/icons-vue";
 import {
   account,
@@ -44,6 +43,7 @@ import Quote from "./views/Quote.vue";
 import Orders from "./views/Orders.vue";
 import Mine from "./views/Mine.vue";
 import Support from "./views/Support.vue";
+import logo from "./images/logo.png";
 import "./style.css";
 
 const route = ref(location.hash.replace(/^#\/?/, "") || "home");
@@ -229,10 +229,17 @@ onUnmounted(() => {
   >
     <div class="client-app">
       <header class="app-header">
-        <a class="brand" href="#/home" aria-label="速立印首页"
-          ><span class="brand-mark"><AppstoreOutlined /></span
-          ><strong>速立印<span>3D PRINTING</span></strong></a
-        >
+        <a class="brand" href="#/home" aria-label="速立印首页">
+          <img
+            :src="logo"
+            alt="速立印"
+            width="640"
+            height="308"
+            decoding="async"
+            class="brand-logo"
+            data-testid="l3dp-h5-brand-logo"
+          />
+        </a>
         <nav class="desktop-nav" aria-label="主导航">
           <Button
             v-for="item in nav"
