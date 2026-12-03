@@ -1,4 +1,4 @@
-import { merchantMenuIds } from "../support/merchant-menu";
+import { merchantMenuIds, merchantMenuPaths } from "../support/merchant-menu";
 import type {
   APIRequestContext,
   APIResponse,
@@ -77,7 +77,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       expect(noticeState?.enabled).toBeTruthy();
       const menus = (await (await api.get("menu")).json()).data.list;
       const menuIds = merchantMenuIds(menus);
-      expect(menuIds).toHaveLength(7);
+      expect(menuIds).toHaveLength(4);
       const role = await (
         await api.post("role", {
           data: {
@@ -232,8 +232,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       const merchantRoutes = (await (await userApi.get("menus/all")).json())
         .data.list;
       expect(merchantRoutes.map((node: MenuNode) => node.path)).toEqual([
-        "/l3dp-shop-business",
-        "/l3dp-my-shop",
+        ...merchantMenuPaths,
       ]);
       const ownShop = await (
         await userApi.get(pluginApiPath("l3dp", "shop"), {
@@ -309,8 +308,9 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       const ui = new L3dpMerchantPage(page);
       await ui.login(`merchant_${stamp}`, "E2eMerchant123");
       const sidebar = new MainLayout(page).sidebar;
+      await expect(sidebar.getByRole("menuitem")).toHaveCount(4);
       for (const group of ["门店业务", "我的门店"])
-        await expect(sidebar.getByText(group, { exact: true })).toBeVisible();
+        await expect(sidebar.getByText(group, { exact: true })).toHaveCount(0);
       await new L3dpNavigationPage(page).denied("orders");
       await ui.goto("profile");
       await expect(
@@ -323,7 +323,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       await expect(
         ui.shop.getByText("本店资料地址", { exact: true }),
       ).toBeVisible();
-      await ui.goto("qrcode");
+      await ui.qrcode();
       await expect(
         ui.shop.getByText("接单码尚未生成", { exact: true }),
       ).toBeVisible();
@@ -550,8 +550,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         const mixedRoutes = (await (await conflictAPI.get("menus/all")).json())
           .data.list;
         expect(mixedRoutes.map((node: MenuNode) => node.path)).toEqual([
-          "/l3dp-shop-business",
-          "/l3dp-my-shop",
+          ...merchantMenuPaths,
         ]);
         const mixedInfo = (await (await conflictAPI.get("user/info")).json())
           .data;

@@ -1,16 +1,14 @@
-// Official menu sync upserts resources; each merchant role must explicitly grant both groups and all five pages.
+// Merchant roles grant four flat business pages; profile includes the shop QR publication.
 export const merchantMenuPaths = [
-  "/l3dp-shop-business",
-  "/l3dp-my-shop",
+  "/l3dp/shop",
   "/l3dp/shop/orders",
   "/l3dp/shop/settlements",
-  "/l3dp/shop",
-  "/l3dp/shop/qrcode",
   "/l3dp/shop/notices",
 ] as const;
 export interface MerchantMenuNode {
   id: number;
   path: string;
+  parentId?: number;
   children?: MerchantMenuNode[];
 }
 export function merchantMenuIds(nodes: MerchantMenuNode[]): number[] {

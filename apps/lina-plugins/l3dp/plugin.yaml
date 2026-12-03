@@ -1,6 +1,6 @@
 id: l3dp
 name: 速立印
-version: v0.8.0
+version: v0.9.0
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -47,63 +47,38 @@ menus:
   icon: lucide:store
   type: D
   sort: -57
-- key: plugin:l3dp:shop-business
-  name: 门店业务
-  path: /l3dp-shop-business
-  icon: lucide:clipboard-list
-  type: D
-  sort: -55
-- key: plugin:l3dp:my-shop
-  name: 我的门店
-  path: /l3dp-my-shop
-  icon: lucide:store
-  type: D
-  sort: -54
-- key: plugin:l3dp:shop-orders
-  parent_key: plugin:l3dp:shop-business
-  name: 客户订单
-  path: /l3dp/shop/orders
-  component: system/plugin/dynamic-page
-  perms: l3dp:shop:view
-  icon: lucide:clipboard-list
-  type: M
-  sort: 1
-- key: plugin:l3dp:shop-settlements
-  parent_key: plugin:l3dp:shop-business
-  name: 结算收益
-  path: /l3dp/shop/settlements
-  component: system/plugin/dynamic-page
-  perms: l3dp:shop:view
-  icon: lucide:wallet
-  type: M
-  sort: 2
 - key: plugin:l3dp:shop
-  parent_key: plugin:l3dp:my-shop
   name: 门店资料
   path: /l3dp/shop
   component: system/plugin/dynamic-page
   perms: l3dp:shop:view
   icon: lucide:store
   type: M
-  sort: 1
-- key: plugin:l3dp:shop-qrcode
-  parent_key: plugin:l3dp:my-shop
-  name: 接单码
-  path: /l3dp/shop/qrcode
+  sort: -55
+- key: plugin:l3dp:shop-orders
+  name: 客户订单
+  path: /l3dp/shop/orders
   component: system/plugin/dynamic-page
   perms: l3dp:shop:view
-  icon: lucide:qr-code
+  icon: lucide:clipboard-list
   type: M
-  sort: 2
+  sort: -54
+- key: plugin:l3dp:shop-settlements
+  name: 结算收益
+  path: /l3dp/shop/settlements
+  component: system/plugin/dynamic-page
+  perms: l3dp:shop:view
+  icon: lucide:wallet
+  type: M
+  sort: -53
 - key: plugin:l3dp:shop-notices
-  parent_key: plugin:l3dp:my-shop
   name: 平台公告
   path: /l3dp/shop/notices
   component: system/plugin/dynamic-page
   perms: l3dp:shop:view
   icon: lucide:megaphone
   type: M
-  sort: 3
+  sort: -52
 - key: plugin:l3dp:shops-read
   parent_key: plugin:l3dp:merchants
   name: 商户管理

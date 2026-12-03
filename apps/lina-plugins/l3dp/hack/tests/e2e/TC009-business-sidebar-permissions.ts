@@ -122,7 +122,7 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
       expect(dashboard.generatedAt).toBeGreaterThan(0);
       expect(dashboard.timeZone).toBe("Asia/Shanghai");
       await nav.goto("orders");
-      for (const group of ["门店业务", "我的门店"])
+      for (const group of ["门店资料", "客户订单", "结算收益", "平台公告"])
         await expect(nav.sidebar.getByText(group, { exact: true })).toHaveCount(
           0,
         );

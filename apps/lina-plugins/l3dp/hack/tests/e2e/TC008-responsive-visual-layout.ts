@@ -450,6 +450,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       const merchant = new L3dpMerchantPage(merchantPage);
       const merchantVisual = new L3dpVisualPage(merchantPage);
       await merchant.login(`visual_${stamp}`, "E2eVisual123");
+      await merchant.goto("orders");
       await merchantVisual.theme("light");
       metrics.push({
         surface: "merchant-order-height-series",
@@ -487,7 +488,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         await merchantVisual.capture(
           path.join(captures, `${stamp}-merchant-profile-${width}.png`),
         );
-        await merchant.goto("qrcode");
+        await merchant.qrcode();
         await expect(
           merchant.shop.getByText("接单码尚未生成", { exact: true }),
         ).toBeVisible();

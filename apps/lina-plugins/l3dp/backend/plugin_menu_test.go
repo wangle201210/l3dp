@@ -247,9 +247,23 @@ func TestNavigationMenuPermissionPurposeSamePath(t *testing.T) {
 	}
 }
 
-// navigationMerchantKeys lists every independently granted merchant directory and page.
+// navigationMerchantKeys lists the four root pages in their default landing order.
 func navigationMerchantKeys() []string {
-	return []string{"plugin:l3dp:shop-business", "plugin:l3dp:shop-orders", "plugin:l3dp:shop-settlements", "plugin:l3dp:my-shop", shopMenuKey, "plugin:l3dp:shop-qrcode", shopNoticeMenuKey}
+	return []string{shopMenuKey, shopOrderMenuKey, shopSettlementMenuKey, shopNoticeMenuKey}
+}
+
+// TestShopMenuAllowlist rejects the retired directories and standalone QR page.
+func TestShopMenuAllowlist(t *testing.T) {
+	for _, key := range []string{"plugin:l3dp:shop", "plugin:l3dp:shop-orders", "plugin:l3dp:shop-settlements", "plugin:l3dp:shop-notices"} {
+		if !isShopMenu(key) {
+			t.Errorf("merchant page %q is missing", key)
+		}
+	}
+	for _, key := range []string{"plugin:l3dp:shop-business", "plugin:l3dp:my-shop", "plugin:l3dp:shop-qrcode", "plugin:l3dp:shop-other"} {
+		if isShopMenu(key) {
+			t.Errorf("undeclared merchant key %q was accepted", key)
+		}
+	}
 }
 
 // navigationMenuKeys mixes merchant and host entries while preserving deterministic source order.

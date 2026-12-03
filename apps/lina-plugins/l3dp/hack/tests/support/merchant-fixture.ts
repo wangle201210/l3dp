@@ -1,5 +1,7 @@
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { request, expect } from "@playwright/test";
+import { realpath, rm, rmdir } from "node:fs/promises";
+import path from "node:path";
 import { config, pluginApiPath } from "@host-tests/fixtures/config";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { merchantMenuIds, type MerchantMenuNode } from "./merchant-menu";
@@ -19,6 +21,7 @@ export class MerchantFixture {
   otherShopId = 0;
   orderId = 0;
   otherOrderId = 0;
+  qrFileId = "";
   customerIds: number[] = [];
   userApi: APIRequestContext | undefined;
   constructor(readonly admin: APIRequestContext) {}
@@ -39,7 +42,7 @@ export class MerchantFixture {
       list: MerchantMenuNode[];
     }>(this.admin.get("menu"));
     const menuIds = merchantMenuIds(menus.list);
-    expect(menuIds).toHaveLength(7);
+    expect(menuIds).toHaveLength(4);
     this.roleId = (
       await this.success<{ id: number }>(
         this.admin.post("role", {
@@ -134,6 +137,19 @@ export class MerchantFixture {
       extraHTTPHeaders: { Authorization: `Bearer ${login.accessToken}` },
     });
   }
+  async generateQRCode() {
+    await this.success(
+      this.admin.post(
+        pluginApiPath("l3dp", `platform/shops/${this.shopId}/qrcode`),
+      ),
+    );
+    const shop = await this.success<{ id: number; qrcodeFileId: string }>(
+      this.userApi!.get(pluginApiPath("l3dp", "shop")),
+    );
+    expect(shop.id).toBe(this.shopId);
+    expect(shop.qrcodeFileId).toMatch(/^\d+$/);
+    this.qrFileId = shop.qrcodeFileId;
+  }
   async cleanup() {
     if (!this.roleId && !this.userId && !this.shopId && !this.otherShopId)
       return;
@@ -146,6 +162,33 @@ export class MerchantFixture {
       }
     };
     await clean(async () => this.userApi?.dispose());
+    if (this.qrFileId) {
+      await clean(() =>
+        this.success(this.admin.delete(`file?ids%5B%5D=${this.qrFileId}`)),
+      );
+      await clean(async () =>
+        execPgSQL(
+          `DELETE FROM sys_file WHERE id=${this.qrFileId} AND original='MPP${this.stamp}.png' AND deleted_at IS NOT NULL`,
+        ),
+      );
+      await clean(async () => {
+        const root = await realpath(
+          process.env.E2E_L3DP_STORAGE_ROOT ||
+            path.resolve(
+              process.cwd(),
+              "../../temp/output/.capability-storage/plugins/l3dp/platform",
+            ),
+        );
+        const directory = await realpath(
+          path.resolve(root, "shops", String(this.shopId)),
+        );
+        expect(path.relative(root, directory)).toBe(
+          path.join("shops", String(this.shopId)),
+        );
+        await rm(path.join(directory, "qrcode.png"), { force: true });
+        await rmdir(directory);
+      });
+    }
     const ids = [this.orderId, this.otherOrderId].filter((id) => id > 0);
     if (ids.length)
       await clean(async () =>
@@ -185,7 +228,7 @@ export class MerchantFixture {
     await clean(async () => {
       const remaining = Number(
         queryPgScalar(
-          `SELECT (SELECT count(*) FROM plugin_l3dp_order WHERE order_no IN ('${this.ownNumber}','${this.otherNumber}')) + (SELECT count(*) FROM plugin_l3dp_customer WHERE id IN (${this.customerIds.join(",") || "0"})) + (SELECT count(*) FROM plugin_l3dp_shop_user WHERE host_user_id='${this.userId}' AND shop_id=${this.shopId}) + (SELECT count(*) FROM plugin_l3dp_shop WHERE id IN (${[this.shopId, this.otherShopId].filter((id) => id > 0).join(",") || "0"}) AND code IN ('MPP${this.stamp}','MPO${this.stamp}')) + (SELECT count(*) FROM sys_user WHERE id IN (${[this.userId, this.otherUserId].filter((id) => id > 0).join(",") || "0"}) AND username IN ('${this.username}','merchant_other_pages_${this.stamp}')) + (SELECT count(*) FROM sys_role WHERE id=${this.roleId} AND key='merchant_pages_${this.stamp}')`,
+          `SELECT (SELECT count(*) FROM plugin_l3dp_order WHERE order_no IN ('${this.ownNumber}','${this.otherNumber}')) + (SELECT count(*) FROM plugin_l3dp_customer WHERE id IN (${this.customerIds.join(",") || "0"})) + (SELECT count(*) FROM plugin_l3dp_shop_user WHERE host_user_id='${this.userId}' AND shop_id=${this.shopId}) + (SELECT count(*) FROM plugin_l3dp_shop WHERE id IN (${[this.shopId, this.otherShopId].filter((id) => id > 0).join(",") || "0"}) AND code IN ('MPP${this.stamp}','MPO${this.stamp}')) + (SELECT count(*) FROM sys_user WHERE id IN (${[this.userId, this.otherUserId].filter((id) => id > 0).join(",") || "0"}) AND username IN ('${this.username}','merchant_other_pages_${this.stamp}')) + (SELECT count(*) FROM sys_role WHERE id=${this.roleId} AND key='merchant_pages_${this.stamp}') + (SELECT count(*) FROM sys_file WHERE id=${this.qrFileId || "0"})`,
         ),
       );
       expect(remaining, "本次商户页面测试及软删除资料应完整清理").toBe(0);

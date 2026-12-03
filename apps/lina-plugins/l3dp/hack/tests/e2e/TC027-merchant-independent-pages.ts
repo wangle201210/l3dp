@@ -15,11 +15,12 @@ import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 import { MerchantFixture } from "../support/merchant-fixture";
 import {
   merchantMenuIds,
+  merchantMenuPaths,
   type MerchantMenuNode,
 } from "../support/merchant-menu";
 
 test.describe("TC-27 商户独立菜单页面", () => {
-  test("TC-27a~e: 双分组五页点击直达刷新、本店隔离和公告停用恢复", async ({
+  test("TC-27a~e: 四个一级页面点击直达刷新、资料接单码同页、本店隔离和公告停用恢复", async ({
     browser,
   }) => {
     test.setTimeout(180000);
@@ -44,11 +45,8 @@ test.describe("TC-27 商户独立菜单页面", () => {
       const nav = await fixture.success<{
         list: MerchantMenuNode[];
       }>(ownApi.get("menus/all"));
-      expect(nav.list.map((node) => node.path)).toEqual([
-        "/l3dp-shop-business",
-        "/l3dp-my-shop",
-      ]);
-      expect(merchantMenuIds(nav.list)).toHaveLength(7);
+      expect(nav.list.map((node) => node.path)).toEqual([...merchantMenuPaths]);
+      expect(merchantMenuIds(nav.list)).toHaveLength(4);
       const own = await fixture.success<{ id: number }>(
         ownApi.get(pluginApiPath("l3dp", "shop"), {
           params: { shopId: fixture.otherShopId },
@@ -77,10 +75,13 @@ test.describe("TC-27 商户独立菜单页面", () => {
       };
       page.on("request", track);
       await ui.login(fixture.username, fixture.password);
+      await expect(
+        new MainLayout(page).sidebar.getByRole("menuitem"),
+      ).toHaveCount(4);
       for (const group of ["门店业务", "我的门店"])
         await expect(
           new MainLayout(page).sidebar.getByText(group, { exact: true }),
-        ).toBeVisible();
+        ).toHaveCount(0);
       await expect(
         new MainLayout(page).sidebar.getByText("订单与服务", { exact: true }),
       ).toHaveCount(0);
@@ -113,7 +114,7 @@ test.describe("TC-27 商户独立菜单页面", () => {
           await expect(
             ui.shop.getByText("独立页面联系人", { exact: true }),
           ).toBeVisible();
-        } else if (section === "qrcode") {
+
           await expect(
             ui.shop.getByText("接单码尚未生成", { exact: true }),
           ).toBeVisible();
@@ -128,7 +129,7 @@ test.describe("TC-27 商户独立菜单页面", () => {
           expect(pageCalls.some((p) => p.includes("published-notices"))).toBe(
             false,
           );
-        if (section === "profile" || section === "qrcode")
+        if (section === "profile")
           expect(
             pageCalls.some(
               (p) =>
@@ -178,14 +179,14 @@ test.describe("TC-27 商户独立菜单页面", () => {
       const raw = await fixture.success<{
         list: MerchantMenuNode[];
       }>(api.get("menu"));
-      expect(merchantMenuIds(raw.list)).toHaveLength(7);
+      expect(merchantMenuIds(raw.list)).toHaveLength(4);
       await fixture.success(api.put("plugins/linapro-content-notice/enable"));
       noticeDisabled = false;
       await ui.goto("notices");
       const restored = await fixture.success<{
         list: MerchantMenuNode[];
       }>(ownApi.get("menus/all"));
-      expect(merchantMenuIds(restored.list)).toHaveLength(7);
+      expect(merchantMenuIds(restored.list)).toHaveLength(4);
       bodyCompleted = true;
     } catch (error) {
       bodyError = error;

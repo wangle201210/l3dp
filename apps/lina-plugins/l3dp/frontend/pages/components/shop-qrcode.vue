@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Keep the private QR download and object URL lifecycle on the dedicated QR page.
+// Keep the private QR download and object URL lifecycle within the own-shop page.
 import type { Shop } from "../catalog-client";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { IconifyIcon } from "@vben/icons";
-import { Button, Image, Skeleton } from "ant-design-vue";
+import { Button, Flex, Image, Skeleton, TypographyTitle } from "ant-design-vue";
 import { downloadBlob } from "#/utils/download";
 import { downloadMyShopQRCode } from "../catalog-client";
 
@@ -49,33 +49,30 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="flex flex-col items-start gap-4 p-6"
-    data-testid="l3dp-shop-qrcode"
-  >
-    <header>
-      <p class="l3dp-page-description">{{ shop.name }} · {{ shop.code }}</p>
-    </header>
-    <Skeleton v-if="loading" active :paragraph="{ rows: 3 }" />
-    <template v-else-if="qrURL">
-      <Image :src="qrURL" :width="200" alt="本店专属H5接单二维码" />
-      <Button @click="downloadQRCode"
-        ><template #icon><IconifyIcon icon="lucide:download" /></template
-        >下载接单码</Button
-      >
-    </template>
-    <template v-else>
-      <p class="m-0 text-sm text-muted-foreground">
-        {{ failed ? "接单码暂时无法读取" : "接单码尚未生成" }}
+  <div data-testid="l3dp-shop-qrcode">
+    <Flex vertical align="start" gap="middle">
+      <TypographyTitle :level="5">接单码</TypographyTitle>
+      <Skeleton v-if="loading" active :paragraph="{ rows: 3 }" />
+      <template v-else-if="qrURL">
+        <Image :src="qrURL" :width="200" alt="本店专属H5接单二维码" />
+        <Button @click="downloadQRCode"
+          ><template #icon><IconifyIcon icon="lucide:download" /></template
+          >下载接单码</Button
+        >
+      </template>
+      <template v-else>
+        <p class="m-0 text-sm text-muted-foreground">
+          {{ failed ? "接单码暂时无法读取" : "接单码尚未生成" }}
+        </p>
+        <Button v-if="failed" size="small" @click="load">重新加载</Button>
+      </template>
+      <p class="m-0 text-xs leading-6 text-muted-foreground">
+        {{
+          !qrURL && !failed && !loading
+            ? "请联系平台生成接单码。"
+            : "客户首次扫码后永久归属本店。"
+        }}
       </p>
-      <Button v-if="failed" size="small" @click="load">重新加载</Button>
-    </template>
-    <p class="m-0 text-xs leading-6 text-muted-foreground">
-      {{
-        !qrURL && !failed && !loading
-          ? "请联系平台生成接单码。"
-          : "客户首次扫码后永久归属本店。"
-      }}
-    </p>
+    </Flex>
   </div>
 </template>

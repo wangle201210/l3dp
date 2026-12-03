@@ -11,34 +11,24 @@ import {
 import { MainLayout } from "@host-tests/pages/MainLayout";
 
 export const merchantPages = {
+  profile: {
+    path: "/l3dp/shop",
+    title: "门店资料",
+    panel: "l3dp-shop-profile",
+  },
   orders: {
     path: "/l3dp/shop/orders",
     title: "客户订单",
-    group: "门店业务",
     panel: "l3dp-order-panel",
   },
   settlements: {
     path: "/l3dp/shop/settlements",
     title: "结算收益",
-    group: "门店业务",
     panel: "l3dp-settlement-panel",
-  },
-  profile: {
-    path: "/l3dp/shop",
-    title: "门店资料",
-    group: "我的门店",
-    panel: "l3dp-shop-profile",
-  },
-  qrcode: {
-    path: "/l3dp/shop/qrcode",
-    title: "接单码",
-    group: "我的门店",
-    panel: "l3dp-shop-qrcode",
   },
   notices: {
     path: "/l3dp/shop/notices",
     title: "平台公告",
-    group: "我的门店",
     panel: "l3dp-shop-notices",
   },
 } as const;
@@ -56,12 +46,12 @@ export class L3dpMerchantPage {
     const login = new LoginPage(this.page);
     await login.goto();
     await login.loginAndWaitForRedirect(username, password);
-    await this.goto();
+    await this.ready("profile");
   }
   path(section: MerchantSection) {
     return workspacePath(merchantPages[section].path);
   }
-  async goto(section: MerchantSection = "orders") {
+  async goto(section: MerchantSection = "profile") {
     await this.page.goto(this.path(section));
     await this.ready(section);
   }
@@ -88,9 +78,10 @@ export class L3dpMerchantPage {
   }
   async clickSidebar(section: MerchantSection) {
     const layout = new MainLayout(this.page),
-      item = layout.sidebarMenuItem(merchantPages[section].title);
-    if (!(await item.isVisible()))
-      await layout.expandSidebarGroup(merchantPages[section].group);
+      item = layout.sidebar.getByRole("menuitem").filter({
+        hasText: new RegExp(`^${merchantPages[section].title}$`),
+      });
+    await expect(item).toHaveCount(1);
     await expect(item).toBeVisible();
     await item.click();
     await this.ready(section);
@@ -98,6 +89,45 @@ export class L3dpMerchantPage {
   async refresh(section: MerchantSection) {
     await this.page.reload({ waitUntil: "domcontentloaded" });
     await this.ready(section);
+  }
+  async qrcode() {
+    await this.goto("profile");
+    const code = this.shop.getByTestId("l3dp-shop-qrcode");
+    await expect(code).toBeVisible();
+    await code.scrollIntoViewIfNeeded();
+  }
+  async previewQRCode() {
+    await this.shop
+      .getByTestId("l3dp-shop-qrcode")
+      .locator(".ant-image-mask")
+      .click();
+    const preview = this.page.locator(".ant-image-preview-wrap:visible");
+    await expect(preview).toBeVisible();
+    return preview;
+  }
+  async closeQRCodePreview() {
+    await this.page.keyboard.press("Escape");
+    await expect(
+      this.page.locator(".ant-image-preview-wrap:visible"),
+    ).toHaveCount(0);
+  }
+  async downloadQRCode() {
+    const pending = this.page.waitForEvent("download");
+    await this.shop
+      .getByRole("button", { name: "下载接单码", exact: true })
+      .click();
+    return pending;
+  }
+  async logoutFromHeader() {
+    const layout = new MainLayout(this.page);
+    await layout.openUserDropdown();
+    await layout.userDropdownMenu
+      .getByRole("menuitem", { name: /退出登录/ })
+      .click();
+    const confirm = this.page.getByRole("button", { name: /确\s*认/ });
+    await expect(confirm).toBeVisible();
+    await confirm.click();
+    await this.page.waitForURL(/auth\/login/);
   }
   async order(id: number) {
     await this.shop

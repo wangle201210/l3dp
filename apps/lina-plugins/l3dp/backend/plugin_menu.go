@@ -16,11 +16,13 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
 
-// Navigation constants identify only the host route projection and our own shop entry.
+// Navigation constants identify the host route projection and four merchant pages.
 const (
-	navigationMenuPath = "/api/v1/menus/all"
-	shopMenuKey        = "plugin:l3dp:shop"
-	shopNoticeMenuKey  = "plugin:l3dp:shop-notices"
+	navigationMenuPath    = "/api/v1/menus/all"
+	shopMenuKey           = "plugin:l3dp:shop"
+	shopOrderMenuKey      = "plugin:l3dp:shop-orders"
+	shopSettlementMenuKey = "plugin:l3dp:shop-settlements"
+	shopNoticeMenuKey     = "plugin:l3dp:shop-notices"
 )
 
 // navigationIdentityKey isolates this plugin's memo in the current GoFrame request.
@@ -78,11 +80,10 @@ func (f *navigationMenuFilter) keep(ctx context.Context, menu pluginhost.MenuDes
 	return !merchantMenu, nil
 }
 
-// isShopMenu matches only the two merchant groups and five declared business pages.
+// isShopMenu matches only the four independently granted merchant pages.
 func isShopMenu(key string) bool {
 	switch key {
-	case "plugin:l3dp:shop-business", "plugin:l3dp:my-shop", shopMenuKey,
-		"plugin:l3dp:shop-orders", "plugin:l3dp:shop-settlements", "plugin:l3dp:shop-qrcode", shopNoticeMenuKey:
+	case shopMenuKey, shopOrderMenuKey, shopSettlementMenuKey, shopNoticeMenuKey:
 		return true
 	default:
 		return false
