@@ -36,13 +36,13 @@
 
 ## 顺丰沙箱与生产
 
-当前账号使用[简易MD5鉴权](https://open.sf-express.com/developSupport/976720?activeIndex=641728&authId=1&digitalSignatureTab=1)：对原始UTF-8的`msgData + timestamp + checkword`计算MD5二进制摘要后Base64编码，HTTP传输时表单值只做一次URL编码。旧PHP指南中的标准MD5模式是另一种模式，不适用于当前账号所选鉴权。
+当前账号的出站请求使用[简易MD5鉴权](https://open.sf-express.com/developSupport/976720?activeIndex=641728&authId=1&digitalSignatureTab=1)：对原始UTF-8的`msgData + timestamp + checkword`计算MD5二进制摘要后Base64编码，HTTP传输时表单值只做一次URL编码。此约定仅适用于出站请求；面单推送独立采用标准MD5。
 
 已于`2026-12-03`使用仅部署配置中的凭据通过官方真实沙箱下单、订单查询、路由查询和取消。按订单查询的沙箱轨迹返回`orderId`而`mailNo`为空：要求至少一个身份匹配，两个字段同时存在时分别校验，任一冲突拒绝。轨迹幂等键始终采用订单查询得到的真实运单号，避免身份字段变化重复入库。官方揽收码`50`和`54`归为已揽收，`80`归为已签收，订单仍须明确确认完成。
 
 可选预约截止通过`extraInfoList`的`pickupAppointEndTime`传递。付款方式由部署配置控制：`1`寄方、`2`收方、`3`第三方；到付带月结卡、第三方付缺月结卡均在发HTTP前拒绝。网关和正式上线要求见[顺丰接入](../../../../../../../顺丰接入.md)。未经验证的顺丰推送不能推进物流状态，物流轨迹推送的账号专属鉴权仍未开放。
 
-`VerifyWaybill`独立验证已公开的`COM_PUSH_CLOUD_PRINT_WAYBILLS`表单契约。先对原始解码后的`msgData + timestamp + checkword`核验当前账号简易MD5签名，再进行有界Base64／PDF解码；拒绝重复表单／JSON字段，页序字段兼容字符串和数字。PDF5MiB、表单24MiB是项目限额。不臆造官方未规定的时效窗口，私有存储幂等依据签名内文件元信息，不使用未签名的`requestID/nonce`。面单验证不授权物流事件，文件保存成功后才返回裸`{"success":"true","msg":""}`。
+`VerifyWaybill`独立验证已公开的`COM_PUSH_CLOUD_PRINT_WAYBILLS`表单契约。先将解码后的原始`msgData + timestamp + checkword`整体URL编码，再计算MD5二进制摘要并Base64编码，核验真实推送所用的标准MD5签名；当前标准MD5规范采用Java的`URLEncoder`语义：空格为`+`，`~`为`%7E`，`*`保留。真实推送已证实先编码，实测签名原文不含`*`；`*`细则依据当前规范并由独立向量回归覆盖。不沿用出站简易MD5，也不通过双算法回退放宽验签。之后进行有界Base64／PDF解码；拒绝重复表单／JSON字段，页序字段兼容字符串和数字。PDF5MiB、表单24MiB是项目限额。不臆造官方未规定的时效窗口，私有存储幂等依据签名内文件元信息，不使用未签名的`requestID/nonce`。面单验证不授权物流事件，文件保存成功后才返回裸`{"success":"true","msg":""}`。
 
 ## H5身份与商户接单码
 

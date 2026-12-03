@@ -18,7 +18,7 @@ import (
 )
 
 // waybillFixtureSecret is a test-only checkword, never loaded from deployment configuration.
-const waybillFixtureSecret = "fixture-only-checkword-中文"
+const waybillFixtureSecret = "fixture-only-checkword-*中文"
 
 // waybillFixture creates a self-contained signed PDF push without an HTTP client, provider calls or shared state.
 func waybillFixture(t *testing.T) (*Client, http.Header, url.Values) {
@@ -37,7 +37,7 @@ func waybillFixture(t *testing.T) (*Client, http.Header, url.Values) {
 		"content":      base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\nfixture-only + & %\n%%EOF\r\n")),
 		"fileType":     "pdf",
 		"waybillNo":    "SF-fixture-123456789",
-		"fileName":     "顺丰+云打印.pdf",
+		"fileName":     "顺丰+云打印*%2A.pdf",
 		"seqNo":        1,
 		"areaNo":       2,
 		"pageNo":       3,
@@ -46,7 +46,7 @@ func waybillFixture(t *testing.T) (*Client, http.Header, url.Values) {
 	return client, headers, form
 }
 
-// waybillSetData serializes a local payload once and independently computes binary-MD5 Base64 over those exact UTF-8 bytes.
+// waybillSetData serializes a local payload once before the push-specific standard signature is computed.
 func waybillSetData(t *testing.T, form url.Values, value any) {
 	t.Helper()
 	data, err := json.Marshal(value)
@@ -56,10 +56,12 @@ func waybillSetData(t *testing.T, form url.Values, value any) {
 	waybillSetRaw(form, string(data))
 }
 
-// waybillSetRaw deliberately avoids sfDigest so tests detect pre-encoding, hex-MD5 or signature-field mistakes.
+// waybillSetRaw independently signs the URL-encoded full concatenation, without invoking either production digest helper.
 func waybillSetRaw(form url.Values, data string) {
 	form.Set("msgData", data)
-	digest := md5.Sum([]byte(data + form.Get("timestamp") + waybillFixtureSecret))
+	encoded := strings.ReplaceAll(url.QueryEscape(data+form.Get("timestamp")+waybillFixtureSecret), "~", "%7E")
+	encoded = strings.ReplaceAll(encoded, "%2A", "*")
+	digest := md5.Sum([]byte(encoded))
 	form.Set("msgDigest", base64.StdEncoding.EncodeToString(digest[:]))
 }
 
@@ -73,6 +75,27 @@ func waybillFields(t *testing.T, form url.Values) map[string]any {
 	return fields
 }
 
+// TestSFWaybillStandardDigestVector fixes independently computed UTF-8/space/ampersand/plus/tilde/star vectors for both distinct modes.
+func TestSFWaybillStandardDigestVector(t *testing.T) {
+	const (
+		data      = `{"fileName":"中文 &+~*.pdf"}`
+		timestamp = "1796275000123"
+		checkword = "fixture-check+&~*中文"
+	)
+	// The Java-standard vector hashes this independently encoded ASCII concatenation:
+	// %7B%22fileName%22%3A%22%E4%B8%AD%E6%96%87+%26%2B%7E*.pdf%22%7D1796275000123fixture-check%2B%26%7E*%E4%B8%AD%E6%96%87
+	if sfWaybillDigest(data, timestamp, checkword) != "/6mmT31atCHhDYlbOBLK9w==" {
+		t.Fatal("cloud-print standard-MD5 encoding changed")
+	}
+	// A literal "%2A" becomes "%252A" and must stay escaped when a real '*' is restored.
+	if sfWaybillDigest("%2A~*", "", "fixture") != "aCzCrGWx1A2dvKko23Khxg==" {
+		t.Fatal("literal percent escape was confused with an encoded star")
+	}
+	if sfDigest(data, timestamp, checkword) != "Fj3OwZZ2vBmyXP/wSw1YVg==" {
+		t.Fatal("cloud-print verification changed the separate outbound simple-MD5 contract")
+	}
+}
+
 // TestSFVerifyWaybill accepts documented number/string sequences, UTF-8 form decoding and old signed timestamps without inventing freshness rules.
 func TestSFVerifyWaybill(t *testing.T) {
 	for _, stringsOnly := range []bool{false, true} {
@@ -84,7 +107,7 @@ func TestSFVerifyWaybill(t *testing.T) {
 				waybillSetData(t, form, fields)
 			}
 			document, err := client.VerifyWaybill(t.Context(), headers, []byte(form.Encode()))
-			if err != nil || document.WaybillNo != "SF-fixture-123456789" || document.FileName != "顺丰+云打印.pdf" || document.TemplateCode != "fm_fixture_150" || document.SeqNo != 1 || document.PageNo != 3 || !bytes.Equal(document.Content, []byte("%PDF-1.7\nfixture-only + & %\n%%EOF\r\n")) {
+			if err != nil || document.WaybillNo != "SF-fixture-123456789" || document.FileName != "顺丰+云打印*%2A.pdf" || document.TemplateCode != "fm_fixture_150" || document.SeqNo != 1 || document.PageNo != 3 || !bytes.Equal(document.Content, []byte("%PDF-1.7\nfixture-only + & %\n%%EOF\r\n")) {
 				t.Fatalf("valid signed PDF was not preserved: %v", err)
 			}
 			if stringsOnly && document.AreaNo != 10000 || !stringsOnly && document.AreaNo != 2 {
@@ -106,7 +129,7 @@ func TestSFVerifyWaybillRejectsForm(t *testing.T) {
 	for _, scenario := range []string{
 		"empty", "missing-logisticID", "missing-serviceCode", "missing-requestID", "missing-timestamp", "missing-msgDigest", "missing-msgData",
 		"wrong-logisticID", "wrong-serviceCode", "long-request", "bad-timestamp", "zero-timestamp", "negative-timestamp", "timestamp-overflow",
-		"tamper-data", "tamper-time", "tamper-signature", "hex-md5", "preencoded-md5", "duplicate-field", "encoded-duplicate", "duplicate-nonce", "alias-field",
+		"tamper-data", "tamper-time", "tamper-signature", "simple-md5", "php-md5", "hex-md5", "preencoded-md5", "duplicate-field", "encoded-duplicate", "duplicate-nonce", "alias-field",
 		"invalid-percent", "semicolon", "invalid-utf8", "wrong-mime", "missing-mime", "duplicate-mime", "wrong-charset", "malformed-mime",
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -139,6 +162,13 @@ func TestSFVerifyWaybillRejectsForm(t *testing.T) {
 					form.Set("timestamp", "2")
 				case "tamper-signature":
 					form.Set("msgDigest", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 16)))
+				case "simple-md5":
+					digest := md5.Sum([]byte(form.Get("msgData") + form.Get("timestamp") + waybillFixtureSecret))
+					form.Set("msgDigest", base64.StdEncoding.EncodeToString(digest[:]))
+				case "php-md5":
+					encoded := strings.ReplaceAll(url.QueryEscape(form.Get("msgData")+form.Get("timestamp")+waybillFixtureSecret), "~", "%7E")
+					digest := md5.Sum([]byte(encoded))
+					form.Set("msgDigest", base64.StdEncoding.EncodeToString(digest[:]))
 				case "hex-md5":
 					digest := md5.Sum([]byte(form.Get("msgData") + form.Get("timestamp") + waybillFixtureSecret))
 					form.Set("msgDigest", hex.EncodeToString(digest[:]))

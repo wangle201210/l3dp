@@ -1,11 +1,12 @@
 // This file verifies SF cloud-print push signatures and bounded PDF documents before business persistence.
-// The public COM_PUSH_CLOUD_PRINT_WAYBILLS contract signs only decoded msgData, timestamp and the current checkword.
+// COM_PUSH_CLOUD_PRINT_WAYBILLS signs the URL-encoded concatenation of decoded msgData, timestamp and the current checkword.
 
 package protocol
 
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -54,11 +55,20 @@ func (s *Client) VerifyWaybill(_ context.Context, headers http.Header, body []by
 	if err != nil {
 		return WaybillDocument{}, err
 	}
-	expected := sfDigest(fields.Get("msgData"), fields.Get("timestamp"), s.config.SF.Checkword)
+	expected := sfWaybillDigest(fields.Get("msgData"), fields.Get("timestamp"), s.config.SF.Checkword)
 	if subtle.ConstantTimeCompare([]byte(expected), []byte(fields.Get("msgDigest"))) != 1 {
 		return WaybillDocument{}, domain.Invalid()
 	}
 	return sfWaybillDocument(fields.Get("msgData"))
+}
+
+// sfWaybillDigest applies the push's standard URL encoding before binary-MD5/Base64, independently of outbound simple-MD5.
+// Java URLEncoder preserves '*', encodes spaces as '+' and '~' as "%7E"; the entire concatenation is encoded once.
+func sfWaybillDigest(data, timestamp, checkword string) string {
+	encoded := strings.ReplaceAll(url.QueryEscape(data+timestamp+checkword), "~", "%7E")
+	encoded = strings.ReplaceAll(encoded, "%2A", "*")
+	digest := md5.Sum([]byte(encoded))
+	return base64.StdEncoding.EncodeToString(digest[:])
 }
 
 // sfWaybillForm rejects ambiguous form fields and unsupported encodings without trusting any unsigned envelope identity.

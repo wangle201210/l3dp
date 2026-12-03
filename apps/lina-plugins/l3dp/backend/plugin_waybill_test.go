@@ -24,7 +24,7 @@ import (
 )
 
 // waybillCallbackSecret is a local fixture only; deployment configuration is never read by these tests.
-const waybillCallbackSecret = "fixture-only-sf-waybill-secret"
+const waybillCallbackSecret = "fixture-only-sf-waybill-secret*"
 
 // waybillCallbackCache supplies the constructor dependency; verifying an inbound push never uses the token cache.
 type waybillCallbackCache struct{ cachecap.Service }
@@ -46,17 +46,19 @@ func (s *callbackWaybills) Receive(_ context.Context, document integration.Waybi
 	return s.err
 }
 
-// waybillCallbackBody serializes one fixture and independently signs the exact decoded form bytes with binary-MD5 Base64.
+// waybillCallbackBody independently signs the URL-encoded full message/timestamp/checkword concatenation with binary-MD5 Base64.
 func waybillCallbackBody(t *testing.T, content []byte) url.Values {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
 		"content": base64.StdEncoding.EncodeToString(content), "fileType": "pdf", "waybillNo": "SF-fixture-label",
-		"fileName": "顺丰+fixture.pdf", "templateCode": "fixture-template", "seqNo": "1", "areaNo": 2, "pageNo": 3,
+		"fileName": "顺丰+fixture*.pdf", "templateCode": "fixture-template", "seqNo": "1", "areaNo": 2, "pageNo": 3,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest := md5.Sum([]byte(string(data) + "1" + waybillCallbackSecret))
+	encoded := strings.ReplaceAll(url.QueryEscape(string(data)+"1"+waybillCallbackSecret), "~", "%7E")
+	encoded = strings.ReplaceAll(encoded, "%2A", "*")
+	digest := md5.Sum([]byte(encoded))
 	return url.Values{
 		"logisticID": {"SF"}, "serviceCode": {"COM_PUSH_CLOUD_PRINT_WAYBILLS"}, "requestID": {"fixture-request"},
 		"timestamp": {"1"}, "msgData": {string(data)}, "msgDigest": {base64.StdEncoding.EncodeToString(digest[:])},
@@ -92,7 +94,7 @@ func waybillCallbackServer(t *testing.T, receiver *callbackWaybills) *ghttp.Serv
 
 // TestWaybillCallbackAcknowledgement proves no unsigned, invalid or unpersisted document receives SF's success acknowledgement.
 func TestWaybillCallbackAcknowledgement(t *testing.T) {
-	for _, scenario := range []string{"valid", "malformed", "bad-signature", "duplicate-field", "not-pdf", "query-parameters", "oversize-declared", "oversize-stream", "receive-failure"} {
+	for _, scenario := range []string{"valid", "malformed", "bad-signature", "simple-signature", "php-signature", "duplicate-field", "not-pdf", "query-parameters", "oversize-declared", "oversize-stream", "receive-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			var (
 				content  = []byte("%PDF-1.7\nfixture callback\n%%EOF\n")
@@ -103,6 +105,13 @@ func TestWaybillCallbackAcknowledgement(t *testing.T) {
 			switch scenario {
 			case "bad-signature":
 				form.Set("msgDigest", "invalid-fixture-digest")
+			case "simple-signature":
+				digest := md5.Sum([]byte(form.Get("msgData") + form.Get("timestamp") + waybillCallbackSecret))
+				form.Set("msgDigest", base64.StdEncoding.EncodeToString(digest[:]))
+			case "php-signature":
+				encoded := strings.ReplaceAll(url.QueryEscape(form.Get("msgData")+form.Get("timestamp")+waybillCallbackSecret), "~", "%7E")
+				digest := md5.Sum([]byte(encoded))
+				form.Set("msgDigest", base64.StdEncoding.EncodeToString(digest[:]))
 			case "duplicate-field":
 				form.Add("requestID", "duplicate")
 			case "not-pdf":
