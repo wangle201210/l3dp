@@ -78,11 +78,7 @@ export class L3dpClientPage {
     await this.stableURL(`orders?status=${status}`);
   }
   async chooseOrderStatus(option: string) {
-    await this.item("order-filter").click();
-    await this.page
-      .locator(".ant-select-dropdown:visible")
-      .getByText(option, { exact: true })
-      .click();
+    await this.page.getByRole("tab", { name: option, exact: true }).click();
   }
   async failedOAuthReturn() {
     const url = new URL("/x/l3dp/api/v1/auth/wechat/callback", this.origin);

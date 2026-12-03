@@ -1,18 +1,56 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { Alert, Button, Card, Empty, Tag } from "ant-design-vue";
 import {
-  ArrowRightOutlined,
+  Alert,
+  Avatar,
+  Button,
+  Card,
+  Col,
+  Empty,
+  Flex,
+  List,
+  ListItem,
+  ListItemMeta,
+  Row,
+  Space,
+  Tag,
+  TypographyLink,
+  TypographyParagraph,
+  TypographyText,
+} from "ant-design-vue";
+import {
   CloudUploadOutlined,
-  SafetyCertificateOutlined,
-  CarOutlined,
-  ExperimentOutlined,
+  FileTextOutlined,
+  EnvironmentOutlined,
+  CustomerServiceOutlined,
 } from "@ant-design/icons-vue";
 import { api, errorText, go, label, unitPrice, session } from "../client";
 import type { Material, Page } from "../types";
 defineEmits<{ login: [] }>();
 const materials = ref<Material[]>([]),
   error = ref("");
+const materialSection = ref<HTMLElement>();
+const shortcuts = [
+  { route: "quote", label: "报价下单", icon: CloudUploadOutlined },
+  { route: "orders", label: "订单追踪", icon: FileTextOutlined },
+  { route: "address", label: "收货地址", icon: EnvironmentOutlined },
+  { route: "support", label: "在线客服", icon: CustomerServiceOutlined },
+];
+const flow = [
+  {
+    title: "上传模型，真实解析",
+    description: "支持 STL、STP、STEP、OBJ、3MF 五种格式",
+  },
+  {
+    title: "选择材料，确认费用",
+    description: "商品、后处理、配送与加急费用明示",
+  },
+  { title: "付款后平台审图", description: "审核通过后安排工厂生产" },
+  {
+    title: "顺丰寄送，确认完成",
+    description: "签收后由客户或平台确认订单完成",
+  },
+];
 onMounted(async () => {
   if (session.value)
     try {
@@ -24,158 +62,134 @@ onMounted(async () => {
     }
 });
 </script>
+
 <template>
-  <div data-testid="l3dp-h5-page-home">
-    <section class="home-hero">
-      <div class="hero-copy">
-        <span class="eyebrow">IDEA → OBJECT</span>
-        <h1>让想法，<br />立刻成形<span>。</span></h1>
-        <p>
-          一份图纸，一件作品。<br />在线上传模型，获取清晰报价，坐等作品送达。
+  <div class="home-page" data-testid="l3dp-h5-page-home">
+    <Flex vertical gap="middle">
+      <section class="home-hero">
+        <p class="home-hero-kicker">3D 打印 · 在线报价</p>
+        <h1>上传模型<br />清晰报价，安心打印</h1>
+        <p class="home-hero-description">
+          真实模型测量，费用与制作进度在线查看。
         </p>
-        <Button
-          type="primary"
-          size="large"
-          data-testid="l3dp-h5-start-print"
-          @click="go('quote')"
-          ><template #icon><CloudUploadOutlined /></template
-          >上传模型，开始打印<ArrowRightOutlined
-        /></Button>
-        <div class="hero-formats">
-          STL / STEP / STP / OBJ / 3MF <span>每单最高 500MiB</span>
+        <Space wrap size="small">
+          <Button
+            size="large"
+            data-testid="l3dp-h5-start-print"
+            @click="go('quote')"
+            >立即报价下单</Button
+          >
+          <Button
+            size="large"
+            ghost
+            @click="materialSection?.scrollIntoView({ block: 'start' })"
+            >查看材料</Button
+          >
+        </Space>
+      </section>
+
+      <section class="home-section">
+        <div class="home-section-heading">
+          <h2>快捷服务</h2>
+          <TypographyText type="secondary">全流程在线办理</TypographyText>
         </div>
-      </div>
-      <div class="hero-art" aria-hidden="true">
-        <svg viewBox="0 0 420 350">
-          <defs>
-            <pattern
-              id="grid"
-              width="28"
-              height="28"
-              patternUnits="userSpaceOnUse"
+        <Row :gutter="[8, 8]">
+          <Col v-for="item in shortcuts" :key="item.route" :span="6">
+            <TypographyLink
+              :href="`#/${item.route}`"
+              :aria-label="item.label"
+              class="home-quick-link"
+              :data-testid="`l3dp-h5-home-quick-${item.route}`"
             >
-              <path
-                d="M28 0H0V28"
-                fill="none"
-                stroke="#dce8ff"
-                stroke-width="1"
-              />
-            </pattern>
-          </defs>
-          <rect
-            x="12"
-            y="10"
-            width="396"
-            height="330"
-            rx="32"
-            fill="url(#grid)"
-          />
-          <ellipse cx="216" cy="282" rx="132" ry="25" fill="#dfeaff" />
-          <path d="M105 129 215 67 324 129 215 192Z" fill="#76a6fa" />
-          <path d="m105 129 110 63v115l-110-63Z" fill="#1764e8" />
-          <path d="m215 192 109-63v115l-109 63Z" fill="#a7c5fc" />
-          <path
-            d="m105 151 110 63 109-63m-219 22 110 63 109-63m-219 22 110 63 109-63m-219 22 110 63 109-63m-219 22 110 63 109-63"
-            stroke="#fff"
-            stroke-opacity=".45"
-            fill="none"
-          />
-          <path
-            d="M76 110V75h35M301 75h35v35M76 260v35h35m225-35v35h-35"
-            stroke="#1764e8"
-            stroke-width="2"
-            fill="none"
-          />
-          <circle cx="337" cy="39" r="8" fill="#c9df40" />
-        </svg>
-        <div class="art-label">
-          <span class="live-dot"></span>从数字模型，到真实触感
+              <Card size="small" hoverable
+                ><Flex vertical align="center" gap="small"
+                  ><component :is="item.icon" class="home-quick-icon" /><span>{{
+                    item.label
+                  }}</span></Flex
+                ></Card
+              >
+            </TypographyLink>
+          </Col>
+        </Row>
+      </section>
+
+      <section ref="materialSection" class="home-section">
+        <div class="home-section-heading">
+          <h2>工艺与材料</h2>
+          <Button
+            type="link"
+            size="small"
+            @click="session ? go('quote') : $emit('login')"
+            >{{ session ? "查看报价" : "登录查看价格" }}</Button
+          >
         </div>
-      </div>
-    </section>
-    <div class="trust-strip">
-      <span><SafetyCertificateOutlined />服务端模型测量</span
-      ><span><ExperimentOutlined />材料与费用明示</span
-      ><span><CarOutlined />顺丰配送到家</span>
-    </div>
-    <section class="home-section">
-      <div class="section-heading">
-        <div>
-          <span class="eyebrow">MATERIAL & PROCESS</span>
-          <h2>为你的作品，选对材料</h2>
+        <Alert v-if="error" :message="error" type="error" show-icon />
+        <Row v-if="materials.length" :gutter="[12, 12]">
+          <Col v-for="m in materials.slice(0, 6)" :key="m.id" :span="12">
+            <TypographyLink href="#/quote" class="home-material-link">
+              <Card size="small" hoverable class="home-material-card">
+                <Tag>{{ label("print_process", m.processCode) }}</Tag>
+                <h3>
+                  {{ m.name }}<small v-if="m.color">{{ m.color }}</small>
+                </h3>
+                <strong class="home-material-price"
+                  >{{ unitPrice(m.pricePerGramFen)
+                  }}<small> / 克</small></strong
+                >
+                <TypographyParagraph
+                  :ellipsis="{ rows: 2 }"
+                  :content="m.description || '上传模型后，按实际用料获取报价。'"
+                />
+              </Card>
+            </TypographyLink>
+          </Col>
+        </Row>
+        <Row v-else-if="!session" :gutter="[12, 12]">
+          <Col :span="12"
+            ><Card size="small" class="home-material-card"
+              ><Tag>FDM</Tag>
+              <h3>FDM 熔融沉积</h3>
+              <TypographyText type="secondary"
+                >登录查看材料与报价</TypographyText
+              >
+              <p>结构件 · 原型与装配验证</p></Card
+            ></Col
+          >
+          <Col :span="12"
+            ><Card size="small" class="home-material-card"
+              ><Tag>SLA</Tag>
+              <h3>光固化 SLA</h3>
+              <TypographyText type="secondary"
+                >登录查看材料与报价</TypographyText
+              >
+              <p>外观手板 · 精细展示模型</p></Card
+            ></Col
+          >
+        </Row>
+        <Empty v-else description="暂无可选材料" />
+      </section>
+
+      <section class="home-section">
+        <div class="home-section-heading">
+          <h2>服务流程</h2>
+          <TypographyText type="secondary">每一步清楚可查</TypographyText>
         </div>
-        <Button
-          type="text"
-          size="middle"
-          @click="session ? go('quote') : $emit('login')"
-          >{{ session ? "查看材料与报价" : "登录查看实时报价"
-          }}<ArrowRightOutlined
-        /></Button>
-      </div>
-      <Alert v-if="error" :message="error" type="error" show-icon />
-      <div v-if="materials.length" class="material-grid">
-        <a href="#/quote" v-for="m in materials.slice(0, 6)" :key="m.id"
-          ><Card hoverable class="material-tile">
-            <span class="material-glyph"><ExperimentOutlined /></span
-            ><Tag>{{ label("print_process", m.processCode) }}</Tag>
-            <h3>
-              {{ m.name }}<small>{{ m.color }}</small>
-            </h3>
-            <p>{{ m.description || "上传模型后，按实际用料获取报价。" }}</p>
-            <strong
-              >{{ unitPrice(m.pricePerGramFen) }}<small> / 克</small></strong
-            >
-          </Card></a
-        >
-      </div>
-      <div v-else-if="!session" class="craft-grid">
-        <Card class="craft-tile">
-          <span class="material-glyph"><ExperimentOutlined /></span
-          ><Tag>FDM</Tag>
-          <h3>结构验证，轻松起步</h3>
-          <p>
-            适用于创意模型、功能结构件、原型与装配验证。登录后查看当前可选材料。
-          </p>
+        <Card size="small">
+          <List size="small" :data-source="flow"
+            ><template #renderItem="{ item, index }"
+              ><ListItem
+                ><ListItemMeta
+                  :title="item.title"
+                  :description="item.description"
+                  ><template #avatar
+                    ><Avatar :size="28">{{ index + 1 }}</Avatar></template
+                  ></ListItemMeta
+                ></ListItem
+              ></template
+            ></List
+          >
         </Card>
-        <Card class="craft-tile">
-          <span class="material-glyph"><ExperimentOutlined /></span
-          ><Tag>SLA</Tag>
-          <h3>精细表达，还原细节</h3>
-          <p>
-            适用于外观手板、展示模型与精细作品。材料和价格以下单时配置为准。
-          </p>
-        </Card>
-      </div>
-      <Empty v-else description="暂无可选材料" />
-    </section>
-    <section class="how-section">
-      <div>
-        <span class="eyebrow">JUST THREE STEPS</span>
-        <h2>打印一件作品，就这么简单</h2>
-      </div>
-      <ol>
-        <li>
-          <b>01</b>
-          <div>
-            <strong>上传模型</strong>
-            <p>支持五种格式，保留原始文件</p>
-          </div>
-        </li>
-        <li>
-          <b>02</b>
-          <div>
-            <strong>选择材料，确认报价</strong>
-            <p>商品、后处理与配送费用清晰呈现</p>
-          </div>
-        </li>
-        <li>
-          <b>03</b>
-          <div>
-            <strong>支付下单，等待送达</strong>
-            <p>平台先审图，再安排生产与顺丰寄送</p>
-          </div>
-        </li>
-      </ol>
-    </section>
+      </section>
+    </Flex>
   </div>
 </template>

@@ -106,7 +106,7 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       await expect(ui.item("profile-save")).toHaveCount(0);
       await expect(ui.item("logout")).toHaveCount(0);
       await expect(ui.item("nav-profile")).toBeVisible();
-      await expect(page.locator(".bottom-nav button")).toHaveCount(4);
+      await expect(page.locator(".bottom-nav a")).toHaveCount(4);
       await ui.capture(fixture.image("mine-independent-overview"));
       await ui.nav("profile");
       await ui.stableURL("profile");
@@ -138,9 +138,7 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       await ui.capture(fixture.image("profile-independent-refreshed"));
       await ui.backToMine();
       await expect(
-        ui
-          .item("page-mine")
-          .getByRole("heading", { name: nickname, exact: true }),
+        ui.item("page-mine").getByText(nickname, { exact: true }),
       ).toBeVisible();
 
       for (const [state, title] of statusLinks) {

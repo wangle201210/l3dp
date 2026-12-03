@@ -108,7 +108,7 @@ onMounted(load);
     </div>
     <Alert v-if="error" :message="error" type="error" show-icon /><Spin
       :spinning="loading"
-      ><Card class="card-section"
+      ><Card size="small" class="card-section"
         ><List
           class="record-list"
           size="small"
@@ -156,6 +156,7 @@ onMounted(load);
     >
     <Modal
       v-model:open="open"
+      centered
       :title="form.id ? '编辑收货地址' : '新增收货地址'"
       :footer="null"
       ><Alert
@@ -195,7 +196,7 @@ onMounted(load);
           ></Col>
         </Row>
         <Row :gutter="16">
-          <Col :xs="24" :sm="8"
+          <Col :xs="12" :sm="8"
             ><Form.Item
               label="省份"
               name="province"
@@ -204,7 +205,7 @@ onMounted(load);
                 v-model:value="form.province"
                 :maxlength="64"
                 data-testid="l3dp-h5-address-province" /></Form.Item></Col
-          ><Col :xs="24" :sm="8"
+          ><Col :xs="12" :sm="8"
             ><Form.Item
               label="城市"
               name="city"

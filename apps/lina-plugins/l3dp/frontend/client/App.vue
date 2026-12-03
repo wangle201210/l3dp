@@ -1,16 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import {
   Alert,
   Button,
   Checkbox,
   ConfigProvider,
+  Flex,
   Form,
   Input,
+  Layout,
+  LayoutFooter,
+  LayoutHeader,
   Modal,
   Result,
   Space,
   Spin,
+  TypographyLink,
   message,
 } from "ant-design-vue";
 import zhCN from "ant-design-vue/es/locale/zh_CN";
@@ -47,6 +60,7 @@ import logo from "./images/logo.png";
 import "./style.css";
 
 const route = ref(location.hash.replace(/^#\/?/, "") || "home");
+const scrollArea = ref<HTMLElement>();
 const top = computed(() => route.value.split(/[/?]/)[0]);
 const title = computed(
   () =>
@@ -94,7 +108,7 @@ watch(
 );
 function changed() {
   route.value = location.hash.replace(/^#\/?/, "") || "home";
-  window.scrollTo({ top: 0 });
+  void nextTick(() => scrollArea.value?.scrollTo({ top: 0 }));
 }
 async function ready() {
   await loadAccount();
@@ -221,14 +235,17 @@ onUnmounted(() => {
     component-size="large"
     :theme="{
       token: {
-        colorPrimary: '#1764e8',
+        colorPrimary: '#1668ff',
         fontFamily:
           '-apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei, sans-serif',
       },
+      components: {
+        Layout: { colorBgHeader: '#ffffff', colorBgBody: '#f5f8ff' },
+      },
     }"
   >
-    <div class="client-app">
-      <header class="app-header">
+    <Layout class="client-app">
+      <LayoutHeader class="app-header">
         <a class="brand" href="#/home" aria-label="速立印首页">
           <img
             :src="logo"
@@ -240,15 +257,6 @@ onUnmounted(() => {
             data-testid="l3dp-h5-brand-logo"
           />
         </a>
-        <nav class="desktop-nav" aria-label="主导航">
-          <Button
-            v-for="item in nav"
-            :key="item.key"
-            :type="top === item.key ? 'primary' : 'text'"
-            @click="go(item.key)"
-            >{{ item.text }}</Button
-          >
-        </nav>
         <Button v-if="!session" class="header-account" @click="authOpen = true"
           >登录 / 注册</Button
         ><Button
@@ -263,125 +271,141 @@ onUnmounted(() => {
           @click="go('mine')"
           ><template #icon><UserOutlined /></template
         ></Button>
-      </header>
-      <main class="app-main">
-        <div v-if="top !== 'home'" class="page-heading">
-          <div>
-            <Button
-              v-if="
-                ['profile', 'address', 'support', 'notices'].includes(
-                  top || '',
-                ) || route.includes('/')
-              "
-              type="text"
-              aria-label="返回"
-              @click="go(top === 'orders' ? 'orders' : 'mine')"
-              ><template #icon><ArrowLeftOutlined /></template
-            ></Button>
-            <h1>{{ title }}</h1>
+      </LayoutHeader>
+      <main ref="scrollArea" class="app-main">
+        <Flex vertical gap="middle">
+          <div v-if="top !== 'home'" class="page-heading">
+            <div>
+              <Button
+                v-if="
+                  ['profile', 'address', 'support', 'notices'].includes(
+                    top || '',
+                  ) || route.includes('/')
+                "
+                type="text"
+                aria-label="返回"
+                @click="go(top === 'orders' ? 'orders' : 'mine')"
+                ><template #icon><ArrowLeftOutlined /></template
+              ></Button>
+              <h1>{{ title }}</h1>
+            </div>
+            <span
+              v-if="top !== 'mine' && account.registration?.shopId"
+              class="bound-shop"
+              data-testid="l3dp-h5-bound-shop"
+              >{{ account.shopName || "已绑定合作门店" }}</span
+            >
           </div>
-          <span
-            v-if="account.registration?.shopId"
-            class="bound-shop"
-            data-testid="l3dp-h5-bound-shop"
-            >{{ account.shopName || "已绑定合作门店" }}</span
+          <Alert
+            v-if="pageError"
+            :message="pageError"
+            type="error"
+            show-icon
+            closable
+            @close="pageError = ''"
+          />
+          <Spin v-if="starting" class="page-loading" tip="正在加载…" />
+          <Result
+            v-else-if="protectedPage && !session"
+            title="登录后，开启你的打印计划"
+            sub-title="保存模型，查看报价，随时跟进制作进度。"
           >
-        </div>
-        <Alert
-          v-if="pageError"
-          :message="pageError"
-          type="error"
-          show-icon
-          closable
-          @close="pageError = ''"
-        />
-        <Spin v-if="starting" class="page-loading" tip="正在加载…" />
-        <Result
-          v-else-if="protectedPage && !session"
-          title="登录后，开启你的打印计划"
-          sub-title="保存模型，查看报价，随时跟进制作进度。"
-        >
-          <template #icon><CloudUploadOutlined /></template
-          ><template #extra
-            ><Button
-              type="primary"
-              size="large"
-              data-testid="l3dp-h5-open-login"
-              @click="authOpen = true"
-              >{{
-                wechat && !accountLogin ? "微信登录" : "账号登录 / 注册"
-              }}</Button
-            ></template
-          >
-        </Result>
-        <Result
-          v-else-if="top === 'quote' && !account.registration?.registeredAt"
-          title="欢迎使用速立印"
-          sub-title="确认注册后即可上传模型和下单。昵称可选，联系电话在收货地址填写。"
-          data-testid="l3dp-h5-registration-state"
-        >
-          <template #icon><CloudUploadOutlined /></template
-          ><template #extra
-            ><Space direction="vertical" size="middle"
-              ><Checkbox v-model:checked="agreed"
-                >我确认开通打印服务，知晓先付款后审图、审图通过后不可退款</Checkbox
+            <template #icon><CloudUploadOutlined /></template
+            ><template #extra
               ><Button
                 type="primary"
-                :disabled="!agreed"
-                :loading="busy"
-                data-testid="l3dp-h5-registration-confirm"
-                @click="confirmRegistration"
-                >确认注册，开始打印</Button
-              ></Space
-            ></template
+                size="large"
+                data-testid="l3dp-h5-open-login"
+                @click="authOpen = true"
+                >{{
+                  wechat && !accountLogin ? "微信登录" : "账号登录 / 注册"
+                }}</Button
+              ></template
+            >
+          </Result>
+          <Result
+            v-else-if="top === 'quote' && !account.registration?.registeredAt"
+            title="欢迎使用速立印"
+            sub-title="确认注册后即可上传模型和下单。昵称可选，联系电话在收货地址填写。"
+            data-testid="l3dp-h5-registration-state"
           >
-        </Result>
-        <Spin
-          v-else-if="top === 'notices' && !capabilities.notices"
-          class="page-loading"
-          tip="正在加载…"
-        />
-        <Home
-          v-else-if="top === 'home'"
-          :key="`home:${account.revision}`"
-          @login="authOpen = true"
-        />
-        <Quote v-else-if="top === 'quote'" :key="`quote:${account.revision}`" />
-        <Orders
-          v-else-if="top === 'orders'"
-          :key="`${route}:${account.revision}`"
-          :order-id="Number(route.split('/')[1]) || 0"
-        />
-        <Mine
-          v-else-if="
-            ['mine', 'profile', 'address', 'notices'].includes(top || '')
-          "
-          :key="`${top}:${account.revision}`"
-          :view="top || 'mine'"
-          @logout="logout"
-        />
-        <Support
-          v-else-if="top === 'support'"
-          :key="`support:${account.revision}`"
-        />
-        <Result v-else status="404" title="页面不存在"
-          ><template #extra
-            ><Button @click="go('home')">回到首页</Button></template
-          ></Result
-        >
+            <template #icon><CloudUploadOutlined /></template
+            ><template #extra
+              ><Space direction="vertical" size="middle"
+                ><Checkbox v-model:checked="agreed"
+                  >我确认开通打印服务，知晓先付款后审图、审图通过后不可退款</Checkbox
+                ><Button
+                  type="primary"
+                  :disabled="!agreed"
+                  :loading="busy"
+                  data-testid="l3dp-h5-registration-confirm"
+                  @click="confirmRegistration"
+                  >确认注册，开始打印</Button
+                ></Space
+              ></template
+            >
+          </Result>
+          <Spin
+            v-else-if="top === 'notices' && !capabilities.notices"
+            class="page-loading"
+            tip="正在加载…"
+          />
+          <Home
+            v-else-if="top === 'home'"
+            :key="`home:${account.revision}`"
+            @login="authOpen = true"
+          />
+          <Quote
+            v-else-if="top === 'quote'"
+            :key="`quote:${account.revision}`"
+          />
+          <Orders
+            v-else-if="top === 'orders'"
+            :key="`${route}:${account.revision}`"
+            :order-id="Number(route.split('/')[1]) || 0"
+          />
+          <Mine
+            v-else-if="
+              ['mine', 'profile', 'address', 'notices'].includes(top || '')
+            "
+            :key="`${top}:${account.revision}`"
+            :view="top || 'mine'"
+            @logout="logout"
+          />
+          <Support
+            v-else-if="top === 'support'"
+            :key="`support:${account.revision}`"
+          />
+          <Result v-else status="404" title="页面不存在"
+            ><template #extra
+              ><Button @click="go('home')">回到首页</Button></template
+            ></Result
+          >
+        </Flex>
       </main>
-      <footer class="app-footer">速立印 · 从一份模型，到一件作品</footer>
-      <nav class="bottom-nav" aria-label="手机导航">
-        <button
-          v-for="item in nav"
-          :key="item.key"
-          :class="{ active: top === item.key }"
-          :data-testid="`l3dp-h5-nav-${item.key}`"
-          @click="go(item.key)"
-        >
-          <component :is="item.icon" /><span>{{ item.text }}</span>
-        </button>
-      </nav>
+      <LayoutFooter class="app-bottom">
+        <nav class="bottom-nav" aria-label="手机导航">
+          <Flex align="center">
+            <TypographyLink
+              v-for="item in nav"
+              :key="item.key"
+              class="bottom-nav-link"
+              :type="top === item.key ? undefined : 'secondary'"
+              :href="`#/${item.key}`"
+              :aria-current="top === item.key ? 'page' : undefined"
+              :data-testid="`l3dp-h5-nav-${item.key}`"
+            >
+              <Flex vertical align="center" gap="small">
+                <component
+                  :is="item.icon"
+                  class="nav-icon"
+                  aria-hidden="true"
+                /><span>{{ item.text }}</span>
+              </Flex>
+            </TypographyLink>
+          </Flex>
+        </nav>
+      </LayoutFooter>
       <Modal
         v-model:open="authOpen"
         :title="registering ? '创建账号' : '登录速立印'"
@@ -469,6 +493,6 @@ onUnmounted(() => {
           ></Form
         >
       </Modal>
-    </div>
+    </Layout>
   </ConfigProvider>
 </template>

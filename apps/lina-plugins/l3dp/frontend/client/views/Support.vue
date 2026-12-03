@@ -299,8 +299,9 @@ onUnmounted(() => {
         ><template #icon><PlusOutlined /></template>提交问题</Button
       >
     </div>
-    <Card>
+    <Card size="small">
       <List
+        size="small"
         class="record-list"
         :item-layout="screens.sm ? 'horizontal' : 'vertical'"
         :data-source="tickets"

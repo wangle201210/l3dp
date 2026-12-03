@@ -102,6 +102,12 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           data: { fileId: file.fileId },
         }),
       );
+      // The in-flow action card must leave the model selection reachable on a phone.
+      const modelSelection = ui.item(`model-${model.id}`).getByRole("checkbox");
+      await modelSelection.uncheck();
+      await expect(ui.item("quote-next")).toBeDisabled();
+      await modelSelection.check();
+      await expect(ui.item("quote-next")).toBeEnabled();
       await ui.capture(fixture.image("quote-model-ready"));
       await ui.next();
       await expect(ui.item("quote-step")).toContainText("2");
@@ -215,6 +221,15 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
             clientPath(`customer/orders/${order.id}/payment`) &&
           r.request().method() === "POST",
       );
+      // Exercise the payment error UI without sending this fixture order to the live provider.
+      const paymentEndpoint = `**${clientPath(`customer/orders/${order.id}/payment`)}`;
+      await page.route(paymentEndpoint, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ code: 1, message: "本地验证不发起真实支付" }),
+        }),
+      );
       await ui.openPayment();
       await ui.payChannel("wx_native");
       expect((await (await paying).json()).code).not.toBe(0);
@@ -229,6 +244,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         paidAmountFen: 0,
       });
       await ui.capture(fixture.image("checkout-awaiting-payment"));
+      await page.unroute(paymentEndpoint);
     } finally {
       await fixture.dispose();
     }

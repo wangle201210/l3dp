@@ -2,10 +2,12 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import {
   Alert,
+  Avatar,
   Button,
   Card,
   Empty,
   Descriptions,
+  Divider,
   Flex,
   Form,
   Input,
@@ -14,10 +16,11 @@ import {
   Popconfirm,
   QRCode,
   Rate,
-  Select,
   Spin,
+  Tabs,
   Tag,
   Timeline,
+  Typography,
   message,
 } from "ant-design-vue";
 import {
@@ -93,6 +96,10 @@ const statuses = computed(() => [
       label: `${label("order_status", s.status)}（${s.count}）`,
     })),
 ]);
+function selectStatus(key: string | number) {
+  const selected = key === "all" ? "" : String(key);
+  go(selected ? `orders?status=${encodeURIComponent(selected)}` : "orders");
+}
 async function load() {
   loading.value = true;
   error.value = "";
@@ -303,7 +310,7 @@ onMounted(async () => {
 });
 </script>
 <template>
-  <div data-testid="l3dp-h5-page-orders">
+  <div class="orders-page" data-testid="l3dp-h5-page-orders">
     <Alert
       v-if="error"
       :message="error"
@@ -317,210 +324,267 @@ onMounted(async () => {
       show-icon
       data-testid="l3dp-h5-payment-notice"
     /><Spin :spinning="loading">
-      <template v-if="!orderId"
-        ><div class="list-controls">
-          <Select
-            v-model:value="status"
-            :options="statuses"
-            class="order-filter"
-            aria-label="订单状态"
-            data-testid="l3dp-h5-order-filter"
-            @change="
-              go(
-                status
-                  ? `orders?status=${encodeURIComponent(status)}`
-                  : 'orders',
-              )
-            "
-          /><Button @click="load"
-            ><template #icon><ReloadOutlined /></template>刷新</Button
-          >
-        </div>
-        <Card v-if="result && !result.items?.length" class="card-section"
-          ><Empty description="还没有该状态的订单"
-            ><Button type="primary" @click="go('quote')"
-              >开始打印</Button
-            ></Empty
-          ></Card
+      <template v-if="!orderId">
+        <Tabs
+          :active-key="status || 'all'"
+          size="small"
+          aria-label="订单状态"
+          data-testid="l3dp-h5-order-filter"
+          @change="selectStatus"
         >
-        <Card
-          :title="o.orderNo"
-          v-for="o in result?.items || []"
-          :key="o.id"
-          class="order-card"
-          :data-testid="`l3dp-h5-order-${o.id}`"
-        >
-          <template #extra
-            ><Tag
-              :color="
-                o.status === 'completed'
-                  ? 'success'
-                  : o.status === 'pending_payment'
-                    ? 'orange'
-                    : 'blue'
-              "
-              :data-testid="`l3dp-h5-order-status-${o.id}`"
-              >{{ label("order_status", o.status) }}</Tag
+          <Tabs.TabPane
+            v-for="item in statuses"
+            :key="item.value || 'all'"
+            :tab="item.label"
+          />
+          <template #rightExtra>
+            <Button
+              type="text"
+              size="small"
+              aria-label="刷新订单"
+              @click="load"
             >
+              <template #icon><ReloadOutlined /></template>
+            </Button>
           </template>
-          <div class="order-card-body">
-            <span class="file-tile"><FileOutlined /></span>
-            <div class="model-info">
-              <h3>{{ o.materialNames?.join(" / ") || "3D 打印订单" }}</h3>
-              <p>
-                {{
-                  o.processCodes
-                    ?.map((v) => label("print_process", v))
-                    .join(" / ")
-                }}
-                · {{ o.quantity }} 件 ·
-                {{ Number(o.estimatedWeightG).toFixed(2) }} g
-              </p>
-              <p>{{ date(o.createdAt) }}</p>
-            </div>
-            <strong class="order-amount">{{ money(o.totalAmountFen) }}</strong>
-          </div>
-          <div class="order-card-foot">
-            <span class="muted small"
-              ><CarOutlined /> 顺丰配送{{
-                o.shopName ? ` · ${o.shopName}` : ""
-              }}</span
-            ><Button @click="go(`orders/${o.id}`)"
-              >{{ o.status === "pending_payment" ? "查看并支付" : "查看详情"
-              }}<ArrowRightOutlined
-            /></Button>
-          </div>
-        </Card>
-        <Pagination
-          v-if="result?.total"
-          v-model:current="page"
-          :total="result.total"
-          :page-size="10"
-          :show-size-changer="false"
-          class="list-pagination"
-          @change="load"
-      /></template>
-      <template v-else-if="order"
-        ><Card class="order-state">
-          <span class="eyebrow">ORDER PROGRESS</span>
-          <h2 data-testid="l3dp-h5-detail-status">
-            {{ label("order_status", order.status) }}
-          </h2>
-          <p v-if="order.status === 'pending_payment'">
-            订单已保存，完成支付后进入人工审图。
-          </p>
-          <p v-else-if="order.status === 'pending_review'">
-            已收到付款，平台正在核对模型是否可制作。
-          </p>
-          <p v-else-if="order.reviewStatus === 'rejected'">
-            审图未通过，已申请全额退款。{{ order.reviewNote }}
-          </p>
-          <p v-else-if="order.status === 'cancelled'">
-            订单已取消，可重新发起打印。
-          </p>
-          <p v-else-if="order.status === 'refunding'">
-            退款处理中，最新进度将在这里更新。
-          </p>
-          <p v-else-if="order.status === 'refunded'">
-            退款已完成，可在订单记录中查看处理结果。
-          </p>
-          <p v-else-if="order.status === 'completed'">
-            作品已送达，感谢你的信任。
-          </p>
-          <p v-else>{{ order.reviewNote || "制作与物流进度将在这里更新。" }}</p>
-          <span class="muted small"
-            >{{ order.orderNo }} · {{ date(order.createdAt) }}</span
+        </Tabs>
+        <Flex vertical gap="middle">
+          <Card v-if="result && !result.items?.length" size="small"
+            ><Empty description="还没有该状态的订单"
+              ><Button type="primary" @click="go('quote')"
+                >开始打印</Button
+              ></Empty
+            ></Card
           >
-          <div class="order-actions">
-            <template v-if="order.status === 'pending_payment'"
-              ><Button
-                type="primary"
-                :loading="acting"
-                data-testid="l3dp-h5-detail-payment"
-                @click="openPayment"
-                >选择支付方式 {{ money(order.totalAmountFen) }}</Button
-              ><Button
-                :loading="acting"
-                data-testid="l3dp-h5-detail-payment-query"
-                @click="checkPayment"
-                >查询付款结果</Button
-              ><Popconfirm
-                title="取消这个未付款订单？"
-                @confirm="action('cancel')"
-                ><Button :disabled="acting">取消订单</Button></Popconfirm
-              ></template
-            ><Popconfirm
-              v-if="
-                order.status === 'pending_review' &&
-                order.reviewStatus === 'pending'
-              "
-              title="审图前申请全额退款，确认继续？"
-              @confirm="action('refund')"
-              ><Button :loading="acting" data-testid="l3dp-h5-detail-refund"
-                >申请全额退款</Button
-              ></Popconfirm
-            ><Popconfirm
-              v-if="canComplete"
-              title="确认已收到作品并完成订单？"
-              @confirm="action('complete')"
-              ><Button
-                type="primary"
-                :loading="acting"
-                data-testid="l3dp-h5-detail-complete"
-                >确认收货并完成</Button
-              ></Popconfirm
-            ><Button
-              v-if="order.status === 'completed'"
-              :disabled="reviewed || reviewSubmitting"
-              data-testid="l3dp-h5-detail-review"
-              @click="openReview"
-              >{{ reviewed ? "已评价" : "评价作品" }}</Button
-            ><Button @click="go(`support?orderId=${order.id}`)"
-              >联系客服 / 售后</Button
-            >
-          </div>
-        </Card>
-        <div class="detail-grid">
-          <div>
-            <Card class="card-section">
-              <h2>打印清单</h2>
-              <div
+          <Card
+            v-for="o in result?.items || []"
+            :key="o.id"
+            size="small"
+            :data-testid="`l3dp-h5-order-${o.id}`"
+          >
+            <template #title>
+              <Typography.Text type="secondary" class="order-copy">{{
+                o.orderNo
+              }}</Typography.Text>
+            </template>
+            <template #extra>
+              <Tag
+                :color="
+                  o.status === 'completed'
+                    ? 'success'
+                    : o.status === 'pending_payment'
+                      ? 'orange'
+                      : 'blue'
+                "
+                :data-testid="`l3dp-h5-order-status-${o.id}`"
+                >{{ label("order_status", o.status) }}</Tag
+              >
+            </template>
+            <Flex vertical gap="middle">
+              <Flex align="start" gap="middle">
+                <Avatar shape="square" size="large"
+                  ><template #icon><FileOutlined /></template
+                ></Avatar>
+                <Flex vertical gap="small" class="order-item-copy">
+                  <Typography.Text strong>{{
+                    o.materialNames?.join(" / ") || "3D 打印订单"
+                  }}</Typography.Text>
+                  <span class="muted small">
+                    {{
+                      o.processCodes
+                        ?.map((v) => label("print_process", v))
+                        .join(" / ")
+                    }}
+                    · {{ o.quantity }} 件 ·
+                    {{ Number(o.estimatedWeightG).toFixed(2) }} g
+                  </span>
+                  <Typography.Text type="secondary" class="small">{{
+                    date(o.createdAt)
+                  }}</Typography.Text>
+                </Flex>
+              </Flex>
+              <Flex
+                justify="space-between"
+                align="center"
+                gap="small"
+                wrap="wrap"
+              >
+                <Flex align="center" gap="small" wrap="wrap">
+                  <Tag><CarOutlined /> 顺丰配送</Tag>
+                  <Typography.Text
+                    v-if="o.shopName"
+                    type="secondary"
+                    class="small order-copy"
+                    >{{ o.shopName }}</Typography.Text
+                  >
+                </Flex>
+                <Flex align="center" gap="small" wrap="wrap">
+                  <Typography.Text type="secondary">合计</Typography.Text>
+                  <Typography.Text strong>{{
+                    money(o.totalAmountFen)
+                  }}</Typography.Text>
+                </Flex>
+              </Flex>
+              <Flex justify="flex-end">
+                <Button
+                  :type="o.status === 'pending_payment' ? 'primary' : 'default'"
+                  size="small"
+                  @click="go(`orders/${o.id}`)"
+                  >{{
+                    o.status === "pending_payment" ? "查看并支付" : "查看详情"
+                  }}<ArrowRightOutlined
+                /></Button>
+              </Flex>
+            </Flex>
+          </Card>
+          <Pagination
+            v-if="result?.total"
+            v-model:current="page"
+            :total="result.total"
+            :page-size="10"
+            :show-size-changer="false"
+            @change="load" /></Flex
+      ></template>
+      <template v-else-if="order"
+        ><Flex vertical gap="middle"
+          ><Card size="small">
+            <Flex vertical gap="small">
+              <Flex
+                justify="space-between"
+                align="center"
+                gap="small"
+                wrap="wrap"
+              >
+                <Typography.Title
+                  :level="4"
+                  data-testid="l3dp-h5-detail-status"
+                >
+                  {{ label("order_status", order.status) }}
+                </Typography.Title>
+                <Typography.Text strong>{{
+                  money(order.totalAmountFen)
+                }}</Typography.Text>
+              </Flex>
+              <span v-if="order.status === 'pending_payment'">
+                订单已保存，完成支付后进入人工审图。
+              </span>
+              <span v-else-if="order.status === 'pending_review'">
+                已收到付款，平台正在核对模型是否可制作。
+              </span>
+              <span v-else-if="order.reviewStatus === 'rejected'">
+                审图未通过，已申请全额退款。{{ order.reviewNote }}
+              </span>
+              <span v-else-if="order.status === 'cancelled'">
+                订单已取消，可重新发起打印。
+              </span>
+              <span v-else-if="order.status === 'refunding'">
+                退款处理中，最新进度将在这里更新。
+              </span>
+              <span v-else-if="order.status === 'refunded'">
+                退款已完成，可在订单记录中查看处理结果。
+              </span>
+              <span v-else-if="order.status === 'completed'">
+                作品已送达，感谢你的信任。
+              </span>
+              <span v-else>{{
+                order.reviewNote || "制作与物流进度将在这里更新。"
+              }}</span>
+              <span class="muted small"
+                >{{ order.orderNo }} · {{ date(order.createdAt) }}</span
+              >
+              <Flex gap="small" wrap="wrap">
+                <template v-if="order.status === 'pending_payment'"
+                  ><Button
+                    type="primary"
+                    :loading="acting"
+                    data-testid="l3dp-h5-detail-payment"
+                    @click="openPayment"
+                    >选择支付方式 {{ money(order.totalAmountFen) }}</Button
+                  ><Button
+                    :loading="acting"
+                    data-testid="l3dp-h5-detail-payment-query"
+                    @click="checkPayment"
+                    >查询付款结果</Button
+                  ><Popconfirm
+                    title="取消这个未付款订单？"
+                    @confirm="action('cancel')"
+                    ><Button :disabled="acting">取消订单</Button></Popconfirm
+                  ></template
+                ><Popconfirm
+                  v-if="
+                    order.status === 'pending_review' &&
+                    order.reviewStatus === 'pending'
+                  "
+                  title="审图前申请全额退款，确认继续？"
+                  @confirm="action('refund')"
+                  ><Button :loading="acting" data-testid="l3dp-h5-detail-refund"
+                    >申请全额退款</Button
+                  ></Popconfirm
+                ><Popconfirm
+                  v-if="canComplete"
+                  title="确认已收到作品并完成订单？"
+                  @confirm="action('complete')"
+                  ><Button
+                    type="primary"
+                    :loading="acting"
+                    data-testid="l3dp-h5-detail-complete"
+                    >确认收货并完成</Button
+                  ></Popconfirm
+                ><Button
+                  v-if="order.status === 'completed'"
+                  :disabled="reviewed || reviewSubmitting"
+                  data-testid="l3dp-h5-detail-review"
+                  @click="openReview"
+                  >{{ reviewed ? "已评价" : "评价作品" }}</Button
+                ><Button @click="go(`support?orderId=${order.id}`)"
+                  >联系客服 / 售后</Button
+                >
+              </Flex>
+            </Flex>
+          </Card>
+          <Card size="small" title="打印清单">
+            <Flex vertical gap="middle">
+              <Flex
                 v-for="item in detail?.items"
                 :key="item.id"
-                class="summary-line"
+                align="start"
+                justify="space-between"
+                gap="small"
               >
-                <div>
-                  <h3>
+                <Flex vertical gap="small" class="order-item-copy">
+                  <Typography.Text strong>
                     {{ item.material.name || `模型 #${item.modelId}` }}
                     <small>× {{ item.quantity }}</small>
-                  </h3>
-                  <p>
+                  </Typography.Text>
+                  <span class="muted small">
                     {{ item.material.color }} ·
                     {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
-                  </p>
-                </div>
+                  </span>
+                </Flex>
                 <strong>{{ money(item.goodsAmountFen) }}</strong>
-              </div>
-              <p v-if="order.remark" class="muted">备注：{{ order.remark }}</p>
-            </Card>
-            <Card class="card-section">
-              <h2><CarOutlined /> 配送信息</h2>
+              </Flex>
+              <span v-if="order.remark" class="muted order-copy"
+                >备注：{{ order.remark }}</span
+              >
+            </Flex>
+          </Card>
+          <Card size="small" title="配送信息">
+            <Flex vertical gap="small">
               <strong
                 >{{ order.receiver.name }} {{ order.receiver.phone }}</strong
               >
-              <p>
+              <span class="order-copy">
                 {{ order.receiver.province }} {{ order.receiver.city }}
                 {{ order.receiver.district }} {{ order.receiver.address }}
-              </p>
+              </span>
               <Flex v-if="shipment?.shipment?.trackingNo" vertical gap="middle"
-                ><div
-                  class="shipping-number"
-                  data-testid="l3dp-h5-shipment-summary"
-                >
-                  顺丰速运 <strong>{{ shipment.shipment.trackingNo }}</strong
-                  ><Tag>{{
-                    label("shipment_status", shipment.shipment.status)
-                  }}</Tag>
+                ><div data-testid="l3dp-h5-shipment-summary">
+                  <Flex gap="small" align="center" wrap="wrap">
+                    顺丰速运 <strong>{{ shipment.shipment.trackingNo }}</strong
+                    ><Tag>{{
+                      label("shipment_status", shipment.shipment.status)
+                    }}</Tag>
+                  </Flex>
                 </div>
                 <Timeline data-testid="l3dp-h5-shipment-events">
                   <Timeline.Item
@@ -530,50 +594,57 @@ onMounted(async () => {
                   >
                 </Timeline></Flex
               >
-              <p v-else class="muted small">发货后在此显示运单与物流轨迹</p>
-            </Card>
-          </div>
-          <div>
-            <Card class="card-section">
-              <h2>费用明细</h2>
-              <div class="fee-row">
+              <span v-else class="muted small"
+                >发货后在此显示运单与物流轨迹</span
+              >
+            </Flex>
+          </Card>
+          <Card size="small" title="费用明细">
+            <Flex vertical gap="small">
+              <Flex justify="space-between" gap="small">
                 <span>商品金额</span
                 ><strong>{{ money(order.goodsAmountFen) }}</strong>
-              </div>
-              <div class="fee-row">
+              </Flex>
+              <Flex justify="space-between" gap="small">
                 <span>运费</span
                 ><strong>{{ money(order.shippingAmountFen) }}</strong>
-              </div>
-              <div class="fee-row">
+              </Flex>
+              <Flex justify="space-between" gap="small">
                 <span>加急费</span
                 ><strong>{{ money(order.rushAmountFen) }}</strong>
-              </div>
-              <div class="fee-total">
+              </Flex>
+            </Flex>
+            <Divider />
+            <Flex vertical gap="small">
+              <Flex justify="space-between" gap="small">
                 <span>订单合计</span
                 ><strong data-testid="l3dp-h5-detail-total">{{
                   money(order.totalAmountFen)
                 }}</strong>
-              </div>
-              <div class="fee-row">
+              </Flex>
+              <Flex justify="space-between" gap="small">
                 <span>已确认实付</span
                 ><strong>{{ money(order.paidAmountFen) }}</strong>
-              </div>
-              <p v-if="order.reviewStatus === 'approved'" class="muted small">
+              </Flex>
+              <span
+                v-if="order.reviewStatus === 'approved'"
+                class="muted small"
+              >
                 已通过人工审图，不再支持退款。
-              </p>
-            </Card>
-            <Card class="card-section" title="订单记录">
-              <Timeline data-testid="l3dp-h5-order-events">
-                <Timeline.Item
-                  v-for="(e, index) in detail?.events || []"
-                  :key="`${e.createdAt}-${index}`"
-                  >{{ date(e.createdAt) }}　{{ label("order_event", e.type)
-                  }}{{ e.note ? `：${e.note}` : "" }}</Timeline.Item
-                >
-              </Timeline>
-            </Card>
-          </div>
-        </div>
+              </span>
+            </Flex>
+          </Card>
+          <Card size="small" title="订单记录">
+            <Timeline data-testid="l3dp-h5-order-events">
+              <Timeline.Item
+                v-for="(e, index) in detail?.events || []"
+                :key="`${e.createdAt}-${index}`"
+                >{{ date(e.createdAt) }}　{{ label("order_event", e.type)
+                }}{{ e.note ? `：${e.note}` : "" }}</Timeline.Item
+              >
+            </Timeline>
+          </Card>
+        </Flex>
       </template> </Spin
     ><Modal
       v-model:open="paymentOpen"
@@ -682,3 +753,13 @@ onMounted(async () => {
     ></Modal>
   </div>
 </template>
+<style scoped>
+.order-copy,
+.order-item-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.order-item-copy {
+  flex: 1;
+}
+</style>

@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   Alert,
+  Avatar,
+  Flex,
   Button,
   Card,
   Checkbox,
@@ -14,6 +16,8 @@ import {
   Spin,
   Space,
   Steps,
+  Statistic,
+  Typography,
   Tag,
   Upload,
   message,
@@ -51,6 +55,7 @@ const step = ref(0),
   calculating = ref(false),
   submitting = ref(false),
   error = ref("");
+const quoteRoot = ref<HTMLElement>();
 const models = ref<Model[]>([]),
   materials = ref<Material[]>([]),
   addresses = ref<Address[]>([]),
@@ -171,7 +176,13 @@ async function next() {
   calculating.value = true;
   try {
     quotation.value = await api<Quotation>(
-      `customer/quotation?${query({ modelIds: chosen.value.map((m) => m.id), materialIds: chosen.value.map((m) => selections[m.id]?.materialId), quantities: chosen.value.map((m) => selections[m.id]?.quantity), postProcessCodes: posts.value, expedited: expedited.value })}`,
+      `customer/quotation?${query({
+        modelIds: chosen.value.map((m) => m.id),
+        materialIds: chosen.value.map((m) => selections[m.id]?.materialId),
+        quantities: chosen.value.map((m) => selections[m.id]?.quantity),
+        postProcessCodes: posts.value,
+        expedited: expedited.value,
+      })}`,
     );
     addresses.value =
       (await api<{ items: Address[] }>("customer/addresses")).items || [];
@@ -242,6 +253,9 @@ watch(
   },
   { deep: true },
 );
+watch(step, () => quoteRoot.value?.scrollIntoView({ block: "start" }), {
+  flush: "post",
+});
 onMounted(async () => {
   try {
     const [m, p] = await Promise.all([
@@ -263,7 +277,11 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div data-testid="l3dp-h5-page-quote" class="quote-page">
+  <div
+    ref="quoteRoot"
+    data-testid="l3dp-h5-page-quote"
+    class="quote-page client-quote"
+  >
     <Steps
       :current="step"
       :items="[
@@ -298,29 +316,24 @@ onUnmounted(() => {
           :show-upload-list="false"
           :disabled="uploading"
           :before-upload="upload"
+          class="quote-upload"
           data-testid="l3dp-h5-model-input"
           ><p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
           <p class="ant-upload-text">
-            {{ uploading ? "模型上传中，请稍候" : "把你的想法，放在这里" }}
-          </p>
-          <p class="ant-upload-hint">
-            点击或拖入模型文件，系统将解析尺寸与体积
+            {{ uploading ? "模型上传中，请稍候" : "点击或拖拽上传模型" }}
           </p>
           <p class="ant-upload-hint">
             STL / STP / STEP / OBJ / 3MF · 单次及每单最高 500MiB
           </p>
-          <Button type="primary" :loading="uploading"
-            >选择模型文件</Button
-          ></Upload.Dragger
-        >
-        <Card class="card-section">
-          <div class="section-heading">
-            <h2>
-              我的模型
-              <small>{{ models.length ? "选择本次要打印的模型" : "" }}</small>
-            </h2>
+        </Upload.Dragger>
+        <Card size="small" class="card-section">
+          <template #title>我的模型</template>
+          <template #extra>
             <Button type="text" @click="reloadModels">刷新状态</Button>
-          </div>
+          </template>
+          <p v-if="models.length" class="muted small quote-note">
+            选择本次要打印的模型，解析完成后继续
+          </p>
           <Empty
             v-if="!models.length"
             description="还没有模型，上传第一份图纸吧"
@@ -341,12 +354,28 @@ onUnmounted(() => {
                     : selected.filter((id) => id !== m.id);
                 }
               "
-            /><span class="file-tile"><FileOutlined /></span>
+            /><Avatar shape="square" size="large"
+              ><template #icon><FileOutlined /></template
+            ></Avatar>
             <div class="model-info">
-              <strong>{{
-                names[m.id] || `模型 #${m.id}.${m.extension}`
-              }}</strong>
+              <div class="quote-model-heading">
+                <strong>{{
+                  names[m.id] || `模型 #${m.id}.${m.extension}`
+                }}</strong>
+                <Tag
+                  :color="
+                    m.status === 'ready'
+                      ? 'success'
+                      : m.status === 'failed'
+                        ? 'error'
+                        : 'processing'
+                  "
+                  :data-testid="`l3dp-h5-model-status-${m.id}`"
+                  >{{ label("model_status", m.status) }}</Tag
+                >
+              </div>
               <p>
+                {{ m.extension.toUpperCase() }} ·
                 {{ (m.sizeBytes / 1024 / 1024).toFixed(2) }} MiB<span
                   v-if="m.status === 'ready'"
                 >
@@ -366,40 +395,22 @@ onUnmounted(() => {
                 >源文件无单位，按毫米解释，请核对尺寸</span
               >
             </div>
-            <Tag
-              :color="
-                m.status === 'ready'
-                  ? 'success'
-                  : m.status === 'failed'
-                    ? 'error'
-                    : 'processing'
-              "
-              :data-testid="`l3dp-h5-model-status-${m.id}`"
-              >{{ label("model_status", m.status) }}</Tag
-            >
           </div>
-          <p v-if="models.length" class="muted small">
+          <p v-if="models.length" class="muted small quote-note">
             显示最近 100 个模型。所选原件合计
             {{ (bytes / 1024 / 1024).toFixed(2) }} / 500
             MiB，打印数量不重复计算文件大小。
           </p>
         </Card>
-        <div class="step-actions">
-          <span class="muted">已选 {{ chosen.length }} 个模型</span
-          ><Button
-            type="primary"
-            :disabled="!chosen.length || uploading"
-            data-testid="l3dp-h5-quote-next"
-            @click="next"
-            >选择材料<ArrowRightOutlined
-          /></Button>
-        </div>
       </template>
       <template v-else-if="step === 1">
-        <Card v-for="m in chosen" :key="m.id" class="card-section">
-          <h2>
-            <FileOutlined /> {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
-          </h2>
+        <Card v-for="m in chosen" :key="m.id" size="small" class="card-section">
+          <template #title>
+            <span class="quote-heading">
+              <FileOutlined />
+              {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
+            </span>
+          </template>
           <div class="parameter-grid">
             <div>
               <label>打印材料</label
@@ -409,7 +420,9 @@ onUnmounted(() => {
                 :options="
                   materials.map((item) => ({
                     value: item.id,
-                    label: `${label('print_process', item.processCode)} · ${item.name} ${item.color} · ${unitPrice(item.pricePerGramFen)}/克`,
+                    label: `${label('print_process', item.processCode)} · ${
+                      item.name
+                    } ${item.color} · ${unitPrice(item.pricePerGramFen)}/克`,
                   }))
                 "
                 :data-testid="`l3dp-h5-material-${m.id}`"
@@ -427,14 +440,26 @@ onUnmounted(() => {
               />
             </div>
           </div>
-          <p class="muted small">
+          <div
+            v-for="item in materials.filter(
+              (item) => item.id === selections[m.id]?.materialId,
+            )"
+            :key="item.id"
+            class="quote-material-summary"
+          >
+            <Tag>{{ label("print_process", item.processCode) }}</Tag>
+            <span>{{ item.name }} {{ item.color }}</span>
+            <strong>{{ unitPrice(item.pricePerGramFen) }} / 克</strong>
+          </div>
+          <p class="muted small quote-note">
             {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
             耗材估重由模型体积、材料密度及配置系数计算
           </p>
         </Card>
-        <Card class="card-section">
-          <h2>服务选项</h2>
-          <Space wrap size="middle">
+        <Card size="small" class="card-section">
+          <template #title>服务选项</template>
+          <Typography.Paragraph strong>后处理（可选）</Typography.Paragraph>
+          <Space wrap :size="[8, 8]">
             <Checkbox
               v-for="p in policy?.postProcesses || []"
               :key="p.code"
@@ -465,94 +490,83 @@ onUnmounted(() => {
               >加急制作</Checkbox
             ><strong>{{ money(policy?.expeditedFeeFen) }} / 单</strong>
           </div>
-          <p class="muted small">
+          <p class="muted small quote-note">
             每件开机 {{ money(policy?.startFeePerPieceFen) }} · 顺丰配送
             {{ money(policy?.shippingFeeFen) }} / 单
           </p>
         </Card>
-        <div class="step-actions">
-          <Button data-testid="l3dp-h5-quote-back" @click="step = 0"
-            ><template #icon><ArrowLeftOutlined /></template>返回上传</Button
-          ><Button
-            type="primary"
-            :loading="calculating"
-            data-testid="l3dp-h5-quote-next"
-            @click="next"
-            >获取报价<ArrowRightOutlined
-          /></Button>
-        </div>
       </template>
       <template v-else-if="quotation">
         <div class="checkout-grid">
-          <div>
-            <Card class="card-section">
-              <div class="section-heading">
-                <h2>收货地址</h2>
-                <Button
-                  type="link"
-                  data-testid="l3dp-h5-nav-address"
-                  :disabled="uncertain || submitting"
-                  @click="addressOpen = true"
-                  >管理地址</Button
+          <Card size="small" class="card-section">
+            <template #title>打印清单</template>
+            <div
+              v-for="item in quotation.items"
+              :key="item.modelId"
+              class="summary-line"
+            >
+              <div>
+                <strong
+                  >{{ names[item.modelId] || `模型 #${item.modelId}` }} ×
+                  {{ item.quantity }}</strong
                 >
+                <p>
+                  {{ materials.find((m) => m.id === item.materialId)?.name }}
+                  · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
+                </p>
               </div>
-              <Radio.Group
-                v-if="addresses.length"
-                v-model:value="addressId"
-                class="address-options"
+              <strong>{{ money(item.goodsAmountFen) }}</strong>
+            </div>
+          </Card>
+          <Card size="small" class="card-section">
+            <template #title>收货地址</template>
+            <template #extra>
+              <Button
+                type="link"
+                data-testid="l3dp-h5-nav-address"
                 :disabled="uncertain || submitting"
-                data-testid="l3dp-h5-address-select"
-                ><Radio v-for="a in addresses" :key="a.id" :value="a.id"
-                  ><strong
-                    >{{ a.receiverName }}
-                    <span>{{ a.receiverPhone }}</span></strong
-                  >
-                  <p>
-                    {{ a.province }} {{ a.city }} {{ a.district }}
-                    {{ a.address }}
-                  </p></Radio
-                ></Radio.Group
-              ><Empty v-else description="请先添加一个收货地址"
-                ><Button
-                  type="primary"
-                  :disabled="uncertain || submitting"
-                  @click="addressOpen = true"
-                  ><template #icon><PlusOutlined /></template>添加地址</Button
-                ></Empty
+                @click="addressOpen = true"
+                >管理地址</Button
               >
-              <p class="muted small">平台安排顺丰从工厂取件，寄送至以上地址</p>
-            </Card>
-            <Card class="card-section">
-              <h2>打印清单</h2>
-              <div
-                v-for="item in quotation.items"
-                :key="item.modelId"
-                class="summary-line"
-              >
-                <div>
-                  <strong
-                    >{{ names[item.modelId] || `模型 #${item.modelId}` }} ×
-                    {{ item.quantity }}</strong
-                  >
-                  <p>
-                    {{ materials.find((m) => m.id === item.materialId)?.name }}
-                    · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
-                  </p>
-                </div>
-                <strong>{{ money(item.goodsAmountFen) }}</strong>
-              </div>
-              <label class="field-label">订单备注（选填）</label
-              ><Input.TextArea
-                v-model:value="remark"
-                :maxlength="1000"
-                :rows="2"
-                placeholder="可填写包装、装配等需求"
+            </template>
+            <Radio.Group
+              v-if="addresses.length"
+              v-model:value="addressId"
+              class="address-options"
+              :disabled="uncertain || submitting"
+              data-testid="l3dp-h5-address-select"
+              ><Radio v-for="a in addresses" :key="a.id" :value="a.id"
+                ><strong
+                  >{{ a.receiverName }}
+                  <span>{{ a.receiverPhone }}</span></strong
+                >
+                <p>
+                  {{ a.province }} {{ a.city }} {{ a.district }}
+                  {{ a.address }}
+                </p></Radio
+              ></Radio.Group
+            ><Empty v-else description="请先添加一个收货地址"
+              ><Button
+                type="primary"
                 :disabled="uncertain || submitting"
-              />
-            </Card>
-          </div>
-          <Card class="card-section checkout-summary">
-            <h2>费用明细</h2>
+                @click="addressOpen = true"
+                ><template #icon><PlusOutlined /></template>添加地址</Button
+              ></Empty
+            >
+            <p class="muted small quote-note">
+              顺丰配送 · 平台安排从工厂取件，寄送至以上地址
+            </p>
+            <label class="field-label">订单备注（选填）</label
+            ><Input.TextArea
+              v-model:value="remark"
+              :maxlength="1000"
+              :rows="2"
+              placeholder="可填写包装、装配等需求"
+              :disabled="uncertain || submitting"
+            />
+          </Card>
+          <Card size="small" class="card-section checkout-summary">
+            <template #title>费用明细</template>
             <template
               v-if="
                 quotation.pricingSnapshot.materialGoodsAmountFen !== undefined
@@ -606,26 +620,86 @@ onUnmounted(() => {
               description="审图前可全额退款；审核不通过全额退，审核通过后不可退款。"
               type="info"
               show-icon
-            /><Button
-              type="primary"
-              size="large"
-              block
-              :disabled="!address"
-              :loading="submitting"
-              data-testid="l3dp-h5-order-submit"
-              @click="place"
-              >提交订单，继续支付</Button
-            ><Button
-              type="text"
-              block
+              class="quote-review-note"
+            />
+          </Card>
+        </div>
+      </template>
+      <Card size="small" class="quote-actions">
+        <Flex vertical gap="small">
+          <Flex align="center" justify="space-between" gap="small">
+            <Flex vertical gap="small">
+              <template v-if="step === 0">
+                <Typography.Text strong
+                  >已选 {{ chosen.length }} 个模型</Typography.Text
+                >
+                <Typography.Text type="secondary"
+                  >解析完成后选择材料与服务</Typography.Text
+                >
+              </template>
+              <template v-else-if="step === 1">
+                <Typography.Text strong>确认后获取报价</Typography.Text>
+                <Typography.Text type="secondary"
+                  >按所选模型、材料及服务计算</Typography.Text
+                >
+              </template>
+              <template v-else-if="quotation">
+                <Statistic
+                  title="应付合计"
+                  :value="quotation.totalAmountFen / 100"
+                  :precision="2"
+                  prefix="¥"
+                />
+              </template>
+            </Flex>
+            <Button
+              v-if="step === 1"
+              size="small"
+              data-testid="l3dp-h5-quote-back"
+              @click="step = 0"
+            >
+              <template #icon><ArrowLeftOutlined /></template>返回上传
+            </Button>
+            <Button
+              v-else-if="step === 2"
+              size="small"
               :disabled="uncertain || submitting"
               data-testid="l3dp-h5-quote-back"
               @click="step = 1"
               >返回修改</Button
             >
-          </Card>
-        </div>
-      </template>
+          </Flex>
+          <Button
+            v-if="step === 0"
+            type="primary"
+            block
+            :disabled="!chosen.length || uploading"
+            data-testid="l3dp-h5-quote-next"
+            @click="next"
+            >选择材料<ArrowRightOutlined
+          /></Button>
+          <Button
+            v-else-if="step === 1"
+            type="primary"
+            block
+            :loading="calculating"
+            data-testid="l3dp-h5-quote-next"
+            @click="next"
+            >获取报价<ArrowRightOutlined
+          /></Button>
+          <Button
+            v-else-if="quotation"
+            type="primary"
+            size="large"
+            block
+            :disabled="!address"
+            :loading="submitting"
+            data-testid="l3dp-h5-order-submit"
+            @click="place"
+            >提交订单，继续支付</Button
+          >
+        </Flex>
+      </Card>
     </Spin>
     <Drawer
       v-model:open="addressOpen"
@@ -646,3 +720,104 @@ onUnmounted(() => {
     >
   </div>
 </template>
+
+<style scoped>
+.client-quote {
+  max-width: 100%;
+  margin: 0;
+}
+.client-quote .quote-steps {
+  padding: 12px 0 16px;
+}
+.client-quote .card-section {
+  margin-bottom: 12px;
+}
+.quote-heading {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.client-quote .model-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 0;
+}
+.client-quote .model-info {
+  min-width: 0;
+  font-size: 13px;
+}
+.quote-model-heading {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.quote-model-heading strong {
+  flex: 1;
+  min-width: 0;
+}
+.quote-note {
+  margin: 8px 0 0;
+}
+.client-quote .parameter-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 0.4fr);
+  gap: 12px;
+}
+.client-quote .parameter-grid label {
+  margin-bottom: 6px;
+}
+.quote-material-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.quote-material-summary strong {
+  margin-left: auto;
+  color: var(--blue);
+}
+.client-quote .service-line {
+  margin-top: 12px;
+  padding: 12px 0;
+}
+.client-quote .checkout-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.checkout-grid .card-section {
+  margin-bottom: 0;
+}
+.client-quote .checkout-summary {
+  position: static;
+}
+.client-quote .summary-line {
+  gap: 12px;
+  padding: 10px 0;
+}
+.client-quote .address-options {
+  gap: 10px;
+}
+.client-quote .field-label {
+  margin: 12px 0 6px;
+}
+.client-quote .fee-row {
+  margin: 10px 0;
+  font-size: 13px;
+}
+.client-quote .fee-total {
+  margin-top: 12px;
+  padding: 12px 0;
+}
+.client-quote .fee-total strong {
+  font-size: 22px;
+}
+.quote-review-note {
+  margin-bottom: 0;
+}
+/* Native card and block buttons remain in flow so no content is covered. */
+.client-quote .quote-actions {
+  margin-top: 12px;
+}
+</style>
