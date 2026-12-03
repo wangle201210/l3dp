@@ -46,7 +46,7 @@ func oauthFixture(t *testing.T) (Service, *testHandoff, *int) {
 	host := hostSession{login: func(context.Context, extlogin.LoginInput) (*extlogin.LoginOutput, error) {
 		return &extlogin.LoginOutput{AccessToken: "host-secret-access", RefreshToken: "host-secret-refresh"}, nil
 	}}
-	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid", AssetVersion: "v0.4.0"})
+	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestBrowserOAuthFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target.IsAbs() || target.Path != "/x-assets/l3dp/v0.4.0/client/" || target.Query().Get("handoff") != "elh_official-owner-once" || target.Query().Get("shopCode") != "SHOP_1" || target.Fragment != "/" || strings.Contains(destination, "host-secret") {
+	if target.IsAbs() || target.Path != "/x/l3dp/h5" || target.Query().Get("handoff") != "elh_official-owner-once" || target.Query().Get("shopCode") != "SHOP_1" || target.Fragment != "/" || strings.Contains(destination, "host-secret") {
 		t.Fatalf("unsafe callback destination %s", destination)
 	}
 	if cleared := svc.ClearCookie(t.Context()); cleared.MaxAge != -1 || cleared.Path != cookie.Path || cleared.Name != cookie.Name {
@@ -133,21 +133,7 @@ func TestOAuthRejectsCSRFBeforeAccounts(t *testing.T) {
 	}
 }
 
-// TestLandingCannotChooseRedirect prevents permanent merchant codes from turning into open redirects.
-func TestLandingCannotChooseRedirect(t *testing.T) {
-	svc, _, _ := oauthFixture(t)
-	for _, code := range []string{"//evil.invalid", "../", "S&handoff=secret", "\nLocation:evil"} {
-		if _, err := svc.Landing(t.Context(), code); err == nil {
-			t.Fatalf("unsafe code accepted %q", code)
-		}
-	}
-	out, err := svc.Landing(t.Context(), "SHOP_1")
-	if err != nil || out != "/x-assets/l3dp/v0.4.0/client/?shopCode=SHOP_1#/" {
-		t.Fatalf("wrong manifest publication %s %v", out, err)
-	}
-}
-
-// TestBrowserFailureCodes suppresses third-party detail and keeps failures on the fixed H5 publication.
+// TestBrowserFailureCodes suppresses third-party detail and keeps failures on the stable H5 page.
 func TestBrowserFailureCodes(t *testing.T) {
 	svc, _, _ := oauthFixture(t)
 	for _, tt := range []struct {
@@ -162,7 +148,7 @@ func TestBrowserFailureCodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if u.IsAbs() || u.Path != "/x-assets/l3dp/v0.4.0/client/" || u.Query().Get("authError") != tt.code || len(u.Query()) != 1 || strings.Contains(out, "secret") {
+		if u.IsAbs() || u.Path != "/x/l3dp/h5" || u.Query().Get("authError") != tt.code || len(u.Query()) != 1 || strings.Contains(out, "secret") {
 			t.Fatalf("unsafe browser error URL %s", out)
 		}
 	}

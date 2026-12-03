@@ -1,3 +1,4 @@
+import { merchantMenuIds } from "../support/merchant-menu";
 import type { APIResponse, BrowserContext } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { LoginPage } from "@host-tests/pages/LoginPage";
 import { L3dpSectionSpacingPage } from "../pages/L3dpSectionSpacingPage";
 
 interface Menu {
+  path: string;
   id: number;
   perms: string;
   children?: Menu[];
@@ -19,15 +21,7 @@ async function success<T>(promise: Promise<APIResponse>): Promise<T> {
   expect(data.code, data.message).toBe(0);
   return data.data as T;
 }
-function branch(nodes: Menu[], parents: number[] = []): number[] {
-  for (const node of nodes) {
-    const ids = [...parents, node.id];
-    if (node.perms === "l3dp:shop:view") return ids;
-    const result = branch(node.children || [], ids);
-    if (result.length) return result;
-  }
-  return [];
-}
+
 const output = (stamp: number, name: string) =>
   path.resolve(
     process.cwd(),
@@ -88,7 +82,7 @@ test.describe("TC-23 独立页面区块原生间距", () => {
     }
   });
 
-  test("TC-23b: 独立商户提示资料业务三块保持16px，展开后保留可读表体与分页", async ({
+  test("TC-23b: 独立商户停用提示与资料或订单区块保持16px，表体与分页可读", async ({
     browser,
   }) => {
     test.setTimeout(180000);
@@ -105,7 +99,7 @@ test.describe("TC-23 独立页面区块原生间距", () => {
       originalError: unknown;
     try {
       const menus = await success<{ list: Menu[] }>(api.get("menu")),
-        menuIds = branch(menus.list);
+        menuIds = merchantMenuIds(menus.list);
       expect(menuIds.length).toBeGreaterThan(0);
       roleId = (
         await success<{ id: number }>(
@@ -176,20 +170,20 @@ test.describe("TC-23 独立页面区块原生间距", () => {
         for (const width of [1280, 768, 639]) {
           await page.setViewportSize({ width, height: 960 });
           await ui.merchant.goto();
-          await ui.merchant.information(false);
+          await ui.merchant.goto("orders");
           evidence.push({
             width,
-            expanded: false,
+            section: "orders",
             ...(await ui.merchantGeometry()),
           });
-          await ui.capture(output(stamp, `merchant-${width}-collapsed.png`));
-          await ui.merchant.information(true);
+          await ui.capture(output(stamp, `merchant-${width}-orders.png`));
+          await ui.merchant.goto("profile");
           evidence.push({
             width,
-            expanded: true,
+            section: "profile",
             ...(await ui.merchantGeometry()),
           });
-          await ui.capture(output(stamp, `merchant-${width}-expanded.png`));
+          await ui.capture(output(stamp, `merchant-${width}-profile.png`));
         }
       } finally {
         await release();

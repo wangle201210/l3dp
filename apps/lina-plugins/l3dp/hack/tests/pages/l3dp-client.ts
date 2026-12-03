@@ -21,16 +21,62 @@ export class L3dpClientPage {
   item(suffix: string) {
     return this.page.getByTestId(`l3dp-h5-${suffix}`);
   }
+  async stableURL(route?: string) {
+    await expect
+      .poll(() => new URL(this.page.url()).pathname, {
+        message: "H5页面地址必须保留稳定入口，不能跳转到版本化资源目录",
+      })
+      .toBe("/x/l3dp/h5");
+    const current = new URL(this.page.url());
+    expect(current.pathname).not.toContain("/x-assets/");
+    if (route === "home") expect(["", "#/", "#/home"]).toContain(current.hash);
+    else if (route) expect(current.hash).toBe(`#/${route}`);
+    return { pathname: current.pathname, hash: current.hash };
+  }
   async goto(route = "home", shopCode?: string) {
     const url = new URL("/x/l3dp/h5", this.origin);
     if (shopCode) url.searchParams.set("shopCode", shopCode);
-    await this.page.goto(url.href);
+    const response = await this.page.goto(url.href);
     await expect(this.item("page-home")).toBeVisible();
     if (route !== "home")
       await this.page.evaluate((route) => {
         location.hash = `/${route}`;
       }, route);
     await expect(this.item(`page-${route.split("/")[0]}`)).toBeVisible();
+    await this.stableURL(route);
+    return response;
+  }
+  async reloadPage(route: string) {
+    await this.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(this.item(`page-${route}`)).toBeVisible();
+    await this.stableURL(route);
+  }
+  async homeLink() {
+    await this.page
+      .getByRole("link", { name: "速立印首页", exact: true })
+      .click();
+    await expect(this.item("page-home")).toHaveCount(1);
+    await expect(this.item("page-home")).toBeVisible();
+    await this.stableURL("home");
+  }
+  async logout() {
+    await this.item("logout").click();
+    await expect(this.item("page-home")).toBeVisible();
+    await expect(
+      this.page.getByRole("button", { name: "登录 / 注册", exact: true }),
+    ).toBeVisible();
+    await this.stableURL("home");
+  }
+  async failedOAuthReturn() {
+    const url = new URL("/x/l3dp/api/v1/auth/wechat/callback", this.origin);
+    url.searchParams.set("code", "local-invalid-oauth-code");
+    url.searchParams.set("state", "0".repeat(32));
+    await this.page.goto(url.href);
+    await expect(this.item("page-home")).toBeVisible();
+    await expect(
+      this.page.getByText("微信授权未完成，请重新登录。", { exact: true }),
+    ).toBeVisible();
+    await this.stableURL("home");
   }
   async nav(route: string) {
     await this.item(`nav-${route}`).filter({ visible: true }).last().click();

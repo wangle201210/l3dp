@@ -5,11 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"github.com/gogf/gf/v2/net/ghttp"
+	assets "lina-plugin-l3dp"
 	h5ctrl "lina-plugin-l3dp/backend/internal/controller/h5"
-	"lina-plugin-l3dp/backend/internal/h5url"
 	service "lina-plugin-l3dp/backend/internal/service/wxauth"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -31,10 +32,7 @@ func (s *routeOAuth) ClearCookie(context.Context) *http.Cookie {
 func (s *routeOAuth) Callback(_ context.Context, code, state, cookie string) (string, error) {
 	s.code, s.state, s.cookie = code, state, cookie
 	s.calls++
-	return "/x-assets/l3dp/v0.4.0/client/?handoff=elh_owner&shopCode=SHOP_1#/", nil
-}
-func (s *routeOAuth) Landing(_ context.Context, shop string) (string, error) {
-	return h5url.Client("v0.4.0", shop, "")
+	return "/x/l3dp/h5?handoff=elh_owner&shopCode=SHOP_1#/", nil
 }
 
 // TestOAuthTypedRouteBinding checks the exact public paths without bypassing service-level CSRF tests.
@@ -44,7 +42,7 @@ func TestOAuthTypedRouteBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	landing, err := h5ctrl.NewV1(owner)
+	landing, err := h5ctrl.NewV1(assets.EmbeddedFiles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,17 +71,17 @@ func TestOAuthTypedRouteBinding(t *testing.T) {
 	request := httptest.NewRequest("GET", "/x/l3dp/api/v1/auth/wechat/callback?code=official-code&state=server-state", nil).WithContext(t.Context())
 	request.AddCookie(cookies[0])
 	server.ServeHTTP(response, request)
-	if response.Code != http.StatusSeeOther || owner.code != "official-code" || owner.state != "server-state" || owner.cookie != "signed-state" || owner.calls != 1 || len(response.Result().Cookies()) != 1 || response.Result().Cookies()[0].MaxAge != -1 || response.Header().Get("Referrer-Policy") != "no-referrer" {
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/x/l3dp/h5?handoff=elh_owner&shopCode=SHOP_1#/" || owner.code != "official-code" || owner.state != "server-state" || owner.cookie != "signed-state" || owner.calls != 1 || len(response.Result().Cookies()) != 1 || response.Result().Cookies()[0].MaxAge != -1 || response.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("callback response %d %+v %v", response.Code, owner, response.Header())
 	}
 	response = httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/l3dp/h5?shopCode=SHOP_1&redirect=https://evil.invalid", nil).WithContext(t.Context()))
-	if response.Code != http.StatusFound || response.Header().Get("Location") != "/x-assets/l3dp/v0.4.0/client/?shopCode=SHOP_1#/" {
+	if response.Code != http.StatusOK || response.Header().Get("Location") != "" || !strings.Contains(response.Body.String(), `<div id="app">`) || strings.Contains(response.Body.String(), "evil.invalid") {
 		t.Fatalf("unsafe stable landing %d %v", response.Code, response.Header())
 	}
 	response = httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/l3dp/api/v1/auth/wechat/callback?code=official-code&state=server-state", nil).WithContext(t.Context()))
-	if owner.calls != 1 || response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/x-assets/l3dp/v0.4.0/client/?authError=wechat_login_failed#/" {
+	if owner.calls != 1 || response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/x/l3dp/h5?authError=wechat_login_failed#/" {
 		t.Fatal("missing browser cookie did not return a safe browser failure")
 	}
 	response = httptest.NewRecorder()
@@ -94,5 +92,5 @@ func TestOAuthTypedRouteBinding(t *testing.T) {
 }
 
 func (s *routeOAuth) FailureURL(context.Context, error) (string, error) {
-	return "/x-assets/l3dp/v0.4.0/client/?authError=wechat_login_failed#/", nil
+	return "/x/l3dp/h5?authError=wechat_login_failed#/", nil
 }

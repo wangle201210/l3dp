@@ -334,22 +334,25 @@ onUnmounted(() => {
         />
         <Home
           v-else-if="top === 'home'"
-          :key="account.revision"
+          :key="`home:${account.revision}`"
           @login="authOpen = true"
         />
-        <Quote v-else-if="top === 'quote'" :key="account.revision" />
+        <Quote v-else-if="top === 'quote'" :key="`quote:${account.revision}`" />
         <Orders
           v-else-if="top === 'orders'"
-          :key="route + account.revision"
+          :key="`${route}:${account.revision}`"
           :order-id="Number(route.split('/')[1]) || 0"
         />
         <Mine
           v-else-if="['mine', 'address', 'notices'].includes(top || '')"
-          :key="top + account.revision"
+          :key="`${top}:${account.revision}`"
           :view="top || 'mine'"
           @logout="logout"
         />
-        <Support v-else-if="top === 'support'" :key="account.revision" />
+        <Support
+          v-else-if="top === 'support'"
+          :key="`support:${account.revision}`"
+        />
         <Result v-else status="404" title="页面不存在"
           ><template #extra
             ><Button @click="go('home')">回到首页</Button></template

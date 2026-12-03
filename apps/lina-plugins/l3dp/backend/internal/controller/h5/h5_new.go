@@ -3,18 +3,22 @@ package h5
 
 import (
 	"github.com/gogf/gf/v2/errors/gerror"
+	"io/fs"
 	api "lina-plugin-l3dp/backend/api/h5"
-	"lina-plugin-l3dp/backend/internal/service/wxauth"
 )
 
-// ControllerV1 owns only the stable anonymous H5 redirect.
-type ControllerV1 struct{ service wxauth.Service }
+// ControllerV1 serves one immutable public HTML snapshot prepared during startup.
+type ControllerV1 struct{ page string }
 
-// NewV1 injects the startup-owned OAuth/publication service.
+// NewV1 reads only the plugin's embedded publication; no filesystem or business data is read per request.
 // GoFrame CLI detection marker: func NewV1(). The real constructor injects dependencies below.
-func NewV1(s wxauth.Service) (api.IH5V1, error) {
-	if s == nil {
-		return nil, gerror.New("H5 entry requires publication service")
+func NewV1(files fs.FS) (api.IH5V1, error) {
+	if files == nil {
+		return nil, gerror.New("H5 entry requires embedded publication files")
 	}
-	return &ControllerV1{service: s}, nil
+	page, err := loadPage(files)
+	if err != nil {
+		return nil, err
+	}
+	return &ControllerV1{page: page}, nil
 }

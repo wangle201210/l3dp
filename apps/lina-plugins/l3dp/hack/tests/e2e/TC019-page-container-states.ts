@@ -1,3 +1,4 @@
+import { merchantMenuIds } from "../support/merchant-menu";
 import type {
   APIRequestContext,
   APIResponse,
@@ -12,7 +13,10 @@ import { createAdminApiContext } from "@host-tests/fixtures/plugin";
 import { LoginPage } from "@host-tests/pages/LoginPage";
 import { L3dpPageContainerStatesPage } from "../pages/L3dpPageContainerStatesPage";
 import { l3dpPages, type L3dpSection } from "../pages/L3dpNavigationPage";
-import { L3dpMerchantPage } from "../pages/L3dpMerchantPage";
+import {
+  L3dpMerchantPage,
+  type MerchantSection,
+} from "../pages/L3dpMerchantPage";
 
 type Row = Record<string, unknown>;
 interface ListData {
@@ -22,6 +26,7 @@ interface ListData {
   statusCounts?: Array<{ status: string; count: number }>;
 }
 interface MenuNode {
+  path: string;
   id: number;
   perms: string;
   children?: MenuNode[];
@@ -429,7 +434,7 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
     }
   });
 
-  test("TC-19e: 独立商户的资料收展、订单收益公告页签和停用门店提示", async ({
+  test("TC-19e: 独立商户资料、接单码及订单收益公告页面和停用门店提示", async ({
     browser,
   }) => {
     test.setTimeout(180000);
@@ -446,7 +451,7 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
       bodyError: unknown;
     try {
       const menus = await success<{ list: MenuNode[] }>(api.get("menu")),
-        menuIds = branch(menus.list, "l3dp:shop:view");
+        menuIds = merchantMenuIds(menus.list);
       expect(menuIds.length).toBeGreaterThan(0);
       roleId = (
         await success<{ id: number }>(
@@ -509,18 +514,22 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
       await merchant.goto();
       for (const width of [1280, 768, 639]) {
         await page.setViewportSize({ width, height: 960 });
-        for (const tab of ["客户订单", "结算与收益", "平台公告"]) {
-          await merchant.tab(tab);
+        for (const section of [
+          "orders",
+          "settlements",
+          "notices",
+        ] as MerchantSection[]) {
+          await merchant.goto(section);
           evidence.push({
             width,
-            state: `own-shop-${tab}`,
+            state: `own-shop-${section}`,
             ...(await ui.inspect(merchant.shop)),
           });
-          await ui.capture(output(stamp, `merchant-${width}-${tab}.png`));
+          await ui.capture(output(stamp, `merchant-${width}-${section}.png`));
         }
-        await merchant.information(true);
+        await merchant.goto("profile");
         await ui.capture(output(stamp, `merchant-${width}-profile.png`));
-        await merchant.information(false);
+        await merchant.goto("orders");
       }
       const shopList = await success<ListData>(
         api.get(pluginApiPath("l3dp", "platform/shops"), {
@@ -536,7 +545,7 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
         address: "很长的门店地址".repeat(30),
       });
       try {
-        await merchant.goto();
+        await merchant.goto("profile");
         await expect(
           merchant.shop.getByText(
             "门店已停用，已有客户归属与历史收益仍保留。",

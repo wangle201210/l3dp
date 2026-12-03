@@ -108,7 +108,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err != nil {
 		return err
 	}
-	landing, err := h5ctrl.NewV1(app.Login)
+	landing, err := h5ctrl.NewV1(assets.EmbeddedFiles)
 	if err != nil {
 		return err
 	}
@@ -130,7 +130,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err := routes.Err(); err != nil {
 		return err
 	}
-	return menuFilter.bind(app.Access)
+	return menuFilter.bind(app.Access, host.Plugins())
 }
 
 // registerJobs constructs the registration component at startup using the same graph as HTTP routes.

@@ -96,49 +96,38 @@ export class L3dpSectionSpacingPage {
     await expect(before).toBeVisible();
     await expect(after).toBeVisible();
     await this.stable();
-    const value = await before.evaluate(
-      (element, selector) => {
-        const next = element.parentElement!.querySelector(selector)!;
-        const a = element.getBoundingClientRect(),
-          b = next.getBoundingClientRect();
-        const textBox = (root: Element) => {
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT),
-            rects: DOMRect[] = [];
-          while (walker.nextNode()) {
-            const n = walker.currentNode;
-            if (
-              !n.textContent?.trim() ||
-              !n.parentElement?.getBoundingClientRect().height
-            )
-              continue;
-            const range = document.createRange();
-            range.selectNodeContents(n);
-            for (const r of range.getClientRects())
-              if (r.height && r.width) rects.push(r);
-          }
-          return rects;
-        };
-        const aText = textBox(element),
-          bText = textBox(next);
-        return {
-          before: { top: a.top, bottom: a.bottom },
-          after: { top: b.top, bottom: b.bottom },
-          gap: b.top - a.bottom,
-          textGap:
-            aText.length && bText.length
-              ? Math.min(...bText.map((r) => r.top)) -
-                Math.max(...aText.map((r) => r.bottom))
-              : null,
-        };
-      },
-      await after.evaluate((e) =>
-        e.classList.contains("ant-collapse")
-          ? ".ant-collapse"
-          : e.classList.contains("l3dp-merchant-content")
-            ? ".l3dp-merchant-content"
-            : ".l3dp-pricing-content",
-      ),
-    );
+    const bounds = async (locator: Locator) =>
+      locator.evaluate((element) => {
+        const box = element.getBoundingClientRect(),
+          walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT),
+          rects: Array<{ top: number; bottom: number }> = [];
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (
+            !node.textContent?.trim() ||
+            !node.parentElement?.getBoundingClientRect().height
+          )
+            continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects())
+            if (rect.width && rect.height)
+              rects.push({ top: rect.top, bottom: rect.bottom });
+        }
+        return { top: box.top, bottom: box.bottom, rects };
+      });
+    const a = await bounds(before),
+      b = await bounds(after);
+    const value = {
+      before: { top: a.top, bottom: a.bottom },
+      after: { top: b.top, bottom: b.bottom },
+      gap: b.top - a.bottom,
+      textGap:
+        a.rects.length && b.rects.length
+          ? Math.min(...b.rects.map((r) => r.top)) -
+            Math.max(...a.rects.map((r) => r.bottom))
+          : null,
+    };
     expect(
       value.gap,
       "独立区块按原生middle至少留16px，不能仅文字不重叠",
@@ -172,14 +161,16 @@ export class L3dpSectionSpacingPage {
   async merchantGeometry() {
     const root = this.merchant.shop,
       alert = root.locator(".ant-alert-warning"),
-      collapse = root.locator(".ant-collapse"),
-      content = root.locator(".l3dp-merchant-content");
+      content = root.locator(
+        '[data-testid="l3dp-order-panel"], [data-testid="l3dp-shop-profile"]',
+      );
     await expect(alert).toContainText(
       "门店已停用，已有客户归属与历史收益仍保留。",
     );
-    const noticeGap = await this.gap(alert, collapse),
-      contentGap = await this.gap(collapse, content);
+    const noticeGap = await this.gap(alert, content);
     await this.visual.pageBounds(root);
+    if (await root.getByTestId("l3dp-shop-profile").isVisible())
+      return { noticeGap, section: "profile" };
     const body = await root
       .locator(".vxe-table:visible")
       .first()
@@ -200,7 +191,7 @@ export class L3dpSectionSpacingPage {
       pager!.y + pager!.height,
       "分页可通过原生Page滚动完整到达",
     ).toBeLessThanOrEqual(this.page.viewportSize()!.height + 1);
-    return { noticeGap, contentGap, body, pager };
+    return { noticeGap, body, pager };
   }
   async capture(path: string) {
     await this.visual.capture(path);

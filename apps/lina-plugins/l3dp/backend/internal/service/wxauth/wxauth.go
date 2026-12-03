@@ -19,12 +19,11 @@ const Provider = "l3dp-wechat"
 const StateCookieName = "l3dp_wechat_oauth"
 const cookiePath = "/x/l3dp/api/v1/auth/wechat"
 
-// Config contains deployment-owned OAuth and H5 publication values.
+// Config contains deployment-owned OAuth credentials and the stable public origin.
 type Config struct {
-	AppID        string
-	AppSecret    string
-	SiteURL      string
-	AssetVersion string
+	AppID     string
+	AppSecret string
+	SiteURL   string
 }
 
 // Authorization carries a provider redirect and the browser-bound CSRF cookie.
@@ -39,8 +38,6 @@ type Service interface {
 	Authorize(context.Context, string) (Authorization, error)
 	// Callback verifies state before exchanging the code; its URL contains only an owner-issued handoff.
 	Callback(context.Context, string, string, string) (string, error)
-	// Landing redirects the stable QR entry to the current manifest-version H5 asset.
-	Landing(context.Context, string) (string, error)
 	// FailureURL returns only one of two fixed browser-facing error codes; provider details never appear in the URL.
 	FailureURL(context.Context, error) (string, error)
 	// ClearCookie expires the browser OAuth state after every callback outcome.

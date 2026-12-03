@@ -16,6 +16,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/net/ghttp"
 	"lina-core/pkg/menutype"
+	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-core/pkg/plugin/pluginhost"
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
@@ -37,6 +38,40 @@ func (s *menuIdentityService) HasShopIdentity(ctx context.Context) (bool, error)
 	default:
 		return false, nil
 	}
+}
+
+// menuPluginService exposes only the published plugin state capability for navigation tests.
+type menuPluginService struct {
+	plugincap.Service
+	state *menuPluginState
+}
+
+// State reuses the same injected fixture, mirroring the shared host capability.
+func (s *menuPluginService) State() plugincap.StateService {
+	if s.state == nil {
+		return nil
+	}
+	return s.state
+}
+
+// menuPluginState records bounded state reads; other capability methods must never be called.
+type menuPluginState struct {
+	plugincap.StateService
+	calls   atomic.Int64
+	enabled bool
+	failed  bool
+}
+
+// IsProviderEnabled returns the fixture owner state without querying a plugin-private model.
+func (s *menuPluginState) IsProviderEnabled(_ context.Context, id plugincap.PluginID) (bool, error) {
+	s.calls.Add(1)
+	if id != plugincap.PluginID("linapro-content-notice") {
+		return false, gerror.New("unexpected plugin state lookup")
+	}
+	if s.failed {
+		return false, gerror.New("plugin state unavailable")
+	}
+	return s.enabled, nil
 }
 
 // TestMenuFilterRegistration verifies the real plugin publishes the existing host extension point.
@@ -61,10 +96,10 @@ func TestNavigationMenuFilter(t *testing.T) {
 		service = &menuIdentityService{}
 		filter  = &navigationMenuFilter{}
 	)
-	if err := filter.bind(nil); err == nil {
+	if err := filter.bind(nil, &menuPluginService{state: &menuPluginState{}}); err == nil {
 		t.Fatal("missing startup access service accepted")
 	}
-	if err := filter.bind(service); err != nil {
+	if err := filter.bind(service, &menuPluginService{state: &menuPluginState{enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	server := navigationTestServer(t, filter.keep)
@@ -73,7 +108,7 @@ func TestNavigationMenuFilter(t *testing.T) {
 		want        []string
 	}{
 		{"administrator", "admin", []string{"host:system", "plugin:l3dp:orders-read", "plugin:other:page", "plugin:l3dp:materials-read"}},
-		{"merchant", "merchant", []string{shopMenuKey}},
+		{"merchant", "merchant", navigationMerchantKeys()},
 		{"ordinary account", "ordinary", []string{"host:system", "plugin:l3dp:orders-read", "plugin:other:page", "plugin:l3dp:materials-read"}},
 		{"failed identity", "failure", []string{}},
 		{"administrator after merchant", "admin", []string{"host:system", "plugin:l3dp:orders-read", "plugin:other:page", "plugin:l3dp:materials-read"}},
@@ -97,11 +132,11 @@ func TestNavigationMenuManagementPassThrough(t *testing.T) {
 		service = &menuIdentityService{}
 		filter  = &navigationMenuFilter{}
 	)
-	if err := filter.bind(service); err != nil {
+	if err := filter.bind(service, &menuPluginService{state: &menuPluginState{enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	server := navigationTestServer(t, filter.keep)
-	want := []string{"host:system", "plugin:l3dp:orders-read", shopMenuKey, "plugin:other:page", "plugin:l3dp:materials-read"}
+	want := navigationMenuKeys()
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/menu"},
 		{http.MethodGet, "/api/v1/menu/role/17"},
@@ -132,7 +167,7 @@ func TestNavigationMenuUnboundFailsClosed(t *testing.T) {
 // navigationTestMenus retains a deliberately mixed order from the host's already sorted menu query.
 func navigationTestMenus() []pluginhost.MenuDescriptor {
 	var menus []pluginhost.MenuDescriptor
-	for i, key := range []string{"host:system", "plugin:l3dp:orders-read", shopMenuKey, "plugin:other:page", "plugin:l3dp:materials-read"} {
+	for i, key := range navigationMenuKeys() {
 		menus = append(menus, pluginhost.NewMenuDescriptor(i+1, 0, key, "/"+key, "", "", key, menutype.Menu.String(), 1, 1))
 	}
 	return menus
@@ -197,7 +232,7 @@ func TestNavigationMenuPermissionPurposeSamePath(t *testing.T) {
 		service = &menuIdentityService{}
 		filter  = &navigationMenuFilter{}
 	)
-	if err := filter.bind(service); err != nil {
+	if err := filter.bind(service, &menuPluginService{state: &menuPluginState{enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	server := navigationTestServer(t, func(ctx context.Context, menu pluginhost.MenuDescriptor) (bool, error) {
@@ -209,5 +244,67 @@ func TestNavigationMenuPermissionPurposeSamePath(t *testing.T) {
 	}
 	if calls := service.calls.Load(); calls != 0 {
 		t.Fatalf("permission assembly queried identity %d times", calls)
+	}
+}
+
+// navigationMerchantKeys lists every independently granted merchant directory and page.
+func navigationMerchantKeys() []string {
+	return []string{"plugin:l3dp:shop-business", "plugin:l3dp:shop-orders", "plugin:l3dp:shop-settlements", "plugin:l3dp:my-shop", shopMenuKey, "plugin:l3dp:shop-qrcode", shopNoticeMenuKey}
+}
+
+// navigationMenuKeys mixes merchant and host entries while preserving deterministic source order.
+func navigationMenuKeys() []string {
+	keys := []string{"host:system", "plugin:l3dp:orders-read"}
+	keys = append(keys, navigationMerchantKeys()...)
+	return append(keys, "plugin:other:page", "plugin:l3dp:materials-read")
+}
+
+// TestNavigationNoticeState verifies owner disable/error hiding, recovery and one snapshot read per request.
+func TestNavigationNoticeState(t *testing.T) {
+	var (
+		accessService = &menuIdentityService{}
+		state         = &menuPluginState{enabled: true}
+		filter        = &navigationMenuFilter{}
+	)
+	if err := filter.bind(accessService, nil); err == nil {
+		t.Fatal("missing plugin capability accepted")
+	}
+	if err := filter.bind(accessService, &menuPluginService{}); err == nil {
+		t.Fatal("missing plugin state accepted")
+	}
+	if err := filter.bind(accessService, &menuPluginService{state: state}); err != nil {
+		t.Fatal(err)
+	}
+	server := navigationTestServer(t, filter.keep)
+	for _, tc := range []struct {
+		name            string
+		enabled, failed bool
+	}{
+		{"enabled", true, false}, {"disabled", false, false}, {"lookup failed", true, true}, {"restored", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state.enabled, state.failed = tc.enabled, tc.failed
+			before := state.calls.Load()
+			got := navigationTestRequest(t, server, http.MethodGet, navigationMenuPath, "merchant")
+			want := navigationMerchantKeys()
+			if !tc.enabled || tc.failed {
+				want = slices.DeleteFunc(want, func(key string) bool { return key == shopNoticeMenuKey })
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("navigation=%v, want %v", got, want)
+			}
+			if calls := state.calls.Load() - before; calls != 1 {
+				t.Fatalf("plugin state read %d times for a full menu list", calls)
+			}
+		})
+	}
+	before := state.calls.Load()
+	navigationTestRequest(t, server, http.MethodGet, navigationMenuPath, "admin")
+	navigationTestRequest(t, server, http.MethodGet, "/api/v1/menu", "merchant")
+	if state.calls.Load() != before {
+		t.Fatal("non-merchant navigation or grants queried notice state")
+	}
+	if isShopMenu("plugin:l3dp:shop-other") {
+		t.Fatal("unknown merchant-looking key accepted")
 	}
 }

@@ -46,12 +46,20 @@ func Landing(site, shopCode string) (string, error) {
 	return u.String(), nil
 }
 
-// Client builds the manifest-version asset destination; only server-issued handoff values may be supplied.
-func Client(version, shopCode, handoff string) (string, error) {
-	if !versionPattern.MatchString(version) || (shopCode != "" && !ValidShopCode(shopCode)) || len(handoff) > 128 || strings.ContainsAny(handoff, "\r\n") {
+// AssetBase returns only a validated manifest-version static resource prefix, never a business navigation destination.
+func AssetBase(version string) (string, error) {
+	if !versionPattern.MatchString(version) {
 		return "", domain.Invalid()
 	}
-	u := url.URL{Path: "/x-assets/l3dp/" + version + "/client/", Fragment: "/"}
+	return "/x-assets/l3dp/" + version + "/client/", nil
+}
+
+// Client builds the stable H5 destination; only server-issued handoff values may be supplied.
+func Client(shopCode, handoff string) (string, error) {
+	if (shopCode != "" && !ValidShopCode(shopCode)) || len(handoff) > 128 || strings.ContainsAny(handoff, "\r\n") {
+		return "", domain.Invalid()
+	}
+	u := url.URL{Path: "/x/l3dp/h5", Fragment: "/"}
 	q := make(url.Values)
 	if shopCode != "" {
 		q.Set("shopCode", shopCode)

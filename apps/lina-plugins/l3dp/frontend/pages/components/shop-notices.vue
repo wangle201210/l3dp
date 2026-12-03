@@ -80,7 +80,7 @@ function read(row: PublishedNotice) {
 </script>
 <template>
   <div class="l3dp-panel" data-testid="l3dp-shop-notices">
-    <Grid class="l3dp-grid" table-title="平台公告"
+    <Grid class="l3dp-grid" table-title=""
       ><template #type="{ row }"
         ><DictTag :dicts="types" :value="String(row.type)" /></template
       ><template #action="{ row }"

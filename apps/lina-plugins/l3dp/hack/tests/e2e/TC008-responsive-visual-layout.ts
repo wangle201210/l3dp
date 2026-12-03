@@ -1,3 +1,4 @@
+import { merchantMenuIds } from "../support/merchant-menu";
 import type {
   APIRequestContext,
   APIResponse,
@@ -15,23 +16,12 @@ import { l3dpPages } from "../pages/L3dpNavigationPage";
 import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 interface MenuNode {
+  path: string;
   id: number;
   perms: string;
   children?: MenuNode[];
 }
-function branch(
-  nodes: MenuNode[],
-  permission: string,
-  parents: number[] = [],
-): number[] {
-  for (const node of nodes) {
-    const current = [...parents, node.id];
-    if (node.perms === permission) return current;
-    const found = branch(node.children || [], permission, current);
-    if (found.length) return found;
-  }
-  return [];
-}
+
 async function success<T>(pending: Promise<APIResponse>): Promise<T> {
   const response = await pending;
   expect(response.ok()).toBeTruthy();
@@ -73,7 +63,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
     try {
       expect((await findPlugin(api, "l3dp"))?.enabled).toBeTruthy();
       const menus = await success<{ list: MenuNode[] }>(api.get("menu"));
-      const menuIds = branch(menus.list, "l3dp:shop:view");
+      const menuIds = merchantMenuIds(menus.list);
       expect(menuIds.length).toBeGreaterThan(0);
       roleId = (
         await success<{ id: number }>(
@@ -468,7 +458,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           true,
         ),
       });
-      await merchant.tab("结算与收益");
+      await merchant.goto("settlements");
       metrics.push({
         surface: "merchant-settlement-height-series",
         readings: await merchantVisual.viewportHeightSeries(
@@ -476,30 +466,27 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
           path.join(captures, `${stamp}-merchant-settlement-height`),
         ),
       });
-      await merchant.tab("客户订单");
+      await merchant.goto("orders");
       for (const width of [1440, 1280, 768, 639]) {
         await merchantPage.setViewportSize({ width, height: 960 });
-        await merchant.goto();
+        await merchant.goto("profile");
         await expect(
           merchant.shop.getByRole("heading", {
             name: merchantName,
             exact: true,
           }),
         ).toBeVisible();
-        await expect(merchant.informationToggle).toHaveAttribute(
-          "aria-expanded",
-          "false",
-        );
         await expect(
-          merchant.shop.getByText("接单码尚未生成", { exact: true }),
-        ).toBeHidden();
-        await expect(
-          merchant.shop.getByText("林女士", { exact: true }),
-        ).toBeHidden();
-        await merchant.information(true);
+          merchant.shop.locator(".ant-collapse, .ant-tabs"),
+        ).toHaveCount(0);
         await expect(
           merchant.shop.getByText("林女士", { exact: true }),
         ).toBeVisible();
+        await merchantVisual.pageBounds(merchant.shop);
+        await merchantVisual.capture(
+          path.join(captures, `${stamp}-merchant-profile-${width}.png`),
+        );
+        await merchant.goto("qrcode");
         await expect(
           merchant.shop.getByText("接单码尚未生成", { exact: true }),
         ).toBeVisible();
@@ -507,7 +494,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         await merchantVisual.capture(
           path.join(captures, `${stamp}-merchant-information-${width}.png`),
         );
-        await merchant.information(false);
+        await merchant.goto("orders");
         await expect(
           merchant.shop.getByText("林女士", { exact: true }),
         ).toBeHidden();
@@ -562,7 +549,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         await merchantVisual.capture(
           path.join(captures, `${stamp}-merchant-${width}-light.png`),
         );
-        await merchant.tab("结算与收益");
+        await merchant.goto("settlements");
         await expect(
           merchant.shop.getByText("¥80.00", { exact: true }).first(),
         ).toBeVisible();

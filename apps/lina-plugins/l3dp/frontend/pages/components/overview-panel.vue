@@ -65,7 +65,7 @@ const queues = [
 ] as const;
 function orders(status?: string, keyword?: string) {
   void router.push({
-    path: props.merchant ? "/l3dp/shop" : "/l3dp/orders",
+    path: props.merchant ? "/l3dp/shop/orders" : "/l3dp/orders",
     query: { status, keyword },
   });
 }

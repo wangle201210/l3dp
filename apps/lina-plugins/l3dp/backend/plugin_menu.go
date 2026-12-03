@@ -11,6 +11,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/net/ghttp"
 	"lina-core/pkg/logger"
+	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-core/pkg/plugin/pluginhost"
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
@@ -19,6 +20,7 @@ import (
 const (
 	navigationMenuPath = "/api/v1/menus/all"
 	shopMenuKey        = "plugin:l3dp:shop"
+	shopNoticeMenuKey  = "plugin:l3dp:shop-notices"
 )
 
 // navigationIdentityKey isolates this plugin's memo in the current GoFrame request.
@@ -26,25 +28,28 @@ type navigationIdentityKey struct{}
 
 // navigationIdentity retains both successful and failed reads for this request only.
 type navigationIdentity struct {
-	shop   bool
-	denied bool
+	shop          bool
+	denied        bool
+	noticeEnabled bool
 }
 
 // navigationMenuFilter holds only the shared startup-injected access service.
 // Its mutex protects runtime registration; business identity is never stored here.
 type navigationMenuFilter struct {
-	mu     sync.RWMutex
-	access access.Service
+	mu      sync.RWMutex
+	access  access.Service
+	plugins plugincap.Service
 }
 
 // bind publishes the already constructed shared access service during HTTP startup.
-func (f *navigationMenuFilter) bind(service access.Service) error {
-	if service == nil {
-		return gerror.New("l3dp navigation requires the shared access service")
+func (f *navigationMenuFilter) bind(service access.Service, plugins plugincap.Service) error {
+	if service == nil || plugins == nil || plugins.State() == nil {
+		return gerror.New("l3dp navigation requires shared access and plugin state services")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.access = service
+	f.plugins = plugins
 	return nil
 }
 
@@ -66,19 +71,34 @@ func (f *navigationMenuFilter) keep(ctx context.Context, menu pluginhost.MenuDes
 	if identity.denied || menu == nil {
 		return false, nil
 	}
+	merchantMenu := isShopMenu(menu.MenuKey())
 	if identity.shop {
-		return menu.MenuKey() == shopMenuKey, nil
+		return merchantMenu && (menu.MenuKey() != shopNoticeMenuKey || identity.noticeEnabled), nil
 	}
-	return menu.MenuKey() != shopMenuKey, nil
+	return !merchantMenu, nil
+}
+
+// isShopMenu matches only the two merchant groups and five declared business pages.
+func isShopMenu(key string) bool {
+	switch key {
+	case "plugin:l3dp:shop-business", "plugin:l3dp:my-shop", shopMenuKey,
+		"plugin:l3dp:shop-orders", "plugin:l3dp:shop-settlements", "plugin:l3dp:shop-qrcode", shopNoticeMenuKey:
+		return true
+	default:
+		return false
+	}
 }
 
 // identity delegates to the business-owned mapping read without permission checks.
 // Callback errors are converted to an explicit deny because the host otherwise skips failed filters.
 func (f *navigationMenuFilter) identity(ctx context.Context) *navigationIdentity {
 	f.mu.RLock()
-	service := f.access
+	var (
+		service = f.access
+		plugins = f.plugins
+	)
 	f.mu.RUnlock()
-	if service == nil {
+	if service == nil || plugins == nil {
 		logger.Warning(ctx, "l3dp navigation identity is unavailable")
 		return &navigationIdentity{denied: true}
 	}
@@ -87,5 +107,15 @@ func (f *navigationMenuFilter) identity(ctx context.Context) *navigationIdentity
 		logger.Warningf(ctx, "l3dp navigation identity lookup failed: %v", err)
 		return &navigationIdentity{denied: true}
 	}
-	return &navigationIdentity{shop: shop}
+	identity := &navigationIdentity{shop: shop}
+	if !shop {
+		return identity
+	}
+	enabled, err := plugins.State().IsProviderEnabled(ctx, plugincap.PluginID("linapro-content-notice"))
+	if err != nil {
+		logger.Warningf(ctx, "l3dp notice navigation state lookup failed: %v", err)
+		return identity
+	}
+	identity.noticeEnabled = enabled
+	return identity
 }

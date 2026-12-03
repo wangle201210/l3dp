@@ -1,3 +1,4 @@
+import { merchantMenuIds } from "../support/merchant-menu";
 import type {
   APIRequestContext,
   APIResponse,
@@ -16,6 +17,7 @@ import { L3dpNavigationPage } from "../pages/L3dpNavigationPage";
 import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 interface MenuNode {
+  path: string;
   id: number;
   perms: string;
   children?: MenuNode[];
@@ -74,8 +76,8 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       const noticeState = await findPlugin(api, "linapro-content-notice");
       expect(noticeState?.enabled).toBeTruthy();
       const menus = (await (await api.get("menu")).json()).data.list;
-      const menuIds = menuBranch(menus, "l3dp:shop:view");
-      expect(menuIds.length).toBeGreaterThan(0);
+      const menuIds = merchantMenuIds(menus);
+      expect(menuIds).toHaveLength(7);
       const role = await (
         await api.post("role", {
           data: {
@@ -229,8 +231,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       expect(info.permissions).not.toContain("system:notice:query");
       const merchantRoutes = (await (await userApi.get("menus/all")).json())
         .data.list;
-      expect(merchantRoutes).toHaveLength(1);
-      expect(merchantRoutes[0].path).toBe("/l3dp/shop");
+      expect(merchantRoutes.map((node: MenuNode) => node.path)).toEqual([
+        "/l3dp-shop-business",
+        "/l3dp-my-shop",
+      ]);
       const ownShop = await (
         await userApi.get(pluginApiPath("l3dp", "shop"), {
           params: { shopId: otherShopId },
@@ -305,32 +309,21 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       const ui = new L3dpMerchantPage(page);
       await ui.login(`merchant_${stamp}`, "E2eMerchant123");
       const sidebar = new MainLayout(page).sidebar;
-      await expect(sidebar.getByRole("menuitem")).toHaveCount(1);
-      await expect(
-        sidebar.getByRole("menuitem", { name: "我的打印店", exact: true }),
-      ).toBeVisible();
+      for (const group of ["门店业务", "我的门店"])
+        await expect(sidebar.getByText(group, { exact: true })).toBeVisible();
       await new L3dpNavigationPage(page).denied("orders");
-      await ui.goto();
+      await ui.goto("profile");
       await expect(
         ui.shop.getByRole("heading", { name, exact: true }),
       ).toBeVisible();
-      await expect(ui.informationToggle).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      await expect(
-        ui.shop.getByText("本店联系人", { exact: true }),
-      ).toBeHidden();
-      await expect(
-        ui.shop.getByText("接单码尚未生成", { exact: true }),
-      ).toBeHidden();
-      await ui.information(true);
+      await expect(ui.shop.locator(".ant-collapse, .ant-tabs")).toHaveCount(0);
       await expect(
         ui.shop.getByText("本店联系人", { exact: true }),
       ).toBeVisible();
       await expect(
         ui.shop.getByText("本店资料地址", { exact: true }),
       ).toBeVisible();
+      await ui.goto("qrcode");
       await expect(
         ui.shop.getByText("接单码尚未生成", { exact: true }),
       ).toBeVisible();
@@ -342,7 +335,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         fullPage: false,
         animations: "disabled",
       });
-      await ui.information(false);
+      await ui.goto("orders");
       await expect(
         ui.shop.getByText("本店联系人", { exact: true }),
       ).toBeHidden();
@@ -372,7 +365,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
           detail.getByRole("button", { name: button, exact: true }),
         ).toHaveCount(0);
       await ui.close();
-      await ui.tab("结算与收益");
+      await ui.goto("settlements");
       await expect(
         ui.shop.getByText("¥10.00", { exact: true }).first(),
       ).toBeVisible();
@@ -455,7 +448,7 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         fullPage: false,
         animations: "disabled",
       });
-      await ui.tab("平台公告");
+      await ui.goto("notices");
       await expect(
         ui.shop.getByText(`商户只读公告${stamp}`, { exact: true }).first(),
       ).toBeVisible();
@@ -481,10 +474,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       const disabled = await api.put("plugins/linapro-content-notice/disable");
       expect((await disabled.json()).code).toBe(0);
       noticeDisabled = true;
-      await ui.goto();
-      await expect(
-        ui.shop.getByRole("tab", { name: "平台公告", exact: true }),
-      ).toHaveCount(0);
+      await ui.goto("profile");
+      await expect(sidebar.getByText("平台公告", { exact: true })).toHaveCount(
+        0,
+      );
       await page.screenshot({
         path: path.join(captures, `${stamp}-merchant-notice-disabled.png`),
         fullPage: true,
@@ -493,9 +486,9 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
       const enabled = await api.put("plugins/linapro-content-notice/enable");
       expect((await enabled.json()).code).toBe(0);
       noticeDisabled = false;
-      await ui.goto();
+      await ui.goto("profile");
       await expect(
-        ui.shop.getByRole("tab", { name: "平台公告", exact: true }),
+        sidebar.getByText("平台公告", { exact: true }),
       ).toBeVisible();
 
       // Erroneous platform-role grants must not turn a mapped merchant into a dual identity.
@@ -556,8 +549,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         expect((await revisionChanged.json()).code).toBe(0);
         const mixedRoutes = (await (await conflictAPI.get("menus/all")).json())
           .data.list;
-        expect(mixedRoutes).toHaveLength(1);
-        expect(mixedRoutes[0].path).toBe("/l3dp/shop");
+        expect(mixedRoutes.map((node: MenuNode) => node.path)).toEqual([
+          "/l3dp-shop-business",
+          "/l3dp-my-shop",
+        ]);
         const mixedInfo = (await (await conflictAPI.get("user/info")).json())
           .data;
         expect(mixedInfo.permissions).toEqual(

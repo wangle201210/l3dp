@@ -122,14 +122,20 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
       expect(dashboard.generatedAt).toBeGreaterThan(0);
       expect(dashboard.timeZone).toBe("Asia/Shanghai");
       await nav.goto("orders");
-      await expect(
-        nav.sidebar.getByText("我的打印店", { exact: true }),
-      ).toHaveCount(0);
+      for (const group of ["门店业务", "我的门店"])
+        await expect(nav.sidebar.getByText(group, { exact: true })).toHaveCount(
+          0,
+        );
       const adminRoutes = await success<{ list: MenuNode[] }>(
         api.get("menus/all"),
       );
       expect(
-        flatten(adminRoutes.list).some((menu) => menu.path === "/l3dp/shop"),
+        flatten(adminRoutes.list).some(
+          (menu) =>
+            menu.path === "/l3dp/shop" ||
+            menu.path.startsWith("/l3dp/shop/") ||
+            ["/l3dp-shop-business", "/l3dp-my-shop"].includes(menu.path),
+        ),
       ).toBe(false);
       const ownBusinessRequests: string[] = [];
       const trackOwnedRequest = (request: Request) => {
@@ -144,7 +150,7 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
       try {
         await adminPage.goto(workspacePath("/l3dp/shop"));
         await waitForRouteReady(adminPage);
-        await expect(adminPage.getByTestId("l3dp-my-shop")).toHaveCount(0);
+        await expect(adminPage.locator(".l3dp-my-shop")).toHaveCount(0);
         expect(
           ownBusinessRequests,
           "管理员直达商户URL也不加载本店业务API",

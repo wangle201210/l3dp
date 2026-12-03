@@ -96,7 +96,7 @@ func (s *serviceImpl) Callback(ctx context.Context, code, state, cookie string) 
 	if json.Unmarshal(data, &saved) != nil || saved.Expires <= s.now().Unix() || saved.Expires > s.now().Add(10*time.Minute).Unix() || !hmac.Equal([]byte(saved.Nonce), []byte(state)) || (saved.ShopCode != "" && !h5url.ValidShopCode(saved.ShopCode)) {
 		return "", domain.Denied()
 	}
-	if _, err = h5url.Client(s.config.AssetVersion, saved.ShopCode, ""); err != nil {
+	if _, err = h5url.Client(saved.ShopCode, ""); err != nil {
 		return "", err
 	}
 	session, err := s.exchange(ctx, code)
@@ -110,12 +110,7 @@ func (s *serviceImpl) Callback(ctx context.Context, code, state, cookie string) 
 	if handoff == "" {
 		return "", domain.Unavailable(nil)
 	}
-	return h5url.Client(s.config.AssetVersion, saved.ShopCode, handoff)
-}
-
-// Landing accepts only the bounded shop code and never a return/redirect URL.
-func (s *serviceImpl) Landing(_ context.Context, shopCode string) (string, error) {
-	return h5url.Client(s.config.AssetVersion, shopCode, "")
+	return h5url.Client(saved.ShopCode, handoff)
 }
 
 // ClearCookie uses the configured origin to support loopback development without trusting request headers.
@@ -127,9 +122,9 @@ func (s *serviceImpl) ClearCookie(_ context.Context) *http.Cookie {
 	return &http.Cookie{Name: StateCookieName, Path: cookiePath, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)}
 }
 
-// FailureURL returns a fixed same-origin asset path without provider messages or account identifiers.
+// FailureURL returns the stable same-origin H5 path without provider messages or account identifiers.
 func (s *serviceImpl) FailureURL(_ context.Context, cause error) (string, error) {
-	destination, err := h5url.Client(s.config.AssetVersion, "", "")
+	destination, err := h5url.Client("", "")
 	if err != nil {
 		return "", err
 	}
