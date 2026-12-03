@@ -6,7 +6,7 @@ All five accepted source extensions (`stl`, `obj`, `3mf`, `stp`, `step`) use one
 
 ## Build and deploy
 
-Prepare a separate checkout of the pinned SDK with its native dependencies according to its upstream README. The SDK checkout and generated native artifacts remain outside the delivered plugin source tree; do not modify the SDK module cache. On the currently verified macOS ARM64 environment the pinned native artifacts were reused from an existing identical SDK checkout and its full tests rerun successfully. The upstream dependency setup also supports macOS x86_64 and Linux x86_64, but those platforms have not been executed here. Windows native linking is currently unsupported by the pinned SDK and this builder rejects it explicitly.
+Prepare a separate checkout of the pinned SDK with its native dependencies according to its upstream README. The SDK checkout and generated native artifacts remain outside the delivered plugin source tree; do not modify the SDK module cache. On the currently verified macOS ARM64 environment the pinned native artifacts were reused from an existing identical SDK checkout and its full tests rerun successfully. The upstream dependency setup also supports macOS x86_64 and Linux x86_64. Linux AMD64 has been verified in the container image build; macOS x86_64 remains unverified. Windows native linking is currently unsupported by the pinned SDK and this builder rejects it explicitly.
 
 From the repository root, run the plugin-owned Go build tool with an explicitly prepared absolute checkout path:
 

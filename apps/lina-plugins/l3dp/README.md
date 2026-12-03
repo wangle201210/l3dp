@@ -52,7 +52,7 @@ All five source extensions require the [SDK geometry worker](geometry/README.md)
 GOWORK=off go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D -output .runtime/geometry-worker/l3dp-geometry
 ```
 
-Deploy the whole output directory, including adjacent native libraries and notices. The worker requires `Go 1.26+`, `CGO`, `Gmsh 4.15.2`/`OpenCASCADE` and `Manifold 3.3.2`; it does not alter the host's `Go 1.25` module. Native execution was verified on macOS ARM64; other upstream-supported platforms still need their own validation, and the pinned SDK does not support Windows native linking. STL/OBJ explicitly use millimeters; 3MF/STEP honor source units. Union volume describes solid geometry, not slicer infill/support consumption. No alternate native/Python parsing path is retained.
+Deploy the whole output directory, including adjacent native libraries and notices. The worker requires `Go 1.26+`, `CGO`, `Gmsh 4.15.2`/`OpenCASCADE` and `Manifold 3.3.2`; it does not alter the host's `Go 1.25` module. Native execution was verified on macOS ARM64 and in Linux AMD64 containers; other upstream-supported platforms still need their own validation, and the pinned SDK does not support Windows native linking. STL/OBJ explicitly use millimeters; 3MF/STEP honor source units. Union volume describes solid geometry, not slicer infill/support consumption. No alternate native/Python parsing path is retained.
 
 Backend tests use the isolated `l3dp_test` database on port `55494` by default; override `L3DP_TEST_DATABASE` for another dedicated test database and install its schema first. Fixtures roll back. Set `L3DP_GEOMETRY_WORKER` to include real process-dependent tests; otherwise those tests explicitly skip.
 
@@ -85,3 +85,15 @@ Run `make build dir=apps/lina-plugins/l3dp` before `make dev` to generate embedd
 Open `http://127.0.0.1:15667/x/l3dp/h5` (or core port `19120`). Merchant links append `?shopCode=YOUR_CODE`. The stable entry directly returns HTML. Navigation, refresh and OAuth returns keep `/x/l3dp/h5` in the address bar; only script/style resources use official versioned URLs. No HTML base element redirects fragment anchors. Merchant QR codes use the same stable entry. Configure `h5.siteUrl` with the deployed public origin; HTTPS is required outside local development.
 
 Inside WeChat the client offers public-account web OAuth and manual switching to host account login/registration; users can switch back to WeChat login. OAuth exchanges a one-time official handoff for host tokens. Outside WeChat the client uses host account login/registration. Both paths require explicit printing registration confirmation. The My page keeps identity, precise order-status totals and service links; nickname editing and sign-out live at `#/profile`. Status cards open orders with the matching existing status filter; invalid filter values fall back to all orders. Payments use Sanrun WeChat QR or Alipay web without requiring a public-account payer identity; displaying a QR code or returning from a redirect never declares success. See the [Sanrun integration guide](../../../三润支付接入.md). Live credentials, authorized domains and real payment validation remain deployment prerequisites. See the [H5 integration guide](../../../H5客户端接入.md).
+
+
+## GitHub container image
+
+The `L3DP Image` workflow builds `linux/amd64` on GitHub Actions and publishes `ghcr.io/wangle201210/l3dp:latest` plus a `sha-<commit>` tag. It runs on relevant `main` pushes or manual dispatch, uses the official `make image.build` entry, and authenticates to GHCR with the workflow token. It does not run browser E2E tests. The plugin-owned [Dockerfile](hack/docker/Dockerfile) packages the host, production admin/H5 assets, pinned SDK worker, native libraries and license notices in a Debian runtime; it does not include local deployment credentials.
+
+```text
+gh workflow run l3dp-image.yml --ref main --repo wangle201210/l3dp
+docker pull --platform linux/amd64 ghcr.io/wangle201210/l3dp:latest
+```
+
+The container listens on `9120`. Mount your host configuration under `GF_GCFG_PATH` and the plugin configuration at `<GF_GCFG_PATH>/plugins/l3dp/config.yaml`; retain `model.workerCommand: ["/opt/l3dp/geometry/l3dp-geometry"]`. Configure PostgreSQL and initialize the chosen database with the official `init --confirm=init` command before starting the HTTP service. Image defaults enable external login, published announcements and `l3dp` without mock data. Payment/SF credentials, public callback URLs and the JWT secret remain deployment configuration. New GHCR packages may require an authenticated pull according to their package visibility.

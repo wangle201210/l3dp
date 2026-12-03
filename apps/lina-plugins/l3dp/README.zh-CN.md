@@ -52,7 +52,7 @@ make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 GOWORK=off go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D -output .runtime/geometry-worker/l3dp-geometry
 ```
 
-部署整个输出目录，包括相邻原生库和许可说明。Worker依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，不改变宿主`Go 1.25`模块。原生执行已在`macOS ARM64`验证；上游支持的其他平台仍需各自验证，固定SDK不支持`Windows`原生链接。`STL/OBJ`明确按毫米，`3MF/STEP`尊重源单位；并集体积表达实心几何，不等于切片填充、支撑耗材，不保留另一条原生或`Python`解析路径。
+部署整个输出目录，包括相邻原生库和许可说明。Worker依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，不改变宿主`Go 1.25`模块。原生执行已在`macOS ARM64`与`Linux AMD64`容器验证；上游支持的其他平台仍需各自验证，固定SDK不支持`Windows`原生链接。`STL/OBJ`明确按毫米，`3MF/STEP`尊重源单位；并集体积表达实心几何，不等于切片填充、支撑耗材，不保留另一条原生或`Python`解析路径。
 
 后端测试默认使用端口`55494`的独立`l3dp_test`数据库，也可通过`L3DP_TEST_DATABASE`指定其他独立测试库，运行前须先安装结构；测试数据回滚清理。`L3DP_GEOMETRY_WORKER`指定真实进程以执行几何集成测试；未配置时这些进程相关测试会明确跳过。
 
@@ -85,3 +85,15 @@ L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/
 本地打开`http://127.0.0.1:15667/x/l3dp/h5`，也可使用后端`19120`端口；商户链接附加`?shopCode=商户编码`。稳定入口直接返回HTML，导航、刷新和OAuth返回的地址栏保持`/x/l3dp/h5`，仅脚本和样式使用官方版本资源地址，不注入会改变片段锚点基址的`base`；二维码也使用同一稳定入口。部署配置`h5.siteUrl`为对外站点，非本机环境要求HTTPS。
 
 微信内默认提供公众号网页授权，也可手动切换宿主账号登录／注册及切回微信登录；网页授权通过官方一次性交接码获取宿主会话。微信外复用宿主账号登录／注册，两种路径均须主动确认打印业务注册。“我的”保留身份、精确订单状态数量与服务入口，昵称维护及退出位于`#/profile`；状态卡片带入既有对应筛选，非法状态退回全部订单。支付使用三润微信扫码或支付宝网页，不要求公众号支付身份；二维码展示和跳转均不能声明成功，详见[三润接入](../../../三润支付接入.md)。正式凭证、授权域名及真实资金验证仍是部署前提，见[H5接入说明](../../../H5客户端接入.md)。
+
+
+## GitHub容器镜像
+
+`L3DP Image`工作流在`GitHub Actions`上构建`linux/amd64`，发布`ghcr.io/wangle201210/l3dp:latest`及`sha-<commit>`标签。相关`main`提交或手动触发均可执行，沿用官方`make image.build`入口，以工作流令牌登录`GHCR`，不运行浏览器`E2E`。插件自有[Dockerfile](hack/docker/Dockerfile)将宿主、生产管理端／H5资源、固定版本SDK解析进程、原生库和许可说明打入`Debian`运行镜像，不包含本地部署凭据。
+
+```text
+gh workflow run l3dp-image.yml --ref main --repo wangle201210/l3dp
+docker pull --platform linux/amd64 ghcr.io/wangle201210/l3dp:latest
+```
+
+容器监听`9120`。将宿主配置挂载到`GF_GCFG_PATH`，插件配置放在`<GF_GCFG_PATH>/plugins/l3dp/config.yaml`，保留`model.workerCommand: ["/opt/l3dp/geometry/l3dp-geometry"]`。配置`PostgreSQL`后，通过官方`init --confirm=init`命令初始化选定数据库，再启动HTTP服务。镜像默认启用外部登录、已发布公告与`l3dp`，不加载演示数据。支付／顺丰凭据、公网回调地址与`JWT`密钥仍由部署配置提供。新建`GHCR`包是否需要登录拉取，取决于该包的可见性设置。
