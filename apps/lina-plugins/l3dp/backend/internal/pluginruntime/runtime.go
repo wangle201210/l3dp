@@ -24,6 +24,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/pricing"
 	"lina-plugin-l3dp/backend/internal/service/shopcode"
 	"lina-plugin-l3dp/backend/internal/service/support"
+	"lina-plugin-l3dp/backend/internal/service/waybills"
 	"lina-plugin-l3dp/backend/internal/service/wxauth"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
@@ -44,6 +45,7 @@ type Runtime struct {
 	Protocol  integration.Service
 	Insight   insight.Service
 	Pricing   pricing.Service
+	Waybills  waybills.Service
 }
 
 var (
@@ -58,8 +60,8 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if shared != nil {
 		return shared, nil
 	}
-	if h == nil || h.BizCtx() == nil || h.Auth() == nil || h.Auth().Authz() == nil || h.Auth().ExternalLogin() == nil || h.Users() == nil || h.Files() == nil || h.Storage() == nil || h.Cache() == nil || h.Lock() == nil || h.Plugins() == nil {
-		return nil, gerror.New("l3dp requires official context, authorization, external login, users, files, storage, cache, lock and plugin governance")
+	if err := validateHost(h); err != nil {
+		return nil, err
 	}
 	cfg := h.Plugins().Config()
 	if cfg == nil {
@@ -121,6 +123,10 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	labels, err := waybills.New(l, h.Storage(), h.Lock())
+	if err != nil {
+		return nil, err
+	}
 	s, err := support.New(a, h.Users())
 	if err != nil {
 		return nil, err
@@ -151,8 +157,16 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared = &Runtime{Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Support: s, Codes: q, Login: w, Protocol: remote}
+	shared = &Runtime{Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
 	return shared, nil
+}
+
+// validateHost checks the startup capability graph before Resolve constructs any business service.
+func validateHost(h capability.Services) error {
+	if h == nil || h.BizCtx() == nil || h.Auth() == nil || h.Auth().Authz() == nil || h.Auth().ExternalLogin() == nil || h.Users() == nil || h.Files() == nil || h.Storage() == nil || h.Cache() == nil || h.Lock() == nil || h.Plugins() == nil {
+		return gerror.New("l3dp requires official context, authorization, external login, users, files, storage, cache, lock and plugin governance")
+	}
+	return nil
 }
 
 // readProtocol reads deployment values through the official plugin config owner.

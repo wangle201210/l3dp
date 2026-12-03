@@ -58,6 +58,16 @@ type ShipmentResult = protocol.ShipmentResult
 // ShipmentEvent defines actual courier route event.
 type ShipmentEvent = protocol.ShipmentEvent
 
+// WaybillDocument contains verified PDF bytes and opaque SF metadata; callers own shipment authorization and persistence.
+type WaybillDocument = protocol.WaybillDocument
+
+const (
+	// MaxWaybillBytes bounds one decoded SF cloud-print PDF.
+	MaxWaybillBytes = protocol.MaxWaybillBytes
+	// MaxWaybillCallbackBytes bounds the raw URL-encoded cloud-print callback body before parsing.
+	MaxWaybillCallbackBytes = protocol.MaxWaybillCallbackBytes
+)
+
 // Service performs one bounded remote operation; callers own persisted retries and local transactional state.
 type Service interface {
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
@@ -84,6 +94,9 @@ type Service interface {
 	VerifyRefund(context.Context, http.Header, []byte) (RefundResult, error)
 	// VerifyShipment rejects unverified SF pushes: public RoutePushService has no universally specified signature contract.
 	VerifyShipment(context.Context, http.Header, []byte) (ShipmentResult, error)
+	// VerifyWaybill verifies the configured SF checkword digest and bounded PDF, rejecting malformed input without exposing it.
+	// The caller must authorize the signed waybill, persist idempotently and acknowledge only after persistence succeeds.
+	VerifyWaybill(context.Context, http.Header, []byte) (WaybillDocument, error)
 }
 
 // serviceImpl binds the private protocol client to the stable business-facing service without duplicating protocol state.

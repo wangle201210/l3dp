@@ -12,6 +12,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/waybills"
 	"net/http"
 )
 
@@ -28,16 +29,23 @@ type protocolHandlers struct {
 	remote    integration.Service
 	payments  payment.Service
 	shipments logistics.Service
+	waybills  waybills.Service
 }
 
 // registerProtocolRoutes keeps provider acknowledgements outside the host JSON-envelope middleware.
-func registerProtocolRoutes(routes pluginhost.RouteRegistrar, remote integration.Service, payments payment.Service, shipments logistics.Service) {
+func registerProtocolRoutes(routes pluginhost.RouteRegistrar, remote integration.Service, payments payment.Service, shipments logistics.Service, labels waybills.Service) {
 	m := routes.Middlewares()
-	h := protocolHandlers{remote: remote, payments: payments, shipments: shipments}
+	h := protocolHandlers{remote: remote, payments: payments, shipments: shipments, waybills: labels}
 	routes.Group(routes.APIPrefix()+"/api/v1", func(g pluginhost.RouteGroup) {
 		g.Middleware(m.NeverDoneCtx(), m.Ctx(), m.CORS(), m.RequestBodyLimit())
 		g.POST("/callbacks/sanrun", h.sanrun)
 		g.POST("/callbacks/sf", h.shipment)
+	})
+	// Cloud-print forms have their own strict 24MiB transport limit; the host's default form limit is 8MiB.
+	// Keep the existing payment and route callbacks on their smaller original budgets.
+	routes.Group(routes.APIPrefix()+"/api/v1", func(g pluginhost.RouteGroup) {
+		g.Middleware(m.NeverDoneCtx(), m.Ctx())
+		g.POST("/callbacks/sf-waybills", h.waybill)
 	})
 }
 

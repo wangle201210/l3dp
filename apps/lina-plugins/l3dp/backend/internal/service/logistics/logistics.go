@@ -54,6 +54,9 @@ type Service interface {
 	Create(context.Context, int64, Request) (Shipment, error)
 	// Get returns only a route-authorized order's latest shipment and routes.
 	Get(context.Context, int64, ordering.View) (Detail, error)
+	// ResolveWaybill matches a carrier-authenticated callback to exactly one local shipment.
+	// It is a system-only correlation seam for verified input, never an unauthenticated read API; absent or ambiguous ownership is rejected.
+	ResolveWaybill(context.Context, string) (int64, error)
 	// Retry queries the original request before attempting create with that same number.
 	Retry(context.Context, int64) (Shipment, error)
 	// Cancel releases the active request only after authenticated provider cancellation or confirmed nonacceptance.

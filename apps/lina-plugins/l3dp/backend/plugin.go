@@ -17,6 +17,7 @@ import (
 	paymentctrl "lina-plugin-l3dp/backend/internal/controller/payment"
 	pricingctrl "lina-plugin-l3dp/backend/internal/controller/pricing"
 	supportctrl "lina-plugin-l3dp/backend/internal/controller/support"
+	waybillctrl "lina-plugin-l3dp/backend/internal/controller/waybills"
 	loginctrl "lina-plugin-l3dp/backend/internal/controller/wxauth"
 	"lina-plugin-l3dp/backend/internal/pluginruntime"
 	"lina-plugin-l3dp/backend/internal/service/cron"
@@ -87,6 +88,10 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err != nil {
 		return err
 	}
+	waybills, err := waybillctrl.NewV1(app.Waybills)
+	if err != nil {
+		return err
+	}
 	support, err := supportctrl.NewV1(app.Support)
 	if err != nil {
 		return err
@@ -117,11 +122,11 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 			g.Bind(login)
 			g.Group("/", func(protected pluginhost.RouteGroup) {
 				protected.Middleware(middleware.Auth(), middleware.Tenancy(), middleware.Permission())
-				protected.Bind(controller, models, orders, finance, payments, logistics, support, insights, prices)
+				protected.Bind(controller, models, orders, finance, payments, logistics, waybills, support, insights, prices)
 			})
 		})
 	})
-	registerProtocolRoutes(routes, app.Protocol, app.Payment, app.Logistics)
+	registerProtocolRoutes(routes, app.Protocol, app.Payment, app.Logistics, app.Waybills)
 	if err := routes.Err(); err != nil {
 		return err
 	}
