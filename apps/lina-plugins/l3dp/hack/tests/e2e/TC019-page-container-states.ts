@@ -44,13 +44,13 @@ async function success<T>(pending: Promise<APIResponse>): Promise<T> {
 }
 function branch(
   nodes: MenuNode[],
-  permission: string,
+  routePath: string,
   parents: number[] = [],
 ): number[] {
   for (const node of nodes) {
     const here = [...parents, node.id];
-    if (node.perms === permission) return here;
-    const found = branch(node.children || [], permission, here);
+    if (node.path === routePath) return here;
+    const found = branch(node.children || [], routePath, here);
     if (found.length) return found;
   }
   return [];
@@ -114,7 +114,7 @@ function output(stamp: number, name: string) {
 }
 
 test.describe("TC-19 管理页面状态与父容器布局", () => {
-  test("TC-19a~c: 九页面真实有数据及只读压力投影下外框、分页、空态和展开筛选", async ({
+  test("TC-19a~c: 十页面真实有数据及只读压力投影下外框、分页、空态和展开筛选", async ({
     adminPage,
   }) => {
     test.setTimeout(360000);
@@ -210,29 +210,6 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
           await release();
         }
       }
-      // Both support domains have independent grid instances and lazy tab mounting.
-      const reviewPath = pluginApiPath("l3dp", "platform/reviews"),
-        reviews = await success<ListData>(api.get(reviewPath));
-      const release = await ui.readProjection(
-        reviewPath,
-        pressure(reviews, "support"),
-      );
-      try {
-        await adminPage.setViewportSize({ width: 768, height: 960 });
-        await ui.goto("support");
-        await ui.expandedSidebar();
-        await ui.tab("订单评价");
-        await ui.expectRows(ui.panel("support"), 10);
-        evidence.push({
-          width: 768,
-          section: "support/reviews",
-          state: "render-only-long-87-rows",
-          ...(await ui.inspect(ui.panel("support"))),
-        });
-        await ui.capture(output(stamp, "reviews-768-long-pager.png"));
-      } finally {
-        await release();
-      }
       const snapshot = await success<Row>(api.get(apiPath("overview"))),
         pending = snapshot.pending as Row;
       const zero = {
@@ -268,6 +245,7 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
       };
       const restoreZero = await ui.readProjection(apiPath("overview"), zero);
       try {
+        await adminPage.setViewportSize({ width: 768, height: 960 });
         await ui.goto("overview");
         await ui.expandedSidebar();
         evidence.push({
@@ -281,7 +259,12 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
         await restoreZero();
       }
       await ui.visual.theme("dark");
-      for (const section of ["overview", "orders", "support"] as const) {
+      for (const section of [
+        "overview",
+        "orders",
+        "support",
+        "reviews",
+      ] as const) {
         await ui.goto(section);
         await ui.expandedSidebar();
         evidence.push({
@@ -309,7 +292,7 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
     }
   });
 
-  test("TC-19d: 真实只读平台角色的九页面和计价原生只读字段，不伪造权限", async ({
+  test("TC-19d: 真实只读平台角色的十页面和计价原生只读字段，不伪造权限", async ({
     browser,
   }) => {
     test.setTimeout(180000);
@@ -327,9 +310,7 @@ test.describe("TC-19 管理页面状态与父容器布局", () => {
       const menus = await success<{ list: MenuNode[] }>(api.get("menu"));
       const menuIds = [
         ...new Set(
-          sections.flatMap((section) =>
-            branch(menus.list, l3dpPages[section].permission),
-          ),
+          sections.flatMap((section) => branch(menus.list, `/l3dp/${section}`)),
         ),
       ];
       expect(menuIds.length).toBeGreaterThan(8);

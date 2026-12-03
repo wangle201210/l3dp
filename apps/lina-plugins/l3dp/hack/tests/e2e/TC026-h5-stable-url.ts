@@ -110,6 +110,9 @@ test.describe("TC-26 H5稳定页面URL", () => {
       await ui.reloadPage("support");
       await ui.homeLink();
       await ui.nav("mine");
+      await ui.nav("profile");
+      navigation.push(await ui.stableURL("profile"));
+      await ui.reloadPage("profile");
       await ui.logout();
       await ui.reloadPage("home");
       navigation.push(await ui.stableURL("home"));

@@ -1,6 +1,6 @@
 id: l3dp
 name: 速立印
-version: v0.7.0
+version: v0.8.0
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -200,13 +200,22 @@ menus:
   perms: l3dp:finance:pay
 - key: plugin:l3dp:support-read
   parent_key: plugin:l3dp:platform
-  name: 客服与评价
+  name: 客服工单
   type: M
   perms: l3dp:support:read
   path: /l3dp/support
   component: system/plugin/dynamic-page
   icon: lucide:messages-square
   sort: 7
+- key: plugin:l3dp:reviews-read
+  parent_key: plugin:l3dp:platform
+  name: 订单评价
+  type: M
+  perms: l3dp:support:read
+  path: /l3dp/reviews
+  component: system/plugin/dynamic-page
+  icon: lucide:star
+  sort: 8
 - key: plugin:l3dp:support-write
   parent_key: plugin:l3dp:support-read
   name: 处理客服与评价

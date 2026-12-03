@@ -77,6 +77,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
             ).nickname,
         )
         .toBe(`H5新昵称${fixture.stamp}`);
+      await ui.backToMine();
       await ui.nav("address");
       await ui.address({
         name: "H5收件人",
@@ -130,7 +131,8 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
         ).items,
       ).toHaveLength(0);
       await ui.nav("mine");
-      await ui.item("logout").click();
+      await ui.nav("profile");
+      await ui.logout();
       await expect(
         page.getByRole("button", { name: "登录 / 注册", exact: true }),
       ).toBeVisible();

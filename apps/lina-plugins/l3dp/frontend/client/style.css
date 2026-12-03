@@ -608,11 +608,6 @@ a:focus-visible {
   font-size: 12px;
   margin: 0;
 }
-.mine-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 20px;
-}
 .notice-body {
   border: 0;
   width: 100%;
@@ -921,8 +916,7 @@ a:focus-visible {
     font-size: 12px;
   }
   .checkout-grid,
-  .detail-grid,
-  .mine-grid {
+  .detail-grid {
     grid-template-columns: 1fr;
     gap: 0;
   }

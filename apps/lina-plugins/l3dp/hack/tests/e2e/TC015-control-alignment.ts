@@ -161,7 +161,9 @@ test.describe("TC-15 H5原生控件内容垂直对齐", () => {
           // Never invoke the payment action: this case verifies controls, not live financial integration.
           await audit("order", "detail-payment");
           await ui.nav("mine");
-          await audit("mine", "profile-save");
+          await ui.nav("profile");
+          await audit("profile", "profile-save");
+          await ui.backToMine();
           await ui.nav("address");
           await audit("address", "address-add");
           await ui.openAddressForm();

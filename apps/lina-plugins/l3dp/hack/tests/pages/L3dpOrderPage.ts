@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { waitForDialogReady } from "@host-tests/support/ui";
 
 import { L3dpNavigationPage } from "./L3dpNavigationPage";
+import { L3dpReviewsPage } from "./L3dpReviewsPage";
 
 export class L3dpOrderPage {
   constructor(readonly page: Page) {}
@@ -59,19 +60,8 @@ export class L3dpOrderPage {
   }
   async moderateReview(id: number, reply: string) {
     await this.detail.getByRole("button", { name: /取\s*消/ }).click();
-    await new L3dpNavigationPage(this.page).goto("support");
-    await this.page.getByRole("tab", { name: "订单评价", exact: true }).click();
-    await this.page
-      .getByTestId(`l3dp-review-edit-${id}`)
-      .filter({ visible: true })
-      .click();
-    const dialog = await waitForDialogReady(this.dialog);
-    await dialog.getByLabel("平台回复").fill(reply);
-    await dialog.getByLabel("展示状态").press("ArrowDown");
-    await this.page
-      .locator(".ant-select-dropdown:visible .ant-select-item-option")
-      .filter({ hasText: "隐藏" })
-      .click();
-    await dialog.getByRole("button", { name: /确\s*认/, exact: true }).click();
+    const reviews = new L3dpReviewsPage(this.page);
+    await reviews.goto();
+    await reviews.moderate(id, reply);
   }
 }

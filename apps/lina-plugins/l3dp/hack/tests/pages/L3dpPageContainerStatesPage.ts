@@ -21,6 +21,7 @@ export class L3dpPageContainerStatesPage {
     await this.nav.goto(section);
   }
   async expandedSidebar() {
+    if (this.page.viewportSize()!.width < 768) return;
     const menu = this.page
       .locator("div.absolute.bottom-2.left-3.cursor-pointer")
       .first();
@@ -47,12 +48,6 @@ export class L3dpPageContainerStatesPage {
           message: "768及以上必须覆盖侧栏展开时较窄的真实内容区",
         })
         .toBeGreaterThanOrEqual(200);
-  }
-  async tab(name: string) {
-    await this.page.getByRole("tab", { name, exact: true }).click();
-    await expect(
-      this.page.getByRole("tabpanel", { name, exact: true }),
-    ).toBeVisible();
   }
   async expandFilters(scope: Locator) {
     const toggle = scope.getByText("展开", { exact: true });

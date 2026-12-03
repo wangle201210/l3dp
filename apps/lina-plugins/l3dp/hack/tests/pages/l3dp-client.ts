@@ -42,13 +42,13 @@ export class L3dpClientPage {
       await this.page.evaluate((route) => {
         location.hash = `/${route}`;
       }, route);
-    await expect(this.item(`page-${route.split("/")[0]}`)).toBeVisible();
+    await expect(this.item(`page-${route.split(/[/?]/)[0]}`)).toBeVisible();
     await this.stableURL(route);
     return response;
   }
   async reloadPage(route: string) {
     await this.page.reload({ waitUntil: "domcontentloaded" });
-    await expect(this.item(`page-${route}`)).toBeVisible();
+    await expect(this.item(`page-${route.split(/[/?]/)[0]}`)).toBeVisible();
     await this.stableURL(route);
   }
   async homeLink() {
@@ -66,6 +66,23 @@ export class L3dpClientPage {
       this.page.getByRole("button", { name: "登录 / 注册", exact: true }),
     ).toBeVisible();
     await this.stableURL("home");
+  }
+  async backToMine() {
+    await this.page.getByRole("button", { name: "返回", exact: true }).click();
+    await expect(this.item("page-mine")).toBeVisible();
+    await this.stableURL("mine");
+  }
+  async orderSummary(status: string) {
+    await this.item(`order-summary-${status}`).click();
+    await expect(this.item("page-orders")).toBeVisible();
+    await this.stableURL(`orders?status=${status}`);
+  }
+  async chooseOrderStatus(option: string) {
+    await this.item("order-filter").click();
+    await this.page
+      .locator(".ant-select-dropdown:visible")
+      .getByText(option, { exact: true })
+      .click();
   }
   async failedOAuthReturn() {
     const url = new URL("/x/l3dp/api/v1/auth/wechat/callback", this.origin);
@@ -145,6 +162,8 @@ export class L3dpClientPage {
     await expect(this.item("model-input")).toBeVisible();
   }
   async profile(nickname: string) {
+    if (!(await this.item("page-profile").isVisible()))
+      await this.nav("profile");
     await this.item("profile-nickname").fill(nickname);
     await this.item("profile-save").click();
   }

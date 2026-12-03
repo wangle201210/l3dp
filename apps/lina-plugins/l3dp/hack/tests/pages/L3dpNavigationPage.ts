@@ -54,10 +54,16 @@ export const l3dpPages = {
     api: "platform/pricing",
   },
   support: {
-    title: "客服与评价",
+    title: "客服工单",
     panel: "l3dp-support-panel",
     permission: "l3dp:support:read",
     api: "platform/tickets",
+  },
+  reviews: {
+    title: "订单评价",
+    panel: "l3dp-review-panel",
+    permission: "l3dp:support:read",
+    api: "platform/reviews",
   },
 } as const;
 export type L3dpSection = keyof typeof l3dpPages;
@@ -66,6 +72,7 @@ export const l3dpMenuGroups: Partial<Record<L3dpSection, string>> = {
   orders: "订单与服务",
   customers: "订单与服务",
   support: "订单与服务",
+  reviews: "订单与服务",
   factories: "生产与材料",
   materials: "生产与材料",
   shops: "商户与财务",
@@ -130,7 +137,8 @@ export class L3dpNavigationPage {
       materials: ["材料与报价参数"],
       customers: ["客户与商户归属"],
       settlements: ["商户周结单"],
-      support: ["客户工单", "客户评价与平台回复"],
+      support: ["客户工单"],
+      reviews: ["客户评价与平台回复"],
     };
     for (const repeated of oldListTitles[section] || [])
       await expect(

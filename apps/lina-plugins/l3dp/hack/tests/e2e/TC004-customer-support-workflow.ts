@@ -119,6 +119,9 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       expect(otherPayload.code).toBe(0);
       otherTicketId = Number(otherPayload.data.id);
       await ui.goto("support");
+      await expect(
+        adminPage.getByRole("tab", { name: "订单评价", exact: true }),
+      ).toHaveCount(0);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-support-loaded.png`),
         fullPage: true,

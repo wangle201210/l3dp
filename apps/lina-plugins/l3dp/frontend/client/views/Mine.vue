@@ -14,6 +14,7 @@ import {
   ListItemMeta,
   Modal,
   Row,
+  Space,
   Spin,
   Statistic,
   Tag,
@@ -163,6 +164,33 @@ onMounted(async () => {
       ><iframe :srcdoc="html" sandbox="" title="公告正文" class="notice-body"
     /></Modal>
   </div>
+  <div v-else-if="view === 'profile'" data-testid="l3dp-h5-page-profile">
+    <Alert v-if="error" :message="error" type="error" show-icon />
+    <Card class="card-section">
+      <Form layout="vertical" :model="{ nickname }" @finish="saveProfile"
+        ><Form.Item label="昵称（选填）" name="nickname"
+          ><Input
+            v-model:value="nickname"
+            :maxlength="64"
+            placeholder="怎么称呼你？"
+            data-testid="l3dp-h5-profile-nickname" /></Form.Item
+        ><Button
+          html-type="submit"
+          :loading="saving"
+          data-testid="l3dp-h5-profile-save"
+          >保存资料</Button
+        ></Form
+      >
+      <p class="muted small">联系电话在收货地址中填写</p>
+      <Button
+        type="text"
+        danger
+        data-testid="l3dp-h5-logout"
+        @click="$emit('logout')"
+        >退出登录</Button
+      >
+    </Card>
+  </div>
   <div v-else data-testid="l3dp-h5-page-mine">
     <Alert v-if="error" :message="error" type="error" show-icon />
     <section class="profile-banner">
@@ -192,7 +220,10 @@ onMounted(async () => {
     <Card class="card-section"
       ><Row :gutter="[16, 16]">
         <Col v-for="t in tiles" :key="t.status" :xs="12" :sm="6">
-          <a href="#/orders">
+          <a
+            :href="`#/orders?status=${encodeURIComponent(t.status)}`"
+            :data-testid="`l3dp-h5-order-summary-${t.status}`"
+          >
             <Statistic
               :title="label('order_status', t.status)"
               :value="t.count"
@@ -200,76 +231,54 @@ onMounted(async () => {
           </a>
         </Col> </Row
     ></Card>
-    <div class="mine-grid">
-      <Card class="card-section">
-        <h2>常用服务</h2>
-        <List>
-          <List.Item
-            v-for="item in [
-              {
-                route: 'address',
-                label: '收货地址',
-                icon: EnvironmentOutlined,
-              },
-              {
-                route: 'quote',
-                label: '我的模型与在线打印',
-                icon: CloudUploadOutlined,
-              },
-              {
-                route: 'support',
-                label: '帮助与客服',
-                icon: CustomerServiceOutlined,
-              },
-              ...(capabilities.notices
-                ? [
-                    {
-                      route: 'notices',
-                      label: '平台公告',
-                      icon: NotificationOutlined,
-                    },
-                  ]
-                : []),
-            ]"
-            :key="item.route"
-            ><ListItemMeta :title="item.label"
-              ><template #avatar
-                ><component :is="item.icon" /></template></ListItemMeta
-            ><template #actions
-              ><Button
-                type="text"
-                :aria-label="item.label"
-                :data-testid="`l3dp-h5-nav-${item.route}`"
-                @click="go(item.route)"
-                ><template #icon><RightOutlined /></template></Button></template
-          ></List.Item>
-        </List>
-      </Card>
-      <Card class="card-section">
-        <h2>个人资料</h2>
-        <Form layout="vertical" :model="{ nickname }" @finish="saveProfile"
-          ><Form.Item label="昵称（选填）" name="nickname"
-            ><Input
-              v-model:value="nickname"
-              :maxlength="64"
-              placeholder="怎么称呼你？"
-              data-testid="l3dp-h5-profile-nickname" /></Form.Item
-          ><Button
-            html-type="submit"
-            :loading="saving"
-            data-testid="l3dp-h5-profile-save"
-            >保存资料</Button
-          ></Form
-        >
-        <p class="muted small">联系电话在收货地址中填写</p>
-        <Button
-          type="text"
-          danger
-          data-testid="l3dp-h5-logout"
-          @click="$emit('logout')"
-          >退出登录</Button
-        >
-      </Card>
-    </div>
+    <Card class="card-section">
+      <h2>常用服务</h2>
+      <List>
+        <List.Item
+          v-for="item in [
+            {
+              route: 'profile',
+              label: '个人资料',
+              icon: UserOutlined,
+            },
+            {
+              route: 'address',
+              label: '收货地址',
+              icon: EnvironmentOutlined,
+            },
+            {
+              route: 'quote',
+              label: '在线打印',
+              icon: CloudUploadOutlined,
+            },
+            {
+              route: 'support',
+              label: '帮助与客服',
+              icon: CustomerServiceOutlined,
+            },
+            ...(capabilities.notices
+              ? [
+                  {
+                    route: 'notices',
+                    label: '平台公告',
+                    icon: NotificationOutlined,
+                  },
+                ]
+              : []),
+          ]"
+          :key="item.route"
+          ><ListItemMeta :title="item.label"
+            ><template #avatar
+              ><component :is="item.icon" /></template></ListItemMeta
+          ><template #actions
+            ><Button
+              type="text"
+              :aria-label="item.label"
+              :data-testid="`l3dp-h5-nav-${item.route}`"
+              @click="go(item.route)"
+              ><template #icon><RightOutlined /></template></Button></template
+        ></List.Item>
+      </List>
+    </Card>
   </div>
 </template>

@@ -269,7 +269,7 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
         adminPage.getByText(`感谢客户反馈${stamp}`, { exact: true }).first(),
       ).toBeVisible();
       await new L3dpVisualPage(adminPage).gridAlignment(
-        adminPage.getByTestId("l3dp-support-panel"),
+        adminPage.getByTestId("l3dp-review-panel"),
       );
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-review-replied.png`),

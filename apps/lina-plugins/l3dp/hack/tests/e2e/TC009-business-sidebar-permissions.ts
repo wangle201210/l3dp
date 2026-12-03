@@ -57,7 +57,7 @@ async function denied(pending: Promise<APIResponse>) {
 }
 
 test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
-  test("TC-9a~d: 九个独立菜单可点击直达刷新，单读角色仅见授权页面且跨页被拒绝", async ({
+  test("TC-9a~d: 十个独立菜单可点击直达刷新，单读角色仅见授权页面且跨页被拒绝", async ({
     adminPage,
     browser,
   }) => {
@@ -85,7 +85,7 @@ test.describe("TC-9 l3dp 业务侧栏与独立页面权限", () => {
       const businessPages = flatten(menus.list).filter((menu) =>
         routePaths.includes(menu.path),
       );
-      expect(businessPages).toHaveLength(9);
+      expect(businessPages).toHaveLength(sections.length);
       for (const section of sections) {
         expect(
           businessPages.find((menu) => menu.path === `/l3dp/${section}`),

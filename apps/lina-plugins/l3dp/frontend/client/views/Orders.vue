@@ -26,7 +26,16 @@ import {
   ArrowRightOutlined,
   ReloadOutlined,
 } from "@ant-design/icons-vue";
-import { api, date, errorText, go, label, money } from "../client";
+import {
+  api,
+  date,
+  dictionaries,
+  errorText,
+  go,
+  label,
+  money,
+  query,
+} from "../client";
 import { paymentCredentialURL, validatePayment } from "../payment";
 import type {
   OrderDetail,
@@ -36,8 +45,20 @@ import type {
   Shipment,
 } from "../types";
 const props = defineProps<{ orderId: number }>();
+const queryStart = location.hash.indexOf("?");
+const requestedStatuses = new URLSearchParams(
+  queryStart >= 0 ? location.hash.slice(queryStart + 1) : "",
+).getAll("status");
+const initialStatus =
+  requestedStatuses.length === 1 &&
+  Object.hasOwn(
+    dictionaries.l3dp_order_status || {},
+    requestedStatuses[0] || "",
+  )
+    ? requestedStatuses[0]!
+    : "";
 const page = ref(1),
-  status = ref(""),
+  status = ref(initialStatus),
   result = ref<OrderPage | null>(null),
   detail = ref<OrderDetail | null>(null),
   shipment = ref<Shipment | null>(null),
@@ -66,7 +87,7 @@ const canComplete = computed(
 const statuses = computed(() => [
   { value: "", label: `全部（${result.value?.filteredTotal || 0}）` },
   ...(result.value?.statusCounts || [])
-    .filter((s) => s.count > 0)
+    .filter((s) => s.count > 0 || s.status === status.value)
     .map((s) => ({
       value: s.status,
       label: `${label("order_status", s.status)}（${s.count}）`,
@@ -84,7 +105,7 @@ async function load() {
         );
     } else
       result.value = await api<OrderPage>(
-        `customer/orders?page=${page.value}&pageSize=10&status=${status.value}`,
+        `customer/orders?${query({ page: page.value, pageSize: 10, status: status.value || undefined })}`,
       );
   } catch (e) {
     error.value = errorText(e);
@@ -303,9 +324,13 @@ onMounted(async () => {
             :options="statuses"
             class="order-filter"
             aria-label="订单状态"
+            data-testid="l3dp-h5-order-filter"
             @change="
-              page = 1;
-              load();
+              go(
+                status
+                  ? `orders?status=${encodeURIComponent(status)}`
+                  : 'orders',
+              )
             "
           /><Button @click="load"
             ><template #icon><ReloadOutlined /></template>刷新</Button

@@ -55,6 +55,7 @@ const title = computed(
       quote: "在线打印",
       orders: "我的订单",
       mine: "我的",
+      profile: "个人资料",
       address: "收货地址",
       support: "帮助与客服",
       notices: "平台公告",
@@ -261,8 +262,9 @@ onUnmounted(() => {
           <div>
             <Button
               v-if="
-                ['address', 'support', 'notices'].includes(top || '') ||
-                route.includes('/')
+                ['profile', 'address', 'support', 'notices'].includes(
+                  top || '',
+                ) || route.includes('/')
               "
               type="text"
               aria-label="返回"
@@ -344,7 +346,9 @@ onUnmounted(() => {
           :order-id="Number(route.split('/')[1]) || 0"
         />
         <Mine
-          v-else-if="['mine', 'address', 'notices'].includes(top || '')"
+          v-else-if="
+            ['mine', 'profile', 'address', 'notices'].includes(top || '')
+          "
           :key="`${top}:${account.revision}`"
           :view="top || 'mine'"
           @logout="logout"

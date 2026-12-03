@@ -314,6 +314,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
         "customers",
         "settlements",
         "support",
+        "reviews",
       ] as const) {
         await ui.goto(section);
         metrics.push({
