@@ -176,7 +176,8 @@ onMounted(load);
           >北京时间 · 更新于 {{ formatTimestamp(snapshot.generatedAt) }}</span
         >
         <Button size="small" @click="load"
-          ><template #icon><IconifyIcon icon="lucide:refresh-cw" /></template
+          ><template #icon
+            ><IconifyIcon :inline="true" icon="lucide:refresh-cw" /></template
           >刷新数据</Button
         >
       </div>

@@ -176,7 +176,8 @@ onMounted(load);
         <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 class="text-sm font-semibold">基础收费</h2>
           <Button size="small" :disabled="saving" @click="load"
-            ><template #icon><IconifyIcon icon="lucide:refresh-cw" /></template
+            ><template #icon
+              ><IconifyIcon :inline="true" icon="lucide:refresh-cw" /></template
             >重新读取</Button
           >
         </div>
@@ -210,7 +211,8 @@ onMounted(load);
               v-if="canWrite && posts.length < 50"
               data-testid="l3dp-pricing-post-add"
               @click="edit()"
-              ><template #icon><IconifyIcon icon="lucide:plus" /></template
+              ><template #icon
+                ><IconifyIcon :inline="true" icon="lucide:plus" /></template
               >新增后处理</Button
             ></template
           ><template #state="{ row }"

@@ -56,7 +56,8 @@ onBeforeUnmount(() => {
       <template v-else-if="qrURL">
         <Image :src="qrURL" :width="200" alt="本店专属H5接单二维码" />
         <Button @click="downloadQRCode"
-          ><template #icon><IconifyIcon icon="lucide:download" /></template
+          ><template #icon
+            ><IconifyIcon :inline="true" icon="lucide:download" /></template
           >下载接单码</Button
         >
       </template>

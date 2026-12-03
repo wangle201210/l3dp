@@ -1,6 +1,6 @@
 id: l3dp
 name: 速立印
-version: v0.9.0
+version: v0.9.1
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -26,7 +26,7 @@ menus:
   perms: l3dp:platform:view
   icon: lucide:clipboard-list
   type: D
-  sort: -59
+  sort: -58
 - key: plugin:l3dp:dashboard
   name: 经营看板
   path: /l3dp/overview
@@ -40,13 +40,13 @@ menus:
   path: /l3dp-production
   icon: lucide:factory
   type: D
-  sort: -58
+  sort: -57
 - key: plugin:l3dp:merchants
   name: 商户与财务
   path: /l3dp-merchants
   icon: lucide:store
   type: D
-  sort: -57
+  sort: -56
 - key: plugin:l3dp:shop
   name: 门店资料
   path: /l3dp/shop
@@ -208,7 +208,7 @@ menus:
   perms: l3dp:pricing:read
   icon: lucide:calculator
   type: M
-  sort: -56
+  sort: -59
 - key: plugin:l3dp:pricing-write
   parent_key: plugin:l3dp:pricing-read
   name: 修改计价

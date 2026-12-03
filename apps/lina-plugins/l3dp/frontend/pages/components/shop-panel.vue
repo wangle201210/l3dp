@@ -175,7 +175,9 @@ async function remove(row: Shop) {
           data-testid="l3dp-shop-add"
           @click="edit()"
         >
-          <template #icon><IconifyIcon icon="lucide:plus" /></template>新增商户
+          <template #icon
+            ><IconifyIcon :inline="true" icon="lucide:plus" /></template
+          >新增商户
         </a-button>
       </template>
       <template #shop="{ row }"

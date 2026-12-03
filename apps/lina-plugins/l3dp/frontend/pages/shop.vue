@@ -36,7 +36,9 @@ onMounted(async () => {
             <DictTag :dicts="statuses" :value="shop.status" />
           </Flex>
           <Button size="small" @click="reload">
-            <template #icon><IconifyIcon icon="lucide:refresh-cw" /></template>
+            <template #icon
+              ><IconifyIcon :inline="true" icon="lucide:refresh-cw"
+            /></template>
             刷新
           </Button>
         </Flex>

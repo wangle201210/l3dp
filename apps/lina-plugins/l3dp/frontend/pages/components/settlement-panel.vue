@@ -156,7 +156,8 @@ async function confirm(row: Statement) {
           type="primary"
           data-testid="l3dp-generate-settlement"
           @click="generateApi.open()"
-          ><template #icon><IconifyIcon icon="lucide:plus" /></template
+          ><template #icon
+            ><IconifyIcon :inline="true" icon="lucide:plus" /></template
           >生成周结单</a-button
         ></template
       >
