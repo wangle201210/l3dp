@@ -176,6 +176,47 @@ func TestSanrunPaymentValidation(t *testing.T) {
 	}
 }
 
+// TestSanrunIdempotentPaymentWithoutCredential reproduces the live gateway's order-only repeat response.
+func TestSanrunIdempotentPaymentWithoutCredential(t *testing.T) {
+	for _, channel := range []PaymentChannel{ChannelWXNative, ChannelAliWap} {
+		t.Run(string(channel), func(t *testing.T) {
+			for _, scenario := range []string{"original", "missing-first", "wrong-app", "wrong-amount", "invalid-credential"} {
+				t.Run(scenario, func(t *testing.T) {
+					f := newProviderFixture(t)
+					client := f.client(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path == "/oauth/token" {
+							writeJSON(t, w, map[string]any{"accessToken": "token", "tokenType": "app", "expiresIn": 3600})
+							return
+						}
+						verifySanrunRequest(t, r)
+						order := orderWire("PAY0001", "paying")
+						reply := map[string]any{"order": order, "idempotent": scenario != "missing-first"}
+						switch scenario {
+						case "wrong-app":
+							order["appId"] = "another-app"
+						case "wrong-amount":
+							order["amount"] = 1233
+						case "invalid-credential":
+							reply["credential"] = map[string]any{"codeUrl": "https://invalid.example", "payUrl": "https://invalid.example"}
+						}
+						writeJSON(t, w, reply)
+					})
+					got, err := client.CreatePayment(t.Context(), PaymentRequest{Number: "PAY0001", Channel: channel, AmountFen: 1234, Description: "打印"})
+					if scenario != "original" {
+						if err == nil {
+							t.Fatal("invalid response accepted as a recoverable original order")
+						}
+						return
+					}
+					if err != nil || got.Result == nil || got.Result.State != "waiting" || got.Result.Number != "PAY0001" || got.Result.AmountFen != 1234 || got.PrepayID != "P-gateway" || got.CodeURL != "" || got.PayURL != "" {
+						t.Fatalf("original payment facts lost: %+v, %v", got, err)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestSanrunStatesAndSandboxMode(t *testing.T) {
 	for _, tc := range []struct {
 		remote, want string

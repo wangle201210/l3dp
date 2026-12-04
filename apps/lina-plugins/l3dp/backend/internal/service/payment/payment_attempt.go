@@ -23,7 +23,7 @@ func project(r *entity.Payment) Payment {
 	return Payment{Channel: Channel(r.Channel), ID: r.Id, Number: r.PaymentNo, OrderID: r.OrderId, Status: r.Status, Sandbox: r.IsSandbox, AmountFen: r.AmountFen, PaidAt: domain.Milli(r.PaidAt)}
 }
 
-// Create persists the recovery source before issuing external I/O, and reuses the exact live merchant number.
+// Create reuses the live merchant number and replaces a credential-less attempt only after verified closure.
 func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Payment, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
@@ -35,8 +35,38 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	if _, err = netip.ParseAddr(in.ClientIP); err != nil {
 		return Payment{}, domain.Invalid()
 	}
+	for attempt := range 2 {
+		row, err := s.claimAttempt(ctx, cid, id, in.Channel)
+		if err != nil {
+			return Payment{}, err
+		}
+		out, err := s.createAttempt(ctx, row, in.ClientIP)
+		if err != nil {
+			return Payment{}, err
+		}
+		if out.Status != string(domain.Waiting) || out.Sandbox || out.CodeURL != "" || out.PayURL != "" {
+			return out, nil
+		}
+		// One request can replace at most one old attempt. A concurrent caller
+		// may already have opened the replacement; never close it in a loop.
+		if attempt == 1 {
+			return Payment{}, domain.Unavailable(nil)
+		}
+		closed, err := s.closeAttempt(ctx, row)
+		if err != nil {
+			return Payment{}, err
+		}
+		if !closed {
+			return s.Get(ctx, row.PaymentNo)
+		}
+	}
+	return Payment{}, domain.Unavailable(nil)
+}
+
+// claimAttempt checks the current customer's commercial order under its lock before reusing or inserting an attempt.
+func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel Channel) (*entity.Payment, error) {
 	var row *entity.Payment
-	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var o *entity.Order
 		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: id, CustomerId: cid}).LockUpdate().Scan(&o); err != nil {
 			return domain.Database(err)
@@ -54,7 +84,7 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 			return domain.Database(err)
 		}
 		if row != nil {
-			if Channel(row.Channel) != in.Channel {
+			if Channel(row.Channel) != channel {
 				return domain.Conflict()
 			}
 			return nil
@@ -85,17 +115,17 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 		if err != nil {
 			return err
 		}
-		pid, err := dao.Payment.Ctx(ctx).Data(do.Payment{Channel: in.Channel, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: domain.Created}).InsertAndGetId()
+		pid, err := dao.Payment.Ctx(ctx).Data(do.Payment{Channel: channel, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: domain.Created}).InsertAndGetId()
 		if err != nil {
 			return domain.Database(err)
 		}
-		row = &entity.Payment{Channel: string(in.Channel), Id: pid, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: string(domain.Created)}
+		row = &entity.Payment{Channel: string(channel), Id: pid, OrderId: id, PaymentNo: number, AmountFen: o.TotalAmountFen, Status: string(domain.Created)}
 		return nil
 	})
 	if err != nil {
-		return Payment{}, err
+		return nil, err
 	}
-	return s.createAttempt(ctx, row, in.ClientIP)
+	return row, nil
 }
 
 // createAttempt is shared by customer initiation and confirmed-missing recovery; it never invents a user context or merchant number.

@@ -64,7 +64,8 @@ type sanrunOrderReply struct {
 		PayURL  string `json:"payUrl"`
 		Sandbox string `json:"sandbox"`
 	} `json:"credential"`
-	Pending bool `json:"pending"`
+	Pending    bool `json:"pending"`
+	Idempotent bool `json:"idempotent"`
 }
 type sanrunRefundReply struct {
 	Refund  sanrunRefund `json:"refund"`
@@ -155,6 +156,11 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 		return out, nil
 	}
 	if result.State == string(domain.Waiting) {
+		// Sanrun returns only the original order on an idempotent create. The
+		// payment owner must confirm closure before replacing this attempt.
+		if reply.Idempotent && reply.Credential.CodeURL == "" && reply.Credential.PayURL == "" {
+			return out, nil
+		}
 		if in.Channel == ChannelWXNative {
 			if !validNativeURL(reply.Credential.CodeURL) {
 				return PaymentCreated{}, domain.Invalid()
