@@ -4,6 +4,7 @@ package support
 
 import (
 	"context"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +14,12 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 )
+
+// reviewReplyData permits explicit SQL NULL for the generated concrete pointer timestamp.
+type reviewReplyData struct {
+	do.OrderReview
+	RepliedAt any `orm:"replied_at"`
+}
 
 // Review serializes one evaluation on its owned completed order and retains the customer's first content.
 func (s *serviceImpl) Review(ctx context.Context, orderID int64, in ReviewInput) (int64, error) {
@@ -117,15 +124,21 @@ func (s *serviceImpl) Moderate(ctx context.Context, id int64, in ModerateInput) 
 		if row == nil {
 			return domain.NotFound()
 		}
-		var data do.OrderReview
+		var data reviewReplyData
 		if in.Visibility != nil {
 			data.Visibility = *in.Visibility
 		}
 		if in.Reply != nil {
-			now := time.Now().UTC()
 			data.Reply = *in.Reply
-			data.RepliedBy = user
-			data.RepliedAt = &now
+			if strings.TrimSpace(*in.Reply) == "" {
+				data.Reply = ""
+				data.RepliedBy = gdb.Raw("NULL")
+				data.RepliedAt = gdb.Raw("NULL")
+			} else {
+				now := time.Now().UTC()
+				data.RepliedBy = user
+				data.RepliedAt = &now
+			}
 		}
 		if _, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{Id: id}).Data(data).Update(); err != nil {
 			return domain.Database(err)

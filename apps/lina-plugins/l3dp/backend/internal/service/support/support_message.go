@@ -46,7 +46,16 @@ func (s *serviceImpl) CustomerMessages(ctx context.Context, id, beforeID int64, 
 	if _, err := s.ticket(ctx, id, false, false, false); err != nil {
 		return MessagePage{}, err
 	}
-	return s.messagePage(ctx, id, beforeID, limit)
+	page, err := s.messagePage(ctx, id, beforeID, limit)
+	hideOperators(&page)
+	return page, err
+}
+
+// hideOperators keeps host staff account identifiers outside the customer response while retaining sender categories.
+func hideOperators(page *MessagePage) {
+	for i := range page.Messages {
+		page.Messages[i].OperatorID = ""
+	}
 }
 
 // PlatformMessages enforces support read permission even when a caller knows a message cursor.

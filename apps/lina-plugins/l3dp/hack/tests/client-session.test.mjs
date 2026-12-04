@@ -24,8 +24,21 @@ const originalSession = {
 };
 
 // Each fixture has its own module state and storage; only Vue's ref/reactive primitives are shimmed.
-function createClient(fetch) {
+function createClient(
+  fetch,
+  { href = "https://client.example/x/l3dp/h5", shopCode } = {},
+) {
   const storage = new Map([[sessionKey, JSON.stringify(originalSession)]]);
+  if (shopCode) storage.set("l3dp.h5.shopCode", shopCode);
+  const location = { href, hash: new URL(href).hash };
+  const history = {
+    state: { retained: true },
+    replaceState(state, _, url) {
+      history.state = state;
+      location.href = String(url);
+      location.hash = new URL(url).hash;
+    },
+  };
   const exports = {};
   vm.runInNewContext(
     compiled,
@@ -41,7 +54,8 @@ function createClient(fetch) {
         removeItem: (key) => storage.delete(key),
       },
       navigator: { userAgent: "H5 client test" },
-      location: { href: "https://client.example/x/l3dp/h5", hash: "" },
+      location,
+      history,
       fetch,
       Headers,
       FormData,
@@ -55,7 +69,7 @@ function createClient(fetch) {
     },
     { filename: fileURLToPath(sourceURL) },
   );
-  return { client: exports, storage };
+  return { client: exports, storage, location, history };
 }
 
 function response(data, status = 200, extra = {}) {
@@ -302,6 +316,193 @@ test("Chinese business messages preserve the original failure classification", a
   }
 });
 
+test("invalid shop codes are removed without losing the login, account or dictionaries", async (t) => {
+  for (const errorCode of ["L3DP_NOT_FOUND", "L3DP_INVALID"]) {
+    await t.test(errorCode, async () => {
+      let bindings = 0;
+      const { client, storage, location, history } = createClient(
+        async (url) => {
+          if (url === "/api/v1/user/profile")
+            return response({ username: "customer", nickname: "客户" });
+          if (url.endsWith("customer/registration"))
+            return response({ customerId: 7, shopId: 0, registeredAt: 1 });
+          if (url.endsWith("customer/shop")) {
+            bindings++;
+            return response(null, 200, { code: 51, errorCode });
+          }
+          assert.match(url, /^\/api\/v1\/dict\/data\/type\/l3dp_/);
+          return response({ list: [{ value: "ready", label: "解析完成" }] });
+        },
+        {
+          href: "https://client.example/x/l3dp/h5?shopCode=bad-code&from=entry#/orders?status=waiting",
+        },
+      );
+      const state = history.state;
+      assert.match(await client.ready(), /商户码无效/);
+      assert.equal(client.session.value.accessToken, "original");
+      assert.equal(client.account.profile.username, "customer");
+      assert.equal(client.account.registration.customerId, 7);
+      assert.equal(Object.keys(client.dictionaries).length, 6);
+      assert.equal(client.dictionaries.l3dp_parse_status.ready, "解析完成");
+      assert.equal(client.pendingShopCode.value, "");
+      assert.equal(storage.has("l3dp.h5.shopCode"), false);
+      const url = new URL(location.href);
+      assert.equal(url.searchParams.has("shopCode"), false);
+      assert.equal(url.searchParams.get("from"), "entry");
+      assert.equal(url.hash, "#/orders?status=waiting");
+      assert.equal(history.state, state);
+      assert.equal(await client.ready(), "");
+      assert.equal(
+        bindings,
+        1,
+        "a handled bad code must not poison later readiness",
+      );
+    });
+  }
+});
+
+test("transient shop failures retain attribution intent while dictionaries still load", async (t) => {
+  for (const failure of ["network", "provider-unavailable"]) {
+    await t.test(failure, async () => {
+      let failing = true,
+        bound = false;
+      const { client, storage, location } = createClient(
+        async (url) => {
+          if (url === "/api/v1/user/profile")
+            return response({ username: "customer" });
+          if (url.endsWith("customer/registration"))
+            return response({
+              customerId: 7,
+              shopId: bound ? 71 : 0,
+              registeredAt: 1,
+            });
+          if (url.endsWith("customer/shop")) {
+            if (failing) {
+              if (failure === "network") throw new Error("network interrupted");
+              return response(null, 503, { errorCode: "L3DP_UNAVAILABLE" });
+            }
+            bound = true;
+            return response({ shopId: 71, shopName: "校园创客店" });
+          }
+          return response({ list: [{ value: "pending", label: "待审核" }] });
+        },
+        {
+          href: "https://client.example/x/l3dp/h5?shopCode=valid-code&from=entry#/quote",
+        },
+      );
+      await assert.rejects(client.ready());
+      assert.equal(Object.keys(client.dictionaries).length, 6);
+      assert.equal(client.pendingShopCode.value, "valid-code");
+      assert.equal(storage.get("l3dp.h5.shopCode"), "valid-code");
+      assert.equal(
+        new URL(location.href).searchParams.get("shopCode"),
+        "valid-code",
+      );
+      assert.equal(client.session.value.accessToken, "original");
+      failing = false;
+      assert.equal(await client.ready(), "");
+      assert.equal(client.account.registration.shopId, 71);
+      assert.equal(client.account.shopName, "校园创客店");
+      assert.equal(client.pendingShopCode.value, "");
+      assert.equal(storage.has("l3dp.h5.shopCode"), false);
+      assert.equal(new URL(location.href).searchParams.get("shopCode"), null);
+    });
+  }
+});
+
+test("malformed shop codes are discarded locally before API validation can block readiness", async (t) => {
+  for (const shopCode of [
+    "a".repeat(33),
+    "shop with spaces",
+    "门店一",
+    "<invalid>",
+  ]) {
+    await t.test(shopCode, async () => {
+      const { client, storage, location } = createClient(
+        async (url) => {
+          assert.notEqual(
+            url,
+            "/x/l3dp/api/v1/customer/shop",
+            "malformed code must not be submitted",
+          );
+          if (url === "/api/v1/user/profile")
+            return response({ username: "customer" });
+          if (url.endsWith("customer/registration"))
+            return response({ customerId: 7, shopId: 0 });
+          return response({ list: [{ value: "ready", label: "解析完成" }] });
+        },
+        {
+          href: `https://client.example/x/l3dp/h5?shopCode=${encodeURIComponent(shopCode)}#/quote`,
+        },
+      );
+      assert.match(await client.ready(), /商户码无效/);
+      assert.equal(client.pendingShopCode.value, "");
+      assert.equal(storage.has("l3dp.h5.shopCode"), false);
+      assert.equal(new URL(location.href).searchParams.has("shopCode"), false);
+      assert.equal(Object.keys(client.dictionaries).length, 6);
+    });
+  }
+});
+
+test("payment-channel conflicts preserve the exact owned channel and payment correlation", async () => {
+  const { client } = createClient(async () =>
+    response(null, 200, {
+      code: 51,
+      errorCode: "L3DP_PAYMENT_CHANNEL_CONFLICT",
+      messageParams: { channel: "wx_native", paymentNo: "OWNED_PAYMENT" },
+    }),
+  );
+  await assert.rejects(
+    client.request("/payment", { method: "POST" }),
+    (error) => {
+      assert.equal(error.errorCode, "L3DP_PAYMENT_CHANNEL_CONFLICT");
+      assert.equal(error.messageParams.channel, "wx_native");
+      assert.equal(error.messageParams.paymentNo, "OWNED_PAYMENT");
+      assert.match(error.message, /已有未结束的支付/);
+      return true;
+    },
+  );
+});
+
+test("WeChat authorization drops malformed scans before login but keeps valid attribution codes", async (t) => {
+  for (const shopCode of [
+    "a".repeat(33),
+    "shop with spaces",
+    "门店一",
+    "SHOP_71-a",
+  ]) {
+    await t.test(shopCode, () => {
+      const { client, storage, location } = createClient(
+        () => {
+          throw new Error(
+            "authorization URL preparation must not send a request",
+          );
+        },
+        {
+          href: `https://client.example/x/l3dp/h5?shopCode=${encodeURIComponent(shopCode)}&from=merchant#/quote`,
+        },
+      );
+      client.saveSession(null);
+      const url = new URL(client.wechatAuthorizationURL(), location.href);
+      const valid = shopCode === "SHOP_71-a";
+      assert.equal(url.pathname, "/x/l3dp/api/v1/auth/wechat/authorize");
+      assert.equal(url.searchParams.get("shopCode"), valid ? shopCode : null);
+      assert.equal(client.pendingShopCode.value, valid ? shopCode : "");
+      assert.equal(
+        storage.get("l3dp.h5.shopCode") ?? null,
+        valid ? shopCode : null,
+      );
+      const landing = new URL(location.href);
+      assert.equal(
+        landing.searchParams.get("shopCode"),
+        valid ? shopCode : null,
+      );
+      assert.equal(landing.searchParams.get("from"), "merchant");
+      assert.equal(landing.hash, "#/quote");
+    });
+  }
+});
+
 test("material unit prices preserve fractional fen without rounding", () => {
   const { client } = createClient(() => {
     throw new Error("unit price display must not perform HTTP requests");
@@ -348,6 +549,27 @@ const paymentProjection = {
   sandbox: false,
   codeUrl: "weixin://wxpay/bizpayurl?pr=NOT_A_REAL_PAYMENT",
 };
+
+test("only unresolved payment facts lock the original payment channel", () => {
+  assert.equal(paymentExports.pendingPaymentChannel(null), null);
+  for (const channel of ["wx_native", "ali_wap"])
+    for (const status of [
+      "created",
+      "waiting",
+      "unknown",
+      "success",
+      "closed",
+      "failed",
+    ])
+      assert.equal(
+        paymentExports.pendingPaymentChannel({
+          ...paymentProjection,
+          channel,
+          status,
+        }),
+        ["created", "waiting", "unknown"].includes(status) ? channel : null,
+      );
+});
 
 test("payment credentials are bound to the selected order, exact fen and channel", () => {
   assert.doesNotThrow(() =>

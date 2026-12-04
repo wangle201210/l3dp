@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/logger"
 	"net/netip"
 	"time"
@@ -85,7 +86,7 @@ func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel C
 		}
 		if row != nil {
 			if Channel(row.Channel) != channel {
-				return domain.Conflict()
+				return bizerr.NewCode(domain.CodePaymentChannelConflict, bizerr.P("channel", row.Channel), bizerr.P("paymentNo", row.PaymentNo))
 			}
 			return nil
 		}
@@ -337,6 +338,9 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 	}
 	result, err := s.remote.QueryPayment(ctx, p.PaymentNo)
 	if err != nil {
+		if bizerr.Is(err, domain.CodeNotFound) {
+			return closeMissingAttempt(ctx, p)
+		}
 		return false, err
 	}
 	if result.Number != p.PaymentNo {
@@ -371,4 +375,42 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 		}
 	}
 	return result.State == string(domain.Closed) || result.State == string(domain.Failed), nil
+}
+
+// closeMissingAttempt retires only a never-acknowledged attempt after an authenticated absence fact.
+// Recheck under order-then-payment locks so a concurrent receipt cannot be lost; late receipts remain auditable.
+func closeMissingAttempt(ctx context.Context, expected *entity.Payment) (bool, error) {
+	closed := false
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var (
+			order *entity.Order
+			row   *entity.Payment
+		)
+		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: expected.OrderId}).LockUpdate().Scan(&order); err != nil {
+			return domain.Database(err)
+		}
+		if err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: expected.Id, OrderId: expected.OrderId, PaymentNo: expected.PaymentNo}).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if order == nil || row == nil {
+			return domain.NotFound()
+		}
+		if row.Status == string(domain.Success) {
+			return nil
+		}
+		if row.Status == string(domain.Closed) || row.Status == string(domain.Failed) {
+			closed = true
+			return nil
+		}
+		if (row.Status != string(domain.Created) && row.Status != string(domain.Unknown)) || row.PrepayReference != "" || row.ProviderTradeNo != "" {
+			return domain.Unavailable(nil)
+		}
+		now := utcNow()
+		if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id, Version: row.Version}).Data(do.Payment{Status: domain.Closed, ClosedAt: &now, LastError: "", Version: gdb.Raw("version + 1")}).Update(); err != nil {
+			return domain.Database(err)
+		}
+		closed = true
+		return nil
+	})
+	return closed, err
 }

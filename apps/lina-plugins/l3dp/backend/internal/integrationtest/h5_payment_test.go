@@ -56,7 +56,7 @@ func TestWebPaymentChannelIsolation(t *testing.T) {
 			t.Fatalf("gateway identity was not persisted %+v", stored)
 		}
 		_, err = f.payments.Create(f.ctx, order.ID, payment.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
-		requireCode(t, err, domain.CodeConflict)
+		requireCode(t, err, domain.CodePaymentChannelConflict)
 		if len(f.remote.payments) != 0 {
 			t.Fatal("changed payment channel reached external provider")
 		}

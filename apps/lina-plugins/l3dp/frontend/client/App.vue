@@ -40,15 +40,13 @@ import {
   api,
   errorText,
   go,
-  loadAccount,
   loadCapabilities,
-  loadDictionaries,
-  path,
-  pendingShopCode,
+  ready,
   request,
   saveSession,
   session,
   wechat,
+  wechatAuthorizationURL,
 } from "./client";
 import type { Registration, Session } from "./types";
 import Home from "./views/Home.vue";
@@ -110,13 +108,6 @@ function changed() {
   route.value = location.hash.replace(/^#\/?/, "") || "home";
   void nextTick(() => scrollArea.value?.scrollTo({ top: 0 }));
 }
-async function ready() {
-  await loadAccount();
-  // A dictionary failure must not sign the customer out or manufacture labels.
-  await loadDictionaries().catch(() => {
-    pageError.value = "状态名称加载失败，请刷新重试。";
-  });
-}
 async function login() {
   authError.value = "";
   busy.value = true;
@@ -143,7 +134,7 @@ async function login() {
       throw new Error("当前账号需要选择租户，请使用本平台账号登录。");
     saveSession(result);
     credentials.password = "";
-    await ready();
+    pageError.value = await ready();
     authOpen.value = false;
   } catch (error) {
     authError.value = errorText(error);
@@ -152,9 +143,7 @@ async function login() {
   }
 }
 function authorize() {
-  location.assign(
-    `${path("auth/wechat/authorize")}?${new URLSearchParams(pendingShopCode.value ? { shopCode: pendingShopCode.value } : {})}`,
-  );
+  location.assign(wechatAuthorizationURL());
 }
 function switchLoginMode(useAccount: boolean) {
   if (busy.value) return;
@@ -215,7 +204,7 @@ onMounted(async () => {
       if (!result.accessToken) throw new Error("当前登录未完成，请重新授权。");
       saveSession(result);
     }
-    if (session.value) await ready();
+    if (session.value) pageError.value = (await ready()) || pageError.value;
   } catch (error) {
     pageError.value = errorText(error);
   } finally {
@@ -413,84 +402,90 @@ onUnmounted(() => {
         :width="420"
         :destroy-on-close="true"
       >
-        <Alert
-          v-if="authError"
-          :message="authError"
-          type="error"
-          show-icon
-          data-testid="l3dp-h5-login-error"
-        />
-        <template v-if="!accountLogin"
-          ><p class="muted">
-            使用微信网页授权登录，首次登录后确认打印业务注册。
-          </p>
-          <Button type="primary" block size="large" @click="authorize"
-            >微信授权登录</Button
-          ><Button
-            type="link"
-            block
-            data-testid="l3dp-h5-login-account-mode"
-            @click="switchLoginMode(true)"
-            >使用账号登录</Button
-          ></template
-        >
-        <Form v-else layout="vertical" :model="credentials" @finish="login"
-          ><Form.Item
-            label="账号"
-            name="username"
-            :rules="[{ required: true, message: '请输入账号' }]"
-            ><Input
-              v-model:value="credentials.username"
-              autocomplete="username"
-              data-testid="l3dp-h5-login-username" /></Form.Item
-          ><Form.Item
-            label="密码"
-            name="password"
-            :rules="[{ required: true, message: '请输入密码' }]"
-            ><Input.Password
-              v-model:value="credentials.password"
-              :autocomplete="registering ? 'new-password' : 'current-password'"
-              data-testid="l3dp-h5-login-password" /></Form.Item
-          ><template v-if="registering"
+        <Flex vertical gap="middle"
+          ><Alert
+            v-if="authError"
+            :message="authError"
+            type="error"
+            show-icon
+            data-testid="l3dp-h5-login-error"
+          />
+          <template v-if="!accountLogin"
+            ><p class="muted">
+              使用微信网页授权登录，首次登录后确认打印业务注册。
+            </p>
+            <Button type="primary" block size="large" @click="authorize"
+              >微信授权登录</Button
+            ><Button
+              type="link"
+              block
+              data-testid="l3dp-h5-login-account-mode"
+              @click="switchLoginMode(true)"
+              >使用账号登录</Button
+            ></template
+          >
+          <Form v-else layout="vertical" :model="credentials" @finish="login"
             ><Form.Item
-              label="邮箱"
-              name="email"
-              :rules="[
-                { required: true, type: 'email', message: '请输入有效邮箱' },
-              ]"
+              label="账号"
+              name="username"
+              :rules="[{ required: true, message: '请输入账号' }]"
               ><Input
-                v-model:value="credentials.email"
-                type="email"
-                autocomplete="email" /></Form.Item
-            ><Form.Item label="昵称（选填）"
-              ><Input
-                v-model:value="credentials.nickname"
-                :maxlength="64" /></Form.Item></template
-          ><Button
-            type="primary"
-            html-type="submit"
-            block
-            :loading="busy"
-            data-testid="l3dp-h5-login-submit"
-            >{{ registering ? "创建账号并登录" : "登录" }}</Button
-          ><Button
-            type="link"
-            block
-            :disabled="busy"
-            @click="
-              registering = !registering;
-              authError = '';
-            "
-            >{{ registering ? "已有账号，去登录" : "还没有账号？注册" }}</Button
-          ><Button
-            v-if="wechat"
-            type="link"
-            block
-            :disabled="busy"
-            data-testid="l3dp-h5-login-wechat-mode"
-            @click="switchLoginMode(false)"
-            >使用微信登录</Button
-          ></Form
+                v-model:value="credentials.username"
+                autocomplete="username"
+                data-testid="l3dp-h5-login-username" /></Form.Item
+            ><Form.Item
+              label="密码"
+              name="password"
+              :rules="[{ required: true, message: '请输入密码' }]"
+              ><Input.Password
+                v-model:value="credentials.password"
+                :autocomplete="
+                  registering ? 'new-password' : 'current-password'
+                "
+                data-testid="l3dp-h5-login-password" /></Form.Item
+            ><template v-if="registering"
+              ><Form.Item
+                label="邮箱"
+                name="email"
+                :rules="[
+                  { required: true, type: 'email', message: '请输入有效邮箱' },
+                ]"
+                ><Input
+                  v-model:value="credentials.email"
+                  type="email"
+                  autocomplete="email" /></Form.Item
+              ><Form.Item label="昵称（选填）"
+                ><Input
+                  v-model:value="credentials.nickname"
+                  :maxlength="64" /></Form.Item></template
+            ><Button
+              type="primary"
+              html-type="submit"
+              block
+              :loading="busy"
+              data-testid="l3dp-h5-login-submit"
+              >{{ registering ? "创建账号并登录" : "登录" }}</Button
+            ><Button
+              type="link"
+              block
+              :disabled="busy"
+              @click="
+                registering = !registering;
+                authError = '';
+              "
+              >{{
+                registering ? "已有账号，去登录" : "还没有账号？注册"
+              }}</Button
+            ><Button
+              v-if="wechat"
+              type="link"
+              block
+              :disabled="busy"
+              data-testid="l3dp-h5-login-wechat-mode"
+              @click="switchLoginMode(false)"
+              >使用微信登录</Button
+            ></Form
+          ></Flex
         >
       </Modal>
     </Layout>

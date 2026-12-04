@@ -74,7 +74,7 @@ type Service interface {
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
 	// CreatePayment signs an ordinary-merchant WX_NATIVE or ALI_WAP transaction and verifies the response before returning invocation data.
 	CreatePayment(context.Context, PaymentRequest) (PaymentCreated, error)
-	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state.
+	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state; NotFound is reserved for the canonical scoped provider absence response.
 	QueryPayment(context.Context, string) (PaymentResult, error)
 	// ClosePayment closes an unpaid provider transaction; errors or unknown states never imply closure.
 	ClosePayment(context.Context, string) error

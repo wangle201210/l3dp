@@ -123,50 +123,54 @@ onMounted(async () => {
             >{{ session ? "查看报价" : "登录查看价格" }}</Button
           >
         </div>
-        <Alert v-if="error" :message="error" type="error" show-icon />
-        <Row v-if="materials.length" :gutter="[12, 12]">
-          <Col v-for="m in materials.slice(0, 6)" :key="m.id" :span="12">
-            <TypographyLink href="#/quote" class="home-material-link">
-              <Card size="small" hoverable class="home-material-card">
-                <Tag>{{ label("print_process", m.processCode) }}</Tag>
-                <h3>
-                  {{ m.name }}<small v-if="m.color">{{ m.color }}</small>
-                </h3>
-                <strong class="home-material-price"
-                  >{{ unitPrice(m.pricePerGramFen)
-                  }}<small> / 克</small></strong
+        <Flex vertical gap="middle"
+          ><Alert v-if="error" :message="error" type="error" show-icon />
+          <Row v-if="materials.length" :gutter="[12, 12]">
+            <Col v-for="m in materials.slice(0, 6)" :key="m.id" :span="12">
+              <TypographyLink href="#/quote" class="home-material-link">
+                <Card size="small" hoverable class="home-material-card">
+                  <Tag>{{ label("print_process", m.processCode) }}</Tag>
+                  <h3>
+                    {{ m.name }}<small v-if="m.color">{{ m.color }}</small>
+                  </h3>
+                  <strong class="home-material-price"
+                    >{{ unitPrice(m.pricePerGramFen)
+                    }}<small> / 克</small></strong
+                  >
+                  <TypographyParagraph
+                    :ellipsis="{ rows: 2 }"
+                    :content="
+                      m.description || '上传模型后，按实际用料获取报价。'
+                    "
+                  />
+                </Card>
+              </TypographyLink>
+            </Col>
+          </Row>
+          <Row v-else-if="!session" :gutter="[12, 12]">
+            <Col :span="12"
+              ><Card size="small" class="home-material-card"
+                ><Tag>FDM</Tag>
+                <h3>FDM 熔融沉积</h3>
+                <TypographyText type="secondary"
+                  >登录查看材料与报价</TypographyText
                 >
-                <TypographyParagraph
-                  :ellipsis="{ rows: 2 }"
-                  :content="m.description || '上传模型后，按实际用料获取报价。'"
-                />
-              </Card>
-            </TypographyLink>
-          </Col>
-        </Row>
-        <Row v-else-if="!session" :gutter="[12, 12]">
-          <Col :span="12"
-            ><Card size="small" class="home-material-card"
-              ><Tag>FDM</Tag>
-              <h3>FDM 熔融沉积</h3>
-              <TypographyText type="secondary"
-                >登录查看材料与报价</TypographyText
-              >
-              <p>结构件 · 原型与装配验证</p></Card
-            ></Col
-          >
-          <Col :span="12"
-            ><Card size="small" class="home-material-card"
-              ><Tag>SLA</Tag>
-              <h3>光固化 SLA</h3>
-              <TypographyText type="secondary"
-                >登录查看材料与报价</TypographyText
-              >
-              <p>外观手板 · 精细展示模型</p></Card
-            ></Col
-          >
-        </Row>
-        <Empty v-else description="暂无可选材料" />
+                <p>结构件 · 原型与装配验证</p></Card
+              ></Col
+            >
+            <Col :span="12"
+              ><Card size="small" class="home-material-card"
+                ><Tag>SLA</Tag>
+                <h3>光固化 SLA</h3>
+                <TypographyText type="secondary"
+                  >登录查看材料与报价</TypographyText
+                >
+                <p>外观手板 · 精细展示模型</p></Card
+              ></Col
+            >
+          </Row>
+          <Empty v-else description="暂无可选材料"
+        /></Flex>
       </section>
 
       <section class="home-section">

@@ -249,9 +249,16 @@ func TestPaymentReopenRetainsOwnershipAndExpiry(t *testing.T) {
 					requireNoError(t, err)
 				case "different-channel":
 					input.Channel = integration.ChannelAliWap
+					expected = domain.CodePaymentChannelConflict
 				}
 				_, err = svc.Create(f.ctx, order.ID, input)
 				requireCode(t, err, expected)
+				if scenario == "different-channel" {
+					message, ok := bizerr.As(err)
+					if !ok || message.Params()["channel"] != string(integration.ChannelWXNative) || message.Params()["paymentNo"] != remote.creates[0].Number {
+						t.Fatalf("channel conflict did not identify the authorized current attempt: %v", err)
+					}
+				}
 				if len(remote.creates) != 1 || len(remote.closes) != 0 || len(remote.queries) != 0 {
 					t.Fatalf("denied recovery touched gateway: creates=%d closes=%d queries=%d", len(remote.creates), len(remote.closes), len(remote.queries))
 				}

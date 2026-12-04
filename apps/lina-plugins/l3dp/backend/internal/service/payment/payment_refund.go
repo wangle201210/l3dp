@@ -113,7 +113,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		}
 		result, err := s.remote.QueryPayment(ctx, p.PaymentNo)
 		if bizerr.Is(err, domain.CodeNotFound) && (p.Status == string(domain.Created) || p.Status == string(domain.Unknown)) {
-			_, err = s.createAttempt(ctx, p, "")
+			err = s.recoverMissingPayment(ctx, p)
 		} else if err == nil {
 			err = s.ApplyPayment(ctx, result)
 		}
@@ -143,6 +143,24 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// recoverMissingPayment never creates a remote order for an already-expired or cancelled commercial order.
+// Query absence is scoped by the protocol owner; known provider references still require real closure.
+func (s *serviceImpl) recoverMissingPayment(ctx context.Context, p *entity.Payment) error {
+	var order *entity.Order
+	if err := dao.Order.Ctx(ctx).Fields("status,payment_expires_at").Where(do.Order{Id: p.OrderId}).Scan(&order); err != nil {
+		return domain.Database(err)
+	}
+	if order == nil {
+		return domain.NotFound()
+	}
+	if order.Status != string(domain.PendingPayment) || (order.PaymentExpiresAt != nil && !order.PaymentExpiresAt.After(utcNow())) {
+		_, err := closeMissingAttempt(ctx, p)
+		return err
+	}
+	_, err := s.createAttempt(ctx, p, "")
+	return err
 }
 
 // processRefund uses create only for an undispatched refund; unknown results are queried under the original number.

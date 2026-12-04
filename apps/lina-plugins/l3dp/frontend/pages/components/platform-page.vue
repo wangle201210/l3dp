@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import { i18n } from "@vben/locales";
+import { registerPrintingErrorMessages } from "../printing-errors";
+
 import { useAccess } from "@vben/access";
 import { Page } from "@vben/common-ui";
 import { Empty } from "ant-design-vue";
 import "../workspace.css";
+
+registerPrintingErrorMessages(i18n);
 
 withDefaults(defineProps<{ permission: string; fill?: boolean }>(), {
   fill: true,

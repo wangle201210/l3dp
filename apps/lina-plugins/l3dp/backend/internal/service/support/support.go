@@ -126,7 +126,7 @@ type Ticket struct {
 	Kind       Kind         `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
 	Title      string       `json:"title" dc:"问题标题" eg:"材料咨询"`
 	Status     TicketStatus `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
-	AssignedTo string       `json:"assignedTo" dc:"受理客服的宿主用户域标识，未指派为空" eg:"1"`
+	AssignedTo string       `json:"assignedTo,omitempty" dc:"仅平台返回受理客服的宿主用户域标识，客户响应省略" eg:"1"`
 	Resolution string       `json:"resolution" dc:"客服处理方案和结果" eg:"已完成沟通"`
 	ResolvedAt int64        `json:"resolvedAt" dc:"解决时刻，Unix timestamp in milliseconds，未解决为0" eg:"1796039375000"`
 	ClosedAt   int64        `json:"closedAt" dc:"关闭时刻，Unix timestamp in milliseconds，未关闭为0" eg:"1796039375000"`
@@ -140,7 +140,7 @@ type Message struct {
 	TicketID   int64  `json:"ticketId" dc:"工单主键" eg:"1"`
 	SenderType string `json:"senderType" dc:"customer客户、operator客服、system系统" eg:"customer"`
 	CustomerID int64  `json:"customerId" dc:"客户发送者主键，其他主体为0" eg:"1"`
-	OperatorID string `json:"operatorId" dc:"客服发送者宿主用户域标识，其他主体为空" eg:"1"`
+	OperatorID string `json:"operatorId,omitempty" dc:"仅平台返回客服发送者宿主用户域标识，客户响应省略" eg:"1"`
 	Content    string `json:"content" dc:"消息正文" eg:"已收到您的咨询"`
 	CreatedAt  int64  `json:"createdAt" dc:"发送时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
 }

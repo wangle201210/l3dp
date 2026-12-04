@@ -44,7 +44,7 @@ type Service interface {
 	// SuggestFactories returns at most twenty compatible active factories for an approved, pending-production order.
 	// It checks both order-read and factory-read access, derives immutable process requirements and never changes assignments.
 	SuggestFactories(context.Context, int64) (FactorySuggestions, error)
-	// SaveFactory changes one factory's contact and pickup address under platform permissions.
+	// SaveFactory changes platform-visible factory data only when the submitted version matches; stale edits conflict.
 	SaveFactory(context.Context, int64, FactoryInput) (int64, error)
 	// DeleteFactory soft-deletes a factory while historical orders retain their references.
 	DeleteFactory(context.Context, int64) error
@@ -123,6 +123,7 @@ type FactoryInput struct {
 	Remark                string   `json:"remark" dc:"平台协调工厂的业务备注；未填写时为空字符串" eg:"取件前电话联系"`
 	SupportedProcessCodes []string `json:"supportedProcessCodes" dc:"明确支持的工艺字典值，最多50种；空数组不参与推荐" eg:"[\"FDM\"]"`
 	MaxConcurrentOrders   int      `json:"maxConcurrentOrders" dc:"待生产与生产中订单合计上限，0表示不设上限，最大10000；不代表设备额定产能" eg:"0"`
+	Version               int      `json:"version" v:"min:0" dc:"乐观锁版本；新增时为0，更新时提交上次读取的版本，过期返回冲突" eg:"0"`
 }
 
 // Factory projects editable master data and numeric timestamps.

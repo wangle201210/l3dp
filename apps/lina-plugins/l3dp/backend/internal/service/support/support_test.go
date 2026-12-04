@@ -208,7 +208,7 @@ func TestSupportLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(publicJSON), "attachment") || strings.Contains(string(publicJSON), legacyReference) {
+			if strings.Contains(string(publicJSON), "attachment") || strings.Contains(string(publicJSON), legacyReference) || strings.Contains(string(publicJSON), "operatorId") {
 				t.Fatal("current message API exposed historical attachment metadata")
 			}
 			if err = dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{Id: operatorMessage}).Scan(&currentMessage); err != nil {
@@ -231,6 +231,24 @@ func TestSupportLifecycle(t *testing.T) {
 			detail, err := svc.PlatformTicket(operator, ticket)
 			if err != nil || detail.Ticket.AssignedTo != "520004" || detail.Ticket.Status != Processing {
 				t.Fatalf("assignment %+v %v", detail, err)
+			}
+			customerDetail, err := svc.CustomerTicket(customer, ticket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			customerCases, err := svc.CustomerTickets(customer, Query{Page: 1, PageSize: 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, response := range []any{customerDetail, customerCases} {
+				encoded, err := json.Marshal(response)
+				if err != nil || strings.Contains(string(encoded), "assignedTo") || strings.Contains(string(encoded), "operatorId") || strings.Contains(string(encoded), "520004") || strings.Contains(string(encoded), "520003") {
+					t.Fatalf("customer support response leaked staff identity: %s err=%v", encoded, err)
+				}
+			}
+			platformPage, err := svc.PlatformMessages(operator, ticket, 0, 10)
+			if err != nil || len(platformPage.Messages) != 3 || platformPage.Messages[0].OperatorID != "520003" || detail.Messages[0].OperatorID != "520003" {
+				t.Fatalf("customer projection removed platform staff audit metadata: %+v %+v err=%v", platformPage, detail, err)
 			}
 			resolved := Resolved
 			if err = svc.Update(operator, ticket, UpdateInput{Status: &resolved}); err == nil {
@@ -291,6 +309,27 @@ func TestSupportLifecycle(t *testing.T) {
 			got := reviews.Items[0]
 			if got.Score != 5 || got.Content != "原始评价" || got.Reply != "已联系客户处理" || got.RepliedBy != "520003" || got.RepliedAt == 0 {
 				t.Fatalf("moderation altered author fields %+v", got)
+			}
+			for _, reply := range []string{"", " \t\n"} {
+				if err := svc.Moderate(operator, review, ModerateInput{Reply: &reply}); err != nil {
+					t.Fatal(err)
+				}
+				var cleared *entity.OrderReview
+				if err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{Id: review}).Scan(&cleared); err != nil {
+					t.Fatal(err)
+				}
+				if cleared.Reply != "" || cleared.RepliedBy != "" || cleared.RepliedAt != nil || cleared.Score != 5 || cleared.Content != "原始评价" {
+					t.Fatalf("empty reply kept stale author/time or changed customer content: %+v", cleared)
+				}
+				if err := svc.Moderate(operator, review, ModerateInput{Visibility: &hidden}); err != nil {
+					t.Fatal(err)
+				}
+				if count, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{Id: review}).WhereNull("replied_by").WhereNull("replied_at").Count(); err != nil || count != 1 {
+					t.Fatalf("clear or visibility-only update recreated reply metadata: count=%d err=%v", count, err)
+				}
+				if err := svc.Moderate(operator, review, ModerateInput{Reply: pointer("已联系客户处理")}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var unchanged *entity.Order
 			if err = dao.Order.Ctx(ctx).Where(do.Order{Id: ownedOrder}).Scan(&unchanged); err != nil {

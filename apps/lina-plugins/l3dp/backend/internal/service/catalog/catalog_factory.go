@@ -47,7 +47,7 @@ func factoryProjection(row *entity.Factory) (Factory, error) {
 	if codes == nil {
 		codes = []string{}
 	}
-	return Factory{ID: row.Id, FactoryInput: FactoryInput{Code: row.Code, Name: row.Name, ContactName: row.ContactName, ContactPhone: row.ContactPhone, Province: row.Province, City: row.City, District: row.District, Address: row.Address, Status: row.Status, Remark: row.Remark, SupportedProcessCodes: codes, MaxConcurrentOrders: row.MaxConcurrentOrders}, CreatedAt: domain.Milli(row.CreatedAt), UpdatedAt: domain.Milli(row.UpdatedAt)}, nil
+	return Factory{ID: row.Id, FactoryInput: FactoryInput{Code: row.Code, Name: row.Name, ContactName: row.ContactName, ContactPhone: row.ContactPhone, Province: row.Province, City: row.City, District: row.District, Address: row.Address, Status: row.Status, Remark: row.Remark, SupportedProcessCodes: codes, MaxConcurrentOrders: row.MaxConcurrentOrders, Version: row.Version}, CreatedAt: domain.Milli(row.CreatedAt), UpdatedAt: domain.Milli(row.UpdatedAt)}, nil
 }
 
 // rankedFactories requires complete process coverage and available configured queue space before stable sorting.

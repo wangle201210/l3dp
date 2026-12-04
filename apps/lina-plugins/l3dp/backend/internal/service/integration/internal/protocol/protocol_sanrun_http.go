@@ -199,7 +199,21 @@ func (s *Client) sanrunRequest(ctx context.Context, method, path string, input a
 			continue
 		}
 		if status == http.StatusNotFound {
-			return domain.NotFound()
+			// Only canonical document errors from authenticated query endpoints are absence facts.
+			// Messages were checked with read-only random-number lookups on 2026-12-04;
+			// generic JSON/HTML route errors must never retire a payment or trigger a refund create.
+			var missing struct {
+				Error string `json:"error"`
+			}
+			if method == http.MethodGet && json.Unmarshal(data, &missing) == nil {
+				if number, ok := strings.CutPrefix(path, "/api/pay/v1/orders/"); ok && cleanNumber(number, 64) && missing.Error == "订单不存在" {
+					return domain.NotFound()
+				}
+				if number, ok := strings.CutPrefix(path, "/api/pay/v1/refunds/"); ok && cleanNumber(number, 64) && missing.Error == "退款单不存在" {
+					return domain.NotFound()
+				}
+			}
+			return domain.Unavailable(gerror.New("Sanrun absence response does not match its API contract"))
 		}
 		if status < 200 || status >= 300 {
 			return domain.Unavailable(gerror.New("Sanrun rejected the API request"))

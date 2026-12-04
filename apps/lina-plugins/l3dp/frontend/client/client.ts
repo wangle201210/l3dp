@@ -59,6 +59,8 @@ export const pendingShopCode = ref(
 );
 if (pendingShopCode.value)
   sessionStorage.setItem("l3dp.h5.shopCode", pendingShopCode.value);
+const invalidShopCodeNotice =
+  "商户码无效或门店已停用，请重新扫描有效的门店码。";
 export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
   session.value = value;
@@ -74,6 +76,8 @@ export class RequestError extends Error {
     message: string,
     public status: number,
     public code: number,
+    public errorCode = "",
+    public messageParams: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -84,6 +88,8 @@ const printingErrors: Record<string, string> = {
   L3DP_DENIED: "无权访问此资源。",
   L3DP_NOT_FOUND: "未找到可访问的记录，请刷新后重试。",
   L3DP_CONFLICT: "内容已更新或当前状态不支持此操作，请刷新后重试。",
+  L3DP_PAYMENT_CHANNEL_CONFLICT:
+    "当前订单已有未结束的支付，请继续原支付方式，或先查询付款结果。关闭支付窗口不会关闭支付单。",
   L3DP_DATABASE: "数据处理暂未完成，请稍后重试。",
   L3DP_UNAVAILABLE: "服务暂未配置或暂时不可用，请稍后重试或联系客服。",
   L3DP_REGISTRATION_REQUIRED: "请先确认打印业务注册，再上传模型或下单。",
@@ -188,6 +194,12 @@ export async function request<T>(
         `请求未完成（${response.status}）`,
       response.status,
       data?.code ?? -1,
+      typeof data?.errorCode === "string" ? data.errorCode : "",
+      data?.messageParams &&
+        typeof data.messageParams === "object" &&
+        !Array.isArray(data.messageParams)
+        ? data.messageParams
+        : {},
     );
   }
   return data.data as T;
@@ -213,15 +225,74 @@ export async function loadAccount() {
   account.profile = profile;
   account.registration = registration;
   if (pendingShopCode.value) {
-    const bound = await api<{ shopId: number; shopName: string }>(
-      "customer/shop",
-      { method: "PUT", body: { shopCode: pendingShopCode.value } },
-    );
+    const invalidCode = discardMalformedShopCode();
+    if (invalidCode) return invalidCode;
+    const shopCode = pendingShopCode.value;
+    let bound: { shopId: number; shopName: string };
+    try {
+      bound = await api("customer/shop", {
+        method: "PUT",
+        body: { shopCode },
+      });
+    } catch (error) {
+      if (
+        error instanceof RequestError &&
+        ["L3DP_NOT_FOUND", "L3DP_INVALID"].includes(error.errorCode)
+      ) {
+        clearShopCode(shopCode);
+        return invalidShopCodeNotice;
+      }
+      // Transport/authentication failures leave the original attribution intent available for retry.
+      throw error;
+    }
     account.shopName = bound.shopName;
+    clearShopCode(shopCode);
     account.registration = await api<Registration>("customer/registration");
-    pendingShopCode.value = "";
-    sessionStorage.removeItem("l3dp.h5.shopCode");
   }
+}
+
+// Match the catalog owner's alphabet before either binding or OAuth DTO validation can reject the scan.
+function discardMalformedShopCode() {
+  const shopCode = pendingShopCode.value;
+  if (shopCode && !/^[A-Za-z0-9_-]{1,32}$/.test(shopCode)) {
+    clearShopCode(shopCode);
+    return invalidShopCodeNotice;
+  }
+  return "";
+}
+
+// An invalid scan must not prevent a new customer from reaching the existing WeChat authorization flow.
+export function wechatAuthorizationURL() {
+  discardMalformedShopCode();
+  const params = new URLSearchParams(
+    pendingShopCode.value ? { shopCode: pendingShopCode.value } : {},
+  );
+  return `${path("auth/wechat/authorize")}?${params}`;
+}
+
+// Remove only the handled code, retaining unrelated query parameters, history state and fragment navigation.
+function clearShopCode(shopCode: string) {
+  if (pendingShopCode.value === shopCode) pendingShopCode.value = "";
+  if (sessionStorage.getItem("l3dp.h5.shopCode") === shopCode)
+    sessionStorage.removeItem("l3dp.h5.shopCode");
+  const url = new URL(location.href);
+  if (url.searchParams.get("shopCode") === shopCode) {
+    url.searchParams.delete("shopCode");
+    history.replaceState(history.state, "", url);
+  }
+}
+
+// Account attribution and dictionaries are independent: a bad scan cannot prevent status labels from loading.
+export async function ready() {
+  const [accountResult, dictionaryResult] = await Promise.allSettled([
+    loadAccount(),
+    loadDictionaries(),
+  ]);
+  if (accountResult.status === "rejected") throw accountResult.reason;
+  if (accountResult.value) return accountResult.value;
+  if (dictionaryResult.status === "rejected")
+    return "状态名称加载失败，请刷新重试。";
+  return "";
 }
 export const dictionaries = reactive<Record<string, Record<string, string>>>(
   {},

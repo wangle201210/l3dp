@@ -16,7 +16,55 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"lina-core/pkg/bizerr"
+	"lina-plugin-l3dp/backend/internal/domain"
 )
+
+// TestSanrunMissingDocumentRequiresStructuredError distinguishes documented absence from proxy errors and outages.
+func TestSanrunMissingDocumentRequiresStructuredError(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		status int
+		body   string
+		absent bool
+	}{
+		{"document-absent", http.StatusNotFound, `{"error":"订单不存在"}`, true},
+		{"generic-json-404", http.StatusNotFound, `{"error":"Not Found"}`, false},
+		{"wrong-document", http.StatusNotFound, `{"error":"退款单不存在"}`, false},
+		{"empty-404", http.StatusNotFound, "", false},
+		{"html-404", http.StatusNotFound, "<html>Not found</html>", false},
+		{"unrelated-json", http.StatusNotFound, `{"message":"not found"}`, false},
+		{"empty-error", http.StatusNotFound, `{"error":" "}`, false},
+		{"wrong-error-type", http.StatusNotFound, `{"error":404}`, false},
+		{"upstream-outage", http.StatusServiceUnavailable, `{"error":"payment order not found"}`, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			c := newProviderFixture(t).client(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/oauth/token" {
+					writeJSON(t, w, map[string]any{"accessToken": "token", "tokenType": "app", "expiresIn": 3600})
+					return
+				}
+				verifySanrunRequest(t, r)
+				if r.Method != http.MethodGet || r.URL.Path != "/api/pay/v1/orders/PAY0001" {
+					t.Error("absence query changed method or scoped merchant number")
+				}
+				w.WriteHeader(scenario.status)
+				if _, err := io.WriteString(w, scenario.body); err != nil {
+					t.Error(err)
+				}
+			})
+			_, err := c.QueryPayment(t.Context(), "PAY0001")
+			if scenario.absent {
+				if !bizerr.Is(err, domain.CodeNotFound) {
+					t.Fatalf("scoped document absence lost its classification: %v", err)
+				}
+			} else if !bizerr.Is(err, domain.CodeUnavailable) {
+				t.Fatalf("untrusted response became a document absence fact: %v", err)
+			}
+		})
+	}
+}
 
 // writeJSON keeps fake responses independent of the production wire decoder.
 func writeJSON(t *testing.T, w http.ResponseWriter, value any) {

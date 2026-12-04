@@ -81,7 +81,6 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 18px;
 }
 .section-heading h2,
 .section-heading p {
@@ -92,9 +91,6 @@ a:focus-visible {
   color: var(--muted);
   font-weight: 400;
   margin-top: 4px;
-}
-.ant-alert {
-  margin-bottom: 18px;
 }
 /* The app frame owns the viewport; only main scrolls, while native header/footer stay in flow. */
 .client-app {
@@ -241,10 +237,6 @@ a:focus-visible {
   margin: 0;
   font-size: 16px;
   font-weight: 650;
-}
-
-.home-section-heading > .ant-typography {
-  font-size: 12px;
 }
 
 .home-quick-link,

@@ -99,7 +99,7 @@ async function remove(id: number) {
 onMounted(load);
 </script>
 <template>
-  <div data-testid="l3dp-h5-page-address">
+  <Flex vertical gap="middle" data-testid="l3dp-h5-page-address">
     <div class="section-heading">
       <p class="muted">常用收货信息，下单时一键选择</p>
       <Button type="primary" data-testid="l3dp-h5-address-add" @click="edit()"
@@ -159,95 +159,97 @@ onMounted(load);
       centered
       :title="form.id ? '编辑收货地址' : '新增收货地址'"
       :footer="null"
-      ><Alert
-        v-if="formError"
-        :message="formError"
-        type="error"
-        show-icon
-      /><Form layout="vertical" :model="form" @finish="save"
-        ><Row :gutter="16">
-          <Col :xs="24" :sm="12"
-            ><Form.Item
-              label="收件人"
-              name="receiverName"
-              :rules="[{ required: true, message: '请输入收件人' }]"
-              ><Input
-                v-model:value="form.receiverName"
-                :maxlength="64"
-                autocomplete="name"
-                data-testid="l3dp-h5-address-name" /></Form.Item></Col
-          ><Col :xs="24" :sm="12"
-            ><Form.Item
-              label="手机号"
-              name="receiverPhone"
-              :rules="[
-                {
-                  required: true,
-                  pattern: /^1\d{10}$/,
-                  message: '请输入11位手机号',
-                },
-              ]"
-              ><Input
-                v-model:value="form.receiverPhone"
-                inputmode="tel"
-                :maxlength="11"
-                autocomplete="tel"
-                data-testid="l3dp-h5-address-phone" /></Form.Item
-          ></Col>
-        </Row>
-        <Row :gutter="16">
-          <Col :xs="12" :sm="8"
-            ><Form.Item
-              label="省份"
-              name="province"
-              :rules="[{ required: true, message: '请填写省份' }]"
-              ><Input
-                v-model:value="form.province"
-                :maxlength="64"
-                data-testid="l3dp-h5-address-province" /></Form.Item></Col
-          ><Col :xs="12" :sm="8"
-            ><Form.Item
-              label="城市"
-              name="city"
-              :rules="[{ required: true, message: '请填写城市' }]"
-              ><Input
-                v-model:value="form.city"
-                :maxlength="64"
-                data-testid="l3dp-h5-address-city" /></Form.Item></Col
-          ><Col :xs="24" :sm="8"
-            ><Form.Item label="区县" name="district"
-              ><Input
-                v-model:value="form.district"
-                :maxlength="64"
-                data-testid="l3dp-h5-address-district" /></Form.Item
-          ></Col>
-        </Row>
-        <Form.Item
-          label="详细地址"
-          name="address"
-          :rules="[{ required: true, message: '请输入详细地址' }]"
-          ><Input.TextArea
-            v-model:value="form.address"
-            :maxlength="500"
-            :rows="2"
-            placeholder="街道、门牌号及房间号"
-            autocomplete="street-address"
-            data-testid="l3dp-h5-address-detail" /></Form.Item
-        ><Form.Item
-          ><Checkbox
-            v-model:checked="form.isDefault"
-            data-testid="l3dp-h5-address-default"
-            >设为默认地址</Checkbox
-          ></Form.Item
-        ><Button
-          block
-          type="primary"
-          html-type="submit"
-          :loading="saving"
-          data-testid="l3dp-h5-address-save"
-          >保存地址</Button
-        ></Form
+      ><Flex vertical gap="middle"
+        ><Alert
+          v-if="formError"
+          :message="formError"
+          type="error"
+          show-icon
+        /><Form layout="vertical" :model="form" @finish="save"
+          ><Row :gutter="16">
+            <Col :xs="24" :sm="12"
+              ><Form.Item
+                label="收件人"
+                name="receiverName"
+                :rules="[{ required: true, message: '请输入收件人' }]"
+                ><Input
+                  v-model:value="form.receiverName"
+                  :maxlength="64"
+                  autocomplete="name"
+                  data-testid="l3dp-h5-address-name" /></Form.Item></Col
+            ><Col :xs="24" :sm="12"
+              ><Form.Item
+                label="手机号"
+                name="receiverPhone"
+                :rules="[
+                  {
+                    required: true,
+                    pattern: /^1\d{10}$/,
+                    message: '请输入11位手机号',
+                  },
+                ]"
+                ><Input
+                  v-model:value="form.receiverPhone"
+                  inputmode="tel"
+                  :maxlength="11"
+                  autocomplete="tel"
+                  data-testid="l3dp-h5-address-phone" /></Form.Item
+            ></Col>
+          </Row>
+          <Row :gutter="16">
+            <Col :xs="12" :sm="8"
+              ><Form.Item
+                label="省份"
+                name="province"
+                :rules="[{ required: true, message: '请填写省份' }]"
+                ><Input
+                  v-model:value="form.province"
+                  :maxlength="64"
+                  data-testid="l3dp-h5-address-province" /></Form.Item></Col
+            ><Col :xs="12" :sm="8"
+              ><Form.Item
+                label="城市"
+                name="city"
+                :rules="[{ required: true, message: '请填写城市' }]"
+                ><Input
+                  v-model:value="form.city"
+                  :maxlength="64"
+                  data-testid="l3dp-h5-address-city" /></Form.Item></Col
+            ><Col :xs="24" :sm="8"
+              ><Form.Item label="区县" name="district"
+                ><Input
+                  v-model:value="form.district"
+                  :maxlength="64"
+                  data-testid="l3dp-h5-address-district" /></Form.Item
+            ></Col>
+          </Row>
+          <Form.Item
+            label="详细地址"
+            name="address"
+            :rules="[{ required: true, message: '请输入详细地址' }]"
+            ><Input.TextArea
+              v-model:value="form.address"
+              :maxlength="500"
+              :rows="2"
+              placeholder="街道、门牌号及房间号"
+              autocomplete="street-address"
+              data-testid="l3dp-h5-address-detail" /></Form.Item
+          ><Form.Item
+            ><Checkbox
+              v-model:checked="form.isDefault"
+              data-testid="l3dp-h5-address-default"
+              >设为默认地址</Checkbox
+            ></Form.Item
+          ><Button
+            block
+            type="primary"
+            html-type="submit"
+            :loading="saving"
+            data-testid="l3dp-h5-address-save"
+            >保存地址</Button
+          ></Form
+        ></Flex
       ></Modal
     >
-  </div>
+  </Flex>
 </template>

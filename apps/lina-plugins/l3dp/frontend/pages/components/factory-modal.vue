@@ -175,6 +175,7 @@ async function save() {
     if (!valid) return;
     const values = await formApi.getValues<FactoryInput>();
     const payload: FactoryInput = {
+      version: current.value?.version ?? 0,
       code: values.code.trim(),
       name: values.name.trim(),
       contactName: values.contactName.trim(),

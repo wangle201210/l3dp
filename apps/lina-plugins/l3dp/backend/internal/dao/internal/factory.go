@@ -39,6 +39,7 @@ type FactoryColumns struct {
 	DeletedAt             string // 资料软删除时间；不清除历史引用或释放永久绑定
 	SupportedProcessCodes string // 工厂明确支持的工艺字典值；空数组不参与智能推荐
 	MaxConcurrentOrders   string // 待生产与生产中订单合计上限，0表示未设置，不冒充设备产能
+	Version               string // 乐观锁版本，更新时必须匹配读取版本
 }
 
 // factoryColumns holds the columns for the table plugin_l3dp_factory.
@@ -61,6 +62,7 @@ var factoryColumns = FactoryColumns{
 	DeletedAt:             "deleted_at",
 	SupportedProcessCodes: "supported_process_codes",
 	MaxConcurrentOrders:   "max_concurrent_orders",
+	Version:               "version",
 }
 
 // NewFactoryDao creates and returns a new DAO object for table data access.

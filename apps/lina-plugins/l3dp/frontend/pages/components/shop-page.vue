@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { i18n } from "@vben/locales";
+import { registerPrintingErrorMessages } from "../printing-errors";
+
 // Share the own-shop boundary and disabled-state notice across independent merchant pages.
 import type { Shop } from "../catalog-client";
 import "../workspace.css";
@@ -7,6 +10,8 @@ import { onMounted, ref } from "vue";
 import { Page } from "@vben/common-ui";
 import { Alert, Button, Empty, Flex, Skeleton } from "ant-design-vue";
 import { getMyShop } from "../catalog-client";
+
+registerPrintingErrorMessages(i18n);
 
 withDefaults(defineProps<{ fill?: boolean }>(), { fill: true });
 const shop = ref<Shop | null>(null);

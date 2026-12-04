@@ -1,5 +1,12 @@
 import type { Payment, PaymentChannel } from "./types";
 
+// An unresolved attempt keeps its original channel until the server confirms it has ended.
+export function pendingPaymentChannel(payment: Payment | null) {
+  return payment && ["created", "waiting", "unknown"].includes(payment.status)
+    ? payment.channel
+    : null;
+}
+
 // Check the server's payment projection before showing a credential for this order.
 export function validatePayment(
   payment: Payment,

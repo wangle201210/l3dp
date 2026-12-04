@@ -295,412 +295,418 @@ onUnmounted(() => {
     /><span class="sr-only" data-testid="l3dp-h5-quote-step">{{
       step + 1
     }}</span>
-    <Alert
-      v-if="error"
-      :message="error"
-      type="error"
-      show-icon
-      data-testid="l3dp-h5-checkout-error"
-    />
-    <Alert
-      v-if="uncertain"
-      type="warning"
-      message="订单提交结果待确认，请重试本次提交，或到订单页查看。确认前收货信息及费用保持本次提交内容。"
-      show-icon
-    />
-    <Spin :spinning="loading">
-      <template v-if="step === 0">
-        <Upload.Dragger
-          accept=".stl,.stp,.step,.obj,.3mf"
-          :multiple="false"
-          :show-upload-list="false"
-          :disabled="uploading"
-          :before-upload="upload"
-          class="quote-upload"
-          data-testid="l3dp-h5-model-input"
-          ><p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
-          <p class="ant-upload-text">
-            {{ uploading ? "模型上传中，请稍候" : "点击或拖拽上传模型" }}
-          </p>
-          <p class="ant-upload-hint">
-            STL / STP / STEP / OBJ / 3MF · 单次及每单最高 500MiB
-          </p>
-        </Upload.Dragger>
-        <Card size="small" class="card-section">
-          <template #title>我的模型</template>
-          <template #extra>
-            <Button type="text" @click="reloadModels">刷新状态</Button>
-          </template>
-          <p v-if="models.length" class="muted small quote-note">
-            选择本次要打印的模型，解析完成后继续
-          </p>
-          <Empty
-            v-if="!models.length"
-            description="还没有模型，上传第一份图纸吧"
-          />
-          <div
-            v-for="m in models"
-            :key="m.id"
-            class="model-row"
-            :data-testid="`l3dp-h5-model-${m.id}`"
-          >
-            <Checkbox
-              :checked="selected.includes(m.id)"
-              :disabled="m.status === 'failed' || submitting"
-              @change="
-                (e) => {
-                  selected = e.target.checked
-                    ? [...selected, m.id]
-                    : selected.filter((id) => id !== m.id);
-                }
-              "
-            /><Avatar shape="square" size="large"
-              ><template #icon><FileOutlined /></template
-            ></Avatar>
-            <div class="model-info">
-              <div class="quote-model-heading">
-                <strong>{{
-                  names[m.id] || `模型 #${m.id}.${m.extension}`
-                }}</strong>
-                <Tag
-                  :color="
-                    m.status === 'ready'
-                      ? 'success'
-                      : m.status === 'failed'
-                        ? 'error'
-                        : 'processing'
-                  "
-                  :data-testid="`l3dp-h5-model-status-${m.id}`"
-                  >{{ label("model_status", m.status) }}</Tag
-                >
-              </div>
-              <p>
-                {{ m.extension.toUpperCase() }} ·
-                {{ (m.sizeBytes / 1024 / 1024).toFixed(2) }} MiB<span
-                  v-if="m.status === 'ready'"
-                >
-                  ·
-                  {{
-                    m.metrics.dimensionsMm
-                      .map((n) => Number(n).toFixed(1))
-                      .join(" × ")
-                  }}
-                  mm · {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³</span
-                >
-              </p>
-              <span v-if="m.error" class="error-text">{{ m.error }}</span
-              ><span
-                v-if="m.status === 'ready' && m.metrics.unitAssumed"
-                class="muted small"
-                >源文件无单位，按毫米解释，请核对尺寸</span
-              >
-            </div>
-          </div>
-          <p v-if="models.length" class="muted small quote-note">
-            显示最近 100 个模型。所选原件合计
-            {{ (bytes / 1024 / 1024).toFixed(2) }} / 500
-            MiB，打印数量不重复计算文件大小。
-          </p>
-        </Card>
-      </template>
-      <template v-else-if="step === 1">
-        <Card v-for="m in chosen" :key="m.id" size="small" class="card-section">
-          <template #title>
-            <span class="quote-heading">
-              <FileOutlined />
-              {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
-            </span>
-          </template>
-          <div class="parameter-grid">
-            <div>
-              <label>打印材料</label
-              ><Select
-                v-model:value="selections[m.id]!.materialId"
-                class="full-width"
-                :options="
-                  materials.map((item) => ({
-                    value: item.id,
-                    label: `${label('print_process', item.processCode)} · ${
-                      item.name
-                    } ${item.color} · ${unitPrice(item.pricePerGramFen)}/克`,
-                  }))
-                "
-                :data-testid="`l3dp-h5-material-${m.id}`"
-              />
-            </div>
-            <div>
-              <label>打印数量</label
-              ><InputNumber
-                v-model:value="selections[m.id]!.quantity"
-                :min="1"
-                :max="10000"
-                :precision="0"
-                class="full-width"
-                :data-testid="`l3dp-h5-quantity-${m.id}`"
-              />
-            </div>
-          </div>
-          <div
-            v-for="item in materials.filter(
-              (item) => item.id === selections[m.id]?.materialId,
-            )"
-            :key="item.id"
-            class="quote-material-summary"
-          >
-            <Tag>{{ label("print_process", item.processCode) }}</Tag>
-            <span>{{ item.name }} {{ item.color }}</span>
-            <strong>{{ unitPrice(item.pricePerGramFen) }} / 克</strong>
-          </div>
-          <p class="muted small quote-note">
-            {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
-            耗材估重由模型体积、材料密度及配置系数计算
-          </p>
-        </Card>
-        <Card size="small" class="card-section">
-          <template #title>服务选项</template>
-          <Typography.Paragraph strong>后处理（可选）</Typography.Paragraph>
-          <Space wrap :size="[8, 8]">
-            <Checkbox
-              v-for="p in policy?.postProcesses || []"
-              :key="p.code"
-              :checked="posts.includes(p.code)"
-              :data-testid="`l3dp-h5-post-process-${p.code}`"
-              @change="
-                (e) => {
-                  posts = e.target.checked
-                    ? [...posts, p.code]
-                    : posts.filter((code) => code !== p.code);
-                }
-              "
-              >{{ p.name
-              }}<span class="muted">
-                {{ money(p.unitAmountFen) }} / 件</span
-              ></Checkbox
-            >
-          </Space>
-          <Empty
-            v-if="!policy?.postProcesses?.length"
-            :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            description="暂无可选后处理"
-          />
-          <div class="service-line">
-            <Checkbox
-              v-model:checked="expedited"
-              data-testid="l3dp-h5-expedited"
-              >加急制作</Checkbox
-            ><strong>{{ money(policy?.expeditedFeeFen) }} / 单</strong>
-          </div>
-          <p class="muted small quote-note">
-            每件开机 {{ money(policy?.startFeePerPieceFen) }} · 顺丰配送
-            {{ money(policy?.shippingFeeFen) }} / 单
-          </p>
-        </Card>
-      </template>
-      <template v-else-if="quotation">
-        <div class="checkout-grid">
-          <Card size="small" class="card-section">
-            <template #title>打印清单</template>
-            <div
-              v-for="item in quotation.items"
-              :key="item.modelId"
-              class="summary-line"
-            >
-              <div>
-                <strong
-                  >{{ names[item.modelId] || `模型 #${item.modelId}` }} ×
-                  {{ item.quantity }}</strong
-                >
-                <p>
-                  {{ materials.find((m) => m.id === item.materialId)?.name }}
-                  · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
-                </p>
-              </div>
-              <strong>{{ money(item.goodsAmountFen) }}</strong>
-            </div>
-          </Card>
-          <Card size="small" class="card-section">
-            <template #title>收货地址</template>
-            <template #extra>
-              <Button
-                type="link"
-                data-testid="l3dp-h5-nav-address"
-                :disabled="uncertain || submitting"
-                @click="addressOpen = true"
-                >管理地址</Button
-              >
-            </template>
-            <Radio.Group
-              v-if="addresses.length"
-              v-model:value="addressId"
-              class="address-options"
-              :disabled="uncertain || submitting"
-              data-testid="l3dp-h5-address-select"
-              ><Radio v-for="a in addresses" :key="a.id" :value="a.id"
-                ><strong
-                  >{{ a.receiverName }}
-                  <span>{{ a.receiverPhone }}</span></strong
-                >
-                <p>
-                  {{ a.province }} {{ a.city }} {{ a.district }}
-                  {{ a.address }}
-                </p></Radio
-              ></Radio.Group
-            ><Empty v-else description="请先添加一个收货地址"
-              ><Button
-                type="primary"
-                :disabled="uncertain || submitting"
-                @click="addressOpen = true"
-                ><template #icon><PlusOutlined /></template>添加地址</Button
-              ></Empty
-            >
-            <p class="muted small quote-note">
-              顺丰配送 · 平台安排从工厂取件，寄送至以上地址
+    <Flex vertical gap="middle">
+      <Alert
+        v-if="error"
+        :message="error"
+        type="error"
+        show-icon
+        data-testid="l3dp-h5-checkout-error"
+      />
+      <Alert
+        v-if="uncertain"
+        type="warning"
+        message="订单提交结果待确认，请重试本次提交，或到订单页查看。确认前收货信息及费用保持本次提交内容。"
+        show-icon
+      />
+      <Spin :spinning="loading">
+        <template v-if="step === 0">
+          <Upload.Dragger
+            accept=".stl,.stp,.step,.obj,.3mf"
+            :multiple="false"
+            :show-upload-list="false"
+            :disabled="uploading"
+            :before-upload="upload"
+            class="quote-upload"
+            data-testid="l3dp-h5-model-input"
+            ><p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
+            <p class="ant-upload-text">
+              {{ uploading ? "模型上传中，请稍候" : "点击或拖拽上传模型" }}
             </p>
-            <label class="field-label">订单备注（选填）</label
-            ><Input.TextArea
-              v-model:value="remark"
-              :maxlength="1000"
-              :rows="2"
-              placeholder="可填写包装、装配等需求"
-              :disabled="uncertain || submitting"
-            />
-          </Card>
-          <Card size="small" class="card-section checkout-summary">
-            <template #title>费用明细</template>
-            <template
-              v-if="
-                quotation.pricingSnapshot.materialGoodsAmountFen !== undefined
-              "
-            >
-              <div class="fee-row">
-                <span>材料费</span
-                ><strong>{{
-                  money(quotation.pricingSnapshot.materialGoodsAmountFen)
-                }}</strong>
-              </div>
-              <div class="fee-row">
-                <span>开机费</span
-                ><strong>{{
-                  money(quotation.pricingSnapshot.startFeeFen)
-                }}</strong>
-              </div>
-              <div class="fee-row">
-                <span>后处理</span
-                ><strong>{{
-                  money(quotation.pricingSnapshot.postProcessFen)
-                }}</strong>
-              </div>
+            <p class="ant-upload-hint">
+              STL / STP / STEP / OBJ / 3MF · 单次及每单最高 500MiB
+            </p>
+          </Upload.Dragger>
+          <Card size="small" class="card-section">
+            <template #title>我的模型</template>
+            <template #extra>
+              <Button type="text" @click="reloadModels">刷新状态</Button>
             </template>
-            <div class="fee-row">
-              <span>商品金额（含开机及后处理）</span
-              ><strong data-testid="l3dp-h5-quote-goods">{{
-                money(quotation.goodsAmountFen)
-              }}</strong>
-            </div>
-            <div class="fee-row">
-              <span>顺丰配送</span
-              ><strong data-testid="l3dp-h5-quote-shipping">{{
-                money(quotation.shippingAmountFen)
-              }}</strong>
-            </div>
-            <div class="fee-row">
-              <span>加急费</span
-              ><strong data-testid="l3dp-h5-quote-rush">{{
-                money(quotation.rushAmountFen)
-              }}</strong>
-            </div>
-            <div class="fee-total">
-              <span>应付合计</span
-              ><strong data-testid="l3dp-h5-quote-total">{{
-                money(quotation.totalAmountFen)
-              }}</strong>
-            </div>
-            <Alert
-              message="先付款，后人工审图"
-              description="审图前可全额退款；审核不通过全额退，审核通过后不可退款。"
-              type="info"
-              show-icon
-              class="quote-review-note"
+            <p v-if="models.length" class="muted small quote-note">
+              选择本次要打印的模型，解析完成后继续
+            </p>
+            <Empty
+              v-if="!models.length"
+              description="还没有模型，上传第一份图纸吧"
             />
+            <div
+              v-for="m in models"
+              :key="m.id"
+              class="model-row"
+              :data-testid="`l3dp-h5-model-${m.id}`"
+            >
+              <Checkbox
+                :checked="selected.includes(m.id)"
+                :disabled="m.status === 'failed' || submitting"
+                @change="
+                  (e) => {
+                    selected = e.target.checked
+                      ? [...selected, m.id]
+                      : selected.filter((id) => id !== m.id);
+                  }
+                "
+              /><Avatar shape="square" size="large"
+                ><template #icon><FileOutlined /></template
+              ></Avatar>
+              <div class="model-info">
+                <div class="quote-model-heading">
+                  <strong>{{
+                    names[m.id] || `模型 #${m.id}.${m.extension}`
+                  }}</strong>
+                  <Tag
+                    :color="
+                      m.status === 'ready'
+                        ? 'success'
+                        : m.status === 'failed'
+                          ? 'error'
+                          : 'processing'
+                    "
+                    :data-testid="`l3dp-h5-model-status-${m.id}`"
+                    >{{ label("model_status", m.status) }}</Tag
+                  >
+                </div>
+                <p>
+                  {{ m.extension.toUpperCase() }} ·
+                  {{ (m.sizeBytes / 1024 / 1024).toFixed(2) }} MiB<span
+                    v-if="m.status === 'ready'"
+                  >
+                    ·
+                    {{
+                      m.metrics.dimensionsMm
+                        .map((n) => Number(n).toFixed(1))
+                        .join(" × ")
+                    }}
+                    mm · {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³</span
+                  >
+                </p>
+                <span v-if="m.error" class="error-text">{{ m.error }}</span
+                ><span
+                  v-if="m.status === 'ready' && m.metrics.unitAssumed"
+                  class="muted small"
+                  >源文件无单位，按毫米解释，请核对尺寸</span
+                >
+              </div>
+            </div>
+            <p v-if="models.length" class="muted small quote-note">
+              显示最近 100 个模型。所选原件合计
+              {{ (bytes / 1024 / 1024).toFixed(2) }} / 500
+              MiB，打印数量不重复计算文件大小。
+            </p>
           </Card>
-        </div>
-      </template>
-      <Card size="small" class="quote-actions">
-        <Flex vertical gap="small">
-          <Flex align="center" justify="space-between" gap="small">
-            <Flex vertical gap="small">
-              <template v-if="step === 0">
-                <Typography.Text strong
-                  >已选 {{ chosen.length }} 个模型</Typography.Text
-                >
-                <Typography.Text type="secondary"
-                  >解析完成后选择材料与服务</Typography.Text
-                >
-              </template>
-              <template v-else-if="step === 1">
-                <Typography.Text strong>确认后获取报价</Typography.Text>
-                <Typography.Text type="secondary"
-                  >按所选模型、材料及服务计算</Typography.Text
-                >
-              </template>
-              <template v-else-if="quotation">
-                <Statistic
-                  title="应付合计"
-                  :value="quotation.totalAmountFen / 100"
-                  :precision="2"
-                  prefix="¥"
+        </template>
+        <template v-else-if="step === 1">
+          <Card
+            v-for="m in chosen"
+            :key="m.id"
+            size="small"
+            class="card-section"
+          >
+            <template #title>
+              <span class="quote-heading">
+                <FileOutlined />
+                {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
+              </span>
+            </template>
+            <div class="parameter-grid">
+              <div>
+                <label>打印材料</label
+                ><Select
+                  v-model:value="selections[m.id]!.materialId"
+                  class="full-width"
+                  :options="
+                    materials.map((item) => ({
+                      value: item.id,
+                      label: `${label('print_process', item.processCode)} · ${
+                        item.name
+                      } ${item.color} · ${unitPrice(item.pricePerGramFen)}/克`,
+                    }))
+                  "
+                  :data-testid="`l3dp-h5-material-${m.id}`"
                 />
+              </div>
+              <div>
+                <label>打印数量</label
+                ><InputNumber
+                  v-model:value="selections[m.id]!.quantity"
+                  :min="1"
+                  :max="10000"
+                  :precision="0"
+                  class="full-width"
+                  :data-testid="`l3dp-h5-quantity-${m.id}`"
+                />
+              </div>
+            </div>
+            <div
+              v-for="item in materials.filter(
+                (item) => item.id === selections[m.id]?.materialId,
+              )"
+              :key="item.id"
+              class="quote-material-summary"
+            >
+              <Tag>{{ label("print_process", item.processCode) }}</Tag>
+              <span>{{ item.name }} {{ item.color }}</span>
+              <strong>{{ unitPrice(item.pricePerGramFen) }} / 克</strong>
+            </div>
+            <p class="muted small quote-note">
+              {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
+              耗材估重由模型体积、材料密度及配置系数计算
+            </p>
+          </Card>
+          <Card size="small" class="card-section">
+            <template #title>服务选项</template>
+            <Typography.Paragraph strong>后处理（可选）</Typography.Paragraph>
+            <Space wrap :size="[8, 8]">
+              <Checkbox
+                v-for="p in policy?.postProcesses || []"
+                :key="p.code"
+                :checked="posts.includes(p.code)"
+                :data-testid="`l3dp-h5-post-process-${p.code}`"
+                @change="
+                  (e) => {
+                    posts = e.target.checked
+                      ? [...posts, p.code]
+                      : posts.filter((code) => code !== p.code);
+                  }
+                "
+                >{{ p.name
+                }}<span class="muted">
+                  {{ money(p.unitAmountFen) }} / 件</span
+                ></Checkbox
+              >
+            </Space>
+            <Empty
+              v-if="!policy?.postProcesses?.length"
+              :image="Empty.PRESENTED_IMAGE_SIMPLE"
+              description="暂无可选后处理"
+            />
+            <div class="service-line">
+              <Checkbox
+                v-model:checked="expedited"
+                data-testid="l3dp-h5-expedited"
+                >加急制作</Checkbox
+              ><strong>{{ money(policy?.expeditedFeeFen) }} / 单</strong>
+            </div>
+            <p class="muted small quote-note">
+              每件开机 {{ money(policy?.startFeePerPieceFen) }} · 顺丰配送
+              {{ money(policy?.shippingFeeFen) }} / 单
+            </p>
+          </Card>
+        </template>
+        <template v-else-if="quotation">
+          <div class="checkout-grid">
+            <Card size="small" class="card-section">
+              <template #title>打印清单</template>
+              <div
+                v-for="item in quotation.items"
+                :key="item.modelId"
+                class="summary-line"
+              >
+                <div>
+                  <strong
+                    >{{ names[item.modelId] || `模型 #${item.modelId}` }} ×
+                    {{ item.quantity }}</strong
+                  >
+                  <p>
+                    {{ materials.find((m) => m.id === item.materialId)?.name }}
+                    · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
+                  </p>
+                </div>
+                <strong>{{ money(item.goodsAmountFen) }}</strong>
+              </div>
+            </Card>
+            <Card size="small" class="card-section">
+              <template #title>收货地址</template>
+              <template #extra>
+                <Button
+                  type="link"
+                  data-testid="l3dp-h5-nav-address"
+                  :disabled="uncertain || submitting"
+                  @click="addressOpen = true"
+                  >管理地址</Button
+                >
               </template>
+              <Radio.Group
+                v-if="addresses.length"
+                v-model:value="addressId"
+                class="address-options"
+                :disabled="uncertain || submitting"
+                data-testid="l3dp-h5-address-select"
+                ><Radio v-for="a in addresses" :key="a.id" :value="a.id"
+                  ><strong
+                    >{{ a.receiverName }}
+                    <span>{{ a.receiverPhone }}</span></strong
+                  >
+                  <p>
+                    {{ a.province }} {{ a.city }} {{ a.district }}
+                    {{ a.address }}
+                  </p></Radio
+                ></Radio.Group
+              ><Empty v-else description="请先添加一个收货地址"
+                ><Button
+                  type="primary"
+                  :disabled="uncertain || submitting"
+                  @click="addressOpen = true"
+                  ><template #icon><PlusOutlined /></template>添加地址</Button
+                ></Empty
+              >
+              <p class="muted small quote-note">
+                顺丰配送 · 平台安排从工厂取件，寄送至以上地址
+              </p>
+              <label class="field-label">订单备注（选填）</label
+              ><Input.TextArea
+                v-model:value="remark"
+                :maxlength="1000"
+                :rows="2"
+                placeholder="可填写包装、装配等需求"
+                :disabled="uncertain || submitting"
+              />
+            </Card>
+            <Card size="small" class="card-section checkout-summary">
+              <template #title>费用明细</template>
+              <template
+                v-if="
+                  quotation.pricingSnapshot.materialGoodsAmountFen !== undefined
+                "
+              >
+                <div class="fee-row">
+                  <span>材料费</span
+                  ><strong>{{
+                    money(quotation.pricingSnapshot.materialGoodsAmountFen)
+                  }}</strong>
+                </div>
+                <div class="fee-row">
+                  <span>开机费</span
+                  ><strong>{{
+                    money(quotation.pricingSnapshot.startFeeFen)
+                  }}</strong>
+                </div>
+                <div class="fee-row">
+                  <span>后处理</span
+                  ><strong>{{
+                    money(quotation.pricingSnapshot.postProcessFen)
+                  }}</strong>
+                </div>
+              </template>
+              <div class="fee-row">
+                <span>商品金额（含开机及后处理）</span
+                ><strong data-testid="l3dp-h5-quote-goods">{{
+                  money(quotation.goodsAmountFen)
+                }}</strong>
+              </div>
+              <div class="fee-row">
+                <span>顺丰配送</span
+                ><strong data-testid="l3dp-h5-quote-shipping">{{
+                  money(quotation.shippingAmountFen)
+                }}</strong>
+              </div>
+              <div class="fee-row">
+                <span>加急费</span
+                ><strong data-testid="l3dp-h5-quote-rush">{{
+                  money(quotation.rushAmountFen)
+                }}</strong>
+              </div>
+              <div class="fee-total">
+                <span>应付合计</span
+                ><strong data-testid="l3dp-h5-quote-total">{{
+                  money(quotation.totalAmountFen)
+                }}</strong>
+              </div>
+              <Alert
+                message="先付款，后人工审图"
+                description="审图前可全额退款；审核不通过全额退，审核通过后不可退款。"
+                type="info"
+                show-icon
+              />
+            </Card>
+          </div>
+        </template>
+        <Card size="small" class="quote-actions">
+          <Flex vertical gap="small">
+            <Flex align="center" justify="space-between" gap="small">
+              <Flex vertical gap="small">
+                <template v-if="step === 0">
+                  <Typography.Text strong
+                    >已选 {{ chosen.length }} 个模型</Typography.Text
+                  >
+                  <Typography.Text type="secondary"
+                    >解析完成后选择材料与服务</Typography.Text
+                  >
+                </template>
+                <template v-else-if="step === 1">
+                  <Typography.Text strong>确认后获取报价</Typography.Text>
+                  <Typography.Text type="secondary"
+                    >按所选模型、材料及服务计算</Typography.Text
+                  >
+                </template>
+                <template v-else-if="quotation">
+                  <Statistic
+                    title="应付合计"
+                    :value="quotation.totalAmountFen / 100"
+                    :precision="2"
+                    prefix="¥"
+                  />
+                </template>
+              </Flex>
+              <Button
+                v-if="step === 1"
+                size="small"
+                data-testid="l3dp-h5-quote-back"
+                @click="step = 0"
+              >
+                <template #icon><ArrowLeftOutlined /></template>返回上传
+              </Button>
+              <Button
+                v-else-if="step === 2"
+                size="small"
+                :disabled="uncertain || submitting"
+                data-testid="l3dp-h5-quote-back"
+                @click="step = 1"
+                >返回修改</Button
+              >
             </Flex>
             <Button
-              v-if="step === 1"
-              size="small"
-              data-testid="l3dp-h5-quote-back"
-              @click="step = 0"
-            >
-              <template #icon><ArrowLeftOutlined /></template>返回上传
-            </Button>
+              v-if="step === 0"
+              type="primary"
+              block
+              :disabled="!chosen.length || uploading"
+              data-testid="l3dp-h5-quote-next"
+              @click="next"
+              >选择材料<ArrowRightOutlined
+            /></Button>
             <Button
-              v-else-if="step === 2"
-              size="small"
-              :disabled="uncertain || submitting"
-              data-testid="l3dp-h5-quote-back"
-              @click="step = 1"
-              >返回修改</Button
+              v-else-if="step === 1"
+              type="primary"
+              block
+              :loading="calculating"
+              data-testid="l3dp-h5-quote-next"
+              @click="next"
+              >获取报价<ArrowRightOutlined
+            /></Button>
+            <Button
+              v-else-if="quotation"
+              type="primary"
+              size="large"
+              block
+              :disabled="!address"
+              :loading="submitting"
+              data-testid="l3dp-h5-order-submit"
+              @click="place"
+              >提交订单，继续支付</Button
             >
           </Flex>
-          <Button
-            v-if="step === 0"
-            type="primary"
-            block
-            :disabled="!chosen.length || uploading"
-            data-testid="l3dp-h5-quote-next"
-            @click="next"
-            >选择材料<ArrowRightOutlined
-          /></Button>
-          <Button
-            v-else-if="step === 1"
-            type="primary"
-            block
-            :loading="calculating"
-            data-testid="l3dp-h5-quote-next"
-            @click="next"
-            >获取报价<ArrowRightOutlined
-          /></Button>
-          <Button
-            v-else-if="quotation"
-            type="primary"
-            size="large"
-            block
-            :disabled="!address"
-            :loading="submitting"
-            data-testid="l3dp-h5-order-submit"
-            @click="place"
-            >提交订单，继续支付</Button
-          >
-        </Flex>
-      </Card>
-    </Spin>
+        </Card>
+      </Spin>
+    </Flex>
     <Drawer
       v-model:open="addressOpen"
       title="收货地址"
@@ -812,9 +818,6 @@ onUnmounted(() => {
 }
 .client-quote .fee-total strong {
   font-size: 22px;
-}
-.quote-review-note {
-  margin-bottom: 0;
 }
 /* Native card and block buttons remain in flow so no content is covered. */
 .client-quote .quote-actions {

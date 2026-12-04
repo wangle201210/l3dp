@@ -22,6 +22,73 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
 
+// TestFactoryEditVersionConflicts preserves the first editor's data when a second editor saves an older snapshot.
+func TestFactoryEditVersionConflicts(t *testing.T) {
+	configureTestDB(t)
+	actor, err := access.New(testContext{}, testAuthorization{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(actor, testUsers{}, testFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := gerror.New("rollback factory version fixture")
+	ctx := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 410020, IsSuperAdmin: true, DataScope: 1})
+	err = dao.Factory.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		t.Run("stale edit", func(t *testing.T) {
+			input := FactoryInput{Code: "versioned-factory", Name: "原工厂", ContactName: "取件人", ContactPhone: "13800000000", Address: "原地址", Status: string(domain.Active), SupportedProcessCodes: []string{"FDM"}}
+			id, err := svc.SaveFactory(ctx, 0, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := svc.Factories(ctx, Query{Page: 1, PageSize: 20, Keyword: input.Name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var current Factory
+			for _, item := range page.Items {
+				if item.ID == id {
+					current = item
+				}
+			}
+			if current.ID != id || current.Version != 0 {
+				t.Fatalf("initial version unavailable: %+v", current)
+			}
+			first, stale := current.FactoryInput, current.FactoryInput
+			first.Name, first.Address = "先保存的名称", "先保存的地址"
+			if _, err := svc.SaveFactory(ctx, id, first); err != nil {
+				t.Fatal(err)
+			}
+			stale.Name, stale.Address = "后保存的旧页面", "旧地址"
+			if _, err := svc.SaveFactory(ctx, id, stale); !bizerr.Is(err, domain.CodeConflict) {
+				t.Fatalf("stale factory overwrote newer edit: %v", err)
+			}
+			var row *entity.Factory
+			if err := dao.Factory.Ctx(ctx).Where(do.Factory{Id: id}).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			projected, err := factoryProjection(row)
+			if err != nil || row.Version != 1 || row.Name != first.Name || row.Address != first.Address || projected.Version != 1 {
+				t.Fatalf("CAS failed or version not projected: %+v %+v %v", row, projected, err)
+			}
+			fresh := projected.FactoryInput
+			fresh.Name = "重新加载后保存"
+			if _, err := svc.SaveFactory(ctx, id, fresh); err != nil {
+				t.Fatal(err)
+			}
+			fresh.Version = -1
+			if _, err := svc.SaveFactory(ctx, id, fresh); !bizerr.Is(err, domain.CodeInvalid) {
+				t.Fatalf("negative version accepted: %v", err)
+			}
+		})
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+}
+
 // TestFactoryConfiguration rejects malformed capabilities and normalizes duplicate choices without altering caller input.
 func TestFactoryConfiguration(t *testing.T) {
 	source := []string{"SLA", "FDM", "FDM"}

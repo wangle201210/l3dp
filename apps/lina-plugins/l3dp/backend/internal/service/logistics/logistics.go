@@ -16,7 +16,7 @@ import (
 type Request struct {
 	Product     string          `json:"product" dc:"顺丰合同产品expressType，数字字符串，须由平台配置约定" eg:"1"`
 	Package     json.RawMessage `json:"package" dc:"单件包裹申报：weightKg精确千克字符串、parcelQty固定1、cargoName货物名称" eg:"{\"weightKg\":\"0.125\",\"parcelQty\":1,\"cargoName\":\"打印模型\"}"`
-	PickupStart int64           `json:"pickupStart" dc:"预约取件开始时间，Unix timestamp in milliseconds" eg:"1795996800000"`
+	PickupStart int64           `json:"pickupStart" v:"required|min:1" dc:"必填预约取件开始时间，Unix timestamp in milliseconds；必须大于0" eg:"1795996800000"`
 	PickupEnd   int64           `json:"pickupEnd" dc:"预约取件结束时间，Unix timestamp in milliseconds；0表示不指定" eg:"1796000400000"`
 }
 

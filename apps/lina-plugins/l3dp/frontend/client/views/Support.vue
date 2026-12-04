@@ -288,7 +288,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div data-testid="l3dp-h5-page-support">
+  <Flex vertical gap="middle" data-testid="l3dp-h5-page-support">
     <Alert v-if="error" :message="error" type="error" show-icon />
     <div class="section-heading">
       <p class="muted">材料咨询、订单进度、售后问题，都可以在这里沟通</p>
@@ -393,65 +393,67 @@ onUnmounted(() => {
             @click="closeConversation"
             ><template #icon
               ><CloseOutlined /></template></Button></Flex></template
-      ><Alert
-        v-if="conversationError"
-        :message="conversationError"
-        type="error"
-        show-icon
-        data-testid="l3dp-h5-conversation-error"
-      />
-      <Spin v-if="!selected && reading" tip="正在加载沟通…" />
-      <template v-if="selected"
+      ><Flex vertical gap="middle"
         ><Alert
-          v-if="selected.ticket.resolution"
-          :message="selected.ticket.resolution"
-          type="success"
+          v-if="conversationError"
+          :message="conversationError"
+          type="error"
           show-icon
+          data-testid="l3dp-h5-conversation-error"
         />
-        <div class="messages">
-          <article
-            v-for="m in [...selected.messages].sort((a, b) => a.id - b.id)"
-            :key="m.id"
-            :data-testid="`l3dp-h5-message-${m.id}`"
-            :class="{ own: m.senderType === 'customer' }"
-          >
-            <span
-              >{{ m.senderType === "customer" ? "我" : "客服" }} ·
-              {{ date(m.createdAt) }}</span
+        <Spin v-if="!selected && reading" tip="正在加载沟通…" />
+        <template v-if="selected"
+          ><Alert
+            v-if="selected.ticket.resolution"
+            :message="selected.ticket.resolution"
+            type="success"
+            show-icon
+          />
+          <div class="messages">
+            <article
+              v-for="m in [...selected.messages].sort((a, b) => a.id - b.id)"
+              :key="m.id"
+              :data-testid="`l3dp-h5-message-${m.id}`"
+              :class="{ own: m.senderType === 'customer' }"
             >
-            <p>{{ m.content }}</p>
-          </article>
-        </div>
-        <Button
-          v-if="selected.nextBeforeId"
-          size="small"
-          :loading="loadingOlder"
-          :disabled="saving"
-          data-testid="l3dp-h5-messages-older"
-          @click="older"
-          >加载更早记录</Button
-        ><Form
-          v-if="selected.ticket.status !== 'closed'"
-          :model="{ content: text }"
-          @finish="send"
-          ><Form.Item name="content"
-            ><Input.TextArea
-              v-model:value="text"
-              :disabled="saving"
-              :maxlength="10000"
-              :rows="3"
-              placeholder="补充问题或回复客服"
-              data-testid="l3dp-h5-message-input" /></Form.Item
-          ><Button
-            type="primary"
-            html-type="submit"
-            :disabled="!text.trim()"
-            :loading="saving"
-            data-testid="l3dp-h5-message-send"
-            ><template #icon><SendOutlined /></template>发送消息</Button
-          ></Form
-        ></template
+              <span
+                >{{ m.senderType === "customer" ? "我" : "客服" }} ·
+                {{ date(m.createdAt) }}</span
+              >
+              <p>{{ m.content }}</p>
+            </article>
+          </div>
+          <Button
+            v-if="selected.nextBeforeId"
+            size="small"
+            :loading="loadingOlder"
+            :disabled="saving"
+            data-testid="l3dp-h5-messages-older"
+            @click="older"
+            >加载更早记录</Button
+          ><Form
+            v-if="selected.ticket.status !== 'closed'"
+            :model="{ content: text }"
+            @finish="send"
+            ><Form.Item name="content"
+              ><Input.TextArea
+                v-model:value="text"
+                :disabled="saving"
+                :maxlength="10000"
+                :rows="3"
+                placeholder="补充问题或回复客服"
+                data-testid="l3dp-h5-message-input" /></Form.Item
+            ><Button
+              type="primary"
+              html-type="submit"
+              :disabled="!text.trim()"
+              :loading="saving"
+              data-testid="l3dp-h5-message-send"
+              ><template #icon><SendOutlined /></template>发送消息</Button
+            ></Form
+          ></template
+        ></Flex
       ></Modal
     >
-  </div>
+  </Flex>
 </template>

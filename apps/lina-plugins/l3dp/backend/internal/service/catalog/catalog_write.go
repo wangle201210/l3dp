@@ -168,7 +168,7 @@ func (s *serviceImpl) SaveFactory(ctx context.Context, id int64, in FactoryInput
 	if err != nil {
 		return 0, err
 	}
-	if in.Code == "" || len(in.Code) > 32 || strings.TrimSpace(in.Name) == "" || in.ContactName == "" || in.ContactPhone == "" || in.Address == "" || !recordStatus(in.Status) {
+	if in.Code == "" || len(in.Code) > 32 || strings.TrimSpace(in.Name) == "" || in.ContactName == "" || in.ContactPhone == "" || in.Address == "" || !recordStatus(in.Status) || in.Version < 0 {
 		return 0, domain.Invalid()
 	}
 	codes, err := normalizeFactoryProcesses(in.SupportedProcessCodes)
@@ -189,7 +189,8 @@ func (s *serviceImpl) SaveFactory(ctx context.Context, id int64, in FactoryInput
 		}
 		return n, nil
 	}
-	r, err := dao.Factory.Ctx(ctx).Where(do.Factory{Id: id, Code: in.Code}).Data(data).Update()
+	data.Version = gdb.Raw("version + 1")
+	r, err := dao.Factory.Ctx(ctx).Where(do.Factory{Id: id, Code: in.Code, Version: in.Version}).Data(data).Update()
 	if err = changed(r, err); err != nil {
 		return 0, err
 	}

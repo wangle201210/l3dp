@@ -40,7 +40,11 @@ func (s *serviceImpl) CustomerTickets(ctx context.Context, q Query) (Page[Ticket
 	if err != nil {
 		return Page[Ticket]{}, err
 	}
-	return s.tickets(ctx, dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer}), q)
+	page, err := s.tickets(ctx, dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer}), q)
+	for i := range page.Items {
+		page.Items[i].AssignedTo = ""
+	}
+	return page, err
 }
 
 // PlatformTickets authorizes whole-platform support access before evaluating filters.
@@ -186,7 +190,12 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 	if err != nil {
 		return Detail{}, err
 	}
-	return Detail{Ticket: ticketProjection(row), MessagePage: page}, nil
+	ticket := ticketProjection(row)
+	if !platform {
+		ticket.AssignedTo = ""
+		hideOperators(&page)
+	}
+	return Detail{Ticket: ticket, MessagePage: page}, nil
 }
 
 // Update applies workflow and visible-user assignment changes without touching any financial record.

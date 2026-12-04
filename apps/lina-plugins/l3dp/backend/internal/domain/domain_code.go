@@ -9,14 +9,15 @@ import (
 
 // Codes are stable identifiers; deployment language resources may translate their fallbacks.
 var (
-	CodeInvalid              = bizerr.MustDefine("L3DP_INVALID", "Invalid printing request", gcode.CodeInvalidParameter)
-	CodeDenied               = bizerr.MustDefine("L3DP_DENIED", "Printing resource access denied", gcode.CodeNotAuthorized)
-	CodeNotFound             = bizerr.MustDefine("L3DP_NOT_FOUND", "Printing resource not found", gcode.CodeNotFound)
-	CodeConflict             = bizerr.MustDefine("L3DP_CONFLICT", "Printing resource has changed or its state forbids this operation", gcode.CodeInvalidOperation)
-	CodeStorage              = bizerr.MustDefine("L3DP_DATABASE", "Printing data operation failed", gcode.CodeDbOperationError)
-	CodeUnavailable          = bizerr.MustDefine("L3DP_UNAVAILABLE", "Printing integration is not configured or unavailable", gcode.CodeInvalidConfiguration)
-	CodeRegistrationRequired = bizerr.MustDefine("L3DP_REGISTRATION_REQUIRED", "Confirm printing registration before uploading models or ordering", gcode.CodeInvalidOperation)
-	CodeModelTooSmall        = bizerr.MustDefine("L3DP_MODEL_TOO_SMALL", "Model weight is below quotation precision; check the file units and dimensions", gcode.CodeInvalidParameter)
+	CodeInvalid                = bizerr.MustDefine("L3DP_INVALID", "Invalid printing request", gcode.CodeInvalidParameter)
+	CodeDenied                 = bizerr.MustDefine("L3DP_DENIED", "Printing resource access denied", gcode.CodeNotAuthorized)
+	CodeNotFound               = bizerr.MustDefine("L3DP_NOT_FOUND", "Printing resource not found", gcode.CodeNotFound)
+	CodeConflict               = bizerr.MustDefine("L3DP_CONFLICT", "Printing resource has changed or its state forbids this operation", gcode.CodeInvalidOperation)
+	CodePaymentChannelConflict = bizerr.MustDefine("L3DP_PAYMENT_CHANNEL_CONFLICT", "This order already has an active payment; continue with its original payment method or check its result", gcode.CodeInvalidOperation)
+	CodeStorage                = bizerr.MustDefine("L3DP_DATABASE", "Printing data operation failed", gcode.CodeDbOperationError)
+	CodeUnavailable            = bizerr.MustDefine("L3DP_UNAVAILABLE", "Printing integration is not configured or unavailable", gcode.CodeInvalidConfiguration)
+	CodeRegistrationRequired   = bizerr.MustDefine("L3DP_REGISTRATION_REQUIRED", "Confirm printing registration before uploading models or ordering", gcode.CodeInvalidOperation)
+	CodeModelTooSmall          = bizerr.MustDefine("L3DP_MODEL_TOO_SMALL", "Model weight is below quotation precision; check the file units and dimensions", gcode.CodeInvalidParameter)
 )
 
 // Invalid reports malformed parameters without exposing internal implementation details.

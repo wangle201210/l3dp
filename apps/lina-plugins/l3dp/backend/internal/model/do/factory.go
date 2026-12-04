@@ -31,4 +31,5 @@ type Factory struct {
 	DeletedAt             *time.Time // 资料软删除时间；不清除历史引用或释放永久绑定
 	SupportedProcessCodes any        // 工厂明确支持的工艺字典值；空数组不参与智能推荐
 	MaxConcurrentOrders   any        // 待生产与生产中订单合计上限，0表示未设置，不冒充设备产能
+	Version               any        // 乐观锁版本，更新时必须匹配读取版本
 }

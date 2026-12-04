@@ -48,7 +48,7 @@ type Service interface {
 	PayerIP(context.Context, string, http.Header) (string, error)
 	// Get queries one owned payment and reconciles uncertain external state using the original merchant number.
 	Get(context.Context, string) (Payment, error)
-	// Close queries then closes the current owned unpaid attempt before callers can cancel the commercial order.
+	// Close queries then closes the current owned unpaid attempt; canonical absence retires only a never-acknowledged attempt, while uncertainty and receipts prevent cancellation.
 	Close(context.Context, int64) error
 	// ApplyPayment accepts only a result already authenticated by the integration verifier or query client.
 	ApplyPayment(context.Context, integration.PaymentResult) error

@@ -35,6 +35,7 @@ export interface Shop extends ShopInput {
   updatedAt: number;
 }
 export interface FactoryInput {
+  version: number;
   supportedProcessCodes: string[];
   maxConcurrentOrders: number;
   code: string;

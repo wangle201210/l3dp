@@ -30,7 +30,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 	if _, err := strconv.Atoi(in.Product); err != nil {
 		return Shipment{}, domain.Invalid()
 	}
-	if !json.Valid(in.Package) || in.PickupStart < 0 || in.PickupEnd < 0 || (in.PickupEnd > 0 && in.PickupEnd <= in.PickupStart) {
+	if !json.Valid(in.Package) || in.PickupStart <= 0 || in.PickupEnd < 0 || (in.PickupEnd > 0 && in.PickupEnd <= in.PickupStart) {
 		return Shipment{}, domain.Invalid()
 	}
 	var row *entity.Shipment

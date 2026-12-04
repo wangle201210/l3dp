@@ -38,8 +38,13 @@ import {
   label,
   money,
   query,
+  RequestError,
 } from "../client";
-import { paymentCredentialURL, validatePayment } from "../payment";
+import {
+  paymentCredentialURL,
+  pendingPaymentChannel,
+  validatePayment,
+} from "../payment";
 import type {
   OrderDetail,
   OrderPage,
@@ -73,7 +78,16 @@ const paymentOpen = ref(false),
   payment = ref<Payment | null>(null),
   paymentError = ref(""),
   paymentCodeUrl = ref(""),
-  activeChannel = ref<PaymentChannel | null>(null);
+  activeChannel = ref<PaymentChannel | null>(null),
+  serverChannel = ref<PaymentChannel | null>(null);
+const lockedChannel = computed(
+  () => serverChannel.value || pendingPaymentChannel(payment.value),
+);
+const channelNotice = computed(() =>
+  lockedChannel.value
+    ? `本订单已有${lockedChannel.value === "wx_native" ? "微信扫码" : "支付宝网页"}支付正在处理中，请继续使用该方式或查询付款结果。关闭支付窗口不会关闭支付单。`
+    : "",
+);
 const reviewOpen = ref(false),
   review = reactive({ score: 5, content: "" }),
   reviewError = ref(""),
@@ -201,7 +215,10 @@ async function checkPayment() {
         latest,
         order.value.id,
         order.value.totalAmountFen,
-        payment.value?.channel,
+        serverChannel.value ||
+          (payment.value?.paymentNo === number
+            ? payment.value.channel
+            : undefined),
       );
       if (latest.paymentNo !== number)
         throw new Error("付款信息与当前订单不一致，请刷新后重试。");
@@ -212,6 +229,7 @@ async function checkPayment() {
       )
         latest.sandbox = true;
       payment.value = latest;
+      serverChannel.value = null;
       if (!["created", "waiting"].includes(latest.status) || latest.sandbox)
         paymentCodeUrl.value = "";
     }
@@ -233,6 +251,10 @@ async function checkPayment() {
 }
 async function pay(channel: PaymentChannel) {
   if (!order.value || acting.value) return;
+  if (lockedChannel.value && lockedChannel.value !== channel) {
+    paymentError.value = channelNotice.value;
+    return;
+  }
   acting.value = true;
   activeChannel.value = channel;
   paymentError.value = "";
@@ -250,6 +272,7 @@ async function pay(channel: PaymentChannel) {
       channel,
     );
     payment.value = created;
+    serverChannel.value = null;
     sessionStorage.setItem(
       `l3dp.h5.payment.${order.value.id}`,
       created.paymentNo,
@@ -270,7 +293,20 @@ async function pay(channel: PaymentChannel) {
     if (channel === "wx_native") paymentCodeUrl.value = url;
     else location.assign(url);
   } catch (e) {
-    paymentError.value = errorText(e);
+    if (
+      e instanceof RequestError &&
+      e.errorCode === "L3DP_PAYMENT_CHANNEL_CONFLICT"
+    ) {
+      const current = e.messageParams.channel;
+      if (current === "wx_native" || current === "ali_wap")
+        serverChannel.value = current;
+      const number = e.messageParams.paymentNo;
+      if (typeof number === "string" && number.trim()) {
+        sessionStorage.setItem(`l3dp.h5.payment.${order.value.id}`, number);
+        if (payment.value?.paymentNo !== number) payment.value = null;
+      }
+      paymentError.value = channelNotice.value || errorText(e);
+    } else paymentError.value = errorText(e);
   } finally {
     acting.value = false;
   }
@@ -310,7 +346,12 @@ onMounted(async () => {
 });
 </script>
 <template>
-  <div class="orders-page" data-testid="l3dp-h5-page-orders">
+  <Flex
+    vertical
+    gap="middle"
+    class="orders-page"
+    data-testid="l3dp-h5-page-orders"
+  >
     <Alert
       v-if="error"
       :message="error"
@@ -681,18 +722,29 @@ onMounted(async () => {
             payment.paymentNo
           }}</Descriptions.Item>
         </Descriptions>
+        <Alert
+          v-if="channelNotice && !paymentError"
+          :message="channelNotice"
+          type="info"
+          show-icon
+          data-testid="l3dp-h5-payment-channel-notice"
+        />
         <Flex gap="small" wrap="wrap">
           <Button
             type="primary"
             :loading="acting && activeChannel === 'wx_native'"
-            :disabled="acting"
+            :disabled="
+              acting || (!!lockedChannel && lockedChannel !== 'wx_native')
+            "
             data-testid="l3dp-h5-payment-wx-native"
             @click="pay('wx_native')"
             >微信扫码支付</Button
           >
           <Button
             :loading="acting && activeChannel === 'ali_wap'"
-            :disabled="acting"
+            :disabled="
+              acting || (!!lockedChannel && lockedChannel !== 'ali_wap')
+            "
             data-testid="l3dp-h5-payment-ali-wap"
             @click="pay('ali_wap')"
             >支付宝网页支付</Button
@@ -751,7 +803,7 @@ onMounted(async () => {
               :rows="4" /></Form.Item
         ></Form> </Flex
     ></Modal>
-  </div>
+  </Flex>
 </template>
 <style scoped>
 .order-copy,

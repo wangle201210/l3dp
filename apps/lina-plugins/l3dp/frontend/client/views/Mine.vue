@@ -104,7 +104,12 @@ onMounted(async () => {
 </script>
 <template>
   <AddressBook v-if="view === 'address'" />
-  <div v-else-if="view === 'notices'" data-testid="l3dp-h5-page-notices">
+  <Flex
+    v-else-if="view === 'notices'"
+    vertical
+    gap="middle"
+    data-testid="l3dp-h5-page-notices"
+  >
     <Alert v-if="error" :message="error" type="error" show-icon /><Spin
       :spinning="loading"
       ><Card size="small" class="card-section"
@@ -160,8 +165,13 @@ onMounted(async () => {
               ><CloseOutlined /></template></Button></Flex></template
       ><iframe :srcdoc="html" sandbox="" title="公告正文" class="notice-body"
     /></Modal>
-  </div>
-  <div v-else-if="view === 'profile'" data-testid="l3dp-h5-page-profile">
+  </Flex>
+  <Flex
+    v-else-if="view === 'profile'"
+    vertical
+    gap="middle"
+    data-testid="l3dp-h5-page-profile"
+  >
     <Alert v-if="error" :message="error" type="error" show-icon />
     <Card size="small" class="card-section">
       <Flex vertical gap="middle">
@@ -194,7 +204,7 @@ onMounted(async () => {
         >
       </Flex>
     </Card>
-  </div>
+  </Flex>
   <div v-else class="mine-page" data-testid="l3dp-h5-page-mine">
     <Flex vertical gap="middle">
       <Alert v-if="error" :message="error" type="error" show-icon />
