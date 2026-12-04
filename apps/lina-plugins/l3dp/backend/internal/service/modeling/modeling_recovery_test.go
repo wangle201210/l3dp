@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,13 +49,68 @@ func (f recoveryModelFiles) OpenMine(ctx context.Context, id filecap.FileID) (*f
 type recoveryModelStorage struct {
 	storagecap.Service
 	readError bool
+	reads     int
+	observe   func(context.Context)
 }
 
 func (s *recoveryModelStorage) Get(ctx context.Context, input storagecap.GetInput) (*storagecap.GetOutput, error) {
+	s.reads++
+	if s.observe != nil {
+		s.observe(ctx)
+	}
 	if s.readError {
 		return nil, gerror.New("temporary test storage outage")
 	}
 	return s.Service.Get(ctx, input)
+}
+
+// TestModelRecoveryBatchDeadline verifies the batch budget and stops claiming more rows after cancellation.
+func TestModelRecoveryBatchDeadline(t *testing.T) {
+	for _, scenario := range []string{"batch-budget", "caller-cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: 10 * time.Minute}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				var (
+					past   = time.Now().UTC().Add(-time.Minute)
+					future = time.Now().UTC().Add(time.Hour)
+				)
+				// Isolate this batch in the rollback transaction without deleting preexisting records.
+				if _, err := dao.Model.Ctx(ctx).WhereNot("id", model.ID).WhereIn("parse_status", []domain.Status{domain.ReviewPending, domain.Processing}).Data(do.Model{NextActionAt: &future}).Update(); err != nil {
+					t.Fatal(err)
+				}
+				original := recoveryModelRow(t, ctx, model.ID)
+				second, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: original.CustomerId, SourceFileId: "batch-second", Sha256: strings.Repeat("a", 64), Extension: "obj", SizeBytes: original.SizeBytes, ArchiveStoragePath: original.ArchiveStoragePath + "-second", ArchivedAt: original.ArchivedAt, NextActionAt: &past}).InsertAndGetId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
+					t.Fatal(err)
+				}
+				batchCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				storage.reads = 0
+				storage.readError = true
+				storage.observe = func(parseCtx context.Context) {
+					deadline, ok := parseCtx.Deadline()
+					if !ok || time.Until(deadline) > recoveryBatchTimeout {
+						t.Errorf("model batch lost its execution deadline: %v %t", deadline, ok)
+					}
+					if scenario == "caller-cancelled" {
+						cancel()
+					}
+				}
+				if err := svc.ProcessPending(batchCtx, 2); err == nil {
+					t.Fatal("recovery swallowed storage failure or cancellation")
+				}
+				if scenario == "caller-cancelled" {
+					if row := recoveryModelRow(t, ctx, second); row.AttemptCount != 0 || storage.reads != 1 {
+						t.Fatalf("cancelled batch claimed another source: %+v reads=%d", row, storage.reads)
+					}
+				} else if storage.reads != 2 {
+					t.Fatalf("bounded batch did not visit both due sources: %d", storage.reads)
+				}
+			})
+		})
+	}
 }
 
 // withRecoveryModel guarantees rollback after Fatal and restores the test database configuration.
@@ -203,8 +259,105 @@ func TestModelWorkerFailureProcess(t *testing.T) {
 		<-time.After(time.Minute)
 	case "worker-runtime-error":
 		os.Exit(3)
+	case "malformed-output":
+		if _, err := os.Stdout.WriteString("invalid worker output"); err != nil {
+			os.Exit(3)
+		}
 	}
 
+}
+
+// TestModelAutomaticRetryBudget proves repeated runtime failures become terminal after exactly three claims.
+func TestModelAutomaticRetryBudget(t *testing.T) {
+	for _, scenario := range []string{"storage", "missing-executable", "timeout", "worker-runtime-error", "malformed-output"} {
+		t.Run(scenario, func(t *testing.T) {
+			config := Config{ParseTimeout: 100 * time.Millisecond}
+			if scenario == "missing-executable" {
+				config.WorkerCommand = []string{filepath.Join(t.TempDir(), "missing-worker")}
+			} else if scenario != "storage" {
+				config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
+			}
+			withRecoveryModel(t, "cube.step", []byte("ISO-10303-21; retry budget fixture"), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				storage.readError = scenario == "storage"
+				storage.reads = 0
+				for attempt := 1; attempt <= maxParseAttempts; attempt++ {
+					past := time.Now().UTC().Add(-time.Second)
+					if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
+						t.Fatal(err)
+					}
+					err := svc.Process(ctx, model.ID)
+					row := recoveryModelRow(t, ctx, model.ID)
+					if row.AttemptCount != attempt || row.ArchiveStoragePath == "" || row.Sha256 == "" {
+						t.Fatalf("attempt or immutable source lost: %+v", row)
+					}
+					if attempt < maxParseAttempts {
+						if !bizerr.Is(err, domain.CodeUnavailable) || row.ParseStatus != string(domain.ReviewPending) || row.ParsedAt != nil {
+							t.Fatalf("recoverable attempt not deferred: %+v err=%v", row, err)
+						}
+					} else if err != nil || row.ParseStatus != string(domain.Failed) || row.ParseError != exhaustedParseDescription || row.ParsedAt == nil {
+						t.Fatalf("retry budget did not stop runtime work: %+v err=%v", row, err)
+					}
+				}
+				terminal := recoveryModelRow(t, ctx, model.ID)
+				if err := svc.Process(ctx, model.ID); err != nil {
+					t.Fatal(err)
+				}
+				if row := recoveryModelRow(t, ctx, model.ID); row.Version != terminal.Version || row.AttemptCount != maxParseAttempts || storage.reads != maxParseAttempts {
+					t.Fatalf("terminal model was processed again: %+v reads=%d", row, storage.reads)
+				}
+			})
+		})
+	}
+}
+
+// TestModelFinalAttemptCanRecover ensures the retry cap does not reject a successful third parse.
+func TestModelFinalAttemptCanRecover(t *testing.T) {
+	withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+		storage.readError = true
+		for range maxParseAttempts - 1 {
+			past := time.Now().UTC().Add(-time.Second)
+			if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Process(ctx, model.ID); !bizerr.Is(err, domain.CodeUnavailable) {
+				t.Fatalf("temporary storage failure lost its retry: %v", err)
+			}
+		}
+		storage.readError = false
+		past := time.Now().UTC().Add(-time.Second)
+		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Process(ctx, model.ID); err != nil {
+			t.Fatal(err)
+		}
+		row := recoveryModelRow(t, ctx, model.ID)
+		if row.ParseStatus != string(domain.Ready) || row.AttemptCount != maxParseAttempts || row.ParseError != "" || row.ParsedAt == nil {
+			t.Fatalf("final successful parse became terminal failure: %+v", row)
+		}
+	})
+}
+
+// TestModelExhaustedStaleClaimsStopWithoutIO covers process death and preexisting unbounded-retry records.
+func TestModelExhaustedStaleClaimsStopWithoutIO(t *testing.T) {
+	for _, attempts := range []int{maxParseAttempts, maxParseAttempts + 10} {
+		t.Run(strconv.Itoa(attempts), func(t *testing.T) {
+			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				past := time.Now().UTC().Add(-time.Second)
+				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{ParseStatus: domain.Processing, AttemptCount: attempts, NextActionAt: &past}).Update(); err != nil {
+					t.Fatal(err)
+				}
+				storage.reads = 0
+				if err := svc.Process(ctx, model.ID); err != nil {
+					t.Fatal(err)
+				}
+				row := recoveryModelRow(t, ctx, model.ID)
+				if row.ParseStatus != string(domain.Failed) || row.AttemptCount != attempts || row.ParseError != exhaustedParseDescription || row.ParsedAt == nil || storage.reads != 0 {
+					t.Fatalf("stale final attempt invoked I/O or remained retryable: %+v reads=%d", row, storage.reads)
+				}
+			})
+		})
+	}
 }
 
 // TestInvalidMeshDoesNotRetry keeps malformed source terminal so infrastructure recovery cannot create a permanent invalid-input queue.

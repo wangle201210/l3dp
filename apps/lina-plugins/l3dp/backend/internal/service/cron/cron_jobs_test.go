@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/pluginhost"
@@ -61,6 +63,48 @@ func TestRecoveryRegistration(t *testing.T) {
 	jobs := testRegistrar{handlers: make(map[string]pluginhost.JobHandler)}
 	svc, err := New(jobs,
 		testModels{run: func(n int) error { batches = append(batches, n); return failure }},
+		testPayments{run: func(n int) error { batches = append(batches, n); return failure }},
+		testShipments{run: func(n int) error { batches = append(batches, n); return nil }},
+		struct{ finance.Service }{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.handlers) != 3 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil {
+		t.Fatal("native scheduler jobs were not registered")
+	}
+	if err := jobs.handlers["l3dp-model-recovery"](t.Context()); !errors.Is(err, failure) {
+		t.Fatalf("independent model failure was hidden: %v", err)
+	}
+	err = jobs.handlers["l3dp-recovery"](t.Context())
+	if !errors.Is(err, failure) || !slices.Equal(batches, []int{20, 50, 50}) {
+		t.Fatalf("independent consumers lost their bounds, order or failure: %v %v", batches, err)
+	}
+}
+
+// TestSlowModelsDoNotBlockRecovery proves a blocked parser cannot delay payment or shipment compensation.
+func TestSlowModelsDoNotBlockRecovery(t *testing.T) {
+	var (
+		started = make(chan struct{})
+		release = make(chan struct{})
+		done    = make(chan error, 1)
+		jobs    = testRegistrar{handlers: make(map[string]pluginhost.JobHandler)}
+		batches []int
+	)
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	svc, err := New(jobs,
+		testModels{run: func(n int) error {
+			if n != 20 {
+				return gerror.New("model batch changed")
+			}
+			close(started)
+			<-release
+			return context.DeadlineExceeded
+		}},
 		testPayments{run: func(n int) error { batches = append(batches, n); return nil }},
 		testShipments{run: func(n int) error { batches = append(batches, n); return nil }},
 		struct{ finance.Service }{},
@@ -71,12 +115,15 @@ func TestRecoveryRegistration(t *testing.T) {
 	if err := svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.handlers) != 2 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil {
-		t.Fatal("native scheduler jobs were not registered")
+	go func() { done <- jobs.handlers["l3dp-model-recovery"](t.Context()) }()
+	t.Cleanup(func() { unblock(); <-done })
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("model recovery did not start")
 	}
-	err = jobs.handlers["l3dp-recovery"](t.Context())
-	if !errors.Is(err, failure) || !slices.Equal(batches, []int{20, 50, 50}) {
-		t.Fatalf("independent consumers lost their bounds, order or failure: %v %v", batches, err)
+	if err := jobs.handlers["l3dp-recovery"](t.Context()); err != nil || !slices.Equal(batches, []int{50, 50}) {
+		t.Fatalf("slow parser blocked independent recovery: batches=%v err=%v", batches, err)
 	}
 }
 

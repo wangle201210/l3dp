@@ -11,10 +11,18 @@ import (
 
 // Start delegates lifecycle and concurrency policy to the official host scheduler.
 func (s *serviceImpl) Start(ctx context.Context) error {
-	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-recovery", "Printing recovery", "Parse models and reconcile pending payments, refunds and shipments", s.recover); err != nil {
+	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-model-recovery", "Model parsing recovery", "Retry pending model parsing with independent execution and bounded attempts", s.recoverModels); err != nil {
+		return err
+	}
+	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-recovery", "Printing recovery", "Reconcile pending payments, refunds and shipments", s.recover); err != nil {
 		return err
 	}
 	return s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-weekly-settlement", "Merchant weekly settlement", "Reconcile ungenerated closed weeks using the Shanghai Monday cutoff", s.settle)
+}
+
+// recoverModels receives a separate host deadline so slow geometry cannot consume payment or shipment recovery time.
+func (s *serviceImpl) recoverModels(ctx context.Context) error {
+	return s.models.ProcessPending(ctx, 20)
 }
 
 // recover runs independent bounded consumers in a fixed order and retains all failures for host execution logs.
@@ -25,7 +33,6 @@ func (s *serviceImpl) recover(ctx context.Context) error {
 		run  func(context.Context, int) error
 		max  int
 	}{
-		{"models", s.models.ProcessPending, 20},
 		{"payments", s.payments.ProcessPending, 50},
 		{"shipments", s.shipments.ProcessPending, 50},
 	} {

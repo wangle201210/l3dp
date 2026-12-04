@@ -19,6 +19,15 @@ import (
 	"time"
 )
 
+// maxParseAttempts bounds automatic work, including claims interrupted by process death.
+const maxParseAttempts = 3
+
+// recoveryBatchTimeout leaves headroom within the host's five-minute execution timeout.
+const recoveryBatchTimeout = 4 * time.Minute
+
+// exhaustedParseDescription preserves sources for platform investigation without exposing internal diagnostics.
+const exhaustedParseDescription = "模型解析连续失败，已停止自动重试，请联系平台检查原件或解析服务"
+
 // Process claims a due model before I/O; late workers cannot overwrite a newer version's metrics.
 func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	select {
@@ -41,6 +50,15 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	if row.NextActionAt != nil && row.NextActionAt.After(now) {
 		return nil
 	}
+	if row.AttemptCount >= maxParseAttempts {
+		// A process may have died after the final claim; finalize it without another storage or worker call.
+		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: id, Version: row.Version, ParseStatus: row.ParseStatus}).Data(do.Model{
+			ParseStatus: domain.Failed, ParseError: exhaustedParseDescription, ParsedAt: &now, Version: gdb.Raw("version + 1"),
+		}).Update(); err != nil {
+			return domain.Database(err)
+		}
+		return nil
+	}
 	next := now.Add(s.config.ParseTimeout + 30*time.Second)
 	result, err := dao.Model.Ctx(ctx).Where(do.Model{Id: id, Version: row.Version, ParseStatus: row.ParseStatus}).Data(do.Model{ParseStatus: domain.Processing, Version: gdb.Raw("version + 1"), AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next}).Update()
 	if err != nil {
@@ -61,7 +79,8 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	}
 	finished := time.Now().UTC()
 	data := do.Model{ParseVersion: geometry.Version, ParseError: "", ParseStatus: domain.Ready, Version: gdb.Raw("version + 1")}
-	retry := retryParse(parseErr)
+	recoverable := retryParse(parseErr)
+	retry := recoverable && row.AttemptCount+1 < maxParseAttempts
 	if parseErr != nil {
 		if retry {
 			data.ParseStatus = domain.ReviewPending
@@ -72,6 +91,9 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 			data.ParsedAt = &finished
 			data.ParseStatus = domain.Failed
 			data.ParseError = "模型无法解析为有效封闭实体，请检查文件格式、单位或联系平台"
+			if recoverable {
+				data.ParseError = exhaustedParseDescription
+			}
 		}
 	} else {
 		data.ParsedAt = &finished
@@ -134,17 +156,23 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 	return geometry.Parse(ctx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, WorkerCommand: s.config.WorkerCommand})
 }
 
-// ProcessPending is an internal scheduler entry: each batch has a fixed maximum of50 independent resource attempts.
+// ProcessPending bounds each batch by count and wall time; cancellation stops before claiming another source.
 func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 	if limit < 1 || limit > 50 {
 		return domain.Invalid()
 	}
+	ctx, cancel := context.WithTimeout(ctx, recoveryBatchTimeout)
+	defer cancel()
 	var rows []*entity.Model
 	if err := dao.Model.Ctx(ctx).WhereIn("parse_status", []domain.Status{domain.ReviewPending, domain.Processing}).WhereLTE("next_action_at", time.Now().UTC()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}
 	var failures []error
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, domain.Unavailable(err))
+			break
+		}
 		if err := s.Process(ctx, row.Id); err != nil {
 			failures = append(failures, err)
 		}

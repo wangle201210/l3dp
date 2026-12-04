@@ -14,9 +14,9 @@ type Service interface {
 	Operator(ctx context.Context, permission string) (string, error)
 	// User returns the authenticated host identity in the public user-domain string representation.
 	User(ctx context.Context) (string, error)
-	// Customer returns or idempotently creates the authenticated user's business profile without rebinding a shop.
+	// Customer reads the current ordinary user's profile and creates it only on first access; platform/merchant identities are denied and shop attribution never changes.
 	Customer(ctx context.Context) (int64, error)
-	// RegisteredCustomer reads the authenticated profile and requires an explicit registration confirmation; it never creates a profile or grants host roles.
+	// RegisteredCustomer requires an ordinary customer identity and explicit registration confirmation; it never creates a profile or grants host roles.
 	RegisteredCustomer(ctx context.Context) (int64, error)
 	// HasShopIdentity checks only the current authenticated platform user's active business mapping; it never queries platform permissions or calls Shop/Operator, avoiding navigation recursion. False means no active mapping; authentication/database failures return an error.
 	HasShopIdentity(ctx context.Context) (bool, error)

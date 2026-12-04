@@ -121,11 +121,12 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err != nil || len(list.Items) != 1 || list.Total < 2 {
 				t.Fatalf("pagination: %+v %v", list, err)
 			}
-			bound, err := svc.BindShop(ctx, shop.Code)
+			customerCtx := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 410003})
+			bound, err := svc.BindShop(customerCtx, shop.Code)
 			if err != nil || bound.ShopID != s1 {
 				t.Fatalf("first bind: %+v %v", bound, err)
 			}
-			bound, err = svc.BindShop(ctx, shop2.Code)
+			bound, err = svc.BindShop(customerCtx, shop2.Code)
 			if err != nil || bound.ShopID != s1 || bound.ShopID == s2 {
 				t.Fatalf("rebind: %+v %v", bound, err)
 			}
@@ -145,15 +146,15 @@ func TestCatalogLifecycle(t *testing.T) {
 				t.Fatal("stale shop version accepted")
 			}
 			addr := AddressInput{ReceiverName: "测试收件人", ReceiverPhone: "13800000000", Province: "四川", City: "成都", Address: "测试地址", IsDefault: true}
-			a1, err := svc.SaveAddress(ctx, 0, addr)
+			a1, err := svc.SaveAddress(customerCtx, 0, addr)
 			if err != nil {
 				t.Fatal(err)
 			}
-			a2, err := svc.SaveAddress(ctx, 0, addr)
+			a2, err := svc.SaveAddress(customerCtx, 0, addr)
 			if err != nil {
 				t.Fatal(err)
 			}
-			addresses, err := svc.Addresses(ctx)
+			addresses, err := svc.Addresses(customerCtx)
 			if err != nil || len(addresses) != 2 {
 				t.Fatalf("addresses %+v %v", addresses, err)
 			}
@@ -169,7 +170,7 @@ func TestCatalogLifecycle(t *testing.T) {
 			if defaults != 1 {
 				t.Fatal("default address count", defaults)
 			}
-			other := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 410002, DataScope: 4})
+			other := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 410004, DataScope: 4})
 			if _, err = svc.SaveAddress(other, a1, addr); err == nil {
 				t.Fatal("cross-customer address update allowed")
 			}
@@ -190,7 +191,7 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err = svc.DeleteShop(ctx, s1); err != nil {
 				t.Fatal(err)
 			}
-			bound, err = svc.BindShop(ctx, shop2.Code)
+			bound, err = svc.BindShop(customerCtx, shop2.Code)
 			if err != nil || bound.ShopID != s1 {
 				t.Fatalf("soft deletion released attribution %+v %v", bound, err)
 			}

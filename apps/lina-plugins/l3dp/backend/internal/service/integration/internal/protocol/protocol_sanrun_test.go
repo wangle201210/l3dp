@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // writeJSON keeps fake responses independent of the production wire decoder.
@@ -490,5 +491,69 @@ func TestSanrunLongRefundReasonAndCreatedWithoutCredential(t *testing.T) {
 	}
 	if _, err = c.Refund(t.Context(), RefundRequest{Number: "REF0001", PaymentNumber: "PAY0001", AmountFen: 1234, Reason: strings.Repeat("r", 1000)}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSanrunRefundReasonUnicodeBoundaries proves accepted customer text reaches the
+// gateway without exceeding the existing byte envelope or splitting UTF-8 bytes.
+func TestSanrunRefundReasonUnicodeBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		wire   string
+	}{
+		{name: "empty"},
+		{name: "short-chinese", reason: "审核前全额退款", wire: "审核前全额退款"},
+		{name: "ascii-limit", reason: strings.Repeat("r", 1000), wire: strings.Repeat("r", 1000)},
+		{name: "chinese-character-limit", reason: strings.Repeat("退", 1000), wire: strings.Repeat("退", 333)},
+		{name: "emoji-character-limit", reason: strings.Repeat("😀", 1000), wire: strings.Repeat("😀", 250)},
+		{name: "mixed-exact-byte-limit", reason: strings.Repeat("r", 997) + "退", wire: strings.Repeat("r", 997) + "退"},
+		{name: "mixed-multibyte-boundary", reason: strings.Repeat("r", 998) + "退", wire: strings.Repeat("r", 998)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			f := newProviderFixture(t)
+			c := f.client(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/oauth/token" {
+					writeJSON(t, w, map[string]any{"accessToken": "token", "tokenType": "app", "expiresIn": 3600})
+					return
+				}
+				calls++
+				var body struct {
+					Number        string `json:"mchRefundNo"`
+					PaymentNumber string `json:"mchOrderNo"`
+					Amount        int64  `json:"refundAmount"`
+					Reason        string `json:"reason"`
+				}
+				if err := json.Unmarshal(verifySanrunRequest(t, r), &body); err != nil {
+					t.Error(err)
+				}
+				if r.Method != http.MethodPost || r.URL.Path != "/api/pay/v1/refunds" || body.Number != "REF0001" || body.PaymentNumber != "PAY0001" || body.Amount != 1234 {
+					t.Error("refund financial identity or amount changed")
+				}
+				if body.Reason != tc.wire || len(body.Reason) > 1000 || !utf8.ValidString(body.Reason) {
+					t.Errorf("unexpected wire reason: bytes=%d validUTF8=%v", len(body.Reason), utf8.ValidString(body.Reason))
+				}
+				writeJSON(t, w, map[string]any{"refund": refundWire("REF0001", "success")})
+			})
+			in := RefundRequest{Number: "REF0001", PaymentNumber: "PAY0001", AmountFen: 1234, Reason: tc.reason}
+			out, err := c.Refund(t.Context(), in)
+			if err != nil || out.State != "success" || out.RefundID != "R-gateway" || out.PaymentID != "P-gateway" || out.PaymentNumber != "PAY0001" || out.AmountFen != 1234 || out.RefundedAt.IsZero() || calls != 1 {
+				t.Fatalf("accepted reason did not reach gateway: %+v %v calls=%d", out, err, calls)
+			}
+			if in.Reason != tc.reason {
+				t.Fatal("the caller's complete refund reason changed")
+			}
+		})
+	}
+	for _, reason := range []string{strings.Repeat("r", 1001), strings.Repeat("退", 1001), string([]byte{0xff})} {
+		t.Run("invalid-reason", func(t *testing.T) {
+			var calls int
+			f := newProviderFixture(t)
+			c := f.client(func(w http.ResponseWriter, r *http.Request) { calls++ })
+			if _, err := c.Refund(t.Context(), RefundRequest{Number: "REF0001", PaymentNumber: "PAY0001", AmountFen: 1234, Reason: reason}); err == nil || calls != 0 {
+				t.Fatalf("invalid reason accepted or sent to gateway: %v calls=%d", err, calls)
+			}
+		})
 	}
 }

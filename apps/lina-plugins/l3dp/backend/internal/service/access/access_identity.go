@@ -9,6 +9,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"slices"
 	"strconv"
 )
 
@@ -48,17 +49,23 @@ func (s *serviceImpl) Operator(ctx context.Context, permission string) (string, 
 	return id, nil
 }
 
-// Customer safely converges concurrent first visits on the unique host user mapping.
+// Customer avoids writes for an existing profile and converges concurrent first visits on the unique host user mapping.
 func (s *serviceImpl) Customer(ctx context.Context) (int64, error) {
-	u, err := s.User(ctx)
+	u, err := s.customerUser(ctx)
 	if err != nil {
 		return 0, err
+	}
+	var row *entity.Customer
+	if err = dao.Customer.Ctx(ctx).Fields(dao.Customer.Columns().Id).Where(do.Customer{HostUserId: u}).Scan(&row); err != nil {
+		return 0, domain.Database(err)
+	}
+	if row != nil {
+		return row.Id, nil
 	}
 	if _, err = dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: u}).OnConflict(dao.Customer.Columns().HostUserId).InsertIgnore(); err != nil {
 		return 0, domain.Database(err)
 	}
-	var row *entity.Customer
-	if err = dao.Customer.Ctx(ctx).Where(do.Customer{HostUserId: u}).Scan(&row); err != nil {
+	if err = dao.Customer.Ctx(ctx).Fields(dao.Customer.Columns().Id).Where(do.Customer{HostUserId: u}).Scan(&row); err != nil {
 		return 0, domain.Database(err)
 	}
 	if row == nil {
@@ -67,9 +74,9 @@ func (s *serviceImpl) Customer(ctx context.Context) (int64, error) {
 	return row.Id, nil
 }
 
-// RegisteredCustomer enforces the business onboarding boundary independently of host account creation or role assignment.
+// RegisteredCustomer requires both an ordinary customer identity and explicit business onboarding.
 func (s *serviceImpl) RegisteredCustomer(ctx context.Context) (int64, error) {
-	u, err := s.User(ctx)
+	u, err := s.customerUser(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -96,6 +103,41 @@ var platformPermissions = [...]authz.PermissionKey{
 	"l3dp:finance:read", "l3dp:finance:write", "l3dp:finance:pay",
 	"l3dp:support:read", "l3dp:support:write",
 	"l3dp:pricing:read", "l3dp:pricing:write",
+}
+
+// customerExcludedPermissions reuses the platform vocabulary and also excludes accounts granted the merchant entry.
+var customerExcludedPermissions = append(slices.Clone(platformPermissions[:]), authz.PermissionKey("l3dp:shop:view"))
+
+// customerUser rejects administrative grants and active shop mappings before reading or creating customer data.
+func (s *serviceImpl) customerUser(ctx context.Context) (string, error) {
+	id, err := s.User(ctx)
+	if err != nil {
+		return "", err
+	}
+	if s.biz.Current(ctx).IsSuperAdmin {
+		return "", domain.Denied()
+	}
+	permissions, err := s.authz.BatchHasPermissions(ctx, customerExcludedPermissions)
+	if err != nil {
+		return "", err
+	}
+	for _, key := range customerExcludedPermissions {
+		allowed, known := permissions[key]
+		if !known {
+			return "", domain.Unavailable(nil)
+		}
+		if allowed {
+			return "", domain.Denied()
+		}
+	}
+	merchant, err := s.HasShopIdentity(ctx)
+	if err != nil {
+		return "", err
+	}
+	if merchant {
+		return "", domain.Denied()
+	}
+	return id, nil
 }
 
 // HasShopIdentity is independent from role evaluation so navigation may call it without re-entering authorization hooks.

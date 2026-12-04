@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+	"unicode/utf8"
 )
 
 // sanrunState preserves gateway states before projecting them into the local vocabulary.
@@ -253,12 +254,23 @@ func (s *Client) refundProjection(row sanrunRefund, pending bool) (RefundResult,
 
 // Refund submits the caller's immutable full amount. Partial-refund policy stays with the ledger owner.
 func (s *Client) Refund(ctx context.Context, in RefundRequest) (RefundResult, error) {
-	if !cleanNumber(in.Number, 64) || !cleanNumber(in.PaymentNumber, 64) || in.AmountFen <= 0 || len(in.Reason) > 1000 {
+	if !cleanNumber(in.Number, 64) || !cleanNumber(in.PaymentNumber, 64) || in.AmountFen <= 0 || !utf8.ValidString(in.Reason) || utf8.RuneCountInString(in.Reason) > 1000 {
 		return RefundResult{}, domain.Invalid()
 	}
 	c := s.config.Sanrun
 	if c.RefundNotifyURL == "" || !safeEndpoint(c.RefundNotifyURL) {
 		return RefundResult{}, domain.Unavailable(nil)
+	}
+	// Keep the existing local 1000-byte outbound budget, not an asserted provider
+	// limit: the public guide does not specify one. Only this wire copy is shortened;
+	// the ledger owner's complete reason remains unchanged. Never split UTF-8 bytes.
+	reason := in.Reason
+	if len(reason) > 1000 {
+		end := 1000
+		for !utf8.RuneStart(reason[end]) {
+			end--
+		}
+		reason = reason[:end]
 	}
 	input := struct {
 		Number        string `json:"mchRefundNo"`
@@ -266,7 +278,7 @@ func (s *Client) Refund(ctx context.Context, in RefundRequest) (RefundResult, er
 		Amount        int64  `json:"refundAmount"`
 		Reason        string `json:"reason"`
 		NotifyURL     string `json:"notifyUrl"`
-	}{in.Number, in.PaymentNumber, in.AmountFen, in.Reason, c.RefundNotifyURL}
+	}{in.Number, in.PaymentNumber, in.AmountFen, reason, c.RefundNotifyURL}
 	var reply sanrunRefundReply
 	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/refunds", input, &reply); err != nil {
 		return RefundResult{}, err

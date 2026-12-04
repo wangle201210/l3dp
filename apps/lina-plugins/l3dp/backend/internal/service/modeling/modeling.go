@@ -106,7 +106,7 @@ type Service interface {
 	Get(ctx context.Context, id int64) (Model, error)
 	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error
-	// ProcessPending processes a bounded batch of pending or stale parse records, preserving failures and retry eligibility.
+	// ProcessPending processes at most 50 pending/stale records within four minutes; three exhausted claims become terminal failures with sources retained.
 	ProcessPending(ctx context.Context, limit int) error
 	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
 	Quote(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)

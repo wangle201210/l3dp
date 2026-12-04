@@ -40,6 +40,19 @@ func (testAuthorization) HasPermission(ctx context.Context, p authz.PermissionKe
 	return u.IsSuperAdmin || slices.Contains(u.Permissions, string(p)), nil
 }
 
+// BatchHasPermissions mirrors host permission grants for customer identity exclusion.
+func (s testAuthorization) BatchHasPermissions(ctx context.Context, keys []authz.PermissionKey) (map[authz.PermissionKey]bool, error) {
+	out := make(map[authz.PermissionKey]bool, len(keys))
+	for _, key := range keys {
+		allowed, err := s.HasPermission(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = allowed
+	}
+	return out, nil
+}
+
 // testUsers refuses assignment to an unknown or invisible host account.
 type testUsers struct{ usercap.Service }
 

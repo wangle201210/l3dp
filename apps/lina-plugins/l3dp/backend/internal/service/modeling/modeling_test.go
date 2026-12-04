@@ -57,6 +57,15 @@ func (testAuthorization) HasPermission(context.Context, authz.PermissionKey) (bo
 	return false, nil
 }
 
+// BatchHasPermissions keeps roleless customer fixtures equivalent to the host's fixed permission snapshot.
+func (testAuthorization) BatchHasPermissions(_ context.Context, keys []authz.PermissionKey) (map[authz.PermissionKey]bool, error) {
+	out := make(map[authz.PermissionKey]bool, len(keys))
+	for _, key := range keys {
+		out[key] = false
+	}
+	return out, nil
+}
+
 type testBiz struct{}
 
 func (testBiz) Current(ctx context.Context) bizctxcap.CurrentContext {

@@ -38,6 +38,19 @@ func (queryAuthorization) HasPermission(ctx context.Context, permission authz.Pe
 	return actor.IsSuperAdmin || slices.Contains(actor.Permissions, string(permission)), nil
 }
 
+// BatchHasPermissions mirrors the host snapshot while preserving roleless customer access.
+func (s queryAuthorization) BatchHasPermissions(ctx context.Context, keys []authz.PermissionKey) (map[authz.PermissionKey]bool, error) {
+	out := make(map[authz.PermissionKey]bool, len(keys))
+	for _, key := range keys {
+		allowed, err := s.HasPermission(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = allowed
+	}
+	return out, nil
+}
+
 // queryModels is an unused dependency for read-only detail projection; this test never requests geometry or quotation.
 type queryModels struct{ modeling.Service }
 

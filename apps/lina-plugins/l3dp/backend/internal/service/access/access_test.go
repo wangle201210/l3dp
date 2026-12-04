@@ -205,6 +205,7 @@ func TestBusinessIdentityExclusion(t *testing.T) {
 		if identity, err := svc.HasShopIdentity(noScope); err != nil || identity {
 			t.Fatalf("identity required an unrelated platform scope: %t %v", identity, err)
 		}
+		delete(grants.grants, "l3dp:shop:view")
 		customer, err := svc.Customer(noScope)
 		if err != nil || customer <= 0 {
 			t.Fatalf("customer identity affected by platform/merchant exclusion: %d %v", customer, err)
@@ -214,8 +215,12 @@ func TestBusinessIdentityExclusion(t *testing.T) {
 			t.Fatal(err)
 		}
 		grants.grants["l3dp:dashboard:read"] = true
+		if _, err := svc.RegisteredCustomer(noScope); !bizerr.Is(err, domain.CodeDenied) {
+			t.Fatalf("platform grants retained customer access: %v", err)
+		}
+		delete(grants.grants, "l3dp:dashboard:read")
 		if got, err := svc.RegisteredCustomer(noScope); err != nil || got != customer {
-			t.Fatalf("explicit customer registration changed with platform grants: %d %v", got, err)
+			t.Fatalf("revoking platform grant lost explicit registration: %d %v", got, err)
 		}
 	})
 }

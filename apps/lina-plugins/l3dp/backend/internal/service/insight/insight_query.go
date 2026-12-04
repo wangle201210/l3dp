@@ -1,4 +1,4 @@
-// This file performs eight fixed-size database reads; no query count grows with days, orders or process groups.
+// This file performs nine fixed-size database reads; no query count grows with days, orders or process groups.
 
 package insight
 
@@ -102,9 +102,14 @@ func (s *serviceImpl) snapshot(ctx context.Context, shop int64, now time.Time) (
 	if err != nil {
 		return Snapshot{}, domain.Database(err)
 	}
-	paymentFields := append(daySums(days, "p.paid_at", "p.amount_fen", "received"), daySums(days, "p.paid_at", "o.paid_goods_amount_fen", "goods")...)
-	paymentFields = append(paymentFields, daySums(days, "p.paid_at", "o.commission_amount_fen", "commission")...)
-	received, err := orderScope(dao.Payment.Ctx(ctx).As("p").InnerJoin(dao.Order.Table()+" o", "o.id = p.order_id"), shop).Where("p.status", domain.Success).WhereGTE("p.paid_at", days[0]).WhereLT("p.paid_at", now).Fields(strings.Join(paymentFields, ",")).One()
+	received, err := orderScope(dao.Payment.Ctx(ctx).As("p").InnerJoin(dao.Order.Table()+" o", "o.id = p.order_id"), shop).Where("p.status", domain.Success).WhereGTE("p.paid_at", days[0]).WhereLT("p.paid_at", now).Fields(strings.Join(daySums(days, "p.paid_at", "p.amount_fen", "received"), ",")).One()
+	if err != nil {
+		return Snapshot{}, domain.Database(err)
+	}
+	// Order.paid_at records the single commercially accepted payment. Later receipts remain cash facts
+	// but must not duplicate goods/commission or move them into the later receipt's calendar day.
+	commercialFields := append(daySums(days, "o.paid_at", "o.paid_goods_amount_fen", "goods"), daySums(days, "o.paid_at", "o.commission_amount_fen", "commission")...)
+	commercial, err := orderScope(dao.Order.Ctx(ctx).As("o"), shop).WhereGTE("o.paid_at", days[0]).WhereLT("o.paid_at", now).Fields(strings.Join(commercialFields, ",")).One()
 	if err != nil {
 		return Snapshot{}, domain.Database(err)
 	}
@@ -118,7 +123,7 @@ func (s *serviceImpl) snapshot(ctx context.Context, shop int64, now time.Time) (
 			record gdb.Record
 			key    string
 			target *int64
-		}{{created, "orders", &metrics.OrderCount}, {received, "received", &metrics.ReceivedFen}, {received, "goods", &metrics.PaidGoodsFen}, {received, "commission", &metrics.CommissionFen}, {refunded, "refund", &metrics.RefundedFen}}
+		}{{created, "orders", &metrics.OrderCount}, {received, "received", &metrics.ReceivedFen}, {commercial, "goods", &metrics.PaidGoodsFen}, {commercial, "commission", &metrics.CommissionFen}, {refunded, "refund", &metrics.RefundedFen}}
 		for _, value := range values {
 			n, err := number(value.record, fmt.Sprintf("d%d_%s", i, value.key))
 			if err != nil {

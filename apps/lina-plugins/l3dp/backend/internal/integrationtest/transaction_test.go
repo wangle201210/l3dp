@@ -5,6 +5,7 @@ package integrationtest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,10 +219,11 @@ func TestFullRefundBranches(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			withTransaction(t, func(t *testing.T, f *transactionFixture) {
 				order, paid, original := f.placeAndPay(t, name)
+				reason := strings.Repeat("原因较长", 250)
 				if rejected {
-					requireNoError(t, f.orders.Review(f.ctx, order.ID, order.Version, false, "模型无法制作"))
+					requireNoError(t, f.orders.Review(f.ctx, order.ID, order.Version, false, reason))
 				} else {
-					requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, "审核前取消"))
+					requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, reason))
 					requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, "重复提交退款"))
 				}
 				order = f.order(t, order.ID)
@@ -229,7 +231,7 @@ func TestFullRefundBranches(t *testing.T) {
 					t.Fatalf("qualified refund did not reserve refund state: %+v", order)
 				}
 				row := f.refundRow(t, order.ID)
-				if row.AmountFen != paid.AmountFen || row.PaymentId != paid.ID || (rejected && row.ReasonType != "review_rejected") {
+				if row.AmountFen != paid.AmountFen || row.PaymentId != paid.ID || row.Reason != reason || (rejected && row.ReasonType != "review_rejected") {
 					t.Fatalf("refund not tied to full successful payment: %+v", row)
 				}
 				assertRows(t, dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: order.ID}), 1)
