@@ -96,6 +96,30 @@ export interface Member {
   status: RecordStatus;
 }
 
+// The platform sees parsing controls only; original storage paths and content digests remain private.
+export interface CustomerModel {
+  id: number;
+  extension: string;
+  sizeBytes: number;
+  status: "pending" | "processing" | "ready" | "failed";
+  error: string;
+  version: number;
+  attemptCount: number;
+  sourceFailureCount: number;
+  nextActionAt: number;
+  createdAt: number;
+}
+
+export const listCustomerModels = (id: number, params: CatalogQuery) =>
+  requestClient.get<PageResult<CustomerModel>>(
+    printingApi(`platform/customers/${id}/models`),
+    { params },
+  );
+export const reparseCustomerModel = (model: CustomerModel) =>
+  requestClient.post(printingApi(`platform/models/${model.id}/reparse`), {
+    version: model.version,
+  });
+
 export function printingApi(path: string) {
   return pluginApiPath("l3dp", path);
 }

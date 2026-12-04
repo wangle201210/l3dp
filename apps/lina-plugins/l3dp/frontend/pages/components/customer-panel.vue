@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import { ref } from "vue";
+import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan, listCustomers } from "../catalog-client";
+import CustomerModels from "./customer-models.vue";
+
+const [Models, modelsApi] = useVbenModal({
+  connectedComponent: CustomerModels,
+});
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
@@ -68,6 +74,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
         minWidth: 220,
         showOverflow: "tooltip",
       },
+      {
+        field: "action",
+        title: "操作",
+        width: 100,
+        align: "center",
+        fixed: "right",
+        slots: { default: "action" },
+      },
     ],
     height: "auto",
     pagerConfig: createPagerConfig(),
@@ -116,7 +130,13 @@ useGridLayout(panel, () => {
             >#{{ row.shopId }}</span
           ></span
         ><span v-else class="text-muted-foreground">平台直客</span></template
-      ></Grid
-    >
+      >
+      <template #action="{ row }"
+        ><ghost-button @click="modelsApi.setData({ customer: row }).open()"
+          >模型</ghost-button
+        ></template
+      >
+    </Grid>
+    <Models />
   </div>
 </template>

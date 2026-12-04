@@ -32,6 +32,11 @@ func (s *serviceImpl) registeredModel(ctx context.Context, row *entity.Model) (M
 
 // enqueueParse bounds admission before using the framework pool; enqueue failure never reverses a successful registration.
 func (s *serviceImpl) enqueueParse(ctx context.Context, id int64) {
+	s.enqueueParseAt(ctx, id, time.Time{})
+}
+
+// enqueueParseAt shares admission with immediate work; waiting never occupies the parser pool or permit.
+func (s *serviceImpl) enqueueParseAt(ctx context.Context, id int64, due time.Time) {
 	select {
 	case s.parseAdmission <- struct{}{}:
 	default:
@@ -48,16 +53,25 @@ func (s *serviceImpl) enqueueParse(ctx context.Context, id int64) {
 			taskCtx = traced
 		}
 	}
-	err := s.parsePool.AddWithRecover(taskCtx, func(workerCtx context.Context) {
-		defer func() { <-s.parseAdmission }()
-		if err := s.Process(workerCtx, id); err != nil {
-			logger.Warningf(workerCtx, "model %d immediate parsing needs recovery: %v", id, err)
+	submit := func() {
+		err := s.parsePool.AddWithRecover(taskCtx, func(workerCtx context.Context) {
+			defer func() { <-s.parseAdmission }()
+			if err := s.Process(workerCtx, id); err != nil {
+				logger.Warningf(workerCtx, "model %d immediate parsing needs recovery: %v", id, err)
+			}
+		}, func(workerCtx context.Context, exception error) {
+			logger.Errorf(workerCtx, "model %d immediate parser panicked: %v", id, exception)
+		})
+		if err != nil {
+			<-s.parseAdmission
+			logger.Warningf(taskCtx, "model %d remains pending after parser submission failed: %v", id, err)
 		}
-	}, func(workerCtx context.Context, exception error) {
-		logger.Errorf(workerCtx, "model %d immediate parser panicked: %v", id, exception)
-	})
-	if err != nil {
-		<-s.parseAdmission
-		logger.Warningf(ctx, "model %d remains pending after parser submission failed: %v", id, err)
 	}
+	if delay := time.Until(due); delay > 0 {
+		// GoFrame's tick-based AddOnce can fire before the durable deadline. The standard
+		// one-shot timer never intentionally fires early; execution still uses the shared framework pool.
+		time.AfterFunc(delay, submit)
+		return
+	}
+	submit()
 }

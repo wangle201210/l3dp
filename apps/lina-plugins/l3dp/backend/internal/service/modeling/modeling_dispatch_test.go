@@ -36,6 +36,7 @@ type dispatchRequestKey struct{}
 
 // dispatchObservation captures only context facts, without retaining an HTTP or transaction context.
 type dispatchObservation struct {
+	at           time.Time
 	requestValue any
 	traceID      string
 	canceled     error
@@ -68,6 +69,7 @@ func (s *dispatchStorage) Get(ctx context.Context, in storagecap.GetInput) (*sto
 		}
 	}
 	s.seen <- dispatchObservation{
+		at:           time.Now(),
 		requestValue: ctx.Value(dispatchRequestKey{}), traceID: gtrace.GetTraceID(ctx), canceled: ctx.Err(),
 		transaction: gdb.TXFromCtx(ctx, dao.Model.DB().GetGroup()) != nil,
 		userID:      bizctxcap.CurrentFromContext(ctx).UserID,
@@ -80,6 +82,54 @@ func (s *dispatchStorage) Get(ctx context.Context, in storagecap.GetInput) (*sto
 		}
 	}
 	return out, nil
+}
+
+// TestModelFileFailuresRetryWithinSeconds observes real persisted attempts without a cron tick or manually changing due times.
+func TestModelFileFailuresRetryWithinSeconds(t *testing.T) {
+	fixture := newDispatchFixture(t, nil)
+	fixture.service.config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", "malformed-output"}
+	model, err := fixture.service.Register(fixture.ctx, fixture.files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous time.Time
+	for attempt := 1; attempt <= 3; attempt++ {
+		var seen dispatchObservation
+		select {
+		case seen = <-fixture.storage.seen:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("attempt %d still waits for minute recovery", attempt)
+		}
+		if attempt > 1 {
+			minimum := 2 * time.Second
+			if attempt == 3 {
+				minimum = 5 * time.Second
+			}
+			if elapsed := seen.at.Sub(previous); elapsed < minimum {
+				t.Fatalf("retry fired before its durable backoff: attempt=%d elapsed=%v minimum=%v", attempt, elapsed, minimum)
+			}
+		}
+		previous = seen.at
+	}
+	waitDispatchIdle(t, fixture.service)
+	row := recoveryModelRow(t, fixture.ctx, model.ID)
+	if row.ParseStatus != string(domain.Failed) || row.SourceFailureCount != 3 || row.AttemptCount != 3 || fixture.storage.reads.Load() != 3 {
+		t.Fatalf("file retry limit or original record lost: %+v", row)
+	}
+}
+
+// TestDelayedParserClosedPoolReleasesAdmission proves a delayed submission cannot leak capacity after shutdown.
+func TestDelayedParserClosedPoolReleasesAdmission(t *testing.T) {
+	fixture := newDispatchFixture(t, nil)
+	fixture.service.parsePool.Close()
+	fixture.service.enqueueParseAt(fixture.ctx, 0, time.Now().Add(20*time.Millisecond))
+	if len(fixture.service.parseAdmission) != 1 {
+		t.Fatal("delayed work was not included in the shared admission budget")
+	}
+	waitDispatchIdle(t, fixture.service)
+	if fixture.storage.reads.Load() != 0 {
+		t.Fatal("closed pool invoked storage")
+	}
 }
 
 // dispatchFiles provides two immutable, distinct sources without changing dependencies while a worker runs.

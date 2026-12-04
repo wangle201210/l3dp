@@ -153,7 +153,7 @@ func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity
 			SourceFileId: fileID, SizeBytes: int64(len(data)), Extension: extension,
 			ArchiveStoragePath: archivePath, ArchivedAt: &now,
 			ParseStatus: domain.ReviewPending, ParseVersion: "", ParseError: "", BaseMetrics: "{}",
-			PreviewFileId: gdb.Raw("NULL"), AttemptCount: 0, NextActionAt: &now, Version: gdb.Raw("version + 1"),
+			PreviewFileId: gdb.Raw("NULL"), AttemptCount: 0, SourceFailureCount: 0, NextActionAt: &now, Version: gdb.Raw("version + 1"),
 		},
 		ParsedAt: gdb.Raw("NULL"), LastAttemptAt: gdb.Raw("NULL"),
 	}).Update(); err != nil {

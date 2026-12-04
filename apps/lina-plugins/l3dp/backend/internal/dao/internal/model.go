@@ -41,6 +41,7 @@ type ModelColumns struct {
 	CreatedAt          string // 创建时间，由GoFrame维护
 	UpdatedAt          string // 更新时间，由GoFrame维护
 	SizeBytes          string // 服务端读取原件时确认的字节数快照；单次及每单不同模型合计不超过500MiB
+	SourceFailureCount string // 文件执行失败次数；解析自身超时、进程信号终止或非法输出计数，平台故障不计
 }
 
 // modelColumns holds the columns for the table plugin_l3dp_model.
@@ -65,6 +66,7 @@ var modelColumns = ModelColumns{
 	CreatedAt:          "created_at",
 	UpdatedAt:          "updated_at",
 	SizeBytes:          "size_bytes",
+	SourceFailureCount: "source_failure_count",
 }
 
 // NewModelDao creates and returns a new DAO object for table data access.

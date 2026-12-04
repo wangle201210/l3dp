@@ -94,6 +94,21 @@ type Quotation struct {
 	PricingSnapshot   json.RawMessage `json:"pricingSnapshot" dc:"配置版本、材料、开机、后处理、运费和加急收费快照" eg:"{}"`
 }
 
+// PlatformModel adds only safe parsing controls to the existing model projection.
+type PlatformModel struct {
+	Model
+	Version            int   `json:"version" dc:"解析记录版本；重新解析必须提交本次读取值" eg:"2"`
+	AttemptCount       int   `json:"attemptCount" dc:"本轮总解析尝试次数，包含平台故障，不是文件失败上限" eg:"4"`
+	SourceFailureCount int   `json:"sourceFailureCount" dc:"本轮与文件自身相关的失败次数，上限3；平台故障不增加" eg:"1"`
+	NextActionAt       int64 `json:"nextActionAt" dc:"允许再次尝试时刻，Unix timestamp in milliseconds；终态忽略" eg:"1796040000000"`
+}
+
+// PlatformPage retains the bounded page shape without exposing ORM or storage details.
+type PlatformPage struct {
+	Items []PlatformModel `json:"items" dc:"当前页模型解析记录" eg:"[]"`
+	Total int             `json:"total" dc:"该客户模型总数" eg:"1"`
+}
+
 // Service keeps customer visibility on all public reads and preserves model sources independently of host file deletion.
 type Service interface {
 	// Upload requires a registered customer and streams one supported source into official Files with an unrelaxable 500 MiB ceiling; size=0 means unknown.
@@ -102,11 +117,15 @@ type Service interface {
 	Register(ctx context.Context, fileID string) (Model, error)
 	// List returns only the authenticated customer's page with a maximum of100 rows.
 	List(ctx context.Context, page, pageSize int) (Page, error)
+	// ListForCustomer requires platform customer-read permission and whole-platform scope; it returns a bounded parsing projection without private source paths.
+	ListForCustomer(ctx context.Context, customerID int64, page, pageSize int) (PlatformPage, error)
+	// Reparse requires platform review permission and the last-read version; only failed or deferred-error models without order references can restart, preserving original bytes.
+	Reparse(ctx context.Context, id int64, version int) error
 	// Get returns an owned model or a uniform not-found error for absent/out-of-scope IDs.
 	Get(ctx context.Context, id int64) (Model, error)
 	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error
-	// ProcessPending processes at most 50 pending/stale records within four minutes; three exhausted claims become terminal failures with sources retained.
+	// ProcessPending processes at most 50 records within four minutes; only file failures exhaust the budget, while platform outages keep backing off.
 	ProcessPending(ctx context.Context, limit int) error
 	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
 	Quote(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)

@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// maxParseAttempts bounds automatic work, including claims interrupted by process death.
+// maxParseAttempts bounds file-specific execution failures, independently of platform outages.
 const maxParseAttempts = 3
 
 // recoveryBatchTimeout leaves headroom within the host's five-minute execution timeout.
@@ -50,8 +50,8 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	if row.NextActionAt != nil && row.NextActionAt.After(now) {
 		return nil
 	}
-	if row.AttemptCount >= maxParseAttempts {
-		// A process may have died after the final claim; finalize it without another storage or worker call.
+	if row.SourceFailureCount >= maxParseAttempts {
+		// Do not infer file failures from a host crash or platform retry count.
 		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: id, Version: row.Version, ParseStatus: row.ParseStatus}).Data(do.Model{
 			ParseStatus: domain.Failed, ParseError: exhaustedParseDescription, ParsedAt: &now, Version: gdb.Raw("version + 1"),
 		}).Update(); err != nil {
@@ -59,7 +59,8 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 		return nil
 	}
-	next := now.Add(s.config.ParseTimeout + 30*time.Second)
+	// Archive reads and worker execution have separate budgets; storage delays never consume the file's execution time.
+	next := now.Add(2*s.config.ParseTimeout + 30*time.Second)
 	result, err := dao.Model.Ctx(ctx).Where(do.Model{Id: id, Version: row.Version, ParseStatus: row.ParseStatus}).Data(do.Model{ParseStatus: domain.Processing, Version: gdb.Raw("version + 1"), AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next}).Update()
 	if err != nil {
 		return domain.Database(err)
@@ -71,21 +72,27 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	if changed != 1 {
 		return nil
 	}
-	parseCtx, cancel := context.WithTimeout(ctx, s.config.ParseTimeout)
-	defer cancel()
-	metrics, parseErr := s.parseArchived(parseCtx, row)
-	if parseCtx.Err() != nil {
-		parseErr = parseCtx.Err()
-	}
+	metrics, parseErr := s.parseArchived(ctx, row)
 	finished := time.Now().UTC()
 	data := do.Model{ParseVersion: geometry.Version, ParseError: "", ParseStatus: domain.Ready, Version: gdb.Raw("version + 1")}
 	recoverable := retryParse(parseErr)
-	retry := recoverable && row.AttemptCount+1 < maxParseAttempts
+	fileFailure := ctx.Err() == nil && geometry.IsSourceFailure(parseErr)
+	retry := recoverable && (!fileFailure || row.SourceFailureCount+1 < maxParseAttempts)
+	if fileFailure {
+		data.SourceFailureCount = gdb.Raw("source_failure_count + 1")
+	}
 	if parseErr != nil {
 		if retry {
 			data.ParseStatus = domain.ReviewPending
 			data.ParseError = retryDescription(parseErr)
-			next := finished.Add(time.Duration(min(max(row.AttemptCount+1, 1), 15)) * time.Minute)
+			delay := time.Duration(min(max(row.AttemptCount+1, 1), 15)) * time.Minute
+			if fileFailure {
+				delay = 2 * time.Second
+				if row.SourceFailureCount > 0 {
+					delay = 5 * time.Second
+				}
+			}
+			next := finished.Add(delay)
 			data.NextActionAt = &next
 		} else {
 			data.ParsedAt = &finished
@@ -115,6 +122,11 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		return domain.Conflict()
 	}
 	if retry {
+		if fileFailure && gdb.TXFromCtx(ctx, dao.Model.DB().GetGroup()) == nil {
+			// The persisted retry survives process loss; successful standalone writes also
+			// get a precise local wake-up, without retaining caller cancellation or transactions.
+			s.enqueueParseAt(ctx, id, *data.NextActionAt)
+		}
 		return domain.Unavailable(parseErr)
 	}
 	return nil
@@ -138,22 +150,30 @@ func retryDescription(err error) string {
 
 // parseArchived verifies original content before invoking native or OCCT geometry processing.
 func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geometry.Metrics, error) {
-	source, err := s.storage.Get(ctx, storagecap.GetInput{Path: row.ArchiveStoragePath})
+	readCtx, cancelRead := context.WithTimeout(ctx, s.config.ParseTimeout)
+	defer cancelRead()
+	source, err := s.storage.Get(readCtx, storagecap.GetInput{Path: row.ArchiveStoragePath})
 	if err != nil {
 		return geometry.Metrics{}, domain.Unavailable(err)
 	}
 	if source == nil || !source.Found || source.Body == nil {
-		return geometry.Metrics{}, domain.NotFound()
+		return geometry.Metrics{}, domain.Unavailable(nil)
 	}
 	data, err := readSource(source.Body, s.config.MaxBytes)
 	if err != nil {
-		return geometry.Metrics{}, err
+		return geometry.Metrics{}, domain.Unavailable(err)
 	}
 	hash := sha256.Sum256(data)
 	if hex.EncodeToString(hash[:]) != row.Sha256 {
-		return geometry.Metrics{}, domain.Conflict()
+		return geometry.Metrics{}, domain.Unavailable(domain.Conflict())
 	}
-	return geometry.Parse(ctx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, WorkerCommand: s.config.WorkerCommand})
+	if err := readCtx.Err(); err != nil {
+		return geometry.Metrics{}, domain.Unavailable(err)
+	}
+	cancelRead()
+	parseCtx, cancelParse := context.WithTimeout(ctx, s.config.ParseTimeout)
+	defer cancelParse()
+	return geometry.Parse(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, WorkerCommand: s.config.WorkerCommand})
 }
 
 // ProcessPending bounds each batch by count and wall time; cancellation stops before claiming another source.

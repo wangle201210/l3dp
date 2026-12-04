@@ -30,4 +30,5 @@ type Model struct {
 	CreatedAt          *time.Time `json:"createdAt"          orm:"created_at"           description:"创建时间，由GoFrame维护"`
 	UpdatedAt          *time.Time `json:"updatedAt"          orm:"updated_at"           description:"更新时间，由GoFrame维护"`
 	SizeBytes          int64      `json:"sizeBytes"          orm:"size_bytes"           description:"服务端读取原件时确认的字节数快照；单次及每单不同模型合计不超过500MiB"`
+	SourceFailureCount int        `json:"sourceFailureCount" orm:"source_failure_count" description:"文件执行失败次数；解析自身超时、进程信号终止或非法输出计数，平台故障不计"`
 }

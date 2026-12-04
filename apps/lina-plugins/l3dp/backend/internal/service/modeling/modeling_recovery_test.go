@@ -48,15 +48,23 @@ func (f recoveryModelFiles) OpenMine(ctx context.Context, id filecap.FileID) (*f
 // recoveryModelStorage explicitly fails reads while still allowing registration to archive through the injected owner.
 type recoveryModelStorage struct {
 	storagecap.Service
-	readError bool
-	reads     int
-	observe   func(context.Context)
+	readError   bool
+	missing     bool
+	readFailure error
+	reads       int
+	observe     func(context.Context)
 }
 
 func (s *recoveryModelStorage) Get(ctx context.Context, input storagecap.GetInput) (*storagecap.GetOutput, error) {
 	s.reads++
 	if s.observe != nil {
 		s.observe(ctx)
+	}
+	if s.readFailure != nil {
+		return nil, s.readFailure
+	}
+	if s.missing {
+		return &storagecap.GetOutput{Found: false}, nil
 	}
 	if s.readError {
 		return nil, gerror.New("temporary test storage outage")
@@ -202,6 +210,9 @@ func TestTemporaryModelStorageFailureRecovers(t *testing.T) {
 			t.Fatalf("retry ignored its due time: %+v", unchanged)
 		}
 		storage.readError = false
+		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{SourceFailureCount: maxParseAttempts - 1}).Update(); err != nil {
+			t.Fatal(err)
+		}
 		past := time.Now().UTC().Add(-time.Second)
 		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
 			t.Fatal(err)
@@ -257,6 +268,14 @@ func TestModelWorkerFailureProcess(t *testing.T) {
 	switch scenario {
 	case "timeout":
 		<-time.After(time.Minute)
+	case "signal":
+		process, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := process.Kill(); err != nil {
+			t.Fatal(err)
+		}
 	case "worker-runtime-error":
 		os.Exit(3)
 	case "malformed-output":
@@ -267,18 +286,56 @@ func TestModelWorkerFailureProcess(t *testing.T) {
 
 }
 
-// TestModelAutomaticRetryBudget proves repeated runtime failures become terminal after exactly three claims.
-func TestModelAutomaticRetryBudget(t *testing.T) {
-	for _, scenario := range []string{"storage", "missing-executable", "timeout", "worker-runtime-error", "malformed-output"} {
+// TestModelPlatformOutagesKeepRetrying proves infrastructure failures do not consume the source-specific failure budget.
+func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
+	for _, scenario := range []string{"storage", "missing-source", "storage-timeout", "empty-archive", "archive-mismatch", "missing-executable", "worker-runtime-error"} {
 		t.Run(scenario, func(t *testing.T) {
-			config := Config{ParseTimeout: 100 * time.Millisecond}
+			config := Config{ParseTimeout: time.Second}
 			if scenario == "missing-executable" {
 				config.WorkerCommand = []string{filepath.Join(t.TempDir(), "missing-worker")}
-			} else if scenario != "storage" {
+			} else if scenario == "worker-runtime-error" {
 				config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
 			}
-			withRecoveryModel(t, "cube.step", []byte("ISO-10303-21; retry budget fixture"), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				storage.readError = scenario == "storage"
+				storage.missing = scenario == "missing-source"
+				if scenario == "storage-timeout" {
+					storage.readFailure = context.DeadlineExceeded
+				}
+				if scenario == "archive-mismatch" || scenario == "empty-archive" {
+					row := recoveryModelRow(t, ctx, model.ID)
+					data := []byte(cubeOBJ + "# unexpected storage mutation\n")
+					if scenario == "empty-archive" {
+						data = nil
+					}
+					storage.Service.(*testStorage).data[row.ArchiveStoragePath] = data
+				}
+				for attempt := 1; attempt <= 5; attempt++ {
+					past := time.Now().UTC().Add(-time.Second)
+					if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
+						t.Fatal(err)
+					}
+					before := time.Now()
+					if err := svc.Process(ctx, model.ID); !bizerr.Is(err, domain.CodeUnavailable) {
+						t.Fatalf("platform error lost its retry: %v", err)
+					}
+					row := recoveryModelRow(t, ctx, model.ID)
+					if row.SourceFailureCount != 0 || row.AttemptCount != attempt || row.ParseStatus != string(domain.ReviewPending) || row.ParsedAt != nil || row.NextActionAt.Before(before.Add(time.Duration(attempt)*time.Minute)) {
+						t.Fatalf("platform outage consumed file budget or lost backoff: %+v", row)
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestModelAutomaticRetryBudget proves file execution failures become terminal after exactly three failures.
+func TestModelAutomaticRetryBudget(t *testing.T) {
+	for _, scenario := range []string{"timeout", "signal", "malformed-output"} {
+		t.Run(scenario, func(t *testing.T) {
+			config := Config{ParseTimeout: 100 * time.Millisecond}
+			config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
+			withRecoveryModel(t, "cube.step", []byte("ISO-10303-21; retry budget fixture"), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				storage.reads = 0
 				for attempt := 1; attempt <= maxParseAttempts; attempt++ {
 					past := time.Now().UTC().Add(-time.Second)
@@ -287,7 +344,7 @@ func TestModelAutomaticRetryBudget(t *testing.T) {
 					}
 					err := svc.Process(ctx, model.ID)
 					row := recoveryModelRow(t, ctx, model.ID)
-					if row.AttemptCount != attempt || row.ArchiveStoragePath == "" || row.Sha256 == "" {
+					if row.AttemptCount != attempt || row.SourceFailureCount != attempt || row.ArchiveStoragePath == "" || row.Sha256 == "" {
 						t.Fatalf("attempt or immutable source lost: %+v", row)
 					}
 					if attempt < maxParseAttempts {
@@ -324,6 +381,9 @@ func TestModelFinalAttemptCanRecover(t *testing.T) {
 			}
 		}
 		storage.readError = false
+		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{SourceFailureCount: maxParseAttempts - 1}).Update(); err != nil {
+			t.Fatal(err)
+		}
 		past := time.Now().UTC().Add(-time.Second)
 		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
 			t.Fatal(err)
@@ -344,7 +404,7 @@ func TestModelExhaustedStaleClaimsStopWithoutIO(t *testing.T) {
 		t.Run(strconv.Itoa(attempts), func(t *testing.T) {
 			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				past := time.Now().UTC().Add(-time.Second)
-				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{ParseStatus: domain.Processing, AttemptCount: attempts, NextActionAt: &past}).Update(); err != nil {
+				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{ParseStatus: domain.Processing, AttemptCount: attempts, SourceFailureCount: maxParseAttempts, NextActionAt: &past}).Update(); err != nil {
 					t.Fatal(err)
 				}
 				storage.reads = 0
