@@ -225,22 +225,18 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       await expect(ui.form.locator(".form-valid-error")).toHaveCount(4);
       expect(submitted).toHaveLength(0);
       await capture("required-errors", true);
-      await ui.field("顺丰产品编码", "0");
+      await ui.product("顺丰标快");
+      await expect(
+        ui.form.getByText("顺丰标快", { exact: true }),
+      ).toBeVisible();
       await ui.field("包裹重量（kg）", "0");
       await ui.submit();
-      await expect(
-        ui.form.getByText("请输入已签约的有效产品编码", { exact: true }),
-      ).toBeVisible();
       await expect(
         ui.form.getByText("重量必须大于0", { exact: true }),
       ).toBeVisible();
       expect(submitted).toHaveLength(0);
-      await ui.field("顺丰产品编码", "ABC");
       await ui.field("包裹重量（kg）", "0.1234");
       await ui.submit();
-      await expect(
-        ui.form.getByText("请输入已签约的有效产品编码", { exact: true }),
-      ).toBeVisible();
       await expect(
         ui.form.getByText("请输入最多3位小数的重量", { exact: true }),
       ).toBeVisible();
@@ -251,7 +247,10 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       pickup.setHours(14, 30, 0, 0);
       const pad = (value: number) => String(value).padStart(2, "0");
       const pickupText = `${pickup.getFullYear()}-${pad(pickup.getMonth() + 1)}-${pad(pickup.getDate())} 14:30`;
-      await ui.field("顺丰产品编码", "1");
+      await ui.product("顺丰特快");
+      await expect(
+        ui.form.getByText("顺丰特快", { exact: true }),
+      ).toBeVisible();
       await ui.field("包裹重量（kg）", "0.125");
       await ui.field("托寄物名称", "  3D打印模型  ");
       await ui.pickup(pickupText);

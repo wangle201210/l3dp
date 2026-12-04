@@ -45,6 +45,19 @@ export class L3dpShipmentPage {
     await input.fill(value);
     await input.blur();
   }
+  async product(name: string) {
+    await this.form
+      .locator(".ant-select")
+      .filter({
+        has: this.form.getByRole("combobox", { name: "顺丰产品编码" }),
+      })
+      .locator(".ant-select-selector")
+      .click();
+    await this.page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option")
+      .getByText(name, { exact: true })
+      .click();
+  }
   async pickup(value: string) {
     const input = this.form.getByPlaceholder("选择预约取件时间");
     const [date, time] = value.split(" ");

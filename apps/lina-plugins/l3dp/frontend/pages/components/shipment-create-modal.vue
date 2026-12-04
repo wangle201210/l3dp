@@ -4,10 +4,12 @@ import { ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { Alert, message } from "ant-design-vue";
 import { useVbenForm, z } from "#/adapter/form";
+import { useDictStore } from "#/store/dict";
 import { createShipment } from "../logistics-client";
 
 const emit = defineEmits<{ saved: [] }>();
 const orderId = ref(0);
+const dictStore = useDictStore();
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   commonConfig: { labelWidth: 110, componentProps: { class: "w-full" } },
@@ -15,11 +17,12 @@ const [Form, formApi] = useVbenForm({
     {
       fieldName: "product",
       label: "顺丰产品编码",
-      component: "Input",
-      rules: z.string().regex(/^[1-9]\d{0,4}$/, "请输入已签约的有效产品编码"),
+      component: "Select",
+      rules: "selectRequired",
       componentProps: {
-        maxlength: 5,
-        placeholder: "按平台与顺丰的签约产品填写",
+        allowClear: true,
+        options: [],
+        placeholder: "请选择已开通的顺丰产品",
       },
     },
     {
@@ -60,6 +63,10 @@ const [Modal, modalApi] = useVbenModal({
     if (!open) return;
     orderId.value = modalApi.getData<{ orderId: number }>().orderId;
     await formApi.resetForm();
+    const products = await dictStore.getDictOptionsAsync("l3dp_sf_product");
+    formApi.updateSchema([
+      { fieldName: "product", componentProps: { options: products } },
+    ]);
     await formApi.setValues({ cargoName: "3D打印件" });
   },
   onConfirm: async () => {
