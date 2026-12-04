@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/os/grpool"
 	"io"
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/storagecap"
@@ -97,13 +98,13 @@ type Quotation struct {
 type Service interface {
 	// Upload requires a registered customer and streams one supported source into official Files with an unrelaxable 500 MiB ceiling; size=0 means unknown.
 	Upload(ctx context.Context, filename string, reader io.Reader, size int64) (UploadedFile, error)
-	// Register validates and archives one host-visible file, idempotently registering the actor's model; it never accepts raw object paths.
+	// Register validates and archives an owned file and immediately submits due models after standalone writes; caller-owned transactions defer to recovery.
 	Register(ctx context.Context, fileID string) (Model, error)
 	// List returns only the authenticated customer's page with a maximum of100 rows.
 	List(ctx context.Context, page, pageSize int) (Page, error)
 	// Get returns an owned model or a uniform not-found error for absent/out-of-scope IDs.
 	Get(ctx context.Context, id int64) (Model, error)
-	// Process parses one persisted model source; this internal worker entry accepts only scheduler-owned IDs and does not trust client metrics.
+	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error
 	// ProcessPending processes a bounded batch of pending or stale parse records, preserving failures and retry eligibility.
 	ProcessPending(ctx context.Context, limit int) error
@@ -111,13 +112,16 @@ type Service interface {
 	Quote(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)
 }
 
-// serviceImpl shares startup-owned host capabilities; it carries no private auth, queue or file-center implementation.
+// serviceImpl shares host capabilities and owns only bounded local execution budgets; durable work remains in the model table.
 type serviceImpl struct {
-	access  access.Service
-	files   filecap.Service
-	storage storagecap.Service
-	config  Config
-	pricing pricing.Service
+	access         access.Service
+	files          filecap.Service
+	storage        storagecap.Service
+	config         Config
+	pricing        pricing.Service
+	parsePool      *grpool.Pool
+	parseAdmission chan struct{}
+	parsePermit    chan struct{}
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -140,7 +144,10 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 		c.ParseTimeout = 2 * time.Minute
 	}
 	c.WorkerCommand = append([]string(nil), c.WorkerCommand...)
-	return &serviceImpl{access: a, files: f, storage: s, pricing: p, config: c}, nil
+	return &serviceImpl{
+		access: a, files: f, storage: s, pricing: p, config: c,
+		parsePool: grpool.New(1), parseAdmission: make(chan struct{}, 16), parsePermit: make(chan struct{}, 1),
+	}, nil
 }
 
 // metricProjection avoids leaking the private geometry implementation through service contracts.

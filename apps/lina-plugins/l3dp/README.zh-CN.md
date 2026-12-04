@@ -54,7 +54,9 @@ GOWORK=off go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolu
 
 部署整个输出目录，包括相邻原生库和许可说明。Worker依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，不改变宿主`Go 1.25`模块。原生执行已在`macOS ARM64`与`Linux AMD64`容器验证；上游支持的其他平台仍需各自验证，固定SDK不支持`Windows`原生链接。`STL/OBJ`明确按毫米，`3MF/STEP`尊重源单位；并集体积表达实心几何，不等于切片填充、支撑耗材，不保留另一条原生或`Python`解析路径。
 
-后端测试默认使用端口`55494`的独立`l3dp_test`数据库，也可通过`L3DP_TEST_DATABASE`指定其他独立测试库，运行前须先安装结构；测试数据回滚清理。`L3DP_GEOMETRY_WORKER`指定真实进程以执行几何集成测试；未配置时这些进程相关测试会明确跳过。
+独立登记完成后，待解析模型立即提交到同一模型服务持有的`GoFrame grpool`，最多接纳`16`个运行中或等待中的模型标识，所有解析入口共用单并发门禁。后台仅复制追踪标识，不保留请求或事务上下文；调用方事务中的登记待提交后由分钟恢复任务处理。已有状态、版本认领、超时和退避继续生效；队列饱和或提交失败保留数据库待处理记录，不影响支付、物流调度频率，也不增加任务表。单文件峰值内存仍取决于既有整文件读取与原生进程，本次不改变`500MiB`额度。
+
+后端测试默认使用端口`55494`的独立`l3dp_test`数据库，也可通过`L3DP_TEST_DATABASE`指定其他独立测试库，运行前须先安装结构；多数夹具回滚，即时解析用自建记录并等待后台结束后清理。`L3DP_GEOMETRY_WORKER`指定真实进程以执行几何集成测试；未配置时这些进程相关测试会明确跳过。
 
 ```text
 L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/l3dp test ./backend/... -count=1

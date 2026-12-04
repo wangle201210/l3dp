@@ -138,7 +138,7 @@ func (s *serviceImpl) ensureModelArchive(ctx context.Context, archivePath string
 // A versioned write prevents competing uploads or late parser results from replacing a newer claim.
 func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, extension string, data []byte, digest [sha256.Size]byte) (Model, error) {
 	if row.ParseStatus != string(domain.Failed) || row.Extension == extension {
-		return modelProjection(row)
+		return s.registeredModel(ctx, row)
 	}
 	archivePath := row.ArchiveStoragePath
 	if archivePath == "" {
@@ -166,7 +166,7 @@ func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity
 	if current == nil {
 		return Model{}, domain.NotFound()
 	}
-	return modelProjection(current)
+	return s.registeredModel(ctx, current)
 }
 
 // modelProjection uses decimal geometry and Unix milliseconds while keeping archive paths private.

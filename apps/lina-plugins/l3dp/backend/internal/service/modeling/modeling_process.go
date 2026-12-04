@@ -21,6 +21,12 @@ import (
 
 // Process claims a due model before I/O; late workers cannot overwrite a newer version's metrics.
 func (s *serviceImpl) Process(ctx context.Context, id int64) error {
+	select {
+	case s.parsePermit <- struct{}{}:
+		defer func() { <-s.parsePermit }()
+	case <-ctx.Done():
+		return domain.Unavailable(ctx.Err())
+	}
 	var row *entity.Model
 	if err := dao.Model.Ctx(ctx).Where(do.Model{Id: id}).Scan(&row); err != nil {
 		return domain.Database(err)
