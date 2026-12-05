@@ -82,12 +82,11 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 		if err != nil {
 			return domain.Database(err)
 		}
-		var cursor int64
 		var count int
 		var goods, commission int64
 		for {
 			var rows []*entity.Order
-			m := unsettledOrders(ctx, shopID, cutoff).Fields("id", "completed_at", "paid_goods_amount_fen", "commission_rate_bps", "commission_amount_fen").WhereGT("id", cursor).OrderAsc("id").Limit(200)
+			m := unsettledOrders(ctx, shopID, cutoff).Fields("id", "completed_at", "paid_goods_amount_fen", "commission_rate_bps", "commission_amount_fen").OrderAsc("completed_at").OrderAsc("id").Limit(200)
 			if err := m.Scan(&rows); err != nil {
 				return domain.Database(err)
 			}
@@ -95,6 +94,7 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 				break
 			}
 			batch := make([]do.SettlementItem, 0, len(rows))
+			ids := make([]int64, 0, len(rows))
 			for _, r := range rows {
 				if r.CompletedAt == nil || r.PaidGoodsAmountFen > math.MaxInt64-goods || r.CommissionAmountFen > math.MaxInt64-commission {
 					return domain.Invalid()
@@ -102,11 +102,23 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 				goods += r.PaidGoodsAmountFen
 				commission += r.CommissionAmountFen
 				count++
-				cursor = r.Id
+				ids = append(ids, r.Id)
 				batch = append(batch, do.SettlementItem{SettlementId: id, ShopId: shopID, OrderId: r.Id, OrderCompletedAt: r.CompletedAt, PaidGoodsAmountFen: r.PaidGoodsAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen})
 			}
 			if _, err := dao.SettlementItem.Ctx(ctx).Data(batch).Batch(200).Insert(); err != nil {
 				return domain.Database(err)
+			}
+			// The reservation marker and immutable money rows commit or roll back together.
+			result, err := dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereIn("id", ids).Data(do.Order{SettlementId: id}).Update()
+			if err != nil {
+				return domain.Database(err)
+			}
+			changed, err := result.RowsAffected()
+			if err != nil {
+				return domain.Database(err)
+			}
+			if changed != int64(len(ids)) {
+				return domain.Conflict()
 			}
 		}
 		if _, err := dao.Settlement.Ctx(ctx).Where(do.Settlement{Id: id}).Data(do.Settlement{OrderCount: count, GoodsAmountFen: goods, CommissionAmountFen: commission}).Update(); err != nil {
@@ -120,7 +132,7 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 
 // unsettledOrders keeps the locked eligibility check and reservation batches on the same cutoff and unique-reservation predicate.
 func unsettledOrders(ctx context.Context, shopID int64, cutoff time.Time) *gdb.Model {
-	return dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereLT("completed_at", cutoff).WhereNotIn("id", dao.SettlementItem.Ctx(ctx).Fields("order_id"))
+	return dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereLT("completed_at", cutoff)
 }
 
 // GenerateClosedWeek recovers eligible merchants without this closed week's statement; existing statements remain immutable.
@@ -133,8 +145,8 @@ func (s *serviceImpl) GenerateClosedWeek(ctx context.Context) error {
 	var cursor int64
 	for {
 		var shops []*entity.Shop
-		// Existing indexed set predicates skip processed and empty merchants before any per-merchant transaction.
-		eligible := dao.Order.Ctx(ctx).Fields("shop_id").Where(do.Order{Status: domain.Completed}).WhereNotNull("shop_id").WhereLT("completed_at", end.UTC()).WhereNotIn("id", dao.SettlementItem.Ctx(ctx).Fields("order_id"))
+		// The partial index contains only unreserved completed orders, independent of settled history size.
+		eligible := dao.Order.Ctx(ctx).Fields("shop_id").Where(do.Order{Status: domain.Completed}).WhereNull("settlement_id").WhereNotNull("shop_id").WhereLT("completed_at", end.UTC())
 		existing := dao.Settlement.Ctx(ctx).Fields("shop_id").Where(do.Settlement{PeriodStart: periodStart, PeriodEnd: periodEnd})
 		if err := dao.Shop.Ctx(ctx).Unscoped().Fields("id").WhereGT("id", cursor).WhereIn("id", eligible).WhereNotIn("id", existing).OrderAsc("id").Limit(100).Scan(&shops); err != nil {
 			return domain.Database(err)
@@ -193,7 +205,7 @@ func (s *serviceImpl) List(ctx context.Context, page, size int, merchant bool) (
 	return Page{Items: items, Total: total}, nil
 }
 
-// Detail assembles one authorized statement and all of its bounded-by-batch rows.
+// Detail uses four fixed queries: authorized statement, item count, item page and scoped order-number batch.
 func (s *serviceImpl) Detail(ctx context.Context, id int64, page, size int, merchant bool) (Detail, error) {
 	m, err := s.visible(ctx, merchant)
 	if err != nil {
@@ -207,7 +219,7 @@ func (s *serviceImpl) Detail(ctx context.Context, id int64, page, size int, merc
 		return Detail{}, domain.NotFound()
 	}
 	var rows []*entity.SettlementItem
-	itemsQuery := dao.SettlementItem.Ctx(ctx).Where(do.SettlementItem{SettlementId: id})
+	itemsQuery := dao.SettlementItem.Ctx(ctx).Where(do.SettlementItem{SettlementId: id, ShopId: r.ShopId})
 	total, err := itemsQuery.Count()
 	if err != nil {
 		return Detail{}, domain.Database(err)
@@ -215,9 +227,27 @@ func (s *serviceImpl) Detail(ctx context.Context, id int64, page, size int, merc
 	if err = itemsQuery.OrderAsc("id").Page(max(page, 1), min(max(size, 1), 100)).Scan(&rows); err != nil {
 		return Detail{}, domain.Database(err)
 	}
+	orderIDs := make([]int64, 0, len(rows))
+	for _, v := range rows {
+		orderIDs = append(orderIDs, v.OrderId)
+	}
+	orderNumbers := make(map[int64]string, len(rows))
+	if len(orderIDs) > 0 {
+		var orders []struct {
+			ID      int64
+			OrderNo string
+		}
+		// The authorized statement's shop remains part of the lookup, even when reading historical orders.
+		if err := dao.Order.Ctx(ctx).Fields("id,order_no").WhereIn("id", orderIDs).Where(do.Order{ShopId: r.ShopId}).Scan(&orders); err != nil {
+			return Detail{}, domain.Database(err)
+		}
+		for _, order := range orders {
+			orderNumbers[order.ID] = order.OrderNo
+		}
+	}
 	items := make([]Item, 0, len(rows))
 	for _, v := range rows {
-		items = append(items, Item{OrderID: v.OrderId, CompletedAt: domain.Milli(v.OrderCompletedAt), PaidGoodsFen: v.PaidGoodsAmountFen, RateBps: v.CommissionRateBps, CommissionFen: v.CommissionAmountFen})
+		items = append(items, Item{OrderID: v.OrderId, OrderNo: orderNumbers[v.OrderId], CompletedAt: domain.Milli(v.OrderCompletedAt), PaidGoodsFen: v.PaidGoodsAmountFen, RateBps: v.CommissionRateBps, CommissionFen: v.CommissionAmountFen})
 	}
 	return Detail{Statement: projection(r), Items: items, Total: total}, nil
 }

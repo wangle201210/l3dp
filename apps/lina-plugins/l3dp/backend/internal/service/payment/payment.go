@@ -40,8 +40,24 @@ type Payment struct {
 	PaidAt    int64   `json:"paidAt" dc:"本系统首次核实收款时刻，非渠道发生时间；Unix timestamp in milliseconds，0表示未核实" eg:"1795996800000"`
 }
 
+// Refund exposes business reconciliation state to authorized platform operators without exposing payment credentials.
+type Refund struct {
+	OrderID          int64  `json:"orderId" dc:"原退款所属订单" eg:"1"`
+	Number           string `json:"refundNo" dc:"原始本系统退款单号，人工核对后仍保留" eg:"R20261130001"`
+	Status           string `json:"status" dc:"pending待提交、processing处理中、unknown待核实、failed确认失败待人工处理、success已核实全额退款" eg:"failed"`
+	AmountFen        int64  `json:"amountFen" dc:"原单全额退款金额，整数分" eg:"120"`
+	Reason           string `json:"reason" dc:"完整原始退款原因" eg:"审图不通过"`
+	Error            string `json:"error" dc:"最近处理说明；确认失败停止自动查询" eg:"支付平台确认退款失败，请平台人工核对"`
+	ResolutionNumber string `json:"resolutionRefundNo" dc:"人工核实成功的支付平台退款商户单号，未核对为空" eg:""`
+	Version          int    `json:"version" dc:"退款并发版本，人工核对时原样提交" eg:"2"`
+}
+
 // Service owns local correlation and amount verification, leaving cryptographic protocol work to integration.
 type Service interface {
+	// PlatformRefund requires whole-platform order-read permission and reads one existing refund without provider side effects.
+	PlatformRefund(ctx context.Context, orderID int64) (Refund, error)
+	// ReconcileRefund requires financial-payout and order-read permissions, a current failed-refund version and a verified same-payment full-success provider number; it never issues refunds.
+	ReconcileRefund(ctx context.Context, orderID int64, version int, number string) error
 	// Create starts or returns the single active owned order payment and does not require a WeChat identity; both methods work for any authenticated owned order.
 	Create(context.Context, int64, CreateInput) (Payment, error)
 	// PayerIP derives an address from the socket peer and an explicitly trusted proxy chain.

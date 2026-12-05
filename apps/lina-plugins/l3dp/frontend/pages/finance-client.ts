@@ -20,6 +20,7 @@ export interface Statement {
 }
 export interface StatementItem {
   orderId: number;
+  orderNo: string;
   completedAt: number;
   paidGoodsAmountFen: number;
   commissionRateBps: number;

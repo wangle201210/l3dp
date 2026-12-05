@@ -130,9 +130,10 @@ export async function exportOrders(params: OrderQuery) {
     )?.[1] || "printing-orders.csv";
   return { data: response.data, filename };
 }
-export const getOrder = (merchant: boolean, id: number) =>
+export const getOrder = (merchant: boolean, id: number, signal?: AbortSignal) =>
   requestClient.get<OrderDetail>(
     printingApi(`${merchant ? "shop" : "platform"}/orders/${id}`),
+    { signal, silentErrorMessage: true },
   );
 export const reviewOrder = (order: Order, approved: boolean, note: string) =>
   requestClient.put(printingApi(`platform/orders/${order.id}/review`), {
@@ -174,3 +175,28 @@ export async function downloadOrderModel(orderId: number, itemId: number) {
     )?.[1] || `model-${itemId}`;
   return { data: response.data, filename };
 }
+
+export interface OrderRefund {
+  orderId: number;
+  refundNo: string;
+  status: "pending" | "processing" | "unknown" | "failed" | "success";
+  amountFen: number;
+  reason: string;
+  error: string;
+  resolutionRefundNo: string;
+  version: number;
+}
+export const getOrderRefund = (orderId: number) =>
+  requestClient.get<OrderRefund>(
+    printingApi(`platform/orders/${orderId}/refund`),
+    { silentErrorMessage: true },
+  );
+export const reconcileOrderRefund = (
+  orderId: number,
+  version: number,
+  refundNo: string,
+) =>
+  requestClient.post(
+    printingApi(`platform/orders/${orderId}/refund/reconciliation`),
+    { version, refundNo },
+  );

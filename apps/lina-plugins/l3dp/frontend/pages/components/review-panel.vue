@@ -20,7 +20,7 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
     schema: [
       {
         fieldName: "orderId",
-        label: "订单编号",
+        label: "订单ID",
         component: "InputNumber",
         componentProps: { min: 1, precision: 0 },
       },
@@ -44,7 +44,7 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
     align: "left",
     showOverflow: "tooltip",
     columns: [
-      { field: "orderId", title: "订单编号", width: 120, align: "center" },
+      { field: "orderNo", title: "订单号", minWidth: 230, align: "left" },
       { field: "customerId", title: "客户", width: 95, align: "center" },
       {
         field: "score",

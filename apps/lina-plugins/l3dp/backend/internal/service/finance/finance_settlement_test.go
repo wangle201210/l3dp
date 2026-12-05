@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,12 +112,86 @@ func TestClosedWeekRecovery(t *testing.T) {
 			if len(rows) != 2 || rows[0].OrderId != history || rows[1].OrderId != last {
 				t.Fatalf("unexpected recovery reservations, boundary=%d rows=%+v", boundary, rows)
 			}
+			for _, item := range rows {
+				var order *entity.Order
+				if err := dao.Order.Ctx(ctx).Where(do.Order{Id: item.OrderId}).Scan(&order); err != nil || order == nil || order.SettlementId != recovered.Id {
+					t.Fatalf("reserved item lost atomic order marker: %+v order=%+v err=%v", item, order, err)
+				}
+			}
+			// Direct mock item insertion runs after schema installation; its follow-up must repair markers idempotently.
+			if _, err := dao.Order.Ctx(ctx).Where(do.Order{Id: history}).Data(do.Order{SettlementId: gdb.Raw("NULL")}).Update(); err != nil {
+				t.Fatal(err)
+			}
+			mockBackfill, err := os.ReadFile("../../../../manifest/sql/mock-data/02_l3dp_financial_markers.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, err := dao.Order.DB().Exec(ctx, string(mockBackfill)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var repaired *entity.Order
+			if err := dao.Order.Ctx(ctx).Where(do.Order{Id: history}).Scan(&repaired); err != nil || repaired == nil || repaired.SettlementId != recovered.Id {
+				t.Fatalf("post-mock backfill failed: %+v %v", repaired, err)
+			}
+			if remaining, err := unsettledOrders(ctx, pendingShop, cutoff.UTC()).Count(); err != nil || remaining != 0 {
+				t.Fatalf("settled history re-entered the candidate set: count=%d err=%v", remaining, err)
+			}
+			// Keep one real eligible row while settled history grows; current statements stay immutable.
+			makeOrder(pendingShop, cutoff.Add(-2*time.Hour))
+			// Populate settled history with legal snapshots; candidate plans must use the small partial indexes.
+			query := `INSERT INTO plugin_l3dp_order (order_no,customer_id,shop_id,factory_id,assigned_at,production_started_at,production_finished_at,status,review_status,reviewed_by,reviewed_at,receiver_snapshot,goods_amount_fen,shipping_amount_fen,rush_amount_fen,total_amount_fen,paid_amount_fen,paid_goods_amount_fen,commission_rate_bps,commission_amount_fen,paid_at,completed_at,idempotency_key,request_hash,settlement_id)
+SELECT 'PH'||n.i||o.order_no,o.customer_id,o.shop_id,o.factory_id,o.assigned_at,o.production_started_at,o.production_finished_at,o.status,o.review_status,o.reviewed_by,o.reviewed_at,o.receiver_snapshot,o.goods_amount_fen,o.shipping_amount_fen,o.rush_amount_fen,o.total_amount_fen,o.paid_amount_fen,o.paid_goods_amount_fen,o.commission_rate_bps,o.commission_amount_fen,o.paid_at,o.completed_at,'PH'||n.i||o.idempotency_key,o.request_hash,o.settlement_id FROM plugin_l3dp_order o CROSS JOIN generate_series(1,30000) n(i) WHERE o.id = ?`
+			if _, err := dao.Order.DB().Exec(ctx, query, history); err != nil {
+				t.Fatal(err)
+			}
+			// This week's legitimate completed-but-not-due orders exercise the global cutoff access path.
+			futureQuery := strings.Replace(query, "o.completed_at,'PH'", "?,'PH'", 1)
+			futureQuery = strings.Replace(futureQuery, "'PH'", "'PF'", -1)
+			futureQuery = strings.Replace(futureQuery, "o.settlement_id FROM", "NULL FROM", 1)
+			if _, err := dao.Order.DB().Exec(ctx, strings.Replace(futureQuery, "generate_series(1,30000)", "generate_series(1,3000)", 1), cutoff.Add(time.Hour), history); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := dao.Order.DB().Exec(ctx, "ANALYZE plugin_l3dp_order"); err != nil {
+				t.Fatal(err)
+			}
+			for _, planSQL := range []string{
+				"EXPLAIN (ANALYZE, BUFFERS) SELECT shop_id FROM plugin_l3dp_order WHERE status='completed' AND settlement_id IS NULL AND shop_id IS NOT NULL AND completed_at < '" + cutoff.Format(time.RFC3339) + "'",
+				"EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM plugin_l3dp_order WHERE status='completed' AND settlement_id IS NULL AND shop_id=" + strconv.FormatInt(pendingShop, 10) + " AND completed_at < '" + cutoff.Format(time.RFC3339) + "' ORDER BY completed_at,id LIMIT 200",
+			} {
+				plan, err := dao.Order.DB().GetAll(ctx, planSQL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text := plan.Json()
+				t.Log(text)
+				if !strings.Contains(text, "idx_plugin_l3dp_order_unsettled_") {
+					t.Fatalf("candidate lookup scanned settled history: %s", text)
+				}
+			}
+			statementHistory := `INSERT INTO plugin_l3dp_settlement (settlement_no,shop_id,period_start,period_end,cutoff_at,order_count,goods_amount_fen,commission_amount_fen,payee_snapshot,status)
+SELECT 'PS'||n.i||s.settlement_no,s.shop_id,s.period_start-(n.i*7),s.period_end-(n.i*7),s.cutoff_at-(n.i*INTERVAL '7 days'),0,0,0,s.payee_snapshot,s.status FROM plugin_l3dp_settlement s CROSS JOIN generate_series(1,3000) n(i) WHERE s.id=?`
+			if _, err := dao.Settlement.DB().Exec(ctx, statementHistory, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := dao.Settlement.DB().Exec(ctx, "ANALYZE plugin_l3dp_settlement"); err != nil {
+				t.Fatal(err)
+			}
+			periodPlan, err := dao.Settlement.DB().GetAll(ctx, "EXPLAIN (ANALYZE, BUFFERS) SELECT shop_id FROM plugin_l3dp_settlement WHERE period_start=? AND period_end=?", start.Format(time.DateOnly), cutoff.Format(time.DateOnly))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Log(periodPlan.Json())
+			if !strings.Contains(periodPlan.Json(), "idx_plugin_l3dp_settlement_period") {
+				t.Fatalf("current period lookup scanned statement history: %s", periodPlan.Json())
+			}
 			// Later imported history cannot mutate an immutable current statement or keep re-entering its generation transaction.
 			makeOrder(pendingShop, cutoff.Add(-2*time.Hour))
 			if err := svc.GenerateClosedWeek(ctx); err != nil {
 				t.Fatal(err)
 			}
-			count, err := dao.Settlement.Ctx(ctx).WhereIn("shop_id", []int64{completedShop, pendingShop, emptyShop}).Count()
+			count, err := dao.Settlement.Ctx(ctx).Where(do.Settlement{PeriodStart: start.Format(time.DateOnly)}).WhereIn("shop_id", []int64{completedShop, pendingShop, emptyShop}).Count()
 			if err != nil || count != 2 {
 				t.Fatalf("recovery duplicated statements or generated an empty one: count=%d error=%v", count, err)
 			}

@@ -7,19 +7,22 @@ type EventType string
 
 // Order events describe commercial facts independently of generic request logs.
 const (
-	EventCreated         EventType = "created"
-	EventPaid            EventType = "paid"
-	EventReviewApproved  EventType = "review_approved"
-	EventReviewRejected  EventType = "review_rejected"
-	EventCancelled       EventType = "cancelled"
-	EventRefundRequested EventType = "refund_requested"
-	EventRefunded        EventType = "refunded"
-	EventAssigned        EventType = "assigned"
-	EventPrinting        EventType = "printing"
-	EventReady           EventType = "ready"
-	EventShipped         EventType = "shipped"
-	EventDelivered       EventType = "delivered"
-	EventCompleted       EventType = "completed"
+	EventCreated          EventType = "created"
+	EventPaid             EventType = "paid"
+	EventReviewApproved   EventType = "review_approved"
+	EventReviewRejected   EventType = "review_rejected"
+	EventCancelled        EventType = "cancelled"
+	EventRefundRequested  EventType = "refund_requested"
+	EventRefunded         EventType = "refunded"
+	EventRefundFailed     EventType = "refund_failed"
+	EventRefundReconciled EventType = "refund_reconciled"
+	EventRefundAttention  EventType = "refund_attention"
+	EventAssigned         EventType = "assigned"
+	EventPrinting         EventType = "printing"
+	EventReady            EventType = "ready"
+	EventShipped          EventType = "shipped"
+	EventDelivered        EventType = "delivered"
+	EventCompleted        EventType = "completed"
 )
 
 // ActorType separates a customer's identity from an operator or verified system action.

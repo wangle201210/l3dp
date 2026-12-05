@@ -163,6 +163,7 @@ export interface Ticket {
   title: string;
   status: string;
   orderId: number;
+  orderNo: string;
   kind: string;
   resolution: string;
   createdAt: number;

@@ -11,6 +11,7 @@ import {
   List,
   ListItemMeta,
   Modal,
+  Pagination,
   Select,
   Space,
   Spin,
@@ -58,19 +59,28 @@ function supportErrorText(e: unknown, sending = false) {
       : "消息暂未更新，将自动重试。";
   return errorText(e);
 }
-async function load() {
+let listSequence = 0;
+async function load(target = page.value) {
+  const sequence = ++listSequence;
   loading.value = true;
   try {
     const result = await api<Page<Ticket>>(
-      `customer/tickets?page=${page.value}&pageSize=10`,
+      `customer/tickets?page=${target}&pageSize=10`,
     );
+    if (disposed || sequence !== listSequence) return;
     tickets.value = result.items || [];
     total.value = result.total;
+    page.value = target;
+    error.value = "";
   } catch (e) {
-    error.value = supportErrorText(e);
+    if (!disposed && sequence === listSequence)
+      error.value = supportErrorText(e);
   } finally {
-    loading.value = false;
+    if (!disposed && sequence === listSequence) loading.value = false;
   }
+}
+function changePage(target: number) {
+  void load(target);
 }
 // Only the open conversation owns a timer; manual actions cancel in-flight reads.
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,7 +206,7 @@ async function create() {
     creating.value = false;
     form.title = "";
     form.content = "";
-    await load();
+    await load(1);
     await open(result.id);
     message.success("问题已提交");
   } catch (e) {
@@ -310,7 +320,9 @@ onUnmounted(() => {
       >
         <template #renderItem="{ item: t }">
           <List.Item :data-testid="`l3dp-h5-ticket-${t.id}`">
-            <ListItemMeta :description="`${t.ticketNo} · ${date(t.createdAt)}`">
+            <ListItemMeta
+              :description="`${t.ticketNo} · ${date(t.createdAt)}${t.orderId ? ` · 订单 ${t.orderNo || '—'}` : ''}`"
+            >
               <template #avatar><MessageOutlined /></template>
               <template #title
                 ><Space wrap
@@ -325,15 +337,16 @@ onUnmounted(() => {
           </List.Item>
         </template>
       </List>
-      <div v-if="total > page * 10" class="list-pagination">
-        <Button
-          @click="
-            page++;
-            load();
-          "
-          >下一页</Button
-        >
-      </div>
+      <Pagination
+        v-if="total > 10"
+        class="list-pagination"
+        :current="page"
+        :total="total"
+        :page-size="10"
+        :show-size-changer="false"
+        :disabled="loading"
+        @change="changePage"
+      />
     </Card>
     <Modal v-model:open="creating" title="提交咨询 / 售后" :footer="null"
       ><Form layout="vertical" :model="form" @finish="create"

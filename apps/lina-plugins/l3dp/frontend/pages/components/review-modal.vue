@@ -85,7 +85,7 @@ const [Modal, modalApi] = useVbenModal({
         <div
           class="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
         >
-          <span>订单 #{{ review.orderId }}</span
+          <span>订单 {{ review.orderNo || "—" }}</span
           ><span>客户 #{{ review.customerId }}</span>
         </div>
         <p class="m-0 whitespace-pre-wrap break-words text-sm leading-7">

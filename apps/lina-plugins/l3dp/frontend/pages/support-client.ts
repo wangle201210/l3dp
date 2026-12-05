@@ -7,6 +7,7 @@ export interface Ticket {
   ticketNo: string;
   customerId: number;
   orderId: number;
+  orderNo: string;
   kind: string;
   title: string;
   status: string;
@@ -29,6 +30,7 @@ export interface ServiceMessage {
 export interface Review {
   id: number;
   orderId: number;
+  orderNo: string;
   customerId: number;
   score: number;
   content: string;

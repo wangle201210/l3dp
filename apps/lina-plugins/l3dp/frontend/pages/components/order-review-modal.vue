@@ -9,7 +9,7 @@ import { useVbenForm } from "#/adapter/form";
 import { useDictStore } from "#/store/dict";
 import { reviewOrder } from "../order-client";
 
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: [orderId: number] }>();
 const order = ref<Order | null>(null);
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
@@ -41,7 +41,10 @@ const [Form, formApi] = useVbenForm({
 const [Modal, modalApi] = useVbenModal({
   title: "平台人工审图",
   onOpenChange: async (open: boolean) => {
-    if (!open) return;
+    if (!open) {
+      order.value = null;
+      return;
+    }
     order.value = modalApi.getData<{ order: Order }>()?.order ?? null;
     await formApi.resetForm();
     const options =
@@ -60,13 +63,15 @@ const [Modal, modalApi] = useVbenModal({
     ]);
   },
   onConfirm: async () => {
-    if (!order.value) return;
+    const target = order.value;
+    if (!target) return;
     const { valid } = await formApi.validate();
-    if (!valid) return;
+    if (!valid || order.value !== target) return;
     const values = await formApi.getValues<{
       decision: string;
       note?: string;
     }>();
+    if (order.value !== target) return;
     if (values.decision === "rejected" && !values.note?.trim()) {
       message.warning("请填写审核不通过的原因");
       return;
@@ -74,19 +79,20 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock(true);
     try {
       await reviewOrder(
-        order.value,
+        target,
         values.decision === "approved",
         values.note?.trim() || "",
       );
+      emit("saved", target.id);
+      if (order.value !== target) return;
       message.success(
         values.decision === "approved"
           ? "审核通过，订单进入待生产"
           : "订单已驳回，发起全额退款",
       );
-      emit("saved");
       modalApi.close();
     } finally {
-      modalApi.lock(false);
+      if (order.value === target) modalApi.lock(false);
     }
   },
 });

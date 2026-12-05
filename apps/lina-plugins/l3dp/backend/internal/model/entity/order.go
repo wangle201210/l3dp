@@ -46,4 +46,5 @@ type Order struct {
 	CreatedAt            *time.Time `json:"createdAt"            orm:"created_at"             description:"创建时间，由GoFrame维护"`
 	UpdatedAt            *time.Time `json:"updatedAt"            orm:"updated_at"             description:"更新时间，由GoFrame维护"`
 	PricingSnapshot      string     `json:"pricingSnapshot"      orm:"pricing_snapshot"       description:"下单时计价版本、所选加急及开机后处理运费的不可变计算依据"`
+	SettlementId         int64      `json:"settlementId"         orm:"settlement_id"          description:"已预留商户周结单；与结算明细同事务写入，金额仍以明细快照为准"`
 }

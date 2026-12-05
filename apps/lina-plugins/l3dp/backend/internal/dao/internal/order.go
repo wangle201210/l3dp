@@ -57,6 +57,7 @@ type OrderColumns struct {
 	CreatedAt            string // 创建时间，由GoFrame维护
 	UpdatedAt            string // 更新时间，由GoFrame维护
 	PricingSnapshot      string // 下单时计价版本、所选加急及开机后处理运费的不可变计算依据
+	SettlementId         string // 已预留商户周结单；与结算明细同事务写入，金额仍以明细快照为准
 }
 
 // orderColumns holds the columns for the table plugin_l3dp_order.
@@ -97,6 +98,7 @@ var orderColumns = OrderColumns{
 	CreatedAt:            "created_at",
 	UpdatedAt:            "updated_at",
 	PricingSnapshot:      "pricing_snapshot",
+	SettlementId:         "settlement_id",
 }
 
 // NewOrderDao creates and returns a new DAO object for table data access.

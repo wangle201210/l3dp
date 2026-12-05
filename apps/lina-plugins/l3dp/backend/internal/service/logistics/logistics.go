@@ -28,7 +28,7 @@ type Shipment struct {
 	Product      string `json:"product" dc:"顺丰合同产品expressType，数字字符串，须由平台配置约定" eg:"1"`
 	TrackingNo   string `json:"trackingNo" dc:"顺丰正式运单号，尚未受理时为空" eg:"SF100000000001"`
 	Status       string `json:"status" dc:"物流状态：created已创建、unknown待核实、ordered已受理、picked_up已揽收、delivered已签收、cancelled已取消、failed明确未受理" eg:"ordered"`
-	LastError    string `json:"lastError" dc:"平台可见的最近物流失败诊断，正常时为空" eg:""`
+	LastError    string `json:"lastError,omitempty" dc:"仅平台返回最近物流失败诊断；客户和商户响应省略" eg:""`
 	PickedUpAt   int64  `json:"pickedUpAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
 	DeliveredAt  int64  `json:"deliveredAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
 	HandedOverAt int64  `json:"handedOverAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`

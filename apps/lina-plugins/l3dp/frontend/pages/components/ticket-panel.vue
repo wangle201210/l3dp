@@ -35,7 +35,7 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
       },
       {
         fieldName: "orderId",
-        label: "订单编号",
+        label: "订单ID",
         component: "InputNumber",
         componentProps: { min: 1, precision: 0 },
       },
@@ -62,11 +62,11 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
       },
       { field: "customerId", title: "客户", width: 95, align: "center" },
       {
-        field: "orderId",
-        title: "订单编号",
-        align: "center",
-        width: 110,
-        formatter: ({ cellValue }: { cellValue: number }) => cellValue || "—",
+        field: "orderNo",
+        title: "订单号",
+        align: "left",
+        minWidth: 230,
+        formatter: ({ cellValue }: { cellValue: string }) => cellValue || "—",
       },
       {
         field: "status",

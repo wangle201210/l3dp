@@ -374,7 +374,7 @@ async function more() {
           class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground"
         >
           <span>客户 #{{ ticket.customerId }}</span>
-          <span v-if="ticket.orderId">订单 #{{ ticket.orderId }}</span>
+          <span v-if="ticket.orderId">订单 {{ ticket.orderNo || "—" }}</span>
           <time class="tabular-nums">{{
             formatTimestamp(ticket.createdAt)
           }}</time>

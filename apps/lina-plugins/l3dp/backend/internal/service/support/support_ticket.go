@@ -62,7 +62,7 @@ func (s *serviceImpl) PlatformTickets(ctx context.Context, q Query) (Page[Ticket
 	return s.tickets(ctx, m, q)
 }
 
-// tickets performs one count and one bounded page read, with no per-row attachment/user calls.
+// tickets uses a count, bounded page and one related-order batch, with no per-row database or host calls.
 func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[Ticket], error) {
 	if q.Status != "" {
 		if !validStatus(q.Status) {
@@ -91,8 +91,18 @@ func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[
 		return Page[Ticket]{}, domain.Database(err)
 	}
 	items := make([]Ticket, 0, len(rows))
+	links := make([]orderLink, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, ticketProjection(row))
+		links = append(links, orderLink{orderID: row.OrderId, customerID: row.CustomerId})
+	}
+	numbers, err := relatedOrderNumbers(ctx, links)
+	if err != nil {
+		return Page[Ticket]{}, err
+	}
+	for _, row := range rows {
+		item := ticketProjection(row)
+		item.OrderNo = numbers[orderLink{orderID: row.OrderId, customerID: row.CustomerId}]
+		items = append(items, item)
 	}
 	return Page[Ticket]{Items: items, Total: total}, nil
 }
@@ -191,6 +201,11 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 		return Detail{}, err
 	}
 	ticket := ticketProjection(row)
+	numbers, err := relatedOrderNumbers(ctx, []orderLink{{orderID: row.OrderId, customerID: row.CustomerId}})
+	if err != nil {
+		return Detail{}, err
+	}
+	ticket.OrderNo = numbers[orderLink{orderID: row.OrderId, customerID: row.CustomerId}]
 	if !platform {
 		ticket.AssignedTo = ""
 		hideOperators(&page)

@@ -2,7 +2,7 @@
 import "../dialog.css";
 import type { Order, OrderDetail, OrderItem } from "../order-client";
 
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import {
@@ -32,6 +32,7 @@ import {
 import OrderShipment from "./order-shipment.vue";
 import OrderReviewModal from "./order-review-modal.vue";
 import OrderFactoryModal from "./order-factory-modal.vue";
+import OrderRefund from "./order-refund.vue";
 
 const emit = defineEmits<{ reload: [] }>();
 const { hasAccessByCodes } = useAccess();
@@ -39,6 +40,25 @@ const detail = ref<OrderDetail | null>(null);
 const merchant = ref(false);
 const saving = ref(false);
 const downloading = ref(0);
+const loadError = ref("");
+let activeOrderId = 0;
+let viewGeneration = 0;
+let readSequence = 0;
+let readController: AbortController | undefined;
+function current(id: number, generation: number) {
+  return activeOrderId === id && viewGeneration === generation;
+}
+function closeView() {
+  activeOrderId = 0;
+  viewGeneration++;
+  readSequence++;
+  readController?.abort();
+  detail.value = null;
+  loadError.value = "";
+  saving.value = false;
+  downloading.value = 0;
+}
+onBeforeUnmount(closeView);
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const eventTypes = ref<Array<{ value: string; label: string }>>([]);
 const hasOrderActions = computed(() => {
@@ -119,64 +139,112 @@ const [Modal, modalApi] = useVbenModal({
   title: "打印订单详情",
   showConfirmButton: false,
   onOpenChange: async (open: boolean) => {
+    closeView();
+    // Connected child modals expose close only after their lazy instances have mounted.
+    if (typeof reviewApi.close === "function") reviewApi.close();
+    if (typeof factoryApi.close === "function") factoryApi.close();
     if (!open) return;
     const data = modalApi.getData<{ id: number; merchant: boolean }>();
+    const generation = viewGeneration;
+    activeOrderId = data.id;
     merchant.value = data.merchant;
     detail.value = null;
     modalApi.setState({ loading: true });
     try {
-      [statuses.value, eventTypes.value] = await Promise.all([
+      const [states, events] = await Promise.all([
         useDictStore().getDictOptionsAsync("l3dp_order_status"),
         useDictStore().getDictOptionsAsync("l3dp_order_event"),
       ]);
-      await refresh(data.id);
+      if (!current(data.id, generation)) return;
+      statuses.value = states;
+      eventTypes.value = events;
+      await refresh(data.id, generation);
+    } catch {
+      if (current(data.id, generation))
+        loadError.value = "订单详情读取失败，请刷新后重试";
     } finally {
-      modalApi.setState({ loading: false });
+      if (current(data.id, generation)) modalApi.setState({ loading: false });
     }
   },
 });
-async function refresh(id?: number) {
-  const target = id ?? detail.value?.order.id;
-  if (!target) return;
-  const result = await getOrder(merchant.value, target);
-  detail.value = result;
-  itemsApi.setGridOptions({ data: result.items });
+async function refresh(id = activeOrderId, generation = viewGeneration) {
+  if (!id || !current(id, generation)) return;
+  const sequence = ++readSequence;
+  readController?.abort();
+  const controller = new AbortController();
+  readController = controller;
+  loadError.value = "";
+  try {
+    const result = await getOrder(merchant.value, id, controller.signal);
+    if (!current(id, generation) || sequence !== readSequence) return;
+    if (result.order.id !== id) {
+      loadError.value = "返回的订单与当前详情不一致，请刷新后重试";
+      return;
+    }
+    detail.value = result;
+    itemsApi.setGridOptions({ data: result.items });
+  } catch {
+    if (
+      current(id, generation) &&
+      sequence === readSequence &&
+      !controller.signal.aborted
+    )
+      loadError.value = "订单详情读取失败，请刷新后重试";
+  } finally {
+    if (readController === controller) readController = undefined;
+  }
 }
 async function downloadModel(item: OrderItem) {
-  if (!detail.value || merchant.value) return;
+  if (
+    !detail.value ||
+    merchant.value ||
+    detail.value.order.id !== activeOrderId
+  )
+    return;
+  const id = activeOrderId,
+    generation = viewGeneration;
   downloading.value = item.id;
   try {
-    const file = await downloadOrderModel(detail.value.order.id, item.id);
+    const file = await downloadOrderModel(id, item.id);
+    if (!current(id, generation)) return;
     downloadBlob(file.data, file.filename);
   } catch {
-    message.error("模型原件暂时不可下载，请刷新后重试");
+    if (current(id, generation))
+      message.error("模型原件暂时不可下载，请刷新后重试");
   } finally {
-    downloading.value = 0;
+    if (current(id, generation)) downloading.value = 0;
   }
 }
 function review(order: Order) {
+  if (order.id !== activeOrderId || order.id !== detail.value?.order.id) return;
   reviewApi.setData({ order });
   reviewApi.open();
 }
 function factory(order: Order) {
+  if (order.id !== activeOrderId || order.id !== detail.value?.order.id) return;
   factoryApi.setData({ order });
   factoryApi.open();
 }
 async function operation(next: "producing" | "pending_shipment" | "completed") {
-  if (!detail.value) return;
+  if (!detail.value || detail.value.order.id !== activeOrderId) return;
+  const order = detail.value.order,
+    id = activeOrderId,
+    generation = viewGeneration;
   saving.value = true;
   try {
-    if (next === "completed") await completeOrder(detail.value.order);
-    else await progressOrder(detail.value.order, next);
-    await changed();
-    message.success("订单状态已更新");
+    if (next === "completed") await completeOrder(order);
+    else await progressOrder(order, next);
+    emit("reload");
+    if (!current(id, generation)) return;
+    await refresh(id, generation);
+    if (current(id, generation)) message.success("订单状态已更新");
   } finally {
-    saving.value = false;
+    if (current(id, generation)) saving.value = false;
   }
 }
-async function changed() {
-  await refresh();
+async function changed(id = activeOrderId) {
   emit("reload");
+  if (id === activeOrderId) await refresh(id);
 }
 </script>
 
@@ -188,6 +256,13 @@ async function changed() {
     header-class="border-b border-border px-5 py-4 sm:px-6"
     footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
+    <Alert
+      v-if="loadError"
+      :message="loadError"
+      type="error"
+      show-icon
+      class="mb-4"
+    />
     <Flex v-if="detail" vertical gap="large">
       <div class="flex flex-wrap items-start justify-between gap-5">
         <div class="min-w-0">
@@ -455,7 +530,15 @@ async function changed() {
         :order-id="detail.order.id"
         :order-status="detail.order.status"
         :merchant="merchant"
-        @reload="changed"
+        @reload="changed(detail.order.id)"
+      />
+      <OrderRefund
+        v-if="
+          !merchant && ['refunding', 'refunded'].includes(detail.order.status)
+        "
+        :key="detail.order.id"
+        :order-id="detail.order.id"
+        @reload="changed(detail.order.id)"
       />
       <section class="l3dp-dialog-section">
         <div class="l3dp-dialog-section-heading">

@@ -68,7 +68,7 @@ func reviewProjection(row *entity.OrderReview) Review {
 	return Review{ID: row.Id, OrderID: row.OrderId, CustomerID: row.CustomerId, Score: row.Score, Content: row.Content, Visibility: Visibility(row.Visibility), Reply: row.Reply, RepliedBy: row.RepliedBy, RepliedAt: domain.Milli(row.RepliedAt), CreatedAt: domain.Milli(row.CreatedAt)}
 }
 
-// Reviews executes one count and one page query after official platform support authorization.
+// Reviews executes a count, bounded page and one related-order batch after official platform support authorization.
 func (s *serviceImpl) Reviews(ctx context.Context, q ReviewQuery) (Page[Review], error) {
 	if _, err := s.access.Operator(ctx, ReadPermission); err != nil {
 		return Page[Review]{}, err
@@ -95,8 +95,18 @@ func (s *serviceImpl) Reviews(ctx context.Context, q ReviewQuery) (Page[Review],
 		return Page[Review]{}, domain.Database(err)
 	}
 	items := make([]Review, 0, len(rows))
+	links := make([]orderLink, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, reviewProjection(row))
+		links = append(links, orderLink{orderID: row.OrderId, customerID: row.CustomerId})
+	}
+	numbers, err := relatedOrderNumbers(ctx, links)
+	if err != nil {
+		return Page[Review]{}, err
+	}
+	for _, row := range rows {
+		item := reviewProjection(row)
+		item.OrderNo = numbers[orderLink{orderID: row.OrderId, customerID: row.CustomerId}]
+		items = append(items, item)
 	}
 	return Page[Review]{Items: items, Total: total}, nil
 }

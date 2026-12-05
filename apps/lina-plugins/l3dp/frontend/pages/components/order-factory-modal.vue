@@ -10,7 +10,7 @@ import { useVbenForm } from "#/adapter/form";
 import { listFactories, suggestFactories } from "../catalog-client";
 import { assignFactory } from "../order-client";
 
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: [orderId: number] }>();
 const order = ref<Order | null>(null);
 let sequence = 0;
 const suggestions = ref<FactorySuggestions>();
@@ -50,7 +50,10 @@ const [Form, formApi] = useVbenForm({
 const [Modal, modalApi] = useVbenModal({
   title: "分配承接工厂",
   onOpenChange: async (open: boolean) => {
-    if (!open) return;
+    if (!open) {
+      order.value = null;
+      return;
+    }
     order.value = modalApi.getData<{ order: Order }>()?.order ?? null;
     suggestions.value = undefined;
     suggestionFailed.value = false;
@@ -73,25 +76,24 @@ const [Modal, modalApi] = useVbenModal({
       await formApi.setValues({ factoryId: order.value.factoryId });
   },
   onConfirm: async () => {
-    if (!order.value) return;
+    const target = order.value;
+    if (!target) return;
     const { valid } = await formApi.validate();
-    if (!valid) return;
+    if (!valid || order.value !== target) return;
     const values = await formApi.getValues<{
       factoryId: number;
       note?: string;
     }>();
+    if (order.value !== target) return;
     modalApi.lock(true);
     try {
-      await assignFactory(
-        order.value,
-        values.factoryId,
-        values.note?.trim() || "",
-      );
+      await assignFactory(target, values.factoryId, values.note?.trim() || "");
+      emit("saved", target.id);
+      if (order.value !== target) return;
       message.success("承接工厂已分配");
-      emit("saved");
       modalApi.close();
     } finally {
-      modalApi.lock(false);
+      if (order.value === target) modalApi.lock(false);
     }
   },
 });

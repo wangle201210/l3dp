@@ -364,7 +364,7 @@ func TestGatewayRefundFailureIsNotResubmitted(t *testing.T) {
 				requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "full before review"))
 				r := f.refundRow(t, o.ID)
 				past := time.Now().UTC().Add(-time.Minute)
-				_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, NextActionAt: &past}).Update()
+				_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, NextActionAt: &past, LastError: "支付平台确认退款失败，等待平台核对"}).Update()
 				requireNoError(t, err)
 				isolateRecoveryQueues(t, f, o.ID, 0)
 				_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{NextActionAt: &past}).Update()
@@ -379,7 +379,7 @@ func TestGatewayRefundFailureIsNotResubmitted(t *testing.T) {
 				requireNoError(t, err)
 				requireNoError(t, svc.ProcessPending(f.ctx, 10))
 				if state == domain.Failed {
-					if len(remote.refundCreates) != 0 || f.refundRow(t, o.ID).LastError == "" {
+					if len(remote.refundCreates) != 0 || len(remote.refundQueries) != 0 || f.refundRow(t, o.ID).LastError == "" {
 						t.Fatal("failed refund was recreated or lost manual warning")
 					}
 				} else if len(remote.refundCreates) != 1 || remote.refundCreates[0].Number != r.RefundNo || remote.refundCreates[0].PaymentNumber != p.Number || remote.refundCreates[0].AmountFen != 2700 {

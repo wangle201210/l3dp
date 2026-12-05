@@ -274,7 +274,11 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view ordering.View) (De
 	for _, e := range rows {
 		events = append(events, Event{Type: e.EventType, At: domain.Milli(e.EventAt), Description: e.Description})
 	}
-	return Detail{Shipment: projection(row), Events: events}, nil
+	shipment := projection(row)
+	if view != ordering.Platform {
+		shipment.LastError = ""
+	}
+	return Detail{Shipment: shipment, Events: events}, nil
 }
 
 // Handover records factory confirmation while commercial shipping still waits for actual SF pickup.

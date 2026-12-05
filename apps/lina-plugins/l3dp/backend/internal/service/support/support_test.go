@@ -150,6 +150,42 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: first}); err != nil {
 				t.Fatal(err)
 			}
+			for _, platform := range []bool{false, true} {
+				var cases Page[Ticket]
+				if platform {
+					cases, err = svc.PlatformTickets(operator, Query{Page: 1, PageSize: 20})
+				} else {
+					cases, err = svc.CustomerTickets(customer, Query{Page: 1, PageSize: 20})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, item := range cases.Items {
+					if item.OrderID == 0 && item.OrderNo != "" {
+						t.Fatalf("consultation acquired an unrelated order number: %+v", item)
+					}
+					if item.OrderID != ownedOrder {
+						continue
+					}
+					found = true
+					if item.OrderNo != "support-owned-order" {
+						t.Fatalf("ticket order number missing or wrong: %+v", item)
+					}
+					var detail Detail
+					if platform {
+						detail, err = svc.PlatformTicket(operator, item.ID)
+					} else {
+						detail, err = svc.CustomerTicket(customer, item.ID)
+					}
+					if err != nil || detail.Ticket.OrderNo != item.OrderNo {
+						t.Fatalf("ticket detail lost order correlation: %+v %v", detail, err)
+					}
+				}
+				if !found {
+					t.Fatal("owned after-sales case missing from page")
+				}
+			}
 			if _, err = svc.CustomerTicket(other, ticket); err == nil {
 				t.Fatal("cross-customer ticket read allowed")
 			}
@@ -307,7 +343,7 @@ func TestSupportLifecycle(t *testing.T) {
 				t.Fatalf("reviews %+v %v", reviews, err)
 			}
 			got := reviews.Items[0]
-			if got.Score != 5 || got.Content != "原始评价" || got.Reply != "已联系客户处理" || got.RepliedBy != "520003" || got.RepliedAt == 0 {
+			if got.Score != 5 || got.Content != "原始评价" || got.Reply != "已联系客户处理" || got.RepliedBy != "520003" || got.RepliedAt == 0 || got.OrderNo != "support-owned-order" {
 				t.Fatalf("moderation altered author fields %+v", got)
 			}
 			for _, reply := range []string{"", " \t\n"} {

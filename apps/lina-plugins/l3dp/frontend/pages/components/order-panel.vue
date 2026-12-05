@@ -30,11 +30,20 @@ const quickStatuses = computed(() =>
 );
 const exporting = ref(false);
 const loaded = ref(false);
+const queryRunning = ref(false);
+const filtering = ref(false);
 let appliedFilters: OrderQuery = {};
+let queuedFilters: Record<string, unknown> | undefined;
+let reloadingFilters = false;
 const statuses = ref<Array<{ label: string; value: string }>>([]);
 const [Detail, detailApi] = useVbenModal({ connectedComponent: OrderDetail });
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
+    handleSubmit: submitFilters,
+    handleReset: async () => {
+      await gridApi.formApi.resetForm();
+      await submitFilters();
+    },
     schema: [
       {
         fieldName: "keyword",
@@ -184,17 +193,30 @@ const [Grid, gridApi] = useVbenVxeGrid({
           values = {},
         ) => {
           const filters = orderFilters(values);
-          const result = await listOrders(props.merchant, {
-            page: page.currentPage,
-            pageSize: page.pageSize,
-            ...filters,
-          });
-          appliedFilters = filters;
-          selectedStatus.value = filters.status || "";
-          loaded.value = true;
-          statusCounts.value = result.statusCounts;
-          filteredTotal.value = result.filteredTotal;
-          return result;
+          queryRunning.value = true;
+          loaded.value = false;
+          try {
+            const result = await listOrders(props.merchant, {
+              page: page.currentPage,
+              pageSize: page.pageSize,
+              ...filters,
+            });
+            appliedFilters = filters;
+            selectedStatus.value = filters.status || "";
+            loaded.value = true;
+            statusCounts.value = result.statusCounts;
+            filteredTotal.value = result.filteredTotal;
+            return result;
+          } finally {
+            queryRunning.value = false;
+          }
+        },
+        // VXE ignores reload while loading. Resume the last submitted filters only after its current commit has ended.
+        querySuccess: () => {
+          void drainFilters();
+        },
+        queryError: () => {
+          void drainFilters();
         },
       },
     },
@@ -274,10 +296,27 @@ async function shortcut(status: string) {
 // Vben merges the latest submitted values after custom query parameters, so keep both sources synchronized.
 async function submitFilters() {
   const values = await gridApi.formApi.getValues();
-  gridApi.formApi.setLatestSubmissionValues(values);
-  await gridApi.reload(values);
+  queuedFilters = values;
+  filtering.value = true;
+  await drainFilters();
+}
+async function drainFilters(): Promise<void> {
+  if (reloadingFilters || queryRunning.value) return;
+  reloadingFilters = true;
+  try {
+    while (queuedFilters) {
+      const values = queuedFilters;
+      queuedFilters = undefined;
+      gridApi.formApi.setLatestSubmissionValues(values);
+      await gridApi.reload(values);
+    }
+  } finally {
+    reloadingFilters = false;
+    filtering.value = !!queuedFilters;
+  }
 }
 async function exportCurrent() {
+  if (!loaded.value || queryRunning.value || filtering.value) return;
   exporting.value = true;
   try {
     const file = await exportOrders(appliedFilters);
@@ -333,7 +372,7 @@ function detail(row: Order) {
         <Button
           v-if="!merchant && hasAccessByCodes(['l3dp:orders:export'])"
           :loading="exporting"
-          :disabled="!loaded"
+          :disabled="!loaded || queryRunning || filtering"
           data-testid="l3dp-order-export"
           @click="exportCurrent"
           >导出筛选订单</Button

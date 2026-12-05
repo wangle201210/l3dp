@@ -2,12 +2,28 @@
 import "../dialog.css";
 import { useVbenModal } from "@vben/common-ui";
 import { Alert, message } from "ant-design-vue";
-import { useVbenForm } from "#/adapter/form";
+import dayjs from "dayjs";
+import { useVbenForm, z } from "#/adapter/form";
 import { listShops } from "../catalog-client";
 import { generateStatement } from "../finance-client";
 
 const emit = defineEmits<{ reload: [] }>();
 let searchSequence = 0;
+function isClosedWeekMonday(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = dayjs(value);
+  if (
+    !date.isValid() ||
+    date.format("YYYY-MM-DD") !== value ||
+    date.day() !== 1
+  )
+    return false;
+  // Date-only input closes at the next Monday 00:00 in Shanghai, independently of the browser timezone.
+  return (
+    Date.parse(`${date.add(7, "day").format("YYYY-MM-DD")}T00:00:00+08:00`) <=
+    Date.now()
+  );
+}
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   commonConfig: { labelWidth: 120, componentProps: { class: "w-full" } },
@@ -29,8 +45,20 @@ const [Form, formApi] = useVbenForm({
       fieldName: "periodStart",
       label: "结算周起始日",
       component: "DatePicker",
-      componentProps: { valueFormat: "YYYY-MM-DD", allowClear: true },
-      help: "选择周一；不选则结算最近已结束的自然周。",
+      rules: z
+        .string()
+        .nullish()
+        .refine(
+          (value) => !value || isClosedWeekMonday(value),
+          "请选择已结束自然周的周一",
+        ),
+      componentProps: {
+        valueFormat: "YYYY-MM-DD",
+        allowClear: true,
+        disabledDate: (value: ReturnType<typeof dayjs>) =>
+          !isClosedWeekMonday(value.format("YYYY-MM-DD")),
+      },
+      help: "仅可选已结束自然周的周一；不选则结算最近已结束周。",
     },
   ],
 });

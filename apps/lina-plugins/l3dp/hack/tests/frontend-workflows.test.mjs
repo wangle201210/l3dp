@@ -1,0 +1,482 @@
+// Run the actual SFC setup scripts with isolated request timing and the host's validation library; no browser or E2E runner is needed.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import vm from "node:vm";
+
+const clientRequire = createRequire(
+  new URL("../../frontend/client/package.json", import.meta.url),
+);
+const formRequire = createRequire(
+  new URL(
+    "../../../../lina-vben/packages/@core/ui-kit/form-ui/package.json",
+    import.meta.url,
+  ),
+);
+const appRequire = createRequire(
+  new URL("../../../../lina-vben/apps/web-antd/package.json", import.meta.url),
+);
+const ts = clientRequire("typescript"),
+  z = formRequire("zod").z,
+  dayjs = appRequire("dayjs");
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+async function settle() {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+}
+
+// Fixtures expose only the named SFC bindings and public framework contracts; all mutable state belongs to one test.
+function component(path, names, dependencies = {}) {
+  const modals = [],
+    grids = [],
+    forms = [],
+    events = [],
+    notices = [];
+  let values = {},
+    latest = {};
+  const formApi = {
+    getValues: async () => ({ ...values }),
+    resetForm: async () => {
+      values = {};
+    },
+    setFieldValue: async (key, value) => {
+      values[key] = value;
+    },
+    setValues: async (next) => {
+      values = { ...next };
+    },
+    setLatestSubmissionValues: (next) => {
+      latest = { ...next };
+    },
+    updateSchema() {},
+    validate: async () => ({ valid: true }),
+  };
+  const useVbenModal = (options) => {
+    const entry = { options, data: {}, state: {}, closes: 0 };
+    const api = {
+      getData: () => entry.data,
+      setData: (data) => {
+        entry.data = data;
+      },
+      setState: (state) => Object.assign(entry.state, state),
+      open() {},
+      close: () => {
+        entry.closes++;
+      },
+      lock() {},
+    };
+    // useVbenModal's connected-component proxy has no close method until the child mounts.
+    if (options.connectedComponent) delete api.close;
+    entry.api = api;
+    modals.push(entry);
+    return [{}, api];
+  };
+  const useVbenVxeGrid = (options) => {
+    const entry = { options, data: [], busy: false };
+    const api = {
+      formApi,
+      setGridOptions: (next) => {
+        if (next.data) entry.data = next.data;
+      },
+      grid: { recalculate: async () => {} },
+      // Installed VXE serializes commits and ignores a reload while loading. The fixture preserves that public behavior.
+      reload: async (custom = {}) => {
+        if (entry.busy) return;
+        entry.busy = true;
+        try {
+          const result = await options.gridOptions.proxyConfig.ajax.query(
+            { page: { currentPage: 1, pageSize: 10 } },
+            { ...custom, ...latest },
+          );
+          entry.data = result.items;
+          entry.busy = false;
+          options.gridOptions.proxyConfig.ajax.querySuccess?.();
+        } catch (error) {
+          entry.busy = false;
+          options.gridOptions.proxyConfig.ajax.queryError?.();
+        }
+      },
+    };
+    entry.api = api;
+    grids.push(entry);
+    return [{}, api];
+  };
+  const mocks = {
+    vue: {
+      ref: (value) => ({ value }),
+      reactive: (value) => value,
+      computed: (fn) => ({
+        get value() {
+          return fn();
+        },
+      }),
+      onMounted() {},
+      onUnmounted() {},
+      onBeforeUnmount() {},
+      watch() {},
+    },
+    "vue-router": { useRoute: () => ({ query: {} }) },
+    "@vben/access": { useAccess: () => ({ hasAccessByCodes: () => true }) },
+    "@vben/common-ui": { useVbenModal },
+    "ant-design-vue": {
+      Grid: { useBreakpoint: () => ({}) },
+      message: Object.fromEntries(
+        ["success", "error", "warning"].map((key) => [
+          key,
+          (text) => notices.push(text),
+        ]),
+      ),
+    },
+    "#/adapter/vxe-table": { useVbenVxeGrid },
+    "#/adapter/form": {
+      z,
+      useVbenForm: (options) => {
+        forms.push(options);
+        return [{}, formApi];
+      },
+    },
+    "#/store/dict": {
+      useDictStore: () => ({ getDictOptionsAsync: async () => [] }),
+    },
+    "../use-grid-layout": { createPagerConfig: () => ({}), useGridLayout() {} },
+    "../catalog-client": {
+      fenToYuan: (value) => value,
+      listFactories: async () => ({ items: [] }),
+    },
+    dayjs,
+    ...dependencies,
+  };
+  const source = readFileSync(
+    new URL(`../../frontend/${path}`, import.meta.url),
+    "utf8",
+  );
+  const script = source.match(
+    /<script setup lang="ts">([\s\S]*?)<\/script>/,
+  )[1];
+  const compiled = ts.transpileModule(
+    `${script}\nglobalThis.bindings = {${names.join(",")}};`,
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        esModuleInterop: true,
+      },
+    },
+  ).outputText;
+  const context = {
+    Date: dependencies.__clock || Date,
+    exports: {},
+    defineProps: () => ({ merchant: false }),
+    defineEmits:
+      () =>
+      (...event) =>
+        events.push(event),
+    withDefaults: (props) => props,
+    require: (name) => mocks[name] ?? {},
+    location: { hash: "" },
+    URLSearchParams,
+    AbortController,
+    document: {
+      hidden: false,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(compiled, context, { filename: path });
+  return {
+    bindings: context.bindings,
+    modals,
+    grids,
+    forms,
+    events,
+    notices,
+    setValues: (next) => {
+      values = next;
+    },
+  };
+}
+const order = (id) => ({
+  order: { id, version: id + 10 },
+  items: [{ id }],
+  events: [],
+});
+
+test("first order opening works before lazy child modal APIs expose close", async () => {
+  const fixture = component("pages/components/order-detail.vue", ["detail"], {
+    "../order-client": { getOrder: async (_merchant, id) => order(id) },
+  });
+  assert.equal(fixture.modals[0].api.close, undefined);
+  assert.equal(fixture.modals[1].api.close, undefined);
+  const modal = fixture.modals[2];
+  modal.data = { id: 1, merchant: false };
+  await modal.options.onOpenChange(true);
+  assert.equal(fixture.bindings.detail.value.order.id, 1);
+  // After real child connection the same path closes it normally.
+  let closed = 0;
+  fixture.modals[0].api.close = () => {
+    closed++;
+  };
+  await modal.options.onOpenChange(false);
+  assert.equal(closed, 1);
+  assert.equal(fixture.bindings.detail.value, null);
+});
+
+test("order details ignore an older order's success, error and loading after reopening", async () => {
+  for (const oldFails of [false, true]) {
+    const first = deferred(),
+      second = deferred(),
+      requests = [],
+      mutations = [];
+    const fixture = component(
+      "pages/components/order-detail.vue",
+      ["detail", "loadError", "operation", "refresh", "changed"],
+      {
+        "../order-client": {
+          getOrder: (_merchant, id, signal) => {
+            requests.push({ id, signal });
+            return id === 1 ? first.promise : second.promise;
+          },
+          progressOrder: async (value) => mutations.push(value.id),
+          completeOrder: async (value) => mutations.push(value.id),
+        },
+      },
+    );
+    const modal = fixture.modals[2];
+    modal.data = { id: 1, merchant: false };
+    const openingFirst = modal.options.onOpenChange(true);
+    await settle();
+    await modal.options.onOpenChange(false);
+    modal.data = { id: 2, merchant: false };
+    const openingSecond = modal.options.onOpenChange(true);
+    await settle();
+    assert.equal(requests[0].signal.aborted, true);
+    if (oldFails) first.reject(new Error("old order failed"));
+    else first.resolve(order(1));
+    await openingFirst;
+    assert.equal(fixture.bindings.detail.value, null);
+    assert.equal(fixture.bindings.loadError.value, "");
+    assert.equal(modal.state.loading, true);
+    second.resolve(order(2));
+    await openingSecond;
+    assert.equal(fixture.bindings.detail.value.order.id, 2);
+    assert.equal(fixture.grids[0].data[0].id, 2);
+    const action = fixture.bindings.operation("producing");
+    await settle();
+    await action;
+    assert.deepEqual(mutations, [2]);
+    await fixture.bindings.changed(1);
+    assert.equal(requests.length, 3); // The old child callback did not query or act on the new order.
+  }
+});
+
+test("closing an order prevents a late result from recreating action targets", async () => {
+  const pending = deferred(),
+    mutations = [];
+  const fixture = component(
+    "pages/components/order-detail.vue",
+    ["detail", "operation"],
+    {
+      "../order-client": {
+        getOrder: () => pending.promise,
+        progressOrder: async (value) => mutations.push(value.id),
+      },
+    },
+  );
+  const modal = fixture.modals[2];
+  modal.data = { id: 3, merchant: false };
+  const opening = modal.options.onOpenChange(true);
+  await settle();
+  await modal.options.onOpenChange(false);
+  pending.resolve(order(3));
+  await opening;
+  await fixture.bindings.operation("producing");
+  assert.equal(fixture.bindings.detail.value, null);
+  assert.equal(mutations.length, 0);
+});
+
+test("rapid order filters retain the last submission and export exactly the displayed result scope", async () => {
+  const first = deferred(),
+    requests = [],
+    exports = [];
+  const fixture = component(
+    "pages/components/order-panel.vue",
+    ["submitFilters", "exportCurrent", "selectedStatus"],
+    {
+      "../order-client": {
+        listOrders: async (_merchant, filters) => {
+          requests.push(filters);
+          if (requests.length === 1) await first.promise;
+          return {
+            items: [{ status: filters.status }],
+            statusCounts: [],
+            filteredTotal: 1,
+          };
+        },
+        exportOrders: async (filters) => {
+          exports.push(filters);
+          return { data: {}, filename: "orders.csv" };
+        },
+      },
+      "#/utils/download": { downloadBlob() {} },
+    },
+  );
+  fixture.setValues({ status: "pending_review" });
+  const firstLoad = fixture.bindings.submitFilters();
+  await settle();
+  fixture.setValues({ status: "producing" });
+  await fixture.bindings.submitFilters();
+  fixture.setValues({ status: "completed" });
+  await fixture.bindings.submitFilters();
+  await fixture.bindings.exportCurrent();
+  assert.equal(exports.length, 0);
+  first.resolve();
+  await firstLoad;
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].status, "completed");
+  assert.equal(fixture.grids[0].data[0].status, "completed");
+  assert.equal(fixture.bindings.selectedStatus.value, "completed");
+  await fixture.bindings.exportCurrent();
+  assert.equal(exports[0].status, "completed");
+});
+
+test("an external grid query drains pending filters and a failed last filter cannot export old scope", async () => {
+  const first = deferred(),
+    exports = [],
+    requests = [];
+  const fixture = component(
+    "pages/components/order-panel.vue",
+    ["submitFilters", "exportCurrent"],
+    {
+      "../order-client": {
+        listOrders: async (_merchant, filters) => {
+          requests.push(filters);
+          if (requests.length === 1) await first.promise;
+          else throw new Error("latest filters unavailable");
+          return {
+            items: [{ status: filters.status }],
+            statusCounts: [],
+            filteredTotal: 1,
+          };
+        },
+        exportOrders: async (filters) => {
+          exports.push(filters);
+          return { data: {}, filename: "orders.csv" };
+        },
+      },
+      "#/utils/download": { downloadBlob() {} },
+    },
+  );
+  const initial = fixture.grids[0].api.reload({ status: "pending_review" });
+  await settle();
+  fixture.setValues({ status: "completed" });
+  await fixture.bindings.submitFilters();
+  first.resolve();
+  await initial;
+  await settle();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].status, "completed");
+  await fixture.bindings.exportCurrent();
+  assert.equal(exports.length, 0);
+});
+
+test("customer support can return from page two to page one and ignores old page results", async () => {
+  const pending = new Map(),
+    calls = [];
+  const fixture = component(
+    "client/views/Support.vue",
+    ["load", "page", "tickets", "loading"],
+    {
+      "../client": {
+        key: () => "fixture-key",
+        api: (url) => {
+          calls.push(url);
+          const d = deferred();
+          pending.set(url, d);
+          return d.promise;
+        },
+      },
+    },
+  );
+  const second = fixture.bindings.load(2),
+    first = fixture.bindings.load(1);
+  pending.get(calls[1]).resolve({ items: [{ id: 1 }], total: 15 });
+  await first;
+  pending.get(calls[0]).resolve({ items: [{ id: 11 }], total: 15 });
+  await second;
+  assert.equal(fixture.bindings.page.value, 1);
+  assert.equal(fixture.bindings.tickets.value[0].id, 1);
+  assert.equal(fixture.bindings.loading.value, false);
+  assert.ok(calls[0].includes("page=2"));
+  assert.ok(calls[1].includes("page=1"));
+});
+
+test("settlement uses Monday selection and material validation matches server precision", () => {
+  const dates = component("pages/components/settlement-generate-modal.vue", []);
+  const field = dates.forms[0].schema.find(
+    (entry) => entry.fieldName === "periodStart",
+  );
+  assert.equal(field.rules.safeParse("2026-11-23").success, true);
+  assert.equal(field.rules.safeParse(undefined).success, true);
+  assert.equal(field.rules.safeParse(null).success, true);
+  assert.equal(field.rules.safeParse("2026-12-01").success, false);
+  assert.equal(field.componentProps.disabledDate(dayjs("2026-12-01")), true);
+  const materials = component("pages/components/material-modal.vue", []);
+  const schema = materials.forms[0].schema;
+  const density = schema.find(
+    (entry) => entry.fieldName === "densityGCm3",
+  ).rules;
+  const price = schema.find(
+    (entry) => entry.fieldName === "pricePerGramFen",
+  ).rules;
+  for (const [rule, limit] of [
+    [density, 8],
+    [price, 10],
+  ]) {
+    assert.equal(rule.safeParse("9".repeat(limit) + ".999999").success, true);
+    assert.equal(rule.safeParse("9".repeat(limit + 1)).success, false);
+    assert.equal(rule.safeParse("0.000001").success, true);
+    assert.equal(rule.safeParse("000001.1").success, true);
+    for (const value of ["0", "-1", "1e3", "1.1234567", "0".repeat(41) + "1"])
+      assert.equal(rule.safeParse(value).success, false);
+  }
+});
+
+test("settlement rejects noncanonical and unfinished weeks until Shanghai Monday midnight", () => {
+  let now = Date.parse("2030-01-07T00:00:00+08:00") - 1;
+  class Clock extends Date {
+    static now() {
+      return now;
+    }
+  }
+  const fixture = component(
+    "pages/components/settlement-generate-modal.vue",
+    [],
+    { __clock: Clock },
+  );
+  const field = fixture.forms[0].schema.find(
+    (entry) => entry.fieldName === "periodStart",
+  );
+  assert.equal(field.rules.safeParse("2029-12-31").success, false);
+  assert.equal(field.componentProps.disabledDate(dayjs("2029-12-31")), true);
+  now++;
+  assert.equal(field.rules.safeParse("2029-12-31").success, true);
+  assert.equal(field.componentProps.disabledDate(dayjs("2029-12-31")), false);
+  for (const value of [
+    "2030-01-07",
+    "2030-01-14",
+    "2030-02-31",
+    "2029-2-5",
+    "not-a-date",
+  ])
+    assert.equal(field.rules.safeParse(value).success, false);
+});

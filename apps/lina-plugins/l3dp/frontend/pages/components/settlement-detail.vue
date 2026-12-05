@@ -18,7 +18,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
     align: "left",
     showOverflow: "tooltip",
     columns: [
-      { field: "orderId", title: "订单编号", width: 130, align: "center" },
+      { field: "orderNo", title: "订单号", minWidth: 230, align: "left" },
       {
         field: "completedAt",
         title: "订单完成时间",

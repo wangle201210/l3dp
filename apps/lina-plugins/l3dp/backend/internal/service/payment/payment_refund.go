@@ -4,6 +4,8 @@ package payment
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -21,7 +23,7 @@ import (
 // ApplyRefund verifies original payment correlation and prevents terminal state from regressing on retries.
 func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.RefundResult) error {
 	var found *entity.Refund
-	if err := dao.Refund.Ctx(ctx).Where(do.Refund{RefundNo: result.Number}).Scan(&found); err != nil {
+	if err := dao.Refund.Ctx(ctx).Where("refund_no = ? OR resolution_refund_no = ?", result.Number, result.Number).Scan(&found); err != nil {
 		return domain.Database(err)
 	}
 	if found == nil {
@@ -47,6 +49,10 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 			return domain.Conflict()
 		}
 		if r.Status == string(domain.Success) {
+			if r.ResolutionRefundNo != "" && result.State == string(domain.Success) && (result.Number != r.ResolutionRefundNo || result.RefundID != r.ProviderRefundNo) {
+				fingerprint := sha256.Sum256([]byte(result.RefundID))
+				return refundEvent(ctx, o, r, domain.EventRefundAttention, "refund-attention:"+hex.EncodeToString(fingerprint[:]), "人工核对完成后收到另一笔退款成功，请平台核对是否重复退款", "", result)
+			}
 			if result.State == string(domain.Success) && r.ProviderRefundNo != result.RefundID {
 				return domain.Conflict()
 			}
@@ -55,23 +61,12 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 		if o.Status != string(domain.Refunding) {
 			return domain.Conflict()
 		}
+		if r.Status == string(domain.Failed) && result.State != string(domain.Success) {
+			return nil
+		}
 		switch domain.Status(result.State) {
 		case domain.Success:
-			at := result.RefundedAt
-			if at.IsZero() || result.RefundID == "" {
-				return domain.Invalid()
-			}
-			at = at.UTC()
-			if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: domain.Success, ProviderRefundNo: result.RefundID, RefundedAt: &at, Version: gdb.Raw("version + 1")}).Update(); err != nil {
-				return domain.Database(err)
-			}
-			if _, err := dao.Order.Ctx(ctx).Where(do.Order{Id: o.Id, Version: o.Version}).Data(do.Order{Status: domain.Refunded, RefundedAt: &at, Version: gdb.Raw("version + 1")}).Update(); err != nil {
-				return domain.Database(err)
-			}
-			if _, err := dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: o.Id, EventKey: "refunded:" + r.RefundNo, EventType: domain.EventRefunded, FromStatus: o.Status, ToStatus: domain.Refunded, ActorType: domain.ActorSystem}).Insert(); err != nil {
-				return domain.Database(err)
-			}
-			return nil
+			return finishRefund(ctx, o, r, result, "", "")
 		case domain.Created, domain.ReviewPending, domain.Processing, domain.Unknown, domain.Failed:
 			state := domain.Status(result.State)
 			if state == domain.Created {
@@ -81,8 +76,11 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 			if result.State == string(domain.Failed) {
 				message = "支付平台确认退款失败，原退款号不会重新执行，请平台人工核对"
 			}
-			if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, ProviderRefundNo: result.RefundID, LastError: message, NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); err != nil {
+			if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, ProviderRefundNo: result.RefundID, LastError: message, NextActionAt: timePointer(utcNow().Add(time.Minute)), Version: gdb.Raw("version + 1")}).Update(); err != nil {
 				return domain.Database(err)
+			}
+			if state == domain.Failed {
+				return refundEvent(ctx, o, r, domain.EventRefundFailed, "refund-failed:"+r.RefundNo, message, "", result)
 			}
 			return nil
 		default:
@@ -126,7 +124,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		}
 	}
 	var refunds []*entity.Refund
-	if err := dao.Refund.Ctx(ctx).WhereIn("status", []domain.Status{domain.ReviewPending, domain.Processing, domain.Unknown, domain.Failed}).WhereLTE("next_action_at", utcNow()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&refunds); err != nil {
+	if err := dao.Refund.Ctx(ctx).WhereIn("status", []domain.Status{domain.ReviewPending, domain.Processing, domain.Unknown}).WhereLTE("next_action_at", utcNow()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&refunds); err != nil {
 		return domain.Database(err)
 	}
 	for _, r := range refunds {
@@ -210,7 +208,7 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, isRefund bo
 		next = now.Add(5 * time.Minute)
 	}
 	if isRefund {
-		if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: id}).Data(do.Refund{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
+		if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: id}).WhereNotIn("status", []domain.Status{domain.Success, domain.Failed}).Data(do.Refund{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
 			return domain.Database(err)
 		}
 	} else {

@@ -49,4 +49,5 @@ type Order struct {
 	CreatedAt            *time.Time // 创建时间，由GoFrame维护
 	UpdatedAt            *time.Time // 更新时间，由GoFrame维护
 	PricingSnapshot      any        // 下单时计价版本、所选加急及开机后处理运费的不可变计算依据
+	SettlementId         any        // 已预留商户周结单；与结算明细同事务写入，金额仍以明细快照为准
 }

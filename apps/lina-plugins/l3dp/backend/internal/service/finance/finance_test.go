@@ -122,13 +122,22 @@ func TestWeeklySettlement(t *testing.T) {
 				t.Fatalf("cross-week duplicate or deleted shop loss %+v", second)
 			}
 			detail, err := svc.Detail(ctx, second.ID, 1, 20, true)
-			if err != nil || detail.Total != 1 || detail.Items[0].OrderID != boundaryID {
+			if err != nil || detail.Total != 1 || detail.Items[0].OrderID != boundaryID || detail.Items[0].OrderNo == "" {
 				t.Fatalf("boundary %+v %v", detail, err)
 			}
+			no, err := dao.Order.Ctx(ctx).Fields("order_no").Where(do.Order{Id: boundaryID, ShopId: shop}).Value()
+			if err != nil || detail.Items[0].OrderNo != no.String() {
+				t.Fatalf("statement order number differs from immutable order: %+v %v", detail.Items[0], err)
+			}
 			paged, err := svc.Detail(ctx, first.ID, 1, 1, true)
-			if err != nil || len(paged.Items) != 1 || paged.Total != 2 {
+			if err != nil || len(paged.Items) != 1 || paged.Total != 2 || paged.Items[0].OrderNo == "" {
 				t.Fatalf("detail pagination %+v %v", paged, err)
 			}
+			actor.shop = shop + 1
+			if _, err := svc.Detail(ctx, first.ID, 1, 20, true); err == nil {
+				t.Fatal("another shop read statement order numbers")
+			}
+			actor.shop = shop
 			if err = svc.MarkPaid(ctx, first.ID, 99, "bank-reference"); err == nil {
 				t.Fatal("stale payout accepted")
 			}

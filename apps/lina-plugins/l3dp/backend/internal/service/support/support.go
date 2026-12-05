@@ -123,6 +123,7 @@ type Ticket struct {
 	TicketNo   string       `json:"ticketNo" dc:"工单业务号" eg:"TABCDE"`
 	CustomerID int64        `json:"customerId" dc:"所属客户主键" eg:"1"`
 	OrderID    int64        `json:"orderId" dc:"关联订单，0表示普通咨询未关联订单" eg:"1"`
+	OrderNo    string       `json:"orderNo" dc:"关联订单业务单号，未关联订单时为空" eg:"O20261130001"`
 	Kind       Kind         `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
 	Title      string       `json:"title" dc:"问题标题" eg:"材料咨询"`
 	Status     TicketStatus `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
@@ -182,6 +183,7 @@ type ModerateInput struct {
 type Review struct {
 	ID         int64      `json:"id" dc:"评价主键" eg:"1"`
 	OrderID    int64      `json:"orderId" dc:"已完成订单主键" eg:"1"`
+	OrderNo    string     `json:"orderNo" dc:"已完成订单业务单号，供展示与核对" eg:"O20261130001"`
 	CustomerID int64      `json:"customerId" dc:"原评价客户" eg:"1"`
 	Score      int        `json:"score" dc:"客户原始评分，1至5" eg:"5"`
 	Content    string     `json:"content" dc:"客户原文，平台不可修改" eg:"打印效果很好"`

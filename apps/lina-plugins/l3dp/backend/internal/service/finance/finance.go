@@ -30,14 +30,15 @@ type Statement struct {
 
 // Item is one immutable order commission already reserved against duplicate settlement.
 type Item struct {
-	OrderID       int64 `json:"orderId" dc:"所属订单主键" eg:"1"`
-	CompletedAt   int64 `json:"completedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	PaidGoodsFen  int64 `json:"paidGoodsAmountFen" dc:"商品实付金额，分佣基数；不含运费，整数分" eg:"120"`
-	RateBps       int   `json:"commissionRateBps" dc:"下单时分成比例快照，基点；1000表示10%" eg:"1000"`
-	CommissionFen int64 `json:"commissionAmountFen" dc:"商品实付按快照比例计算的佣金，整数分" eg:"12"`
+	OrderID       int64  `json:"orderId" dc:"所属订单主键" eg:"1"`
+	OrderNo       string `json:"orderNo" dc:"所属订单业务单号，供展示与核对" eg:"O20261130001"`
+	CompletedAt   int64  `json:"completedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	PaidGoodsFen  int64  `json:"paidGoodsAmountFen" dc:"商品实付金额，分佣基数；不含运费，整数分" eg:"120"`
+	RateBps       int    `json:"commissionRateBps" dc:"下单时分成比例快照，基点；1000表示10%" eg:"1000"`
+	CommissionFen int64  `json:"commissionAmountFen" dc:"商品实付按快照比例计算的佣金，整数分" eg:"12"`
 }
 
-// Detail bundles a statement with its order rows in a fixed pair of queries.
+// Detail bundles a statement with its bounded item page and one scoped order-number batch.
 type Detail struct {
 	Statement Statement `json:"statement" dc:"可见周结单及不可变金额" eg:"{}"`
 	Items     []Item    `json:"items" dc:"当前页业务明细，受接口页大小上限约束" eg:"[]"`

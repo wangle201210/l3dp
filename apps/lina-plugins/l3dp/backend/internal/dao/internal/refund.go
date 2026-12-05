@@ -21,44 +21,46 @@ type RefundDao struct {
 
 // RefundColumns defines and stores column names for the table plugin_l3dp_refund.
 type RefundColumns struct {
-	Id               string // 业务主键，自增；插入时不指定
-	OrderId          string // 订单一笔全额退款；重试复用原记录
-	PaymentId        string // 原成功支付记录
-	RefundNo         string // 平台退款单号，重试不变
-	ProviderRefundNo string // 经应用及商户验证的三润退款订单标识
-	AmountFen        string // 原支付全额，含已收运费和加急费
-	ReasonType       string // before_review_cancel、review_rejected
-	Reason           string // 退款原因
-	Status           string // pending、processing、unknown、success、failed
-	RefundedAt       string // 本系统首次核实原单全额退款成功的时刻
-	LastError        string // 第三方错误或查询信息
-	NextActionAt     string // 宿主调度器下次查询或重试的时刻
-	AttemptCount     string // 本业务操作尝试次数；通用执行记录由宿主任务日志负责
-	LastAttemptAt    string // 最近一次对第三方发起操作时刻
-	Version          string // 退款并发版本
-	CreatedAt        string // 创建时间，由GoFrame维护
-	UpdatedAt        string // 更新时间，由GoFrame维护
+	Id                 string // 业务主键，自增；插入时不指定
+	OrderId            string // 订单一笔全额退款；重试复用原记录
+	PaymentId          string // 原成功支付记录
+	RefundNo           string // 平台退款单号，重试不变
+	ProviderRefundNo   string // 经应用及商户验证的三润退款订单标识
+	AmountFen          string // 原支付全额，含已收运费和加急费
+	ReasonType         string // before_review_cancel、review_rejected
+	Reason             string // 退款原因
+	Status             string // pending、processing、unknown、success、failed
+	RefundedAt         string // 本系统首次核实原单全额退款成功的时刻
+	LastError          string // 第三方错误或查询信息
+	NextActionAt       string // 宿主调度器下次查询或重试的时刻
+	AttemptCount       string // 本业务操作尝试次数；通用执行记录由宿主任务日志负责
+	LastAttemptAt      string // 最近一次对第三方发起操作时刻
+	Version            string // 退款并发版本
+	CreatedAt          string // 创建时间，由GoFrame维护
+	UpdatedAt          string // 更新时间，由GoFrame维护
+	ResolutionRefundNo string // 平台人工核对成功的支付平台退款商户单号；不替换原失败请求号，不允许跨退款复用
 }
 
 // refundColumns holds the columns for the table plugin_l3dp_refund.
 var refundColumns = RefundColumns{
-	Id:               "id",
-	OrderId:          "order_id",
-	PaymentId:        "payment_id",
-	RefundNo:         "refund_no",
-	ProviderRefundNo: "provider_refund_no",
-	AmountFen:        "amount_fen",
-	ReasonType:       "reason_type",
-	Reason:           "reason",
-	Status:           "status",
-	RefundedAt:       "refunded_at",
-	LastError:        "last_error",
-	NextActionAt:     "next_action_at",
-	AttemptCount:     "attempt_count",
-	LastAttemptAt:    "last_attempt_at",
-	Version:          "version",
-	CreatedAt:        "created_at",
-	UpdatedAt:        "updated_at",
+	Id:                 "id",
+	OrderId:            "order_id",
+	PaymentId:          "payment_id",
+	RefundNo:           "refund_no",
+	ProviderRefundNo:   "provider_refund_no",
+	AmountFen:          "amount_fen",
+	ReasonType:         "reason_type",
+	Reason:             "reason",
+	Status:             "status",
+	RefundedAt:         "refunded_at",
+	LastError:          "last_error",
+	NextActionAt:       "next_action_at",
+	AttemptCount:       "attempt_count",
+	LastAttemptAt:      "last_attempt_at",
+	Version:            "version",
+	CreatedAt:          "created_at",
+	UpdatedAt:          "updated_at",
+	ResolutionRefundNo: "resolution_refund_no",
 }
 
 // NewRefundDao creates and returns a new DAO object for table data access.

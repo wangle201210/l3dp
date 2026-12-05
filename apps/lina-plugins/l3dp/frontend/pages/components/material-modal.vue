@@ -19,8 +19,17 @@ const title = computed(() => (current.value ? "编辑材料" : "新增材料"));
 const dictStore = useDictStore();
 const decimalRule = z
   .string()
+  .max(40, "最多输入40个字符")
   .regex(/^\d+(?:\.\d{1,6})?$/, "请输入最多6位小数的正数")
   .refine((value) => /[1-9]/.test(value), "数值必须大于0");
+const densityRule = decimalRule.refine(
+  (value) => value.split(".")[0]!.replace(/^0+/, "").length <= 8,
+  "密度整数部分最多8位，小数部分最多6位",
+);
+const priceRule = decimalRule.refine(
+  (value) => value.split(".")[0]!.replace(/^0+/, "").length <= 10,
+  "克价整数部分最多10位，小数部分最多6位",
+);
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   wrapperClass: "grid-cols-1 gap-x-6 md:grid-cols-2",
@@ -72,17 +81,22 @@ const [Form, formApi] = useVbenForm({
       fieldName: "densityGCm3",
       label: "密度（g/cm³）",
       component: "Input",
-      rules: decimalRule,
-      componentProps: { placeholder: "例如 1.24", inputmode: "decimal" },
+      rules: densityRule,
+      componentProps: {
+        placeholder: "例如 1.24",
+        inputmode: "decimal",
+        maxlength: 40,
+      },
     },
     {
       fieldName: "pricePerGramFen",
       label: "克价（分/克）",
       component: "Input",
-      rules: decimalRule,
+      rules: priceRule,
       componentProps: {
         placeholder: "例如 20 表示 0.20 元/克",
         inputmode: "decimal",
+        maxlength: 40,
       },
     },
     {
@@ -91,7 +105,7 @@ const [Form, formApi] = useVbenForm({
       component: "Input",
       rules: decimalRule,
       help: "用于估重；1 表示按模型体积与材料密度计算。",
-      componentProps: { inputmode: "decimal" },
+      componentProps: { inputmode: "decimal", maxlength: 40 },
     },
     {
       fieldName: "status",
