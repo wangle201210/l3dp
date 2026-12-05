@@ -37,7 +37,7 @@ integration:
 
 # The plugin-scoped host Config API reads these paths directly.
 model:
-  maxBytes: 524288000
+  maxBytes: 104857600
   maxTriangles: 2000000
   parseTimeout: "2m"
   # Build the pinned volume3D Go worker as documented in geometry/README.md.

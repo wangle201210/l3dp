@@ -16,6 +16,8 @@ type IModelingV1 interface {
 	Get(ctx context.Context, req *v1.GetReq) (res *v1.GetRes, err error)
 	PlatformList(ctx context.Context, req *v1.PlatformListReq) (res *v1.PlatformListRes, err error)
 	Reparse(ctx context.Context, req *v1.ReparseReq) (res *v1.ReparseRes, err error)
+	Preview(ctx context.Context, req *v1.PreviewReq) (res *v1.PreviewRes, err error)
+	PlatformPreview(ctx context.Context, req *v1.PlatformPreviewReq) (res *v1.PlatformPreviewRes, err error)
 	Quote(ctx context.Context, req *v1.QuoteReq) (res *v1.QuoteRes, err error)
 	Upload(ctx context.Context, req *v1.UploadReq) (res *v1.UploadRes, err error)
 }

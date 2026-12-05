@@ -39,7 +39,9 @@ export interface Material {
 }
 export interface Model {
   id: number;
+  filename?: string;
   fileId: string;
+  // One uploaded source is at most 100MiB; distinct selected sources still total at most 500MiB per order.
   sizeBytes: number;
   extension: string;
   status: string;

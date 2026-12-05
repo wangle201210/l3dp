@@ -4,7 +4,10 @@
 package integrationtest
 
 import (
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/storagecap"
@@ -27,25 +30,55 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		orders, err := ordering.New(f.actor, models, ordering.Config{})
 		requireNoError(t, err)
 		metrics := `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`
-		for i, size := range []int64{modeling.MaxSourceBytes / 2, modeling.MaxSourceBytes/2 + 1} {
-			_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[i]}).Data(do.Model{SizeBytes: size, BaseMetrics: metrics}).Update()
+		// Five distinct 100 MiB snapshots reach the order ceiling; a sixth one-byte source must fail.
+		now := time.Now().UTC()
+		modelIDs := append([]int64(nil), f.models...)
+		for len(modelIDs) < 6 {
+			i := len(modelIDs)
+			id, err := dao.Model.Ctx(f.ctx).Data(do.Model{
+				CustomerId: f.actor.customer, SourceFileId: f.code + "-quota-" + strconv.Itoa(i),
+				SizeBytes: modeling.MaxUploadBytes, Sha256: strings.Repeat(strconv.Itoa(i+1), 64),
+				Extension: "stl", ArchiveStoragePath: "quota/" + f.code + "/" + strconv.Itoa(i), ArchivedAt: &now,
+				ParseStatus: domain.Ready, BaseMetrics: metrics,
+			}).InsertAndGetId()
+			requireNoError(t, err)
+			modelIDs = append(modelIDs, id)
+		}
+		for _, id := range modelIDs {
+			_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: id}).Data(do.Model{SizeBytes: modeling.MaxUploadBytes, BaseMetrics: metrics}).Update()
 			requireNoError(t, err)
 		}
-		input := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 1, UnitAmountFen: 1000, GoodsAmountFen: 1000}, {ModelID: f.models[1], MaterialID: f.materials[1], Quantity: 1, UnitAmountFen: 1000, GoodsAmountFen: 1000}}, AddressID: f.addressID, GoodsAmountFen: 2000, TotalAmountFen: 2000, IdempotencyKey: "source-quota"}
+		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: modelIDs[5]}).Data(do.Model{SizeBytes: 1}).Update()
+		requireNoError(t, err)
+		lines := make([]ordering.ConfirmedItem, 0, len(modelIDs))
+		for _, id := range modelIDs {
+			lines = append(lines, ordering.ConfirmedItem{ModelID: id, MaterialID: f.materials[0], Quantity: 1, UnitAmountFen: 1000, GoodsAmountFen: 1000})
+		}
+		input := ordering.PlaceInput{Items: lines, AddressID: f.addressID, GoodsAmountFen: 6000, TotalAmountFen: 6000, IdempotencyKey: "source-quota-over"}
 		_, err = orders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeInvalid)
 		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 0)
-		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[1]}).Data(do.Model{SizeBytes: modeling.MaxSourceBytes / 2}).Update()
-		requireNoError(t, err)
+		input.Items = input.Items[:5]
+		input.GoodsAmountFen, input.TotalAmountFen = 5000, 5000
+		input.IdempotencyKey = "source-quota-exact"
 		exact, err := orders.Place(f.ctx, input)
 		requireNoError(t, err)
-		if exact.Status != string(domain.PendingPayment) || exact.TotalAmountFen != 2000 {
-			t.Fatalf("exact 500 MiB order was not placed: %+v", exact)
+		if exact.Status != string(domain.PendingPayment) || exact.TotalAmountFen != 5000 {
+			t.Fatalf("five 100 MiB sources did not place exactly at 500 MiB: %+v", exact)
 		}
-		// One source selected twice for many copies consumes its original bytes only once.
-		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[0]}).Data(do.Model{SizeBytes: modeling.MaxSourceBytes}).Update()
+		// A historical size above the new per-file ceiling remains stored, but cannot enter a new quotation/order.
+		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: modelIDs[0]}).Data(do.Model{SizeBytes: modeling.MaxUploadBytes + 1}).Update()
 		requireNoError(t, err)
-		repeated := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}, {ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}}, AddressID: f.addressID, GoodsAmountFen: 20000000, TotalAmountFen: 20000000, IdempotencyKey: "repeated-source"}
+		input.Items = input.Items[:1]
+		input.GoodsAmountFen, input.TotalAmountFen = 1000, 1000
+		input.IdempotencyKey = "oversized-single-source"
+		_, err = orders.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeInvalid)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 1)
+		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: modelIDs[0]}).Data(do.Model{SizeBytes: modeling.MaxUploadBytes}).Update()
+		requireNoError(t, err)
+		// One source selected twice for many copies consumes its original bytes only once.
+		repeated := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}, {ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}}, AddressID: f.addressID, GoodsAmountFen: 20000000, TotalAmountFen: 20000000, IdempotencyKey: "repeated-source"}
 		_, err = orders.Place(f.ctx, repeated)
 		requireNoError(t, err)
 		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})

@@ -157,7 +157,7 @@ func TestModelLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if registered.SizeBytes != int64(len(cubeOBJ)) {
+			if registered.SizeBytes != int64(len(cubeOBJ)) || registered.Filename != "part.obj" {
 				t.Fatalf("source size was not counted from the actual registered bytes: %+v", registered)
 			}
 			again, err := svc.Register(ctx, "visible-file")

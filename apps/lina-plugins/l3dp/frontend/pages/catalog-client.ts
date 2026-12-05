@@ -1,5 +1,7 @@
 // Typed calls to l3dp's catalog API; authentication and errors remain host-owned.
 import { pluginApiPath, requestClient } from "#/api/request";
+import { $t } from "#/locales";
+import { previewFile } from "../shared/model-preview-file";
 
 export type RecordStatus = "active" | "disabled";
 export interface PageResult<T> {
@@ -99,6 +101,7 @@ export interface Member {
 // The platform sees parsing controls only; original storage paths and content digests remain private.
 export interface CustomerModel {
   id: number;
+  filename?: string;
   extension: string;
   sizeBytes: number;
   status: "pending" | "processing" | "ready" | "failed";
@@ -108,17 +111,65 @@ export interface CustomerModel {
   sourceFailureCount: number;
   nextActionAt: number;
   createdAt: number;
+  metrics?: { dimensionsMm: string[]; volumeCm3: string; unitAssumed: boolean };
 }
 
-export const listCustomerModels = (id: number, params: CatalogQuery) =>
+export const listCustomerModels = (
+  id: number,
+  params: CatalogQuery,
+  signal?: AbortSignal,
+) =>
   requestClient.get<PageResult<CustomerModel>>(
     printingApi(`platform/customers/${id}/models`),
-    { params },
+    { params, signal },
   );
 export const reparseCustomerModel = (model: CustomerModel) =>
   requestClient.post(printingApi(`platform/models/${model.id}/reparse`), {
     version: model.version,
   });
+
+// Binary failures still use the host's structured error vocabulary; this request owns its inline preview error.
+async function previewError(data: unknown) {
+  if (data instanceof Blob) {
+    try {
+      const body = JSON.parse(await data.text()) as {
+        messageKey?: string;
+        messageParams?: Record<string, unknown>;
+      };
+      if (body.messageKey) {
+        const localized = $t(body.messageKey, body.messageParams || {});
+        if (localized && localized !== body.messageKey)
+          return new Error(localized);
+      }
+    } catch {
+      /* A transport or malformed payload is not geometry. */
+    }
+  }
+  return new Error("模型预览暂不可用，请刷新后重试。");
+}
+
+export async function loadCustomerModelPreview(
+  id: number,
+  signal: AbortSignal,
+) {
+  let response: { data: Blob; headers: Record<string, string> };
+  try {
+    response = await requestClient.download(
+      printingApi(`platform/models/${id}/preview`),
+      { responseReturn: "raw", signal, silentErrorMessage: true },
+    );
+  } catch (cause) {
+    throw await previewError(
+      (cause as { response?: { data?: unknown } })?.response?.data,
+    );
+  }
+  if (response.data.type.includes("json"))
+    throw await previewError(response.data);
+  return previewFile(
+    await response.data.arrayBuffer(),
+    response.headers["x-l3dp-preview-format"],
+  );
+}
 
 export function printingApi(path: string) {
   return pluginApiPath("l3dp", path);

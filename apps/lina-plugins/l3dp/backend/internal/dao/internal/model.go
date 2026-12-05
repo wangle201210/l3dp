@@ -40,8 +40,9 @@ type ModelColumns struct {
 	Version            string // 解析结果条件提交版本，防止过期处理者覆盖新结果
 	CreatedAt          string // 创建时间，由GoFrame维护
 	UpdatedAt          string // 更新时间，由GoFrame维护
-	SizeBytes          string // 服务端读取原件时确认的字节数快照；单次及每单不同模型合计不超过500MiB
+	SizeBytes          string // 服务端读取原件时确认的字节数快照；新上传单文件不超过100MiB，每单不同原件合计不超过500MiB
 	SourceFailureCount string // 文件执行失败次数；解析自身超时、进程信号终止或非法输出计数，平台故障不计
+	SourceFilename     string // 官方文件中心原始文件名的basename快照；旧记录可为空，展示回退模型编号
 }
 
 // modelColumns holds the columns for the table plugin_l3dp_model.
@@ -67,6 +68,7 @@ var modelColumns = ModelColumns{
 	UpdatedAt:          "updated_at",
 	SizeBytes:          "size_bytes",
 	SourceFailureCount: "source_failure_count",
+	SourceFilename:     "source_filename",
 }
 
 // NewModelDao creates and returns a new DAO object for table data access.

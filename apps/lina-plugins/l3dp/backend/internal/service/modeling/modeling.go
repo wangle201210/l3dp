@@ -15,8 +15,11 @@ import (
 	"time"
 )
 
-// MaxSourceBytes is the confirmed per-upload and distinct-model-per-order hard ceiling: exactly 500 MiB.
+// MaxSourceBytes is the distinct-model-per-order source ceiling; quantities and duplicate selections do not multiply it.
 const MaxSourceBytes int64 = 500 * 1024 * 1024
+
+// MaxUploadBytes is the independently confirmed hard ceiling for one newly uploaded or registered source: exactly 100 MiB.
+const MaxUploadBytes int64 = 100 * 1024 * 1024
 
 // Config contains deployment-owned parsing limits and a trusted volume3D worker command, never request-provided executable values.
 type Config struct {
@@ -40,7 +43,8 @@ type Metrics struct {
 type Model struct {
 	ID        int64   `json:"id" dc:"模型主键" eg:"1"`
 	FileID    string  `json:"fileId" dc:"官方文件中心引用" eg:"1"`
-	SizeBytes int64   `json:"sizeBytes" dc:"注册时服务端实际读取的原始模型字节数，最多524288000" eg:"1024"`
+	Filename  string  `json:"filename" dc:"登记时官方原始文件名的快照；旧记录可为空，展示回退模型编号" eg:"gear.stl"`
+	SizeBytes int64   `json:"sizeBytes" dc:"注册时服务端实际读取的原始模型字节数；新登记最多104857600，历史记录保留原快照" eg:"1024"`
 	Extension string  `json:"extension" dc:"stl、stp、step、obj或3mf" eg:"stl"`
 	Status    string  `json:"status" dc:"pending待解析、processing解析中、ready可报价、failed失败" eg:"ready"`
 	Metrics   Metrics `json:"metrics" dc:"真实解析的几何指标，尚未解析时为空值" eg:"{\"volumeCm3\":\"1\",\"dimensionsMm\":[\"10\",\"10\",\"10\"],\"unit\":\"mm\",\"unitAssumed\":true,\"watertight\":true,\"triangles\":12}"`
@@ -53,7 +57,7 @@ type Model struct {
 type UploadedFile struct {
 	FileID    string `json:"fileId" dc:"本人官方文件中心引用，后续传模型登记接口" eg:"1"`
 	Filename  string `json:"filename" dc:"文件中心确认的原始文件名，仅支持stl、stp、step、obj、3mf" eg:"model.stl"`
-	SizeBytes int64  `json:"sizeBytes" dc:"服务端实际读取的文件字节数，单次最多524288000" eg:"1024"`
+	SizeBytes int64  `json:"sizeBytes" dc:"服务端实际读取的文件字节数，单文件最多104857600" eg:"1024"`
 }
 
 // Page returns a bounded model result without per-item follow-up file requests.
@@ -109,9 +113,18 @@ type PlatformPage struct {
 	Total int             `json:"total" dc:"该客户模型总数" eg:"1"`
 }
 
+// Preview is one authenticated, bounded representation; callers must close Body to release the shared preview memory budget.
+type Preview struct {
+	Body        io.ReadCloser
+	SizeBytes   int64
+	Format      string
+	ContentType string
+	Filename    string
+}
+
 // Service keeps customer visibility on all public reads and preserves model sources independently of host file deletion.
 type Service interface {
-	// Upload requires a registered customer and streams one supported source into official Files with an unrelaxable 500 MiB ceiling; size=0 means unknown.
+	// Upload requires a registered customer and streams one supported source into official Files with an unrelaxable 100 MiB ceiling; size=0 means unknown.
 	Upload(ctx context.Context, filename string, reader io.Reader, size int64) (UploadedFile, error)
 	// Register validates and archives an owned file and immediately submits due models after standalone writes; caller-owned transactions defer to recovery.
 	Register(ctx context.Context, fileID string) (Model, error)
@@ -123,6 +136,8 @@ type Service interface {
 	Reparse(ctx context.Context, id int64, version int) error
 	// Get returns an owned model or a uniform not-found error for absent/out-of-scope IDs.
 	Get(ctx context.Context, id int64) (Model, error)
+	// OpenPreview authorizes a ready model by customer ownership or platform customer-read scope, verifies original bytes, and returns a bounded read-only representation without changing metrics or retry state.
+	OpenPreview(ctx context.Context, id int64, platform bool) (*Preview, error)
 	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error
 	// ProcessPending processes at most 50 records within four minutes; only file failures exhaust the budget, while platform outages keep backing off.
@@ -141,6 +156,7 @@ type serviceImpl struct {
 	parsePool      *grpool.Pool
 	parseAdmission chan struct{}
 	parsePermit    chan struct{}
+	previewPermit  chan struct{}
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -151,10 +167,10 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 		return nil, gerror.New("modeling requires access, official files, official storage and shared pricing")
 	}
 	if c.MaxBytes <= 0 {
-		c.MaxBytes = MaxSourceBytes
+		c.MaxBytes = MaxUploadBytes
 	}
-	if c.MaxBytes > MaxSourceBytes {
-		return nil, gerror.New("model source budget must not exceed 500 MiB")
+	if c.MaxBytes > MaxUploadBytes {
+		return nil, gerror.New("single model source budget must not exceed 100 MiB")
 	}
 	if c.MaxTriangles <= 0 {
 		c.MaxTriangles = 2_000_000
@@ -165,7 +181,7 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 	c.WorkerCommand = append([]string(nil), c.WorkerCommand...)
 	return &serviceImpl{
 		access: a, files: f, storage: s, pricing: p, config: c,
-		parsePool: grpool.New(1), parseAdmission: make(chan struct{}, 16), parsePermit: make(chan struct{}, 1),
+		parsePool: grpool.New(1), parseAdmission: make(chan struct{}, 16), parsePermit: make(chan struct{}, 1), previewPermit: make(chan struct{}, 1),
 	}, nil
 }
 

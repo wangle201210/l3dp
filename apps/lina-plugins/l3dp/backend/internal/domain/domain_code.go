@@ -18,6 +18,8 @@ var (
 	CodeUnavailable            = bizerr.MustDefine("L3DP_UNAVAILABLE", "Printing integration is not configured or unavailable", gcode.CodeInvalidConfiguration)
 	CodeRegistrationRequired   = bizerr.MustDefine("L3DP_REGISTRATION_REQUIRED", "Confirm printing registration before uploading models or ordering", gcode.CodeInvalidOperation)
 	CodeModelTooSmall          = bizerr.MustDefine("L3DP_MODEL_TOO_SMALL", "Model weight is below quotation precision; check the file units and dimensions", gcode.CodeInvalidParameter)
+	CodePreviewTooLarge        = bizerr.MustDefine("L3DP_PREVIEW_TOO_LARGE", "Model exceeds interactive preview resource limits", gcode.CodeInvalidParameter)
+	CodePreviewBusy            = bizerr.MustDefine("L3DP_PREVIEW_BUSY", "Model preview is busy; try again shortly", gcode.CodeInvalidOperation)
 )
 
 // Invalid reports malformed parameters without exposing internal implementation details.

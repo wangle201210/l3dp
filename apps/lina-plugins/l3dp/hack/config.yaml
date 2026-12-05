@@ -1,6 +1,7 @@
 # Build only plugin-owned public resources; reuse the installed host frontend toolchain.
 build:
   commands:
+  - pnpm --dir frontend install --frozen-lockfile --ignore-scripts
   - pnpm --dir frontend/client install --offline --ignore-scripts --lockfile=false
   - pnpm --dir frontend/client run build
 

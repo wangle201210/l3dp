@@ -38,7 +38,14 @@ import {
   money,
   unitPrice,
   query,
+  request,
+  path,
 } from "../client";
+import ModelPreview from "../../shared/ModelPreview.vue";
+import {
+  previewFile,
+  type PreviewModel,
+} from "../../shared/model-preview-file";
 import AddressBook from "./AddressBook.vue";
 import type {
   Address,
@@ -70,6 +77,19 @@ const selections = reactive<
   Record<number, { materialId: number | undefined; quantity: number }>
 >({});
 const names = reactive<Record<number, string>>({});
+const previewModel = ref<PreviewModel | null>(null);
+async function loadPreview(id: number, signal: AbortSignal) {
+  const response = await request<Response>(
+    path(`customer/models/${id}/preview`),
+    { signal, responseReturn: "response" },
+  );
+  if (!(response instanceof Response))
+    throw new Error("暂未收到有效模型预览，请刷新后重试。");
+  return previewFile(
+    await response.arrayBuffer(),
+    response.headers.get("X-L3DP-Preview-Format"),
+  );
+}
 const chosen = computed(() =>
   selected.value
     .map((id) => models.value.find((m) => m.id === id))
@@ -81,7 +101,8 @@ const bytes = computed(() =>
 const address = computed(() =>
   addresses.value.find((a) => a.id === addressId.value),
 );
-const sourceLimit = 524288000;
+const uploadFileLimit = 104857600;
+const orderSourceLimit = 524288000;
 let timer: ReturnType<typeof setTimeout> | undefined,
   alive = true,
   polls = 0;
@@ -130,8 +151,8 @@ async function upload(file: File) {
     error.value = "仅支持 STL、STP、STEP、OBJ、3MF 文件";
     return false;
   }
-  if (file.size > sourceLimit || bytes.value + file.size > sourceLimit) {
-    error.value = "单次上传和每单模型文件合计不得超过 500MiB";
+  if (file.size > uploadFileLimit) {
+    error.value = "单个模型文件不得超过 100MiB";
     return false;
   }
   uploading.value = true;
@@ -148,10 +169,18 @@ async function upload(file: File) {
     });
     names[model.id] = file.name;
     await loadModels();
-    if (!selected.value.includes(model.id)) selected.value.push(model.id);
+    if (!selected.value.includes(model.id)) {
+      if (bytes.value + model.sizeBytes > orderSourceLimit)
+        error.value = "模型已上传；当前订单已选文件超过500MiB，请调整选择。";
+      else selected.value.push(model.id);
+    }
     polls = 0;
     schedulePoll();
-    message.success("模型已上传，正在解析");
+    message.success(
+      model.status === "ready"
+        ? "模型已就绪，可预览或选择打印参数"
+        : "模型已上传，正在解析",
+    );
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -165,7 +194,11 @@ async function next() {
     error.value = "请先选择至少一个解析完成的模型";
     return;
   }
-  if (bytes.value > sourceLimit) {
+  if (chosen.value.some((m) => m.sizeBytes > uploadFileLimit)) {
+    error.value = "所选模型中有文件超过100MiB，请调整选择";
+    return;
+  }
+  if (bytes.value > orderSourceLimit) {
     error.value = "每单模型文件合计不得超过 500MiB";
     return;
   }
@@ -324,7 +357,7 @@ onUnmounted(() => {
               {{ uploading ? "模型上传中，请稍候" : "点击或拖拽上传模型" }}
             </p>
             <p class="ant-upload-hint">
-              STL / STP / STEP / OBJ / 3MF · 单次及每单最高 500MiB
+              STL / STP / STEP / OBJ / 3MF · 单文件100MiB · 每单500MiB
             </p>
           </Upload.Dragger>
           <Card size="small" class="card-section">
@@ -361,7 +394,7 @@ onUnmounted(() => {
               <div class="model-info">
                 <div class="quote-model-heading">
                   <strong>{{
-                    names[m.id] || `模型 #${m.id}.${m.extension}`
+                    m.filename || names[m.id] || `模型 #${m.id}.${m.extension}`
                   }}</strong>
                   <Tag
                     :color="
@@ -373,6 +406,23 @@ onUnmounted(() => {
                     "
                     :data-testid="`l3dp-h5-model-status-${m.id}`"
                     >{{ label("model_status", m.status) }}</Tag
+                  >
+                  <Button
+                    size="small"
+                    :disabled="m.status !== 'ready'"
+                    :data-testid="`l3dp-h5-preview-${m.id}`"
+                    @click="
+                      previewModel = {
+                        ...m,
+                        name:
+                          m.filename ||
+                          names[m.id] ||
+                          `模型 #${m.id}.${m.extension}`,
+                      }
+                    "
+                    >{{
+                      m.status === "ready" ? "预览" : "解析完成后预览"
+                    }}</Button
                   >
                 </div>
                 <p>
@@ -725,6 +775,11 @@ onUnmounted(() => {
       ></Drawer
     >
   </div>
+  <ModelPreview
+    :model="previewModel"
+    :load="loadPreview"
+    @close="previewModel = null"
+  />
 </template>
 
 <style scoped>

@@ -1,0 +1,13 @@
+{
+  "name": "l3dp-frontend",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ant-design-vue": "link:../../../lina-vben/apps/web-antd/node_modules/ant-design-vue",
+    "three": "0.187.0",
+    "vue": "link:../../../lina-vben/apps/web-antd/node_modules/vue"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0"
+  }
+}

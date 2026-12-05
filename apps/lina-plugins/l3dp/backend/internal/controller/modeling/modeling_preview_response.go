@@ -1,0 +1,62 @@
+// This file writes verified preview bytes directly and releases the model service's memory admission when the request completes.
+
+package modeling
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/frame/g"
+	"lina-core/pkg/logger"
+	"lina-plugin-l3dp/backend/internal/domain"
+	service "lina-plugin-l3dp/backend/internal/service/modeling"
+)
+
+// previewWriteTimeout bounds the lifetime of the shared preview memory admission for slow clients.
+const previewWriteTimeout = 60 * time.Second
+
+// writePreview prevents path exposure, content sniffing and persistent caching of customer-owned mesh data.
+func writePreview(ctx context.Context, file *service.Preview) error {
+	if file == nil || file.Body == nil {
+		return domain.Invalid()
+	}
+	defer func() {
+		if err := file.Body.Close(); err != nil {
+			logger.Warningf(ctx, "l3dp close model preview failed: %v", err)
+		}
+	}()
+	r := g.RequestFromCtx(ctx)
+	if r == nil {
+		return domain.Invalid()
+	}
+	// GoFrame's RawWriter is its accounting wrapper and has no Unwrap method. Its exported embedded writer
+	// exposes the original net/http ResponseWriter for deadlines; body writes still go through RawWriter below.
+	writer := http.NewResponseController(r.Response.Writer.ResponseWriter)
+	if err := writer.SetWriteDeadline(time.Now().Add(previewWriteTimeout)); err != nil {
+		// Unsupported writers must reject the preview rather than silently hold its sole memory slot without a deadline.
+		return domain.Unavailable(gerror.Wrap(err, "model preview requires response write deadline support"))
+	}
+	defer func() {
+		if err := writer.SetWriteDeadline(time.Time{}); err != nil {
+			logger.Warningf(ctx, "l3dp clear model preview write deadline failed: %v", err)
+		}
+	}()
+	r.Response.Header().Set("Content-Type", file.ContentType)
+	r.Response.Header().Set("Content-Length", strconv.FormatInt(file.SizeBytes, 10))
+	r.Response.Header().Set("Content-Disposition", "inline; filename="+file.Filename)
+	r.Response.Header().Set("Cache-Control", "private, no-store")
+	r.Response.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	r.Response.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	r.Response.Header().Set("X-Content-Type-Options", "nosniff")
+	r.Response.Header().Set("X-L3DP-Preview-Format", file.Format)
+	r.Response.Header().Set("X-L3DP-Preview-Unit", "mm")
+	if _, err := io.Copy(r.Response.RawWriter(), file.Body); err != nil {
+		logger.Warningf(ctx, "l3dp model preview write interrupted: %v", err)
+	}
+	r.ExitAll()
+	return nil
+}

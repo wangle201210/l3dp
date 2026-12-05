@@ -10,6 +10,22 @@ const clientRequire = createRequire(
   new URL("../../frontend/client/package.json", import.meta.url),
 );
 const ts = clientRequire("typescript");
+const previewMessages = {};
+vm.runInNewContext(
+  ts.transpileModule(
+    readFileSync(
+      new URL("../../frontend/shared/model-preview-file.ts", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    },
+  ).outputText,
+  { exports: previewMessages },
+);
 const sourceURL = new URL("../../frontend/client/client.ts", import.meta.url);
 const compiled = ts.transpileModule(readFileSync(sourceURL, "utf8"), {
   compilerOptions: {
@@ -22,6 +38,48 @@ const originalSession = {
   accessToken: "original",
   refreshToken: "original-refresh",
 };
+
+test("binary preview reuses refresh authentication and preserves server format headers", async () => {
+  const calls = [];
+  const { client } = createClient(async (url, options) => {
+    calls.push(url);
+    if (url === "/api/v1/auth/refresh")
+      return response({
+        accessToken: "preview-token",
+        refreshToken: "next-refresh",
+      });
+    if (new Headers(options.headers).get("Authorization") === "Bearer original")
+      return response(null, 401);
+    assert.equal(
+      new Headers(options.headers).get("Authorization"),
+      "Bearer preview-token",
+    );
+    assert.equal(options.responseReturn, undefined);
+    return new Response(new Uint8Array([1, 2, 3]), {
+      headers: { "Content-Type": "model/stl", "X-L3DP-Preview-Format": "stl" },
+    });
+  });
+  const result = await client.request("/preview", {
+    responseReturn: "response",
+  });
+  assert.equal(result.headers.get("X-L3DP-Preview-Format"), "stl");
+  assert.equal((await result.arrayBuffer()).byteLength, 3);
+  assert.deepEqual(calls, ["/preview", "/api/v1/auth/refresh", "/preview"]);
+});
+
+test("preview resource errors remain structured Chinese errors even on a successful HTTP response", async () => {
+  const { client } = createClient(async () =>
+    response(null, 200, { code: 51, errorCode: "L3DP_PREVIEW_TOO_LARGE" }),
+  );
+  await assert.rejects(
+    client.request("/preview", { responseReturn: "response" }),
+    (error) => {
+      assert.equal(error.errorCode, "L3DP_PREVIEW_TOO_LARGE");
+      assert.match(error.message, /32MiB/);
+      return true;
+    },
+  );
+});
 
 // Each fixture has its own module state and storage; only Vue's ref/reactive primitives are shimmed.
 function createClient(
@@ -45,6 +103,7 @@ function createClient(
     {
       exports,
       require(name) {
+        if (name === "../shared/model-preview-file") return previewMessages;
         assert.equal(name, "vue");
         return { reactive: (value) => value, ref: (value) => ({ value }) };
       },

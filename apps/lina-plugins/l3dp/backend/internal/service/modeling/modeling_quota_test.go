@@ -1,4 +1,4 @@
-// This file proves the fixed 500 MiB source quota using tiny real-DB metadata fixtures, without allocating large uploads.
+// This file proves the 100 MiB single-source and 500 MiB order quotas using tiny real-DB metadata fixtures, without allocating large uploads.
 // Quote totals come from owned persisted model sizes and are independent of repeated selections or print quantity.
 
 package modeling
@@ -91,22 +91,25 @@ func withQuotaModels(t *testing.T, sizes []int64, run func(*testing.T, context.C
 	}
 }
 
-// TestModelSourceQuotaBoundary accepts exactly 524288000 bytes, rejects one extra distinct-source byte and isolates customers.
+// TestModelSourceQuotaBoundary enforces 100 MiB per file and accepts exactly 500 MiB across distinct sources, with customer isolation.
 func TestModelSourceQuotaBoundary(t *testing.T) {
 	for _, scenario := range []struct {
 		name  string
 		sizes []int64
 		valid bool
+		total int64
 	}{
-		{"single-at-limit", []int64{MaxSourceBytes}, true},
-		{"multiple-at-limit", []int64{300 * 1024 * 1024, 200 * 1024 * 1024}, true},
-		{"multiple-one-byte-over", []int64{300 * 1024 * 1024, 200*1024*1024 + 1}, false},
+		{"single-at-limit", []int64{MaxUploadBytes}, true, MaxUploadBytes},
+		{"single-one-byte-over", []int64{MaxUploadBytes + 1}, false, 0},
+		{"historical-large-single", []int64{MaxSourceBytes}, false, 0},
+		{"five-at-order-limit", []int64{MaxUploadBytes, MaxUploadBytes, MaxUploadBytes, MaxUploadBytes, MaxUploadBytes}, true, MaxSourceBytes},
+		{"sixth-source-one-byte-over", []int64{MaxUploadBytes, MaxUploadBytes, MaxUploadBytes, MaxUploadBytes, MaxUploadBytes, 1}, false, 0},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			withQuotaModels(t, scenario.sizes, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
 				quote, err := svc.Quote(ctx, inputs, false)
 				if scenario.valid {
-					if err != nil || quote.SourceSizeBytes != MaxSourceBytes {
+					if err != nil || quote.SourceSizeBytes != scenario.total {
 						t.Fatalf("exact limit rejected or miscounted: %+v %v", quote, err)
 					}
 				} else if !bizerr.Is(err, domain.CodeInvalid) {
@@ -123,11 +126,11 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 
 // TestDuplicateSelectionsDoNotMultiplySourceSize proves unique ModelID accounting despite two lines and large print quantities.
 func TestDuplicateSelectionsDoNotMultiplySourceSize(t *testing.T) {
-	withQuotaModels(t, []int64{MaxSourceBytes}, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
+	withQuotaModels(t, []int64{MaxUploadBytes}, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
 		inputs[0].Quantity = 10000
 		inputs = append(inputs, inputs[0])
 		quote, err := svc.Quote(ctx, inputs, false)
-		if err != nil || quote.SourceSizeBytes != MaxSourceBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 20000 {
+		if err != nil || quote.SourceSizeBytes != MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 20000 {
 			t.Fatalf("printing quantity or duplicate model multiplied source bytes: %+v %v", quote, err)
 		}
 	})
@@ -135,7 +138,7 @@ func TestDuplicateSelectionsDoNotMultiplySourceSize(t *testing.T) {
 
 // TestSourceQuotaRejectsCorruptSizes checks arithmetic before addition, including metadata that could otherwise overflow int64.
 func TestSourceQuotaRejectsCorruptSizes(t *testing.T) {
-	for _, size := range []int64{0, -1, MaxSourceBytes + 1, math.MaxInt64} {
+	for _, size := range []int64{0, -1, MaxUploadBytes + 1, MaxSourceBytes + 1, math.MaxInt64} {
 		if _, err := sourceSizeBytes([]*entity.Model{{SizeBytes: 1}, {SizeBytes: size}}); !bizerr.Is(err, domain.CodeInvalid) {
 			t.Fatalf("invalid source size %d was accepted: %v", size, err)
 		}
@@ -179,17 +182,17 @@ func TestUploadQuotaAndRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if svc.(*serviceImpl).config.MaxBytes != MaxSourceBytes {
-		t.Fatal("default model source budget is not 500 MiB")
+	if svc.(*serviceImpl).config.MaxBytes != MaxUploadBytes {
+		t.Fatal("default single model source budget is not 100 MiB")
 	}
-	if _, err = New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{MaxBytes: MaxSourceBytes + 1}); err == nil {
+	if _, err = New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{MaxBytes: MaxUploadBytes + 1}); err == nil {
 		t.Fatal("deployment configuration relaxed the business hard ceiling")
 	}
-	uploaded, err := svc.Upload(t.Context(), "part.stl", strings.NewReader("real bytes"), MaxSourceBytes)
+	uploaded, err := svc.Upload(t.Context(), "part.stl", strings.NewReader("real bytes"), MaxUploadBytes)
 	if err != nil || uploaded.SizeBytes != int64(len("real bytes")) || uploaded.FileID != "official-file" {
 		t.Fatalf("upload size trusted metadata instead of counting bytes: %+v %v", uploaded, err)
 	}
-	if _, err = svc.Upload(t.Context(), "part.stl", strings.NewReader("small"), MaxSourceBytes+1); !bizerr.Is(err, domain.CodeInvalid) || files.called != 1 {
+	if _, err = svc.Upload(t.Context(), "part.stl", strings.NewReader("small"), MaxUploadBytes+1); !bizerr.Is(err, domain.CodeInvalid) || files.called != 1 {
 		t.Fatal("oversized declared upload reached official storage")
 	}
 	if _, err = svc.Upload(t.Context(), "part.matpart", strings.NewReader("small"), 5); !bizerr.Is(err, domain.CodeInvalid) || files.called != 1 {
@@ -215,5 +218,13 @@ func TestUploadQuotaAndRegistration(t *testing.T) {
 	}
 	if _, err = unregistered.Register(t.Context(), "any-file"); !bizerr.Is(err, domain.CodeRegistrationRequired) {
 		t.Fatal("unregistered account reached model source access")
+	}
+	// Registration must enforce the same per-file read budget even if a caller bypasses the business upload adapter.
+	registration, err := New(uploadQuotaAccess{registered: true}, testFileService{body: []byte("12345")}, storage, testPricing{}, Config{MaxBytes: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registration.Register(t.Context(), "direct-file-center-source"); !bizerr.Is(err, domain.CodeInvalid) || storage.puts != 0 {
+		t.Fatal("registration bypassed the source-byte ceiling or archived an oversized input")
 	}
 }

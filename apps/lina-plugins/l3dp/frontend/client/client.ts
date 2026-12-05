@@ -1,4 +1,5 @@
 import { reactive, ref } from "vue";
+import { previewTooLargeMessage } from "../shared/model-preview-file";
 import type { Profile, Registration, Session } from "./types";
 
 const sessionKey = "l3dp.h5.session";
@@ -94,6 +95,8 @@ const printingErrors: Record<string, string> = {
   L3DP_UNAVAILABLE: "服务暂未配置或暂时不可用，请稍后重试或联系客服。",
   L3DP_REGISTRATION_REQUIRED: "请先确认打印业务注册，再上传模型或下单。",
   L3DP_MODEL_TOO_SMALL: "模型过小，请核对文件单位和尺寸后重新上传。",
+  L3DP_PREVIEW_TOO_LARGE: previewTooLargeMessage,
+  L3DP_PREVIEW_BUSY: "模型预览正在准备中，请稍后重试。",
 };
 let refreshing: Promise<void> | null = null;
 async function refresh() {
@@ -124,7 +127,10 @@ async function refresh() {
   }
   return refreshing;
 }
-type Options = Omit<RequestInit, "body"> & { body?: unknown };
+type Options = Omit<RequestInit, "body"> & {
+  body?: unknown;
+  responseReturn?: "response";
+};
 export async function request<T>(
   url: string,
   options: Options = {},
@@ -132,6 +138,7 @@ export async function request<T>(
   retry = true,
 ): Promise<T> {
   const original = session.value;
+  const { responseReturn, ...fetchOptions } = options;
   const headers = new Headers(options.headers);
   if (!headers.has("Accept-Language")) headers.set("Accept-Language", "zh-CN");
   if (auth && original)
@@ -142,7 +149,7 @@ export async function request<T>(
   let response: Response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       body:
         options.body === undefined
@@ -169,6 +176,12 @@ export async function request<T>(
     if (session.value === original) saveSession(null);
     throw new RequestError("登录已过期，请重新登录。", 401, 401);
   }
+  if (
+    responseReturn === "response" &&
+    response.ok &&
+    !response.headers.get("Content-Type")?.includes("json")
+  )
+    return response as T;
   let data;
   try {
     data = await response.json();

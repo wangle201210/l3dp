@@ -19,6 +19,25 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 )
 
+// TestSourceFilenameSnapshot uses only the official source name, strips directory components, and retains the archive identity.
+func TestSourceFilenameSnapshot(t *testing.T) {
+	for _, name := range []string{"目录/齿轮.obj", "C:\\upload\\齿轮.obj"} {
+		t.Run(name, func(t *testing.T) {
+			withRecoveryModel(t, name, []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+				if model.Filename != "齿轮.obj" {
+					t.Fatalf("original name leaked a directory or was inferred from file ID: %+v", model)
+				}
+				impl := svc.(*serviceImpl)
+				impl.files = recoveryModelFiles{filename: "changed.obj", data: []byte(cubeOBJ)}
+				again, err := svc.Register(ctx, "another-official-file")
+				if err != nil || again.ID != model.ID || again.Filename != model.Filename {
+					t.Fatalf("same content changed the original archive identity/name: %+v err=%v", again, err)
+				}
+			})
+		})
+	}
+}
+
 // TestCorrectedModelExtensionRecovers exercises the actual SDK before and after a user corrects the same source's filename.
 func TestCorrectedModelExtensionRecovers(t *testing.T) {
 	withRecoveryModel(t, "mistaken.stl", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
@@ -36,7 +55,7 @@ func TestCorrectedModelExtensionRecovers(t *testing.T) {
 		impl := svc.(*serviceImpl)
 		impl.files = recoveryModelFiles{filename: "corrected.obj", data: []byte(cubeOBJ)}
 		corrected, err := svc.Register(ctx, "corrected-owned-file")
-		if err != nil || corrected.ID != model.ID || corrected.Extension != "obj" || corrected.Status != string(domain.ReviewPending) || corrected.Error != "" {
+		if err != nil || corrected.ID != model.ID || corrected.Extension != "obj" || corrected.Filename != "corrected.obj" || corrected.Status != string(domain.ReviewPending) || corrected.Error != "" {
 			t.Fatalf("corrected format did not reset the original model: %+v %v", corrected, err)
 		}
 		pending := recoveryModelRow(t, ctx, model.ID)
@@ -65,7 +84,7 @@ func TestCorrectedModelExtensionRecovers(t *testing.T) {
 		}
 		impl.files = recoveryModelFiles{filename: "another.step", data: []byte(cubeOBJ)}
 		protected, err := svc.Register(ctx, "cannot-replace-ready")
-		if err != nil || protected.ID != ready.ID || protected.Extension != "obj" || protected.FileID != "corrected-owned-file" || protected.Status != string(domain.Ready) {
+		if err != nil || protected.ID != ready.ID || protected.Extension != "obj" || protected.Filename != "corrected.obj" || protected.FileID != "corrected-owned-file" || protected.Status != string(domain.Ready) {
 			t.Fatalf("ready geometry was replaced by a subsequent filename: %+v %v", protected, err)
 		}
 		count, err := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: failed.CustomerId}).Count()

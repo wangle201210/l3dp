@@ -1,5 +1,5 @@
 // This file streams registered customers' supported model sources into the official file center with a fixed byte ceiling.
-// The owner still manages metadata, temporary spooling and storage; the plugin counts actual bytes without buffering a 500 MiB upload.
+// The owner still manages metadata, temporary spooling and storage; the plugin counts actual bytes without buffering a 100 MiB upload.
 
 package modeling
 

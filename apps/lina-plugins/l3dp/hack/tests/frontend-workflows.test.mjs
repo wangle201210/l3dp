@@ -184,6 +184,9 @@ function component(path, names, dependencies = {}) {
     location: { hash: "" },
     URLSearchParams,
     AbortController,
+    FormData: class {
+      append() {}
+    },
     document: {
       hidden: false,
       addEventListener() {},
@@ -209,6 +212,61 @@ const order = (id) => ({
   order: { id, version: id + 10 },
   items: [{ id }],
   events: [],
+});
+
+test("upload limits distinguish one 100MiB source from a 500MiB order and preserve deduplicated selections", async () => {
+  const MiB = 1024 * 1024,
+    calls = [],
+    files = Array.from({ length: 5 }, (_, i) => ({
+      id: i + 1,
+      extension: "stl",
+      status: "ready",
+      sizeBytes: 100 * MiB,
+    }));
+  let registered = files[4];
+  const fixture = component(
+    "client/views/Quote.vue",
+    ["upload", "next", "models", "selected", "error", "bytes"],
+    {
+      "../client": {
+        key: () => "upload-fixture",
+        errorText: (error) => error.message,
+        api: async (url, options) => {
+          calls.push(url);
+          if (url === "customer/files")
+            return { fileId: "file-center-reference" };
+          if (url === "customer/models" && options.method === "POST")
+            return registered;
+          if (url.startsWith("customer/models?")) return { items: files };
+          throw new Error("unexpected API");
+        },
+      },
+    },
+  );
+  await fixture.bindings.upload({ name: "oversize.stl", size: 100 * MiB + 1 });
+  assert.equal(calls.length, 0);
+  assert.match(fixture.bindings.error.value, /100MiB/);
+  fixture.bindings.models.value = files;
+  fixture.bindings.selected.value = [1, 2, 3, 4];
+  await fixture.bindings.upload({ name: "exact-limit.stl", size: 100 * MiB });
+  assert.equal(fixture.bindings.bytes.value, 500 * MiB);
+  assert.equal(fixture.bindings.selected.value.length, 5);
+  await fixture.bindings.upload({ name: "same-content.stl", size: 100 * MiB });
+  assert.equal(fixture.bindings.selected.value.length, 5);
+  registered = {
+    id: 6,
+    extension: "stl",
+    status: "ready",
+    sizeBytes: 100 * MiB,
+  };
+  files.push(registered);
+  await fixture.bindings.upload({ name: "new-content.stl", size: 100 * MiB });
+  assert.equal(fixture.bindings.models.value.length, 6);
+  assert.equal(fixture.bindings.selected.value.includes(6), false);
+  assert.match(fixture.bindings.error.value, /模型已上传.*500MiB/);
+  fixture.bindings.selected.value.push(6);
+  await fixture.bindings.next();
+  assert.match(fixture.bindings.error.value, /每单.*500MiB/);
 });
 
 test("first order opening works before lazy child modal APIs expose close", async () => {

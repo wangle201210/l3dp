@@ -1,6 +1,6 @@
 //go:build ignore
 
-// This executable delegates every accepted model format to the pinned volume3D SDK and returns only verified millimeter metrics.
+// This executable delegates measurements to the pinned volume3D SDK and offers a separate bounded CAD display mode using public Gmsh APIs.
 // It is a trusted, startup-configured process; uploaded bytes are data, and native libraries never enter the host process.
 package main
 
@@ -20,10 +20,10 @@ import (
 // sdkRevision pins the geometry semantics that callers preserve with their immutable pricing snapshots.
 const sdkRevision = "1d2c2dca9428f5e5bd666c632c6aeca4b36e1308"
 
-// maxSourceBytes mirrors the confirmed business ceiling and cannot be raised through worker arguments.
-const maxSourceBytes int64 = 500 * 1024 * 1024
+// maxSourceBytes mirrors the confirmed 100 MiB single-file upload ceiling; the separate 500 MiB order budget stays host-owned.
+const maxSourceBytes int64 = 100 * 1024 * 1024
 
-// metrics is the sole process output, including the actual kernel and source hash for parent verification.
+// metrics is the measurement-mode JSON output, including kernel and source hash; preview mode has an independent binary STL contract.
 type metrics struct {
 	VolumeCM3    string    `json:"volumeCm3"`
 	DimensionsMM [3]string `json:"dimensionsMm"`
@@ -36,12 +36,18 @@ type metrics struct {
 	SHA256       string    `json:"sha256"`
 }
 
-// main maps explicit SDK source failures to exit 2 and infrastructure/configuration failures to exit 3; no error emits a volume.
+// main preserves measurement exit codes 2/3 and adds preview resource refusal 4; no error emits a volume or display mesh.
 func main() {
 	format := flag.String("format", "", "Source format: stl, obj, 3mf, stp or step")
 	triangles := flag.Int("max-triangles", 2_000_000, "Maximum resulting mesh triangles")
+	preview := flag.Bool("preview", false, "Render a bounded STEP/STP binary STL preview in millimeters; does not calculate quotation metrics")
 	flag.Parse()
-	exit := execute(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
+	var exit int
+	if *preview {
+		exit = executePreview(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
+	} else {
+		exit = execute(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
+	}
 	if exit != 0 {
 		os.Exit(exit)
 	}

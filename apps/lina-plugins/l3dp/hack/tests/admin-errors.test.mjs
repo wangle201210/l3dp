@@ -16,6 +16,22 @@ const localesRequire = createRequire(
 );
 const ts = clientRequire("typescript");
 const { createI18n } = localesRequire("vue-i18n");
+const previewMessages = {};
+vm.runInNewContext(
+  ts.transpileModule(
+    readFileSync(
+      new URL("../../frontend/shared/model-preview-file.ts", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    },
+  ).outputText,
+  { exports: previewMessages },
+);
 const compiled = ts.transpileModule(
   readFileSync(
     new URL("../../frontend/pages/printing-errors.ts", import.meta.url),
@@ -44,6 +60,7 @@ function createMessages() {
   vm.runInNewContext(compiled, {
     exports,
     require(name) {
+      if (name === "../shared/model-preview-file") return previewMessages;
       assert.equal(name, "@vben/locales");
       return { i18n };
     },
@@ -64,6 +81,8 @@ test("all printing errors render in Chinese while host and other plugins retain 
     "registration.required",
     "model.too.small",
     "payment.channel.conflict",
+    "preview.too.large",
+    "preview.busy",
   ]) {
     const message = i18n.global.t(`error.l3dp.${key}`);
     assert.match(message, /[\u4e00-\u9fff]/u);

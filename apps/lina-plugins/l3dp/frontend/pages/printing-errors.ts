@@ -1,5 +1,6 @@
 // Supply only this single-language plugin's messages to the host translator received by the existing page layouts.
 import type { i18n as HostI18n } from "@vben/locales";
+import { previewTooLargeMessage } from "../shared/model-preview-file";
 
 // Keep the host's authentication, interceptor and English protocol fallback; only l3dp display keys are supplied here.
 const printingErrors = {
@@ -13,6 +14,10 @@ const printingErrors = {
       unavailable: "服务未配置或暂时不可用，请联系平台",
       registration: { required: "请先确认开通打印服务" },
       model: { too: { small: "模型重量低于计价精度，请检查文件单位及尺寸" } },
+      preview: {
+        too: { large: previewTooLargeMessage },
+        busy: "模型预览正在准备中，请稍后重试。",
+      },
       payment: {
         channel: {
           conflict: "该订单已有未结束的支付，请先处理原支付方式的付款",

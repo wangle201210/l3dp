@@ -29,6 +29,7 @@ type Model struct {
 	Version            int        `json:"version"            orm:"version"              description:"解析结果条件提交版本，防止过期处理者覆盖新结果"`
 	CreatedAt          *time.Time `json:"createdAt"          orm:"created_at"           description:"创建时间，由GoFrame维护"`
 	UpdatedAt          *time.Time `json:"updatedAt"          orm:"updated_at"           description:"更新时间，由GoFrame维护"`
-	SizeBytes          int64      `json:"sizeBytes"          orm:"size_bytes"           description:"服务端读取原件时确认的字节数快照；单次及每单不同模型合计不超过500MiB"`
+	SizeBytes          int64      `json:"sizeBytes"          orm:"size_bytes"           description:"服务端读取原件时确认的字节数快照；新上传单文件不超过100MiB，每单不同原件合计不超过500MiB"`
 	SourceFailureCount int        `json:"sourceFailureCount" orm:"source_failure_count" description:"文件执行失败次数；解析自身超时、进程信号终止或非法输出计数，平台故障不计"`
+	SourceFilename     string     `json:"sourceFilename"     orm:"source_filename"      description:"官方文件中心原始文件名的basename快照；旧记录可为空，展示回退模型编号"`
 }

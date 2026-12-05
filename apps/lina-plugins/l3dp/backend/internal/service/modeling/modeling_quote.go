@@ -217,7 +217,7 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 func sourceSizeBytes(models []*entity.Model) (int64, error) {
 	var total int64
 	for _, model := range models {
-		if model.SizeBytes <= 0 || model.SizeBytes > MaxSourceBytes-total {
+		if model.SizeBytes <= 0 || model.SizeBytes > MaxUploadBytes || model.SizeBytes > MaxSourceBytes-total {
 			return 0, domain.Invalid()
 		}
 		total += model.SizeBytes

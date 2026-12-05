@@ -65,6 +65,7 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 		return Model{}, domain.NotFound()
 	}
 	extension := strings.TrimPrefix(strings.ToLower(filepath.Ext(source.Filename)), ".")
+	filename := filepath.Base(strings.ReplaceAll(source.Filename, "\\", "/"))
 	data, err := readSource(source.Reader, s.config.MaxBytes)
 	if err != nil {
 		return Model{}, err
@@ -79,14 +80,14 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 		return Model{}, domain.Database(err)
 	}
 	if existing != nil {
-		return s.recoverFailedRegistration(ctx, existing, fileID, extension, data, digest)
+		return s.recoverFailedRegistration(ctx, existing, fileID, filename, extension, data, digest)
 	}
 	archivePath := fmt.Sprintf("models/%d/%s/source.%s", cid, hash, extension)
 	if err = s.ensureModelArchive(ctx, archivePath, data, digest); err != nil {
 		return Model{}, err
 	}
 	now := time.Now().UTC()
-	if _, err = dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SizeBytes: int64(len(data)), Sha256: hash, Extension: extension, ArchiveStoragePath: archivePath, ArchivedAt: &now}).OnConflict(dao.Model.Columns().CustomerId, dao.Model.Columns().Sha256).InsertIgnore(); err != nil {
+	if _, err = dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Sha256: hash, Extension: extension, ArchiveStoragePath: archivePath, ArchivedAt: &now}).OnConflict(dao.Model.Columns().CustomerId, dao.Model.Columns().Sha256).InsertIgnore(); err != nil {
 		return Model{}, domain.Database(err)
 	}
 	if err = dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid, Sha256: hash}).Scan(&existing); err != nil {
@@ -96,7 +97,7 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 		return Model{}, domain.NotFound()
 	}
 	// A competing first upload may already have failed under a different extension.
-	return s.recoverFailedRegistration(ctx, existing, fileID, extension, data, digest)
+	return s.recoverFailedRegistration(ctx, existing, fileID, filename, extension, data, digest)
 }
 
 // ensureModelArchive preserves one immutable source object and verifies reentrant writes by content.
@@ -136,7 +137,7 @@ func (s *serviceImpl) ensureModelArchive(ctx context.Context, archivePath string
 // recoverFailedRegistration permits explicit format correction only after terminal failure.
 // The content is unchanged, so the original private object remains valid regardless of its path suffix.
 // A versioned write prevents competing uploads or late parser results from replacing a newer claim.
-func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, extension string, data []byte, digest [sha256.Size]byte) (Model, error) {
+func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, filename, extension string, data []byte, digest [sha256.Size]byte) (Model, error) {
 	if row.ParseStatus != string(domain.Failed) || row.Extension == extension {
 		return s.registeredModel(ctx, row)
 	}
@@ -150,7 +151,7 @@ func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity
 	now := time.Now().UTC()
 	if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId, Sha256: row.Sha256, ParseStatus: domain.Failed, Extension: row.Extension, Version: row.Version}).Data(correctedModelData{
 		Model: do.Model{
-			SourceFileId: fileID, SizeBytes: int64(len(data)), Extension: extension,
+			SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Extension: extension,
 			ArchiveStoragePath: archivePath, ArchivedAt: &now,
 			ParseStatus: domain.ReviewPending, ParseVersion: "", ParseError: "", BaseMetrics: "{}",
 			PreviewFileId: gdb.Raw("NULL"), AttemptCount: 0, SourceFailureCount: 0, NextActionAt: &now, Version: gdb.Raw("version + 1"),
@@ -171,7 +172,7 @@ func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity
 
 // modelProjection uses decimal geometry and Unix milliseconds while keeping archive paths private.
 func modelProjection(r *entity.Model) (Model, error) {
-	out := Model{ID: r.Id, FileID: r.SourceFileId, SizeBytes: r.SizeBytes, Extension: r.Extension, Status: r.ParseStatus, Error: r.ParseError, CreatedAt: domain.Milli(r.CreatedAt), ParsedAt: domain.Milli(r.ParsedAt)}
+	out := Model{ID: r.Id, FileID: r.SourceFileId, Filename: r.SourceFilename, SizeBytes: r.SizeBytes, Extension: r.Extension, Status: r.ParseStatus, Error: r.ParseError, CreatedAt: domain.Milli(r.CreatedAt), ParsedAt: domain.Milli(r.ParsedAt)}
 	if err := json.Unmarshal([]byte(r.BaseMetrics), &out.Metrics); err != nil {
 		return Model{}, domain.Database(err)
 	}
