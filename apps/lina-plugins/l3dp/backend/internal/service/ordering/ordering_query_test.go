@@ -124,3 +124,95 @@ func TestDetailReviewFact(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestDetailEventNotesByAudience keeps customer-authored and review explanations visible to the customer while internal
+// assignment, refund-operations and system reconciliation notes remain platform-only.
+func TestDetailEventNotesByAudience(t *testing.T) {
+	link := os.Getenv("L3DP_TEST_DATABASE")
+	if link == "" {
+		link = "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable"
+	}
+	original := slices.Clone(gdb.GetConfig("default"))
+	t.Cleanup(func() {
+		if err := gdb.SetConfigGroup("default", original); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := gdb.SetConfigGroup("default", gdb.ConfigGroup{{Link: link}}); err != nil {
+		t.Fatal(err)
+	}
+	actor, err := access.New(queryContext{}, queryAuthorization{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(actor, queryModels{}, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := gerror.New("rollback order event note fixture")
+	err = dao.Order.Transaction(t.Context(), func(ctx context.Context, _ gdb.TX) error {
+		var (
+			owner    = bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 625101, DataScope: 1})
+			platform = bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 625102, DataScope: 1, Permissions: []string{"l3dp:orders:read"}})
+		)
+		customer, err := actor.Customer(owner)
+		if err != nil {
+			return err
+		}
+		order, err := dao.Order.Ctx(ctx).Data(do.Order{OrderNo: "event-note-fixture", CustomerId: customer, ReceiverSnapshot: "{}", GoodsAmountFen: 1000, TotalAmountFen: 1000, IdempotencyKey: "event-note-fixture", RequestHash: strings.Repeat("e", 64)}).InsertAndGetId()
+		if err != nil {
+			return err
+		}
+		events := []struct {
+			kind    domain.EventType
+			actor   domain.ActorType
+			note    string
+			visible bool
+		}{
+			{domain.EventCreated, domain.ActorCustomer, "客户下单备注", true},
+			{domain.EventReviewRejected, domain.ActorOperator, "壁厚不足，已驳回", true},
+			{domain.EventAssigned, domain.ActorOperator, "合作工厂内部说明", false},
+			{domain.EventRefundFailed, domain.ActorSystem, "支付平台确认退款失败，请平台人工核对", false},
+			{domain.EventRefundAttention, domain.ActorSystem, "请平台核对是否重复退款", false},
+			{domain.EventRefundReconciled, domain.ActorOperator, "财务已核实线下处理", false},
+		}
+		for i, event := range events {
+			row := do.OrderEvent{OrderId: order, EventKey: "note-" + string(rune('a'+i)), EventType: event.kind, ToStatus: domain.PendingPayment, ActorType: event.actor, Note: event.note}
+			switch event.actor {
+			case domain.ActorCustomer:
+				row.CustomerId = customer
+			case domain.ActorOperator:
+				row.OperatorId = "625102"
+			}
+			if _, err := dao.OrderEvent.Ctx(ctx).Data(row).Insert(); err != nil {
+				return err
+			}
+		}
+		check := func(view View, ctx context.Context) {
+			detail, err := svc.Get(ctx, order, view)
+			if err != nil {
+				t.Errorf("%s detail failed: %v", view, err)
+				return
+			}
+			notes := make(map[string]string, len(detail.Events))
+			for _, event := range detail.Events {
+				notes[event.Type] = event.Note
+			}
+			for _, event := range events {
+				expected := event.note
+				if view == Customer && !event.visible {
+					expected = ""
+				}
+				if notes[string(event.kind)] != expected {
+					t.Errorf("%s view note for %s = %q, want %q", view, event.kind, notes[string(event.kind)], expected)
+				}
+			}
+		}
+		check(Customer, owner)
+		check(Platform, platform)
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+}

@@ -24,7 +24,7 @@ type PlatformReviewListReq struct {
 	g.Meta     `path:"/platform/reviews" method:"get" tags:"打印客服" summary:"查询订单评价" dc:"查询订单评价；客户按当前会话自隔离，平台同时校验权限与数据范围。" permission:"l3dp:support:read"`
 	Page       int                `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
 	PageSize   int                `json:"pageSize" d:"20" v:"between:1,100" dc:"页大小" eg:"20"`
-	OrderID    int64              `json:"orderId" v:"min:0" dc:"订单筛选，0不过滤" eg:"1"`
+	OrderNo    string             `json:"orderNo" v:"max-length:40" dc:"订单号精确筛选，空不过滤" eg:"L3DP202612010001"`
 	CustomerID int64              `json:"customerId" v:"min:0" dc:"客户筛选，0不过滤" eg:"1"`
 	Visibility support.Visibility `json:"visibility" dc:"visible展示、hidden隐藏，省略不过滤" eg:"visible"`
 }

@@ -110,6 +110,19 @@ async function search(keyword: string) {
     label: `${factory.name}（${factory.code}）`,
     value: factory.id,
   }));
+  // The assigned factory may be disabled or outside the first page; keep it selectable by name, never as a bare ID.
+  const current = order.value;
+  if (
+    current?.factoryId &&
+    !options.some((item) => item.value === current.factoryId)
+  )
+    options = [
+      {
+        label: `${current.factoryName || "当前工厂"}（当前分配）`,
+        value: current.factoryId,
+      },
+      ...options,
+    ];
   formApi.updateSchema([
     {
       fieldName: "factoryId",

@@ -150,6 +150,11 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: first}); err != nil {
 				t.Fatal(err)
 			}
+			// The platform filter uses the visible commercial number, never an internal ID the page no longer shows.
+			byNumber, err := svc.PlatformTickets(operator, Query{Page: 1, PageSize: 20, OrderNo: "support-owned-order"})
+			if err != nil || byNumber.Total != 1 || byNumber.Items[0].OrderID != ownedOrder {
+				t.Fatalf("order-number ticket filter: %+v %v", byNumber, err)
+			}
 			for _, platform := range []bool{false, true} {
 				var cases Page[Ticket]
 				if platform {
@@ -338,7 +343,10 @@ func TestSupportLifecycle(t *testing.T) {
 			if err = svc.Moderate(operator, review, ModerateInput{Visibility: &hidden, Reply: pointer("已联系客户处理")}); err != nil {
 				t.Fatal(err)
 			}
-			reviews, err := svc.Reviews(operator, ReviewQuery{Page: 1, PageSize: 20, OrderID: ownedOrder, Visibility: Hidden})
+			if unmatched, err := svc.Reviews(operator, ReviewQuery{Page: 1, PageSize: 20, OrderNo: "support-no-such-order"}); err != nil || unmatched.Total != 0 {
+				t.Fatalf("unknown order number matched reviews: %+v %v", unmatched, err)
+			}
+			reviews, err := svc.Reviews(operator, ReviewQuery{Page: 1, PageSize: 20, OrderNo: " support-owned-order ", Visibility: Hidden})
 			if err != nil || len(reviews.Items) != 1 {
 				t.Fatalf("reviews %+v %v", reviews, err)
 			}

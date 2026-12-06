@@ -10,7 +10,7 @@ import (
 
 // PlatformReviewList returns a stable API projection without exposing persistence models.
 func (c *ControllerV1) PlatformReviewList(ctx context.Context, req *v1.PlatformReviewListReq) (*v1.PlatformReviewListRes, error) {
-	out, err := c.service.Reviews(ctx, service.ReviewQuery{Page: req.Page, PageSize: req.PageSize, OrderID: req.OrderID, CustomerID: req.CustomerID, Visibility: req.Visibility})
+	out, err := c.service.Reviews(ctx, service.ReviewQuery{Page: req.Page, PageSize: req.PageSize, OrderNo: req.OrderNo, CustomerID: req.CustomerID, Visibility: req.Visibility})
 	if err != nil {
 		return nil, err
 	}

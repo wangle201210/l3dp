@@ -10,6 +10,7 @@ import {
   Descriptions,
   Flex,
   message,
+  Popconfirm,
 } from "ant-design-vue";
 import { fenToYuan } from "../catalog-client";
 import { getOrderRefund, reconcileOrderRefund } from "../order-client";
@@ -68,14 +69,15 @@ async function load() {
 
 async function reconcile() {
   if (!row.value || reconciling.value) return;
+  // Lock before awaiting validation so a double confirmation cannot submit twice.
+  reconciling.value = true;
   const current = generation;
   const original = row.value;
-  const { valid } = await formApi.validate();
-  if (!valid || current !== generation) return;
-  const values = await formApi.getValues<{ refundNo: string }>();
-  if (current !== generation) return;
-  reconciling.value = true;
   try {
+    const { valid } = await formApi.validate();
+    if (!valid || current !== generation) return;
+    const values = await formApi.getValues<{ refundNo: string }>();
+    if (current !== generation) return;
     await reconcileOrderRefund(
       original.orderId,
       original.version,
@@ -142,8 +144,13 @@ onBeforeUnmount(() => {
           />
           <Form />
           <Flex
-            ><Button type="primary" :loading="reconciling" @click="reconcile"
-              >核对退款结果</Button
+            ><Popconfirm
+              title="确认按该退款单号向支付平台核实并收尾？核实成功后订单将记为已退款。"
+              :disabled="reconciling"
+              @confirm="reconcile"
+              ><Button type="primary" :loading="reconciling"
+                >核对退款结果</Button
+              ></Popconfirm
             ></Flex
           >
         </template>

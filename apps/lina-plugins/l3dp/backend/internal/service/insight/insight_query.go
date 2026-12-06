@@ -208,9 +208,12 @@ func (s *serviceImpl) current(ctx context.Context, shop int64, out *Snapshot) er
 	return nil
 }
 
-// processes groups the normalized immutable order-line process snapshot, retaining bounded top twenty plus other.
+// processes groups closed-deal order lines by their immutable process snapshot, retaining bounded top twenty plus other.
+// A closed deal is an order whose payment was accepted in the window and that is not being or has been refunded;
+// unpaid, expired and cancelled orders never have paid_at. The partial paid_at index bounds the scan to the window.
 func (s *serviceImpl) processes(ctx context.Context, shop int64, start, end time.Time, out *Snapshot) error {
-	base := orderScope(dao.OrderItem.Ctx(ctx).As("i").InnerJoin(dao.Order.Table()+" o", "o.id = i.order_id"), shop).WhereGTE("o.created_at", start).WhereLT("o.created_at", end)
+	base := orderScope(dao.OrderItem.Ctx(ctx).As("i").InnerJoin(dao.Order.Table()+" o", "o.id = i.order_id"), shop).
+		WhereGTE("o.paid_at", start).WhereLT("o.paid_at", end).WhereNotIn("o.status", []domain.Status{domain.Refunding, domain.Refunded})
 	var rows []struct {
 		ProcessCode string
 		ItemCount   string

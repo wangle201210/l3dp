@@ -79,6 +79,10 @@ func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[
 	if q.OrderID > 0 {
 		m = m.Where(do.ServiceTicket{OrderId: q.OrderID})
 	}
+	if no := strings.TrimSpace(q.OrderNo); no != "" {
+		// One indexed subquery resolves the unique order number inside the same scoped list query.
+		m = m.WhereIn(dao.ServiceTicket.Columns().OrderId, dao.Order.Ctx(ctx).Fields(dao.Order.Columns().Id).Where(do.Order{OrderNo: no}))
+	}
 	if q.Keyword != "" {
 		m = m.WhereLike(dao.ServiceTicket.Columns().Title, "%"+strings.TrimSpace(q.Keyword)+"%")
 	}

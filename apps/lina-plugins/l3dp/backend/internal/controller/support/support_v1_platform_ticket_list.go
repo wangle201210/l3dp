@@ -10,7 +10,7 @@ import (
 
 // PlatformTicketList returns a stable API projection without exposing persistence models.
 func (c *ControllerV1) PlatformTicketList(ctx context.Context, req *v1.PlatformTicketListReq) (*v1.PlatformTicketListRes, error) {
-	out, err := c.service.PlatformTickets(ctx, service.Query{Page: req.Page, PageSize: req.PageSize, Keyword: req.Keyword, Status: req.Status, Kind: req.Kind, OrderID: req.OrderID, CustomerID: req.CustomerID, AssignedTo: req.AssignedTo})
+	out, err := c.service.PlatformTickets(ctx, service.Query{Page: req.Page, PageSize: req.PageSize, Keyword: req.Keyword, Status: req.Status, Kind: req.Kind, OrderNo: req.OrderNo, CustomerID: req.CustomerID, AssignedTo: req.AssignedTo})
 	if err != nil {
 		return nil, err
 	}

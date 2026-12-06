@@ -1,4 +1,5 @@
 -- Keep the weekly candidate set limited to orders that have not been reserved.
+-- DDL and seed dictionary rows only: fresh installs have no settlement items yet, and demo fixtures set the marker in mock-data.
 ALTER TABLE plugin_l3dp_order ADD COLUMN IF NOT EXISTS settlement_id BIGINT;
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_plugin_l3dp_order_settlement') THEN
@@ -6,8 +7,6 @@ DO $$ BEGIN
             FOREIGN KEY (settlement_id, shop_id) REFERENCES plugin_l3dp_settlement(id, shop_id) ON DELETE RESTRICT;
     END IF;
 END $$;
-UPDATE plugin_l3dp_order AS o SET settlement_id = i.settlement_id
-    FROM plugin_l3dp_settlement_item AS i WHERE i.order_id = o.id AND o.settlement_id IS NULL;
 COMMENT ON COLUMN plugin_l3dp_order.settlement_id IS '已预留商户周结单；与结算明细同事务写入，金额仍以明细快照为准';
 CREATE INDEX IF NOT EXISTS idx_plugin_l3dp_order_unsettled_cutoff ON plugin_l3dp_order (completed_at, shop_id, id)
     WHERE status = 'completed' AND settlement_id IS NULL AND shop_id IS NOT NULL;

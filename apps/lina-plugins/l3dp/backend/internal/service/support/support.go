@@ -87,6 +87,8 @@ type Query struct {
 	Kind       Kind
 	CustomerID int64
 	OrderID    int64
+	// OrderNo is an exact commercial order-number filter for platform lists; empty means no filter.
+	OrderNo    string
 	AssignedTo string
 }
 
@@ -168,7 +170,7 @@ type ReviewInput struct {
 type ReviewQuery struct {
 	Page       int
 	PageSize   int
-	OrderID    int64
+	OrderNo    string
 	CustomerID int64
 	Visibility Visibility
 }

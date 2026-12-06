@@ -19,10 +19,10 @@ const [Reviews, reviewsApi] = useVbenVxeGrid({
   formOptions: {
     schema: [
       {
-        fieldName: "orderId",
-        label: "订单ID",
-        component: "InputNumber",
-        componentProps: { min: 1, precision: 0 },
+        fieldName: "orderNo",
+        label: "订单号",
+        component: "Input",
+        componentProps: { allowClear: true, maxlength: 40 },
       },
       {
         fieldName: "customerId",

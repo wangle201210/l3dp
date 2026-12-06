@@ -74,8 +74,9 @@ func (s *serviceImpl) Reviews(ctx context.Context, q ReviewQuery) (Page[Review],
 		return Page[Review]{}, err
 	}
 	m := dao.OrderReview.Ctx(ctx)
-	if q.OrderID > 0 {
-		m = m.Where(do.OrderReview{OrderId: q.OrderID})
+	if no := strings.TrimSpace(q.OrderNo); no != "" {
+		// One indexed subquery resolves the unique order number inside the same bounded list query.
+		m = m.WhereIn(dao.OrderReview.Columns().OrderId, dao.Order.Ctx(ctx).Fields(dao.Order.Columns().Id).Where(do.Order{OrderNo: no}))
 	}
 	if q.CustomerID > 0 {
 		m = m.Where(do.OrderReview{CustomerId: q.CustomerID})

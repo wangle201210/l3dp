@@ -46,7 +46,7 @@ export interface TicketQuery {
   keyword?: string;
   status?: string;
   kind?: string;
-  orderId?: number;
+  orderNo?: string;
 }
 export const listTickets = (params: TicketQuery) =>
   requestClient.get<{ items: Ticket[]; total: number }>(
@@ -82,7 +82,7 @@ export const sendMessage = (
 export const listReviews = (params: {
   page?: number;
   pageSize?: number;
-  orderId?: number;
+  orderNo?: string;
   customerId?: number;
   visibility?: string;
 }) =>

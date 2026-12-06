@@ -61,7 +61,7 @@ type Snapshot struct {
 	Daily             []Day          `json:"daily" dc:"由早到晚固定7个自然日，缺失日期补0" eg:"[]"`
 	Pending           Pending        `json:"pending" dc:"当前业务待办，不受7日窗口限制" eg:"{}"`
 	RecentOrders      []RecentOrder  `json:"recentOrders" dc:"最新8个订单，按创建时间和主键倒序" eg:"[]"`
-	Processes         []ProcessShare `json:"processes" dc:"近7日创建订单明细按成交工艺快照分组，最多20种" eg:"[]"`
+	Processes         []ProcessShare `json:"processes" dc:"近7日付款成交订单（不含退款中及已退款）明细按工艺快照分组，最多20种；未付款、已取消订单不计入" eg:"[]"`
 	OtherProcessItems int64          `json:"otherProcessItems" dc:"超过前20种工艺的明细行数，供饼图其他分组" eg:"0"`
 }
 

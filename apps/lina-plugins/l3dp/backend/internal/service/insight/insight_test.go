@@ -133,7 +133,7 @@ func TestOperatingFacts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var paidID int64
+			var paidID, refundedID int64
 			factory, err := dao.Factory.Ctx(ctx).Data(do.Factory{Code: code, Name: "统计工厂", ContactName: "联系人", ContactPhone: "13800000000", Address: "取件地址"}).InsertAndGetId()
 			if err != nil {
 				t.Fatal(err)
@@ -172,6 +172,7 @@ func TestOperatingFacts(t *testing.T) {
 					paidID = order
 				}
 				if state == domain.Refunded {
+					refundedID = order
 					if _, err := dao.Refund.Ctx(ctx).Data(do.Refund{OrderId: order, PaymentId: payment, RefundNo: code, ProviderRefundNo: code, AmountFen: 10000, ReasonType: "before_review_cancel", Reason: "fixture", Status: domain.Success, RefundedAt: &now}).Insert(); err != nil {
 						t.Fatal(err)
 					}
@@ -188,6 +189,12 @@ func TestOperatingFacts(t *testing.T) {
 			// The process histogram must use the immutable order-line snapshot, never current material configuration.
 			if _, err := dao.OrderItem.Ctx(ctx).Data(do.OrderItem{OrderId: paidID, ModelId: model, MaterialId: material, ProcessCode: "FDM", MaterialSnapshot: `{"processCode":"FDM"}`, PrintSpec: "{}", PricingSnapshot: "{}", Quantity: 2, EstimatedWeightG: "1", UnitAmountFen: 4500, GoodsAmountFen: 9000}).Insert(); err != nil {
 				t.Fatal(err)
+			}
+			// Unpaid and refunded orders are not closed deals and must stay out of the process histogram.
+			for order, process := range map[int64]string{unpaid: "UNPAID", refundedID: "REFUNDED"} {
+				if _, err := dao.OrderItem.Ctx(ctx).Data(do.OrderItem{OrderId: order, ModelId: model, MaterialId: material, ProcessCode: process, MaterialSnapshot: `{}`, PrintSpec: "{}", PricingSnapshot: "{}", Quantity: 1, EstimatedWeightG: "1", UnitAmountFen: 9000, GoodsAmountFen: 9000}).Insert(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			local := now.In(time.FixedZone("Shanghai", 8*3600))
 			monday := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location()).AddDate(0, 0, -(int(local.Weekday())+6)%7)

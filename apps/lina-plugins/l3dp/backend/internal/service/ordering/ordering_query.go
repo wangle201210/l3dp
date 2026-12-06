@@ -171,8 +171,11 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	events := make([]Event, 0, len(log))
 	for _, r := range log {
 		note := r.Note
-		if view == Merchant {
+		switch view {
+		case Merchant:
 			note = ""
+		case Customer:
+			note = customerNote(r)
 		}
 		events = append(events, Event{Type: r.EventType, FromStatus: r.FromStatus, ToStatus: r.ToStatus, Note: note, CreatedAt: domain.Milli(r.CreatedAt)})
 	}
@@ -187,4 +190,17 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 		return Detail{}, domain.Database(err)
 	}
 	return Detail{Order: list[0], Items: items, Events: events, HasReview: hasReview}, nil
+}
+
+// customerNote keeps text the customer wrote and the platform's review explanation; assignment, refund-operations,
+// reconciliation and system notes are internal coordination and never reach the customer timeline.
+func customerNote(r *entity.OrderEvent) string {
+	switch {
+	case r.ActorType == string(domain.ActorCustomer):
+		return r.Note
+	case r.ActorType == string(domain.ActorOperator) && (r.EventType == string(domain.EventReviewApproved) || r.EventType == string(domain.EventReviewRejected)):
+		return r.Note
+	default:
+		return ""
+	}
 }

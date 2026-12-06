@@ -15,7 +15,7 @@ type PlatformTicketListReq struct {
 	Keyword    string               `json:"keyword" dc:"问题标题关键词" eg:"材料"`
 	Status     support.TicketStatus `json:"status" dc:"open待处理、processing处理中、resolved已解决、closed已关闭，省略不过滤" eg:"open"`
 	Kind       support.Kind         `json:"kind" dc:"consultation咨询、after_sale售后，省略不过滤" eg:"consultation"`
-	OrderID    int64                `json:"orderId" v:"min:0" dc:"关联订单筛选，0不过滤" eg:"1"`
+	OrderNo    string               `json:"orderNo" v:"max-length:40" dc:"关联订单号精确筛选，空不过滤" eg:"L3DP202612010001"`
 	CustomerID int64                `json:"customerId" v:"min:0" dc:"客户主键筛选，0不过滤" eg:"1"`
 	AssignedTo string               `json:"assignedTo" dc:"受理客服宿主用户域标识筛选，空不过滤" eg:"1"`
 }
