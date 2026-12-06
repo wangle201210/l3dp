@@ -113,7 +113,7 @@ type PlatformPage struct {
 	Total int             `json:"total" dc:"该客户模型总数" eg:"1"`
 }
 
-// Preview is one authenticated, bounded representation; callers must close Body to release the shared preview memory budget.
+// Preview is one authenticated, bounded streamed representation; callers must close Body to release its stream admission.
 type Preview struct {
 	Body        io.ReadCloser
 	SizeBytes   int64
@@ -136,7 +136,9 @@ type Service interface {
 	Reparse(ctx context.Context, id int64, version int) error
 	// Get returns an owned model or a uniform not-found error for absent/out-of-scope IDs.
 	Get(ctx context.Context, id int64) (Model, error)
-	// OpenPreview authorizes a ready model by customer ownership or platform customer-read scope, verifies original bytes, and returns a bounded read-only representation without changing metrics or retry state.
+	// OpenPreview authorizes a ready model by customer ownership or platform customer-read scope and returns a streamed read-only body:
+	// mesh archives are streamed as stored, STEP/STP use one cached display mesh. Each node admits at most 64 open streams and 2 per viewer
+	// (CodePreviewBusy beyond that); sources over 32 MiB or meshes over 500k measured faces return CodePreviewTooLarge. Metrics and retry state never change.
 	OpenPreview(ctx context.Context, id int64, platform bool) (*Preview, error)
 	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error
@@ -156,7 +158,7 @@ type serviceImpl struct {
 	parsePool      *grpool.Pool
 	parseAdmission chan struct{}
 	parsePermit    chan struct{}
-	previewPermit  chan struct{}
+	previewGate    *previewGate
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -181,7 +183,7 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 	c.WorkerCommand = append([]string(nil), c.WorkerCommand...)
 	return &serviceImpl{
 		access: a, files: f, storage: s, pricing: p, config: c,
-		parsePool: grpool.New(1), parseAdmission: make(chan struct{}, 16), parsePermit: make(chan struct{}, 1), previewPermit: make(chan struct{}, 1),
+		parsePool: grpool.New(1), parseAdmission: make(chan struct{}, 16), parsePermit: make(chan struct{}, 1), previewGate: newPreviewGate(),
 	}, nil
 }
 

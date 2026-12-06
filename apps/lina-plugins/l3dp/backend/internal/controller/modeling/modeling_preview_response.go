@@ -1,4 +1,4 @@
-// This file writes verified preview bytes directly and releases the model service's memory admission when the request completes.
+// This file streams authorized preview bytes directly and releases the model service's stream admission when the request completes.
 
 package modeling
 
@@ -16,8 +16,17 @@ import (
 	service "lina-plugin-l3dp/backend/internal/service/modeling"
 )
 
-// previewWriteTimeout bounds the lifetime of the shared preview memory admission for slow clients.
-const previewWriteTimeout = 60 * time.Second
+// Preview writes allow at least one minute and about 1 Mbps beyond that, so slow mobile links finish while a stalled
+// connection still releases its stream admission.
+const (
+	previewWriteTimeout      = 60 * time.Second
+	previewMinBytesPerSecond = 128 * 1024
+)
+
+// previewWriteDeadline scales the write budget with the declared body size.
+func previewWriteDeadline(size int64) time.Duration {
+	return max(previewWriteTimeout, time.Duration(size/previewMinBytesPerSecond+1)*time.Second)
+}
 
 // writePreview prevents path exposure, content sniffing and persistent caching of customer-owned mesh data.
 func writePreview(ctx context.Context, file *service.Preview) error {
@@ -36,8 +45,8 @@ func writePreview(ctx context.Context, file *service.Preview) error {
 	// GoFrame's RawWriter is its accounting wrapper and has no Unwrap method. Its exported embedded writer
 	// exposes the original net/http ResponseWriter for deadlines; body writes still go through RawWriter below.
 	writer := http.NewResponseController(r.Response.Writer.ResponseWriter)
-	if err := writer.SetWriteDeadline(time.Now().Add(previewWriteTimeout)); err != nil {
-		// Unsupported writers must reject the preview rather than silently hold its sole memory slot without a deadline.
+	if err := writer.SetWriteDeadline(time.Now().Add(previewWriteDeadline(file.SizeBytes))); err != nil {
+		// Unsupported writers must reject the preview rather than hold a stream admission without a deadline.
 		return domain.Unavailable(gerror.Wrap(err, "model preview requires response write deadline support"))
 	}
 	defer func() {

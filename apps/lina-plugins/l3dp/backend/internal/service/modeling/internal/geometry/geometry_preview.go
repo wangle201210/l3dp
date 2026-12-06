@@ -90,6 +90,22 @@ func previewWorker(ctx context.Context, format Format, data []byte, config Confi
 	return output.Bytes(), nil
 }
 
+// PreviewHeaderBytes is the fixed binary STL prefix that carries source provenance and the triangle count.
+const PreviewHeaderBytes = 84
+
+// PreviewSize checks a cached preview header against the original source digest and returns the exact object size it promises.
+// Coordinates were validated before the object was stored; streaming callers therefore need only provenance and framing.
+func PreviewSize(header []byte, digest string) (int64, error) {
+	if len(header) != PreviewHeaderBytes || string(header[:80]) != previewHeaderPrefix+digest {
+		return 0, runtimeFailure(gerror.New("cached CAD preview provenance or header is invalid"))
+	}
+	triangles := binary.LittleEndian.Uint32(header[80:84])
+	if triangles == 0 || triangles > previewMaxTriangles {
+		return 0, runtimeFailure(gerror.New("cached CAD preview triangle count is invalid"))
+	}
+	return PreviewHeaderBytes + int64(triangles)*50, nil
+}
+
 // validatePreviewSTL rejects wrong-source, empty, truncated, oversized and nonfinite meshes before any bytes reach the browser.
 func validatePreviewSTL(data []byte, digest string) error {
 	if len(data) > previewMaxBytes {

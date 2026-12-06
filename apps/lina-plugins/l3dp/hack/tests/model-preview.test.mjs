@@ -494,6 +494,22 @@ test("3MF bounds all resource meshes before DOM/loader allocation, including unu
   assert.equal(documents, 0);
 });
 
+test("3MF unknown or metadata elements are counted before any DOM allocation", async (t) => {
+  const window = await xmlDocument(t),
+    renderer = await rendering(t);
+  let documents = 0;
+  globalThis.DOMParser = class extends window.DOMParser {
+    constructor(...args) {
+      super(...args);
+      documents++;
+    }
+  };
+  // A tiny compressed part with tens of thousands of non-geometry tags must not reach DOMParser.
+  const bomb = await package3mf(objectXML(1) + "<a/>".repeat(40100));
+  assert.throws(() => renderer.inspectThreeMF(bomb, 4), /元素数量/);
+  assert.equal(documents, 0);
+});
+
 test("3MF unused deep/cyclic/exponential component prototypes are rejected before Three builds them", async (t) => {
   await xmlDocument(t);
   const renderer = await rendering(t);
@@ -611,6 +627,9 @@ test("closing or switching preview cancels old work and releases the current ren
   const context = {
     exports: {},
     AbortController,
+    // The component yields one paint before synchronous parsing; provide the browser timing primitives.
+    setTimeout,
+    requestAnimationFrame: (callback) => setTimeout(() => callback(0), 0),
     defineProps: () => props,
     defineEmits: () => () => {},
     require(name) {

@@ -37,9 +37,25 @@ const trianglePropertyResources = new Set([
 function unsupported(reason: string): never {
   throw new Error(`此3MF${reason}，当前网页暂不支持预览；原文件仍可用于下单。`);
 }
-function xml(bytes: Uint8Array) {
+// Count every element start lexically before DOMParser allocates nodes, so unknown or metadata
+// tags cannot expand a small compressed part into a multi-gigabyte DOM.
+function boundElements(source: string, limit: number) {
+  let count = 0;
+  for (
+    let index = source.indexOf("<");
+    index !== -1;
+    index = source.indexOf("<", index + 1)
+  ) {
+    const next = source.charCodeAt(index + 1);
+    // Skip closing tags (/), declarations/comments (!) and processing instructions (?).
+    if (next === 47 || next === 33 || next === 63) continue;
+    if (++count > limit) unsupported("超过网页支持的元素数量");
+  }
+}
+function xml(bytes: Uint8Array, elementLimit: number) {
   const source = new TextDecoder().decode(bytes);
   if (/<!DOCTYPE|<!ENTITY/i.test(source)) unsupported("包含不支持的XML声明");
+  boundElements(source, elementLimit);
   const document = new DOMParser().parseFromString(source, "application/xml");
   if (document.getElementsByTagName("parsererror").length)
     unsupported("的模型元数据无法读取");
@@ -147,7 +163,8 @@ export function inspectThreeMF(
           : groupLimit;
     if (lexical[name] > limit) unsupported("超过网页支持的几何复杂度");
   }
-  const document = xml(bytes),
+  // Legitimate content is bounded by the vertex/triangle budget plus a fixed allowance for structure and metadata.
+  const document = xml(bytes, triangleLimit * 4 + groupLimit * 2),
     model = document.documentElement;
   if (model.localName !== "model" || model.namespaceURI !== coreNamespace)
     unsupported("使用未知模型规范");
@@ -170,7 +187,7 @@ export function inspectThreeMF(
     unsupported("的资源或打印组合不完整");
   if (!files["_rels/.rels"]) unsupported("缺少核心模型引用");
   const relationships = Array.from(
-    xml(files["_rels/.rels"]!).getElementsByTagName("*"),
+    xml(files["_rels/.rels"]!, groupLimit).getElementsByTagName("*"),
   );
   const referenced = relationships.filter(
     (entry) =>

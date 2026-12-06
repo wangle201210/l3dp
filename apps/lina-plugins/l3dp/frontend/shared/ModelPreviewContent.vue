@@ -53,7 +53,11 @@ async function load() {
     )
       return;
     await nextTick();
-    if (generation !== current || !stage.value) return;
+    // Parsing is synchronous main-thread work (3MF needs the window-only DOM parser); let the loading state paint first.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => setTimeout(resolve, 0)),
+    );
+    if (generation !== current || !stage.value || abort.signal.aborted) return;
     viewer = rendering.createPreviewViewer(stage.value, file);
     ready.value = true;
   } catch (cause) {
