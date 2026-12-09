@@ -47,10 +47,16 @@ jobs:
         with:
           node-version-file: apps/lina-vben/.node-version
           cache: pnpm
-          cache-dependency-path: apps/lina-vben/pnpm-lock.yaml
+          cache-dependency-path: |
+            apps/lina-vben/pnpm-lock.yaml
+            apps/lina-plugins/l3dp/frontend/pnpm-lock.yaml
       - name: Install frontend dependencies
         working-directory: apps/lina-vben
         run: pnpm install --frozen-lockfile
+      # Source plugin pages are compiled with the host frontend, before plugin build hooks run.
+      - name: Install L3DP preview dependencies
+        working-directory: apps/lina-plugins/l3dp/frontend
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare deployment defaults
         run: |
           python3 - <<'PY'

@@ -507,3 +507,13 @@ FB-77验证与审查：新版Worker经正式构建及自身真实SDK／CAD预览
 前端真实STL读取、服务响应格式拒绝、取消／销毁和上传拒绝共14项Node测试通过，两端类型通过，插件定向构建成功；7个既有E2E及其共享夹具仅替换为真实二进制STL并校核语法／网格／体积，未执行E2E。演示样本沿用原50mm立方体三角面，替换为ASCII STL并经新版Worker实测125cm³；直接以obj／3mf调用新版进程均退出2且没有指标输出。存量业务库、原件、备份和生产环境未修改。证据在`temp/20261209/113000-three-formats/`及当前代理验证输出。
 
 按`lina-review`展开全部变更及新增测试和STL样本后审查，未发现本格式收敛剩余阻塞问题。已读取根／插件规范，以及`documentation`、`openspec`、`architecture`、`data-permission`、`plugin`、`cache-consistency`、`api-contract`、`backend-go`、`database`、`frontend-ui`、`testing`、`i18n`、`dev-tooling`规则。无新DI、缓存失效或数据权限范围变化，无N+1；SQL／DAO未变，无数据库迁移。`make i18n.check`已执行，消息与键覆盖通过；硬编码中文扫描继续按用户已确认的单语言检查器例外处理。未修改框架构建顺序或缓存坏件恢复，本轮仅本地提交，不推送或发布；清单为`v0.10.1`，原生实测macOS arm64，后续Linux镜像仍需对应构建验证。
+
+
+## 发布依赖准备顺序（FB-78）
+
+本轮按`lina-feedback`的`openspec-existing`处理已记录的发布阻塞。官方`make image.build`先编译宿主管理端、后执行插件构建钩子；Three由l3dp前端独立锁定，因此干净检出时插件依赖尚未安装。修正在自有`.github/workflows/l3dp-image.yml`完成：宿主安装之后、官方构建之前运行插件`pnpm install --frozen-lockfile --ignore-scripts`，缓存键同时覆盖两个锁文件，继续复用原官方工具。该改动不调整宿主工具、插件业务代码、账号／权限、缓存、API或数据库；无运行时i18n和DI影响。GitHub本工作流固定Linux，安装命令使用pnpm的通用参数，本地macOS隔离检出作为构建验证环境，保持Windows默认开发入口不变。
+
+
+FB-78验证：在独立`git worktree`检出`635252d`，开始时两处前端均无`node_modules`；宿主按锁安装后，旧工作流的官方`make image.build config=.github/image/config.yaml platforms=linux/amd64 plugins=1`真实失败，报无法解析共享预览中的`three`。执行新工作流中原样的插件安装步骤后，在同一检出再次运行该官方命令，管理端、H5、全部插件及Linux amd64后端构建成功，`temp/image/linux/amd64/lina`经ELF头验证为amd64。插件依赖实际由独立冻结锁文件安装，未借用主工作区插件依赖；宿主安装仅通过本机包存储加速。验证记录为`temp/20261209/120000-build-order/`的前后构建日志、安装日志及产物摘要，结束后移除隔离检出。没有运行Docker发布步骤、推送或部署，也没有在服务器构建。
+
+按`lina-review`审查当前4个变更文件和未跟踪状态，独立审查确认工作流路径、宿主Vue／Ant链接、安装顺序与两个缓存锁路径正确，未发现阻塞问题。已读取根规范及`dev-tooling`、`openspec`、`documentation`、`testing`规则；无业务Go／UI／API／SQL修改，故不重复后端测试、lint或E2E，无运行时i18n、数据权限、DI或缓存一致性影响。YAML解析／顺序检查、差异格式检查与OpenSpec严格校验通过。本次结论覆盖l3dp的GitHub发布流程依赖准备，不宣称官方通用`make build/dev`已增加插件依赖安装能力；原生Worker和最终容器构建仍由已有后续镜像步骤执行。
