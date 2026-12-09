@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"os"
 	"slices"
 	"strconv"
@@ -184,9 +185,9 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 		f.quotes.prices[model] = 1000 - int64(i)*500
 		f.quotes.sourceSizes[model] = 1024
 	}
-	f.orders, err = ordering.New(f.actor, f.quotes, ordering.Config{})
+	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), ordering.Config{})
 	requireNoError(t, err)
-	f.payments, err = payservice.New(f.actor, f.remote, payservice.Config{})
+	f.payments, err = payservice.New(f.actor, f.remote, orderactivity.New(), payservice.Config{})
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)

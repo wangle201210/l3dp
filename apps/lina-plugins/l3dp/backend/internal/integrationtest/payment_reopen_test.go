@@ -5,6 +5,7 @@ package integrationtest
 
 import (
 	"context"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestPaymentReopenRepeatedlyRestoresCredentials(t *testing.T) {
 				order, err := f.orders.Place(f.ctx, f.selection("reopen-"+string(channel)))
 				requireNoError(t, err)
 				remote := &reopenPaymentRemote{gatewayRemote: &gatewayRemote{}}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				input := payservice.CreateInput{Channel: channel, ClientIP: "203.0.113.8"}
 				previous, err := svc.Create(f.ctx, order.ID, input)
@@ -122,7 +123,7 @@ func TestPaymentReopenPreservesConcurrentSuccess(t *testing.T) {
 				order, err := f.orders.Place(f.ctx, f.selection("reopen-"+scenario))
 				requireNoError(t, err)
 				remote := &reopenPaymentRemote{gatewayRemote: &gatewayRemote{}}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
 				first, err := svc.Create(f.ctx, order.ID, input)
@@ -162,7 +163,7 @@ func TestPaymentReopenUncertainClosureDoesNotReplace(t *testing.T) {
 				order, err := f.orders.Place(f.ctx, f.selection("reopen-"+scenario))
 				requireNoError(t, err)
 				remote := &reopenPaymentRemote{gatewayRemote: &gatewayRemote{}}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
 				_, err = svc.Create(f.ctx, order.ID, input)
@@ -205,7 +206,7 @@ func TestPaymentReopenBoundsReplacement(t *testing.T) {
 		order, err := f.orders.Place(f.ctx, f.selection("reopen-bounded"))
 		requireNoError(t, err)
 		remote := &reopenPaymentRemote{gatewayRemote: &gatewayRemote{}}
-		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
 		first, err := svc.Create(f.ctx, order.ID, input)
@@ -232,7 +233,7 @@ func TestPaymentReopenRetainsOwnershipAndExpiry(t *testing.T) {
 				order, err := f.orders.Place(f.ctx, f.selection("reopen-"+scenario))
 				requireNoError(t, err)
 				remote := &reopenPaymentRemote{gatewayRemote: &gatewayRemote{}}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
 				_, err = svc.Create(f.ctx, order.ID, input)
@@ -240,7 +241,7 @@ func TestPaymentReopenRetainsOwnershipAndExpiry(t *testing.T) {
 				expected := domain.CodeConflict
 				switch scenario {
 				case "other-customer":
-					svc, err = payservice.New(f.other, remote, payservice.Config{})
+					svc, err = payservice.New(f.other, remote, orderactivity.New(), payservice.Config{})
 					requireNoError(t, err)
 					expected = domain.CodeNotFound
 				case "expired":

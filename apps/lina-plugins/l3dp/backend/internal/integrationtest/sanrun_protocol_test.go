@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -189,7 +190,7 @@ func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 		defer server.Close()
 		remote, err := integration.New(integration.Config{Sanrun: integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture-key", AppSecret: "fixture-secret", AppID: "fixture-app", MerchantNo: "fixture-merchant", SignSecret: "fixture-sign-secret", PaymentNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", RefundNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun"}}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
 		requireNoError(t, err)
-		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		o, err := f.orders.Place(f.ctx, f.selection("real-sanrun-http"))
 		requireNoError(t, err)

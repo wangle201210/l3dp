@@ -3,6 +3,7 @@ package pluginruntime
 
 import (
 	"context"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"sync"
 	"time"
 
@@ -97,7 +98,8 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := ordering.New(a, m, orderConfig)
+	activity := orderactivity.New()
+	o, err := ordering.New(a, m, activity, orderConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +115,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err = cfg.Scan(ctx, "payment", &paymentConfig); err != nil {
 		return nil, err
 	}
-	p, err := payment.New(a, remote, paymentConfig)
+	p, err := payment.New(a, remote, activity, paymentConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +127,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := support.New(a, h.Users())
+	s, err := support.New(a, h.Users(), activity)
 	if err != nil {
 		return nil, err
 	}

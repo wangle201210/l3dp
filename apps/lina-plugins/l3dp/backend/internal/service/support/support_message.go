@@ -155,5 +155,10 @@ func (s *serviceImpl) appendMessage(ctx context.Context, ticket *entity.ServiceT
 	if err != nil {
 		return 0, domain.Database(err)
 	}
+	if sender == senderCustomer && ticket.OrderId > 0 {
+		if err := s.activity.Record(ctx, ticket.OrderId); err != nil {
+			return 0, err
+		}
+	}
 	return id, nil
 }

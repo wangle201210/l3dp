@@ -2,10 +2,18 @@
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import type { Order, OrderQuery } from "../order-client";
 
-import { computed, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useRoute } from "vue-router";
 import { useAccess } from "@vben/access";
-import { Button, message } from "ant-design-vue";
+import { Badge, Button, Flex, Typography, message } from "ant-design-vue";
 import { downloadBlob } from "#/utils/download";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
@@ -15,12 +23,21 @@ import { formatTimestamp } from "#/utils/time";
 import { fenToYuan, listFactories } from "../catalog-client";
 import { listOrders, exportOrders } from "../order-client";
 import OrderDetail from "./order-detail.vue";
+import {
+  observeOrderAttention,
+  refreshOrderAttention,
+} from "../use-order-attention";
 
 const props = defineProps<{ merchant: boolean }>();
 const route = useRoute();
 const initialized = ref(false);
 const { hasAccessByCodes } = useAccess();
-const statusCounts = ref<Array<{ status: string; count: number }>>([]);
+const statusCounts = ref<
+  Array<{ status: string; count: number; hasUnread: boolean }>
+>([]);
+const filteredUnread = computed(() =>
+  statusCounts.value.some((bucket) => bucket.hasUnread),
+);
 const filteredTotal = ref(0);
 const selectedStatus = ref("");
 const quickStatuses = computed(() =>
@@ -30,13 +47,21 @@ const quickStatuses = computed(() =>
 );
 const exporting = ref(false);
 const loaded = ref(false);
+const pageActive = ref(true);
+const detailVisible = ref(false);
 const queryRunning = ref(false);
 const filtering = ref(false);
 let appliedFilters: OrderQuery = {};
 let queuedFilters: Record<string, unknown> | undefined;
 let reloadingFilters = false;
+let queuedReadRefresh = false;
 const statuses = ref<Array<{ label: string; value: string }>>([]);
-const [Detail, detailApi] = useVbenModal({ connectedComponent: OrderDetail });
+const [Detail, detailApi] = useVbenModal({
+  connectedComponent: OrderDetail,
+  onOpenChange: (open: boolean) => {
+    detailVisible.value = open;
+  },
+});
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions: {
     handleSubmit: submitFilters,
@@ -213,10 +238,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
         },
         // VXE ignores reload while loading. Resume the last submitted filters only after its current commit has ended.
         querySuccess: () => {
-          void drainFilters();
+          void finishQuery();
         },
         queryError: () => {
-          void drainFilters();
+          void finishQuery();
         },
       },
     },
@@ -227,6 +252,29 @@ const panel = ref<HTMLElement>();
 useGridLayout(panel, () => {
   void gridApi.grid.recalculate(true);
 });
+let stopObserving: (() => boolean) | undefined;
+function observeVisiblePage() {
+  if (stopObserving) return;
+  stopObserving = observeOrderAttention(props.merchant, () => {
+    void refreshIdlePage().catch(() => {
+      // Background attention must not replace the visible data or interrupt the user's form on a transient failure.
+    });
+  });
+}
+function stopObservingPage() {
+  stopObserving?.();
+  stopObserving = undefined;
+}
+onMounted(observeVisiblePage);
+onActivated(() => {
+  pageActive.value = true;
+  observeVisiblePage();
+});
+onDeactivated(() => {
+  pageActive.value = false;
+  stopObservingPage();
+});
+onBeforeUnmount(stopObservingPage);
 onMounted(async () => {
   const dict = useDictStore();
   const [states, processes] = await Promise.all([
@@ -315,6 +363,13 @@ async function drainFilters(): Promise<void> {
     filtering.value = !!queuedFilters;
   }
 }
+async function finishQuery() {
+  await drainFilters();
+  if (queuedReadRefresh && !queryRunning.value && !filtering.value) {
+    queuedReadRefresh = false;
+    await readAcknowledged();
+  }
+}
 async function exportCurrent() {
   if (!loaded.value || queryRunning.value || filtering.value) return;
   exporting.value = true;
@@ -335,6 +390,45 @@ function detail(row: Order) {
   detailApi.setData({ id: row.id, merchant: props.merchant });
   detailApi.open();
 }
+async function readAcknowledged() {
+  refreshOrderAttention(props.merchant);
+  if (queryRunning.value || filtering.value) {
+    queuedReadRefresh = true;
+    return;
+  }
+  // Read acknowledgements retain the currently submitted filters/page; polling never refreshes the table.
+  await gridApi.query(gridApi.formApi.getLatestSubmissionValues());
+}
+// The shared summary drives this bounded current-page query, including when its boolean stays true.
+// Do not apply unsubmitted form values, reset pagination, or replace data underneath an active detail/filter interaction.
+async function refreshIdlePage() {
+  if (
+    !pageActive.value ||
+    document.hidden ||
+    !initialized.value ||
+    !loaded.value ||
+    queryRunning.value ||
+    filtering.value ||
+    exporting.value ||
+    detailVisible.value
+  )
+    return;
+  const values = await gridApi.formApi.getValues();
+  if (
+    JSON.stringify(orderFilters(values)) !== JSON.stringify(appliedFilters) ||
+    document.activeElement?.closest(".vxe-grid--form-wrapper")
+  )
+    return;
+  if (
+    !pageActive.value ||
+    document.hidden ||
+    queryRunning.value ||
+    filtering.value ||
+    detailVisible.value
+  )
+    return;
+  await gridApi.query(gridApi.formApi.getLatestSubmissionValues());
+}
 </script>
 
 <template>
@@ -345,7 +439,14 @@ function detail(row: Order) {
         :type="!selectedStatus ? 'primary' : 'text'"
         :aria-pressed="!selectedStatus"
         @click="shortcut('')"
-        >全部 {{ filteredTotal }}</Button
+        ><Badge :dot="filteredUnread" :offset="[6, 0]">
+          <span
+            :aria-label="
+              filteredUnread ? '全部订单，有未读客户动态' : '全部订单'
+            "
+            >全部 {{ filteredTotal }}</span
+          >
+        </Badge></Button
       >
       <Button
         v-for="bucket in quickStatuses"
@@ -355,11 +456,20 @@ function detail(row: Order) {
         :aria-pressed="selectedStatus === bucket.status"
         :data-testid="`l3dp-order-state-${bucket.status}`"
         @click="shortcut(bucket.status)"
-        >{{
-          statuses.find((x) => x.value === bucket.status)?.label ||
-          bucket.status
-        }}
-        {{ bucket.count }}</Button
+        ><Badge :dot="bucket.hasUnread" :offset="[6, 0]">
+          <span
+            :aria-label="
+              bucket.hasUnread
+                ? `${statuses.find((x) => x.value === bucket.status)?.label || bucket.status}，有未读客户动态`
+                : undefined
+            "
+            >{{
+              statuses.find((x) => x.value === bucket.status)?.label ||
+              bucket.status
+            }}
+            {{ bucket.count }}</span
+          ></Badge
+        ></Button
       >
     </div>
     <Grid
@@ -385,12 +495,23 @@ function detail(row: Order) {
         </div>
       </template>
       <template #order="{ row }"
-        ><div
+        ><Flex
+          align="center"
+          gap="small"
           class="l3dp-record-code font-medium"
           data-testid="l3dp-order-number"
         >
-          {{ row.orderNo }}
-        </div>
+          <Badge
+            v-if="row.hasUnread"
+            status="error"
+            :aria-label="`订单${row.orderNo}，有未读客户动态`"
+          />
+          <Typography.Text
+            class="min-w-0 flex-1"
+            :content="row.orderNo"
+            :ellipsis="{ tooltip: row.orderNo }"
+          />
+        </Flex>
         <div class="l3dp-cell-meta">
           {{ formatTimestamp(row.createdAt) }}
         </div>
@@ -414,6 +535,6 @@ function detail(row: Order) {
           >详情</ghost-button
         ></template
       ></Grid
-    ><Detail @reload="gridApi.query()" />
+    ><Detail @reload="readAcknowledged" @read="readAcknowledged" />
   </div>
 </template>

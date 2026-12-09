@@ -5,6 +5,7 @@ package integrationtest
 import (
 	"context"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, ordering.Config{})
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), ordering.Config{})
 		requireNoError(t, err)
 		quoteInputs := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}}}
 		quote, err := models.Quote(f.ctx, quoteInputs, true)

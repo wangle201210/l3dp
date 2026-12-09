@@ -119,7 +119,10 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		if _, err = dao.OrderItem.Ctx(ctx).Data(batch).Insert(); err != nil {
 			return domain.Database(err)
 		}
-		return appendEvent(ctx, id, "created", domain.EventCreated, "", string(domain.PendingPayment), in.Remark, cid, "")
+		if err = appendEvent(ctx, id, "created", domain.EventCreated, "", string(domain.PendingPayment), in.Remark, cid, ""); err != nil {
+			return err
+		}
+		return s.activity.Record(ctx, id)
 	})
 	if err != nil {
 		return Order{}, err

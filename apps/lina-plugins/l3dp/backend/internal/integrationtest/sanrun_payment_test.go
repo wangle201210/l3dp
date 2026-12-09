@@ -5,6 +5,7 @@ package integrationtest
 
 import (
 	"context"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"testing"
 	"time"
 
@@ -69,7 +70,7 @@ func TestSandboxSnapshotSurvivesTerminalQueries(t *testing.T) {
 				o, err := f.orders.Place(f.ctx, f.selection("sandbox-"+string(state)))
 				requireNoError(t, err)
 				remote := &gatewayRemote{state: state, sandbox: true}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				created, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 				requireNoError(t, err)
@@ -141,7 +142,7 @@ func TestGatewayCreationUsesReturnedState(t *testing.T) {
 				o, err := f.orders.Place(f.ctx, f.selection("gateway-create-"+string(state)))
 				requireNoError(t, err)
 				remote := &gatewayRemote{state: state}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 				requireNoError(t, err)
@@ -176,10 +177,11 @@ func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
 				o, err := f.orders.Place(f.ctx, f.selection("late-"+scenario))
 				requireNoError(t, err)
 				remote := &gatewayRemote{}
+				beforeExpiry := activityOrder(t, f, o.ID).CustomerActivityVersion
 				if scenario == "failed-expired" {
 					remote.state = domain.Failed
 				}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				first, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 				requireNoError(t, err)
@@ -191,6 +193,9 @@ func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
 					requireNoError(t, svc.ProcessPending(f.ctx, 10))
 					if f.order(t, o.ID).Status != string(domain.Cancelled) {
 						t.Fatal("terminal failed payment prevented automatic expiry")
+					}
+					if got := activityOrder(t, f, o.ID).CustomerActivityVersion; got != beforeExpiry {
+						t.Fatal("system expiry invented customer activity")
 					}
 				} else {
 					requireNoError(t, svc.Close(f.ctx, o.ID))
@@ -206,6 +211,7 @@ func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
 					}
 				}
 				before := f.order(t, o.ID)
+				beforeActivity := activityOrder(t, f, o.ID).CustomerActivityVersion
 				at := time.Now().UTC()
 				late := integration.PaymentResult{Number: first.Number, State: string(domain.Success), TransactionID: "gateway-" + first.Number, AmountFen: 2700, PaidAt: at}
 				requireNoError(t, svc.ApplyPayment(f.ctx, late))
@@ -214,6 +220,9 @@ func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
 				after := f.order(t, o.ID)
 				if after.Status != before.Status || after.Version != before.Version || after.PaidAmountFen != before.PaidAmountFen || after.CommissionAmountFen != before.CommissionAmountFen {
 					t.Fatalf("late receipt changed fulfilment or commission: before=%+v after=%+v", before, after)
+				}
+				if got := activityOrder(t, f, o.ID).CustomerActivityVersion; got != beforeActivity+1 {
+					t.Fatalf("new late receipt must increment once while replay stays idempotent: got=%d before=%d", got, beforeActivity)
 				}
 				var stored *entity.Payment
 				requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: first.ID}).Scan(&stored))
@@ -233,7 +242,7 @@ func TestCloseConflictStillAppliesSuccessfulQuery(t *testing.T) {
 		o, err := f.orders.Place(f.ctx, f.selection("close-conflict-success"))
 		requireNoError(t, err)
 		remote := &gatewayRemote{closeErr: domain.Conflict(), payOnClose: true}
-		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		_, err = svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
@@ -250,7 +259,7 @@ func TestClosedPaymentQueryCapturesLateSuccess(t *testing.T) {
 		o, err := f.orders.Place(f.ctx, f.selection("closed-query-late"))
 		requireNoError(t, err)
 		remote := &gatewayRemote{}
-		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
@@ -286,7 +295,7 @@ func TestRefundSelectsAcceptedAttempt(t *testing.T) {
 				o, err := f.orders.Place(f.ctx, f.selection("accepted-refund-"+name))
 				requireNoError(t, err)
 				remote := &gatewayRemote{}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				old, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 				requireNoError(t, err)
@@ -375,7 +384,7 @@ func TestGatewayRefundFailureIsNotResubmitted(t *testing.T) {
 				} else {
 					remote.refundQueryErr = domain.NotFound()
 				}
-				svc, err := payservice.New(&systemOnlyAccess{}, remote, payservice.Config{})
+				svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				requireNoError(t, svc.ProcessPending(f.ctx, 10))
 				if state == domain.Failed {
@@ -403,7 +412,7 @@ func TestMissingGatewayPaymentRecoversSameNumber(t *testing.T) {
 		requireNoError(t, err)
 		remote := &gatewayRemote{}
 		actor := &systemOnlyAccess{}
-		svc, err := payservice.New(actor, remote, payservice.Config{})
+		svc, err := payservice.New(actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		requireNoError(t, svc.ProcessPending(f.ctx, 10))
 		if len(remote.creates) != 1 || remote.creates[0].Number != p.Number || remote.creates[0].AmountFen != 2700 || remote.creates[0].ClientIP != "" || actor.calls != 0 {

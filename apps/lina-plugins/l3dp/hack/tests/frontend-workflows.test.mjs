@@ -44,6 +44,7 @@ function component(path, names, dependencies = {}) {
     latest = {};
   const formApi = {
     getValues: async () => ({ ...values }),
+    getLatestSubmissionValues: () => ({ ...latest }),
     resetForm: async () => {
       values = {};
     },
@@ -87,6 +88,7 @@ function component(path, names, dependencies = {}) {
         if (next.data) entry.data = next.data;
       },
       grid: { recalculate: async () => {} },
+      query: async (params) => api.reload(params),
       // Installed VXE serializes commits and ignores a reload while loading. The fixture preserves that public behavior.
       reload: async (custom = {}) => {
         if (entry.busy) return;
@@ -119,12 +121,16 @@ function component(path, names, dependencies = {}) {
         },
       }),
       onMounted() {},
+      onActivated() {},
       onUnmounted() {},
       onBeforeUnmount() {},
+      onDeactivated() {},
+      nextTick: async () => {},
       watch() {},
     },
     "vue-router": { useRoute: () => ({ query: {} }) },
     "@vben/access": { useAccess: () => ({ hasAccessByCodes: () => true }) },
+    "@vben/stores": { useAccessStore: () => ({}), useUserStore: () => ({}) },
     "@vben/common-ui": { useVbenModal },
     "ant-design-vue": {
       Grid: { useBreakpoint: () => ({}) },
@@ -147,6 +153,10 @@ function component(path, names, dependencies = {}) {
       useDictStore: () => ({ getDictOptionsAsync: async () => [] }),
     },
     "../use-grid-layout": { createPagerConfig: () => ({}), useGridLayout() {} },
+    "../use-order-attention": {
+      observeOrderAttention: () => () => {},
+      refreshOrderAttention() {},
+    },
     "../catalog-client": {
       fenToYuan: (value) => value,
       listFactories: async () => ({ items: [] }),
@@ -473,6 +483,53 @@ test("an external grid query drains pending filters and a failed last filter can
   assert.equal(requests[1].status, "completed");
   await fixture.bindings.exportCurrent();
   assert.equal(exports.length, 0);
+});
+
+test("unread summary current-page refresh preserves submitted filters and pauses for drafts, details and busy pages", async () => {
+  const requests = [];
+  const fixture = component(
+    "pages/components/order-panel.vue",
+    [
+      "submitFilters",
+      "refreshIdlePage",
+      "initialized",
+      "detailVisible",
+      "queryRunning",
+      "pageActive",
+    ],
+    {
+      "../order-client": {
+        listOrders: async (_merchant, params) => {
+          requests.push(params);
+          return { items: [], statusCounts: [], filteredTotal: 0 };
+        },
+      },
+    },
+  );
+  fixture.bindings.initialized.value = true;
+  fixture.setValues({ status: "producing", keyword: "kept" });
+  await fixture.bindings.submitFilters();
+  await fixture.bindings.refreshIdlePage();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].status, "producing");
+  assert.equal(requests[1].keyword, "kept");
+  fixture.setValues({ status: "completed", keyword: "draft" });
+  await fixture.bindings.refreshIdlePage();
+  assert.equal(
+    requests.length,
+    2,
+    "do not apply unsaved filter drafts from a notification",
+  );
+  fixture.setValues({ status: "producing", keyword: "kept" });
+  fixture.bindings.detailVisible.value = true;
+  await fixture.bindings.refreshIdlePage();
+  fixture.bindings.detailVisible.value = false;
+  fixture.bindings.queryRunning.value = true;
+  await fixture.bindings.refreshIdlePage();
+  fixture.bindings.queryRunning.value = false;
+  fixture.bindings.pageActive.value = false;
+  await fixture.bindings.refreshIdlePage();
+  assert.equal(requests.length, 2);
 });
 
 test("customer support can return from page two to page one and ignores old page results", async () => {

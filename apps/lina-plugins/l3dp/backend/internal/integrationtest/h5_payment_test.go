@@ -15,6 +15,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-l3dp/backend/internal/service/shopcode"
 	"testing"
@@ -38,7 +39,7 @@ func TestWebPaymentChannelIsolation(t *testing.T) {
 		requireNoError(t, err)
 		remote := &webPaymentRemote{}
 		// No identity or provider-governance dependency is provided to the payment service.
-		svc, err := payment.New(f.actor, remote, payment.Config{})
+		svc, err := payment.New(f.actor, remote, orderactivity.New(), payment.Config{})
 		requireNoError(t, err)
 		created, err := svc.Create(f.ctx, order.ID, payment.CreateInput{Channel: "ali_wap", ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
@@ -60,7 +61,7 @@ func TestWebPaymentChannelIsolation(t *testing.T) {
 		if len(f.remote.payments) != 0 {
 			t.Fatal("changed payment channel reached external provider")
 		}
-		other, err := payment.New(f.other, remote, payment.Config{})
+		other, err := payment.New(f.other, remote, orderactivity.New(), payment.Config{})
 		requireNoError(t, err)
 		_, err = other.Create(f.ctx, order.ID, payment.CreateInput{Channel: "ali_wap", ClientIP: "203.0.113.8"})
 		requireCode(t, err, domain.CodeNotFound)

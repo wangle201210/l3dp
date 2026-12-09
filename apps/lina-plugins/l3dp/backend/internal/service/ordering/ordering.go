@@ -9,6 +9,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 )
 
 // View identifies an internal authorization path selected by the route, never by a client body.
@@ -64,41 +65,43 @@ type Query struct {
 
 // Order is a stable summary with millisecond timestamps and integer-fen values.
 type Order struct {
-	ID                   int64           `json:"id" dc:"业务记录主键" eg:"1"`
-	OrderNo              string          `json:"orderNo" dc:"不可变订单业务单号" eg:"O20261130001"`
-	CustomerID           int64           `json:"customerId" dc:"订单所属客户主键" eg:"1"`
-	ShopID               int64           `json:"shopId" dc:"永久归属商户主键，0表示无商户" eg:"1"`
-	ShopName             string          `json:"shopName" dc:"历史归属商户名称，无归属时为空" eg:"示例打印店"`
-	FactoryID            int64           `json:"factoryId" dc:"当前工厂主键，0表示未分配" eg:"1"`
-	FactoryName          string          `json:"factoryName" dc:"当前工厂名称，未分配时为空" eg:"示例工厂"`
-	Status               string          `json:"status" dc:"订单状态：pending_payment待支付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、refunding退款中、refunded已退款" eg:"pending_review"`
-	ReviewStatus         string          `json:"reviewStatus" dc:"审图状态：pending待审核、approved通过、rejected不通过" eg:"pending"`
-	ReviewNote           string          `json:"reviewNote" dc:"平台人工审图意见，未审核时为空" eg:"可制作"`
-	GoodsAmountFen       int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
-	PaidGoodsAmountFen   int64           `json:"paidGoodsAmountFen" dc:"商品实付金额，分佣基数；不含运费，整数分" eg:"120"`
-	ShippingAmountFen    int64           `json:"shippingAmountFen" dc:"服务端配置的运费，整数分" eg:"0"`
-	RushAmountFen        int64           `json:"rushAmountFen" dc:"下单时本单加急费，不计入商户分佣基数，整数分" eg:"0"`
-	FeesSnapshot         json.RawMessage `json:"feesSnapshot" dc:"下单费用、配置版本及加急选择快照，不随配置更新" eg:"{}"`
-	TotalAmountFen       int64           `json:"totalAmountFen" dc:"应付总金额，商品金额加服务端运费，整数分" eg:"120"`
-	PaidAmountFen        int64           `json:"paidAmountFen" dc:"已确认实付总金额，整数分" eg:"120"`
-	CommissionRateBps    int             `json:"commissionRateBps" dc:"下单时分成比例快照，基点；1000表示10%" eg:"1000"`
-	CommissionAmountFen  int64           `json:"commissionAmountFen" dc:"商品实付按快照比例计算的佣金，整数分" eg:"12"`
-	Receiver             json.RawMessage `json:"receiver" dc:"订单收件人快照；商户视角固定为空对象" eg:"{}"`
-	Version              int             `json:"version" dc:"乐观锁版本；更新时须原样回传" eg:"0"`
-	CreatedAt            int64           `json:"createdAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	PaidAt               int64           `json:"paidAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	ReviewedAt           int64           `json:"reviewedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	AssignedAt           int64           `json:"assignedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	ProductionStartedAt  int64           `json:"productionStartedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	ProductionFinishedAt int64           `json:"productionFinishedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	DeliveredAt          int64           `json:"deliveredAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	CompletedAt          int64           `json:"completedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
-	Remark               string          `json:"remark" dc:"客户备注；空字符串表示未填写" eg:"请妥善包装"`
-	ItemCount            int             `json:"itemCount" dc:"成交明细行数，最多100行" eg:"2"`
-	Quantity             int64           `json:"quantity" dc:"所有成交明细的打印数量合计" eg:"3"`
-	EstimatedWeightG     string          `json:"estimatedWeightG" dc:"成交单件估重乘打印数量后的总估重，精确十进制克" eg:"3.600000"`
-	ProcessCodes         []string        `json:"processCodes" dc:"成交工艺快照去重列表，按编码排序" eg:"[\"fdm\"]"`
-	MaterialNames        []string        `json:"materialNames" dc:"成交材料名称快照去重列表，按名称排序" eg:"[\"PLA\"]"`
+	HasUnread               *bool           `json:"hasUnread,omitempty" dc:"仅后台返回：当前账号有未阅客户动作" eg:"true"`
+	CustomerActivityVersion *int64          `json:"customerActivityVersion,omitempty" dc:"仅后台返回：独立客户动作版本；标读时传实际展示的值" eg:"1"`
+	ID                      int64           `json:"id" dc:"业务记录主键" eg:"1"`
+	OrderNo                 string          `json:"orderNo" dc:"不可变订单业务单号" eg:"O20261130001"`
+	CustomerID              int64           `json:"customerId" dc:"订单所属客户主键" eg:"1"`
+	ShopID                  int64           `json:"shopId" dc:"永久归属商户主键，0表示无商户" eg:"1"`
+	ShopName                string          `json:"shopName" dc:"历史归属商户名称，无归属时为空" eg:"示例打印店"`
+	FactoryID               int64           `json:"factoryId" dc:"当前工厂主键，0表示未分配" eg:"1"`
+	FactoryName             string          `json:"factoryName" dc:"当前工厂名称，未分配时为空" eg:"示例工厂"`
+	Status                  string          `json:"status" dc:"订单状态：pending_payment待支付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、refunding退款中、refunded已退款" eg:"pending_review"`
+	ReviewStatus            string          `json:"reviewStatus" dc:"审图状态：pending待审核、approved通过、rejected不通过" eg:"pending"`
+	ReviewNote              string          `json:"reviewNote" dc:"平台人工审图意见，未审核时为空" eg:"可制作"`
+	GoodsAmountFen          int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
+	PaidGoodsAmountFen      int64           `json:"paidGoodsAmountFen" dc:"商品实付金额，分佣基数；不含运费，整数分" eg:"120"`
+	ShippingAmountFen       int64           `json:"shippingAmountFen" dc:"服务端配置的运费，整数分" eg:"0"`
+	RushAmountFen           int64           `json:"rushAmountFen" dc:"下单时本单加急费，不计入商户分佣基数，整数分" eg:"0"`
+	FeesSnapshot            json.RawMessage `json:"feesSnapshot" dc:"下单费用、配置版本及加急选择快照，不随配置更新" eg:"{}"`
+	TotalAmountFen          int64           `json:"totalAmountFen" dc:"应付总金额，商品金额加服务端运费，整数分" eg:"120"`
+	PaidAmountFen           int64           `json:"paidAmountFen" dc:"已确认实付总金额，整数分" eg:"120"`
+	CommissionRateBps       int             `json:"commissionRateBps" dc:"下单时分成比例快照，基点；1000表示10%" eg:"1000"`
+	CommissionAmountFen     int64           `json:"commissionAmountFen" dc:"商品实付按快照比例计算的佣金，整数分" eg:"12"`
+	Receiver                json.RawMessage `json:"receiver" dc:"订单收件人快照；商户视角固定为空对象" eg:"{}"`
+	Version                 int             `json:"version" dc:"乐观锁版本；更新时须原样回传" eg:"0"`
+	CreatedAt               int64           `json:"createdAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	PaidAt                  int64           `json:"paidAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	ReviewedAt              int64           `json:"reviewedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	AssignedAt              int64           `json:"assignedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	ProductionStartedAt     int64           `json:"productionStartedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	ProductionFinishedAt    int64           `json:"productionFinishedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	DeliveredAt             int64           `json:"deliveredAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	CompletedAt             int64           `json:"completedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	Remark                  string          `json:"remark" dc:"客户备注；空字符串表示未填写" eg:"请妥善包装"`
+	ItemCount               int             `json:"itemCount" dc:"成交明细行数，最多100行" eg:"2"`
+	Quantity                int64           `json:"quantity" dc:"所有成交明细的打印数量合计" eg:"3"`
+	EstimatedWeightG        string          `json:"estimatedWeightG" dc:"成交单件估重乘打印数量后的总估重，精确十进制克" eg:"3.600000"`
+	ProcessCodes            []string        `json:"processCodes" dc:"成交工艺快照去重列表，按编码排序" eg:"[\"fdm\"]"`
+	MaterialNames           []string        `json:"materialNames" dc:"成交材料名称快照去重列表，按名称排序" eg:"[\"PLA\"]"`
 }
 
 // Item is an immutable commercial line; it contains no private storage paths.
@@ -133,6 +136,7 @@ type Detail struct {
 
 // Page returns one fully assembled page without requiring per-row shop/factory calls.
 type Page struct {
+	HasUnread     *bool         `json:"hasUnread,omitempty" dc:"仅后台返回：同角色和其它筛选条件（忽略status）是否有未阅订单" eg:"true"`
 	Items         []Order       `json:"items" dc:"当前页订单摘要，最多100条" eg:"[]"`
 	Total         int           `json:"total" dc:"符合条件的总记录数" eg:"1"`
 	StatusCounts  []StatusCount `json:"statusCounts" dc:"相同角色及其它筛选条件下各订单状态数量，忽略当前status筛选，包含零数量状态" eg:"[]"`
@@ -141,8 +145,9 @@ type Page struct {
 
 // StatusCount is a scope-filtered state bucket for the current workbench, never a global platform metric.
 type StatusCount struct {
-	Status string `json:"status" dc:"订单状态，取值见l3dp_order_status字典" eg:"pending_review"`
-	Count  int64  `json:"count" dc:"该状态符合其它筛选的订单数量" eg:"1"`
+	HasUnread *bool  `json:"hasUnread,omitempty" dc:"仅后台返回：该状态是否有当前账号未阅客户动作" eg:"true"`
+	Status    string `json:"status" dc:"订单状态，取值见l3dp_order_status字典" eg:"pending_review"`
+	Count     int64  `json:"count" dc:"该状态符合其它筛选的订单数量" eg:"1"`
 }
 
 // ExportFile is an internal bounded download projection; the controller owns binary HTTP headers, not JSON serialization.
@@ -161,6 +166,10 @@ type ModelArchive struct {
 
 // Service serializes financial/review qualification and keeps commercial state transitions in one owner.
 type Service interface {
+	// Unread reports any unread order in the route-owned platform or merchant scope; customers are denied.
+	Unread(context.Context, View) (bool, error)
+	// MarkRead advances only the current operator account to an observed version on a visible order; future versions fail.
+	MarkRead(context.Context, int64, int64, View) error
 	// Place recomputes every confirmed line, freezes address/attribution, and converges exact request replay.
 	Place(context.Context, PlaceInput) (Order, error)
 	// List applies route-owned platform/customer/merchant scope before filters and pagination.
@@ -187,20 +196,21 @@ type Service interface {
 
 // serviceImpl holds shared access and model pricing services; it owns no private auth or queue implementation.
 type serviceImpl struct {
-	access access.Service
-	models modeling.Service
-	config Config
+	access   access.Service
+	models   modeling.Service
+	activity orderactivity.Service
+	config   Config
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New validates monetary configuration and requires the already-constructed model/access services.
-func New(a access.Service, m modeling.Service, c Config) (Service, error) {
-	if a == nil || m == nil {
+func New(a access.Service, m modeling.Service, activity orderactivity.Service, c Config) (Service, error) {
+	if a == nil || m == nil || activity == nil {
 		return nil, gerror.New("ordering requires shared access and modeling services")
 	}
 	if c.PaymentTTL < 0 {
 		return nil, gerror.New("invalid order charges or timeout")
 	}
-	return &serviceImpl{access: a, models: m, config: c}, nil
+	return &serviceImpl{access: a, models: m, activity: activity, config: c}, nil
 }

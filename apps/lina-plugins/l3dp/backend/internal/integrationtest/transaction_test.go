@@ -5,6 +5,7 @@ package integrationtest
 
 import (
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"strings"
 	"testing"
 	"time"
@@ -83,8 +84,18 @@ func TestCommercialLifecycle(t *testing.T) {
 				}
 				assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: shipment.ID}), 2)
 				assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventType: "delivered"}), 1)
+				if v := activityVersion(t, f.ctx, o.ID); v != 2 {
+					t.Fatalf("platform/system activity leaked: %d", v)
+				}
 				requireNoError(t, f.orders.Complete(f.ctx, o.ID, o.Version, confirmer))
 				requireNoError(t, f.orders.Complete(f.ctx, o.ID, o.Version, confirmer))
+				expectedActivity := int64(2)
+				if confirmer == ordering.Customer {
+					expectedActivity++
+				}
+				if v := activityVersion(t, f.ctx, o.ID); v != expectedActivity {
+					t.Fatalf("completion activity=%d expected=%d", v, expectedActivity)
+				}
 				o = f.order(t, o.ID)
 				if o.Status != string(domain.Completed) || o.CompletedAt == 0 {
 					t.Fatalf("explicit completion did not finish the order: %+v", o)
@@ -174,7 +185,7 @@ func TestCustomerIsolation(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		order, err := f.orders.Place(f.ctx, f.selection("owned-order"))
 		requireNoError(t, err)
-		otherOrders, err := ordering.New(f.other, f.quotes, ordering.Config{})
+		otherOrders, err := ordering.New(f.other, f.quotes, orderactivity.New(), ordering.Config{})
 		requireNoError(t, err)
 		_, err = otherOrders.Get(f.ctx, order.ID, ordering.Customer)
 		requireCode(t, err, domain.CodeNotFound)
@@ -189,7 +200,7 @@ func TestCustomerIsolation(t *testing.T) {
 		ownerInput.AddressID = f.otherAddressID
 		_, err = f.orders.Place(f.ctx, ownerInput)
 		requireCode(t, err, domain.CodeNotFound)
-		otherPayments, err := payservice.New(f.other, f.remote, payservice.Config{})
+		otherPayments, err := payservice.New(f.other, f.remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		_, err = otherPayments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireCode(t, err, domain.CodeNotFound)

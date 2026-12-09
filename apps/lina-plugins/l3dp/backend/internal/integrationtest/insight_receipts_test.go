@@ -4,6 +4,7 @@
 package integrationtest
 
 import (
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestDashboardLateReceipts(t *testing.T) {
 					now    = time.Now().UTC()
 					remote = &gatewayRemote{}
 				)
-				payments, err := payservice.New(f.actor, remote, payservice.Config{})
+				payments, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				dashboard, err := insight.New(f.actor)
 				requireNoError(t, err)

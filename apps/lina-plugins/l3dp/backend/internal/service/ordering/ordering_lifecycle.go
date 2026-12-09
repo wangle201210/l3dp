@@ -142,7 +142,10 @@ func (s *serviceImpl) RequestRefund(ctx context.Context, id int64, note string) 
 		if err = refund(ctx, r, domain.RefundBeforeReview, note); err != nil {
 			return err
 		}
-		return update(ctx, r, do.Order{Status: domain.Refunding}, domain.EventRefundRequested, note, cid, "")
+		if err = update(ctx, r, do.Order{Status: domain.Refunding}, domain.EventRefundRequested, note, cid, ""); err != nil {
+			return err
+		}
+		return s.activity.Record(ctx, id)
 	})
 }
 
@@ -234,7 +237,13 @@ func (s *serviceImpl) Complete(ctx context.Context, id int64, version int, view 
 			return domain.Conflict()
 		}
 		now := time.Now().UTC()
-		return update(ctx, r, do.Order{Status: domain.Completed, CompletedAt: &now}, domain.EventCompleted, "", cid, operator)
+		if err = update(ctx, r, do.Order{Status: domain.Completed, CompletedAt: &now}, domain.EventCompleted, "", cid, operator); err != nil {
+			return err
+		}
+		if view == Customer {
+			return s.activity.Record(ctx, id)
+		}
+		return nil
 	})
 }
 
@@ -275,6 +284,12 @@ func (s *serviceImpl) CancelUnpaid(ctx context.Context, id int64, view View) err
 			return domain.Conflict()
 		}
 		now := time.Now().UTC()
-		return update(ctx, r, do.Order{Status: domain.Cancelled, CancelledAt: &now}, domain.EventCancelled, "", cid, operator)
+		if err = update(ctx, r, do.Order{Status: domain.Cancelled, CancelledAt: &now}, domain.EventCancelled, "", cid, operator); err != nil {
+			return err
+		}
+		if view == Customer {
+			return s.activity.Record(ctx, id)
+		}
+		return nil
 	})
 }

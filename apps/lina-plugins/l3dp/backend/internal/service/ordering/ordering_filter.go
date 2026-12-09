@@ -4,6 +4,7 @@ package ordering
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -18,6 +19,9 @@ var orderStates = []domain.Status{domain.PendingPayment, domain.PendingReview, d
 
 // validateQuery rejects malformed ranges before database work; concrete dates remain Unix milliseconds at the API boundary.
 func validateQuery(q Query) error {
+	if q.Page > math.MaxInt/100 {
+		return domain.Invalid()
+	}
 	if len(q.Keyword) > 128 || q.ShopID < 0 || q.CustomerID < 0 || q.FactoryID < 0 || q.CreatedFrom < 0 || q.CreatedTo < 0 || q.CreatedFrom > 253402300799999 || q.CreatedTo > 253402300799999 || len(q.ProcessCodes) > 20 {
 		return domain.Invalid()
 	}
@@ -74,23 +78,35 @@ func filterOrders(ctx context.Context, m *gdb.Model, q Query, withStatus bool) *
 }
 
 // countStatuses performs one group query over the authorized filtered set, including explicit zero buckets for stable UI controls.
-func countStatuses(m *gdb.Model) ([]StatusCount, int64, error) {
+func countStatuses(m *gdb.Model, predicate string) ([]StatusCount, int64, map[string]int64, error) {
 	var rows []struct {
 		Status string `orm:"status"`
 		Total  int64  `orm:"total"`
+		Unread int64  `orm:"unread"`
 	}
-	if err := m.Clone().Fields("status", "COUNT(*) AS total").Group("status").Scan(&rows); err != nil {
-		return nil, 0, domain.Database(err)
+	fields := "status, COUNT(*) AS total"
+	if predicate != "" {
+		fields += ", SUM(CASE WHEN " + predicate + " THEN 1 ELSE 0 END) AS unread"
+	}
+	if err := m.Clone().Fields(fields).Group("status").Scan(&rows); err != nil {
+		return nil, 0, nil, domain.Database(err)
 	}
 	byStatus := make(map[string]int64, len(rows))
+	unreadByStatus := make(map[string]int64, len(rows))
 	var total int64
 	for _, row := range rows {
 		byStatus[row.Status] = row.Total
+		unreadByStatus[row.Status] = row.Unread
 		total += row.Total
 	}
 	counts := make([]StatusCount, 0, len(orderStates))
 	for _, state := range orderStates {
-		counts = append(counts, StatusCount{Status: string(state), Count: byStatus[string(state)]})
+		bucket := StatusCount{Status: string(state), Count: byStatus[string(state)]}
+		if predicate != "" {
+			unread := unreadByStatus[string(state)] > 0
+			bucket.HasUnread = &unread
+		}
+		counts = append(counts, bucket)
 	}
-	return counts, total, nil
+	return counts, total, unreadByStatus, nil
 }

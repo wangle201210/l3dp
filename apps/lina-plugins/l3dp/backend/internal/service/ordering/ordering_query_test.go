@@ -5,6 +5,7 @@ package ordering
 import (
 	"context"
 	"errors"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"os"
 	"slices"
 	"strings"
@@ -73,7 +74,7 @@ func TestDetailReviewFact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, Config{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestDetailEventNotesByAudience(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, Config{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

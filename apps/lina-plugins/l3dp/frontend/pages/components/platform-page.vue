@@ -6,6 +6,7 @@ import { useAccess } from "@vben/access";
 import { Page } from "@vben/common-ui";
 import { Empty } from "ant-design-vue";
 import "../workspace.css";
+import { useOrderAttention } from "../use-order-attention";
 
 registerPrintingErrorMessages(i18n);
 
@@ -13,6 +14,7 @@ withDefaults(defineProps<{ permission: string; fill?: boolean }>(), {
   fill: true,
 });
 const { hasAccessByCodes } = useAccess();
+useOrderAttention(false);
 </script>
 
 <template>

@@ -10,11 +10,13 @@ import { onMounted, ref } from "vue";
 import { Page } from "@vben/common-ui";
 import { Alert, Button, Empty, Flex, Skeleton } from "ant-design-vue";
 import { getMyShop } from "../catalog-client";
+import { useOrderAttention } from "../use-order-attention";
 
 registerPrintingErrorMessages(i18n);
 
 withDefaults(defineProps<{ fill?: boolean }>(), { fill: true });
 const shop = ref<Shop | null>(null);
+useOrderAttention(true, () => shop.value?.id || 0);
 const loading = ref(true);
 const failed = ref(false);
 async function load() {

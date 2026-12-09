@@ -144,7 +144,7 @@ func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error)
 		if err != nil {
 			return domain.Database(err)
 		}
-		_, err = s.appendMessage(ctx, &entity.ServiceTicket{Id: id, CustomerId: customer, Status: string(Open)}, senderCustomer, customer, "", in.MessageInput)
+		_, err = s.appendMessage(ctx, &entity.ServiceTicket{Id: id, CustomerId: customer, OrderId: in.OrderID, Status: string(Open)}, senderCustomer, customer, "", in.MessageInput)
 		return err
 	})
 	return id, err

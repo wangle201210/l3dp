@@ -7,6 +7,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 )
 
 // TicketStatus identifies a business workflow state rather than a translated label.
@@ -62,20 +63,21 @@ type Service interface {
 	Moderate(ctx context.Context, id int64, input ModerateInput) error
 }
 
-// serviceImpl reuses startup-owned identity and user-visibility boundaries.
+// serviceImpl reuses startup-owned identity, user visibility and transactional order activity.
 type serviceImpl struct {
-	access access.Service
-	users  usercap.Service
+	access   access.Service
+	users    usercap.Service
+	activity orderactivity.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
-// New requires the official user capability and the plugin identity boundary.
-func New(a access.Service, users usercap.Service) (Service, error) {
-	if a == nil || users == nil {
-		return nil, gerror.New("support requires access and official users")
+// New requires official users, the plugin identity boundary and the shared order-activity owner.
+func New(a access.Service, users usercap.Service, activity orderactivity.Service) (Service, error) {
+	if a == nil || users == nil || activity == nil {
+		return nil, gerror.New("support requires access, official users and order activity")
 	}
-	return &serviceImpl{access: a, users: users}, nil
+	return &serviceImpl{access: a, users: users, activity: activity}, nil
 }
 
 // Query defines bounded, indexed ticket filtering; customer IDs are used only by the platform method.

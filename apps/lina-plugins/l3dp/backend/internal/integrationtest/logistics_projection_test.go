@@ -4,6 +4,7 @@ package integrationtest
 
 import (
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestShipmentDiagnosticsArePlatformOnly(t *testing.T) {
 		if stored.LastError != diagnostic {
 			t.Fatal("customer projection changed diagnostic evidence")
 		}
-		otherOrders, err := ordering.New(f.other, f.quotes, ordering.Config{})
+		otherOrders, err := ordering.New(f.other, f.quotes, orderactivity.New(), ordering.Config{})
 		requireNoError(t, err)
 		otherLogistics, err := logistics.New(f.other, otherOrders, f.remote)
 		requireNoError(t, err)

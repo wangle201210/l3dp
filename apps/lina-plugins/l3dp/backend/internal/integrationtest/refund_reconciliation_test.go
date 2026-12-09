@@ -4,6 +4,7 @@ package integrationtest
 import (
 	"context"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func TestManualRefundReconciliation(t *testing.T) {
 					input = "another-query-number"
 				}
 				remote.refund = proof
-				svc, err := payservice.New(financialPermissions{Service: f.actor, grants: grants}, remote, payservice.Config{})
+				svc, err := payservice.New(financialPermissions{Service: f.actor, grants: grants}, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				err = svc.ReconcileRefund(f.ctx, o.ID, version, input)
 				if scenario != "external-success" && scenario != "original-success" {
@@ -144,7 +145,7 @@ func TestConfirmedRefundFailureStopsPolling(t *testing.T) {
 		_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: row.Id}).Data(do.Refund{NextActionAt: &past}).Update()
 		requireNoError(t, err)
 		remote := &gatewayRemote{}
-		svc, err := payservice.New(&systemOnlyAccess{}, remote, payservice.Config{})
+		svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		for range 3 {
 			requireNoError(t, svc.ProcessPending(f.ctx, 10))

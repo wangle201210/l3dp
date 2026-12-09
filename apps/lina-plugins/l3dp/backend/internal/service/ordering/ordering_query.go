@@ -4,6 +4,7 @@ package ordering
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -94,6 +95,22 @@ func names(ctx context.Context, rows []Order) ([]Order, error) {
 
 // List pushes all authorization, filtering, ordering and pagination into database queries.
 func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error) {
+	if view == Customer {
+		return s.list(ctx, q, view)
+	}
+	var page Page
+	// One read snapshot keeps both indexed segments and status counts consistent
+	// when another tab marks an order read between queries. No transaction handle is queried directly.
+	err := dao.Order.DB().TransactionWithOptions(ctx, gdb.TxOptions{Propagation: gdb.PropagationRequired, Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context, _ gdb.TX) error {
+		var err error
+		page, err = s.list(ctx, q, view)
+		return err
+	})
+	return page, err
+}
+
+// list assembles one role's authorized page; operator callers provide a consistent read-only transaction.
+func (s *serviceImpl) list(ctx context.Context, q Query, view View) (Page, error) {
 	if err := validateQuery(q); err != nil {
 		return Page{}, err
 	}
@@ -102,13 +119,27 @@ func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error
 		return Page{}, err
 	}
 	base = filterOrders(ctx, base, q, false)
-	counts, total, err := countStatuses(base)
+	predicate, err := s.unreadPredicate(ctx, view)
+	if err != nil {
+		return Page{}, err
+	}
+	counts, total, unreadCounts, err := countStatuses(base, predicate)
 	if err != nil {
 		return Page{}, err
 	}
 	selectedTotal := total
+	var selectedUnread int64
+	for _, count := range unreadCounts {
+		selectedUnread += count
+	}
+	var hasUnread *bool
+	if view != Customer {
+		unread := selectedUnread > 0
+		hasUnread = &unread
+	}
 	if q.Status != "" {
 		selectedTotal = 0
+		selectedUnread = unreadCounts[q.Status]
 		for _, bucket := range counts {
 			if bucket.Status == q.Status {
 				selectedTotal = bucket.Count
@@ -120,13 +151,9 @@ func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error
 	if q.Status != "" {
 		m = m.Where(do.Order{Status: q.Status})
 	}
-	var rows []*entity.Order
-	if err = m.Page(max(q.Page, 1), min(max(q.PageSize, 1), 100)).OrderDesc("id").Scan(&rows); err != nil {
-		return Page{}, domain.Database(err)
-	}
-	items := make([]Order, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, project(row, view))
+	items, err := listRows(m, q, view, selectedUnread, predicate)
+	if err != nil {
+		return Page{}, err
 	}
 	items, err = names(ctx, items)
 	if err != nil {
@@ -136,7 +163,7 @@ func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error
 	if err != nil {
 		return Page{}, err
 	}
-	return Page{Items: items, Total: int(selectedTotal), StatusCounts: counts, FilteredTotal: total}, nil
+	return Page{HasUnread: hasUnread, Items: items, Total: int(selectedTotal), StatusCounts: counts, FilteredTotal: total}, nil
 }
 
 // Get uses fixed queries for one order, lines and a limited latest event history.
@@ -152,7 +179,11 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	if row == nil {
 		return Detail{}, domain.NotFound()
 	}
-	list, err := names(ctx, []Order{project(row, view)})
+	order := project(row, view)
+	if err = s.projectRead(ctx, &order, row.CustomerActivityVersion, view); err != nil {
+		return Detail{}, err
+	}
+	list, err := names(ctx, []Order{order})
 	if err != nil {
 		return Detail{}, err
 	}

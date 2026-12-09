@@ -5,6 +5,7 @@ package integrationtest
 
 import (
 	"context"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestMissingPaymentCanCancelWithoutRemoteCreate(t *testing.T) {
 				o, err := f.orders.Place(f.ctx, f.selection("absent-"+scenario))
 				requireNoError(t, err)
 				remote := &absentCreateRemote{}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				_, err = svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 				requireCode(t, err, domain.CodeUnavailable)
@@ -120,7 +121,7 @@ func TestMissingPaymentClosePreservesUncertainty(t *testing.T) {
 				o, err := f.orders.Place(f.ctx, f.selection("absent-"+scenario))
 				requireNoError(t, err)
 				remote := &absentCreateRemote{}
-				svc, err := payservice.New(f.actor, remote, payservice.Config{})
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				_, err = svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 				requireCode(t, err, domain.CodeUnavailable)
@@ -166,7 +167,7 @@ func TestPaymentCreateReturningAfterCancellation(t *testing.T) {
 		o, err := f.orders.Place(f.ctx, f.selection("create-returning-after-cancel"))
 		requireNoError(t, err)
 		remote := &absentCreateRemote{}
-		svc, err := payservice.New(f.actor, remote, payservice.Config{})
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		// The local claim already exists when external creation starts. Simulate the other
 		// request cancelling after scoped absence, before this provider response arrives.

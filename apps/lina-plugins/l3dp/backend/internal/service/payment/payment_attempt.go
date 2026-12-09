@@ -230,7 +230,10 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 		}
 		switch domain.Status(result.State) {
 		case domain.Success:
-			return applyReceipt(ctx, o, p, result)
+			if err := applyReceipt(ctx, o, p, result); err != nil {
+				return err
+			}
+			return s.activity.Record(ctx, o.Id)
 		case domain.Closed:
 			now := utcNow()
 			if p.Status == string(domain.Closed) {

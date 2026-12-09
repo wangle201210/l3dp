@@ -58,7 +58,7 @@ func (s *serviceImpl) Review(ctx context.Context, orderID int64, in ReviewInput)
 		if err != nil {
 			return domain.Database(err)
 		}
-		return nil
+		return s.activity.Record(ctx, orderID)
 	})
 	return id, err
 }

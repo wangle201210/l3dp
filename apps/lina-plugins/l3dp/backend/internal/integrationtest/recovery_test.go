@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,7 +77,7 @@ func TestSFOfficialAbsenceRecovery(t *testing.T) {
 				remote, err := integration.New(integration.Config{SF: integration.SFConfig{PartnerID: "fixture-partner", Checkword: "fixture-checkword", BaseURL: server.URL}}, server.Client(), struct{ cachecap.Service }{}, struct{ lockcap.Service }{})
 				requireNoError(t, err)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, ordering.Config{})
+				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), ordering.Config{})
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)
@@ -268,7 +269,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				requireNoError(t, err)
 				isolateRecoveryQueues(t, f, o.ID, 0)
 				actor := &systemOnlyAccess{}
-				worker, err := payservice.New(actor, remote, payservice.Config{})
+				worker, err := payservice.New(actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
 				err = worker.ProcessPending(f.ctx, 10)
 				if scenario == "query-unavailable" || scenario == "close-unavailable" {
@@ -329,7 +330,7 @@ func TestFailedPaymentAllowsNewMerchantNumber(t *testing.T) {
 		isolateRecoveryQueues(t, f, order.ID, 0)
 		remote := &recoveryProvider{payment: integration.PaymentResult{Number: original.Number, State: string(domain.Failed), AmountFen: original.AmountFen}}
 		actor := &systemOnlyAccess{}
-		worker, err := payservice.New(actor, remote, payservice.Config{})
+		worker, err := payservice.New(actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		requireNoError(t, worker.ProcessPending(f.ctx, 10))
 		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID, Status: domain.Failed}), 1)
@@ -391,7 +392,7 @@ func TestShipmentCrashRecovery(t *testing.T) {
 				}
 				isolateRecoveryQueues(t, f, original.OrderId, original.Id)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, ordering.Config{})
+				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), ordering.Config{})
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)

@@ -11,6 +11,15 @@ importers:
       '@ant-design/icons-vue':
         specifier: link:../../../lina-vben/node_modules/.pnpm/node_modules/@ant-design/icons-vue
         version: link:../../../lina-vben/node_modules/.pnpm/node_modules/@ant-design/icons-vue
+      '@vben/access':
+        specifier: link:../../../lina-vben/apps/web-antd/node_modules/@vben/access
+        version: link:../../../lina-vben/apps/web-antd/node_modules/@vben/access
+      '@vben/icons':
+        specifier: link:../../../lina-vben/apps/web-antd/node_modules/@vben/icons
+        version: link:../../../lina-vben/apps/web-antd/node_modules/@vben/icons
+      '@vben/stores':
+        specifier: link:../../../lina-vben/apps/web-antd/node_modules/@vben/stores
+        version: link:../../../lina-vben/apps/web-antd/node_modules/@vben/stores
       ant-design-vue:
         specifier: link:../../../lina-vben/apps/web-antd/node_modules/ant-design-vue
         version: link:../../../lina-vben/apps/web-antd/node_modules/ant-design-vue
@@ -26,6 +35,9 @@ importers:
       vue:
         specifier: link:../../../lina-vben/apps/web-antd/node_modules/vue
         version: link:../../../lina-vben/apps/web-antd/node_modules/vue
+      vue-router:
+        specifier: link:../../../lina-vben/apps/web-antd/node_modules/vue-router
+        version: link:../../../lina-vben/apps/web-antd/node_modules/vue-router
     devDependencies:
       '@types/three':
         specifier: 0.187.0

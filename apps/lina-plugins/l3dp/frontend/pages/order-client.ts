@@ -58,6 +58,8 @@ export interface Order {
   estimatedWeightG: string;
   processCodes: string[];
   materialNames: string[];
+  hasUnread: boolean;
+  customerActivityVersion: number;
 }
 export interface OrderItem {
   id: number;
@@ -105,7 +107,8 @@ export interface OrderPage {
   items: Order[];
   total: number;
   filteredTotal: number;
-  statusCounts: Array<{ status: string; count: number }>;
+  statusCounts: Array<{ status: string; count: number; hasUnread: boolean }>;
+  hasUnread?: boolean;
 }
 export const listOrders = (merchant: boolean, params: OrderQuery) =>
   requestClient.get<OrderPage>(
@@ -133,6 +136,24 @@ export async function exportOrders(params: OrderQuery) {
 export const getOrder = (merchant: boolean, id: number, signal?: AbortSignal) =>
   requestClient.get<OrderDetail>(
     printingApi(`${merchant ? "shop" : "platform"}/orders/${id}`),
+    { signal, silentErrorMessage: true },
+  );
+// The summary is global to the current server-owned role/shop scope, independent of list filters.
+export const getUnreadOrders = (merchant: boolean, signal?: AbortSignal) =>
+  requestClient.get<{ hasUnread: boolean }>(
+    printingApi(`${merchant ? "shop" : "platform"}/orders/unread`),
+    { signal, silentErrorMessage: true },
+  );
+// Acknowledge only the activity version actually displayed; later customer events remain unread on the server.
+export const markOrderRead = (
+  merchant: boolean,
+  id: number,
+  activityVersion: number,
+  signal?: AbortSignal,
+) =>
+  requestClient.put(
+    printingApi(`${merchant ? "shop" : "platform"}/orders/${id}/read`),
+    { activityVersion },
     { signal, silentErrorMessage: true },
   );
 export const reviewOrder = (order: Order, approved: boolean, note: string) =>

@@ -2,11 +2,21 @@
 import "../dialog.css";
 import type { Order, OrderDetail, OrderItem } from "../order-client";
 
-import { computed, onBeforeUnmount, ref } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import { useAccessStore, useUserStore } from "@vben/stores";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import {
   Alert,
+  Badge,
   Button,
   Card,
   Descriptions,
@@ -27,6 +37,7 @@ import {
   completeOrder,
   downloadOrderModel,
   getOrder,
+  markOrderRead,
   progressOrder,
 } from "../order-client";
 import OrderShipment from "./order-shipment.vue";
@@ -34,13 +45,19 @@ import OrderReviewModal from "./order-review-modal.vue";
 import OrderFactoryModal from "./order-factory-modal.vue";
 import OrderRefund from "./order-refund.vue";
 
-const emit = defineEmits<{ reload: [] }>();
+const emit = defineEmits<{ reload: []; read: [] }>();
 const { hasAccessByCodes } = useAccess();
+const access = useAccessStore();
+const user = useUserStore();
 const detail = ref<OrderDetail | null>(null);
 const merchant = ref(false);
 const saving = ref(false);
 const downloading = ref(0);
 const loadError = ref("");
+const acknowledgementError = ref("");
+const acknowledging = ref(false);
+let modalOpened = false;
+let acknowledgementController: AbortController | undefined;
 let activeOrderId = 0;
 let viewGeneration = 0;
 let readSequence = 0;
@@ -53,12 +70,28 @@ function closeView() {
   viewGeneration++;
   readSequence++;
   readController?.abort();
+  acknowledgementController?.abort();
+  acknowledgementController = undefined;
+  acknowledging.value = false;
+  acknowledgementError.value = "";
+  modalOpened = false;
   detail.value = null;
   loadError.value = "";
   saving.value = false;
   downloading.value = 0;
 }
-onBeforeUnmount(closeView);
+function visibleDetail() {
+  if (!document.hidden) void acknowledgeDisplayed();
+}
+onMounted(() => document.addEventListener("visibilitychange", visibleDetail));
+onBeforeUnmount(() => {
+  closeView();
+  document.removeEventListener("visibilitychange", visibleDetail);
+});
+onDeactivated(closeView);
+watch(() => [access.accessToken, user.userInfo?.userId], closeView, {
+  flush: "sync",
+});
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const eventTypes = ref<Array<{ value: string; label: string }>>([]);
 const hasOrderActions = computed(() => {
@@ -138,6 +171,10 @@ const [Items, itemsApi] = useVbenVxeGrid({
 const [Modal, modalApi] = useVbenModal({
   title: "打印订单详情",
   showConfirmButton: false,
+  onOpened: async () => {
+    modalOpened = true;
+    await acknowledgeDisplayed();
+  },
   onOpenChange: async (open: boolean) => {
     closeView();
     // Connected child modals expose close only after their lazy instances have mounted.
@@ -171,6 +208,10 @@ async function refresh(id = activeOrderId, generation = viewGeneration) {
   if (!id || !current(id, generation)) return;
   const sequence = ++readSequence;
   readController?.abort();
+  acknowledgementController?.abort();
+  acknowledgementController = undefined;
+  acknowledging.value = false;
+  acknowledgementError.value = "";
   const controller = new AbortController();
   readController = controller;
   loadError.value = "";
@@ -183,6 +224,10 @@ async function refresh(id = activeOrderId, generation = viewGeneration) {
     }
     detail.value = result;
     itemsApi.setGridOptions({ data: result.items });
+    modalApi.setState({ loading: false });
+    await nextTick();
+    if (current(id, generation) && sequence === readSequence)
+      await acknowledgeDisplayed();
   } catch {
     if (
       current(id, generation) &&
@@ -192,6 +237,67 @@ async function refresh(id = activeOrderId, generation = viewGeneration) {
       loadError.value = "订单详情读取失败，请刷新后重试";
   } finally {
     if (readController === controller) readController = undefined;
+  }
+}
+// The displayed response owns this acknowledgement version; no later list/summary lookup is allowed to replace it.
+async function acknowledgeDisplayed() {
+  const displayed = detail.value;
+  if (
+    !displayed ||
+    !modalOpened ||
+    document.hidden ||
+    !displayed.order.hasUnread ||
+    acknowledging.value
+  )
+    return;
+  const id = displayed.order.id,
+    generation = viewGeneration,
+    sequence = readSequence,
+    activityVersion = displayed.order.customerActivityVersion;
+  if (
+    !current(id, generation) ||
+    !Number.isSafeInteger(activityVersion) ||
+    activityVersion < 1
+  )
+    return;
+  await nextTick();
+  if (
+    !modalOpened ||
+    document.hidden ||
+    acknowledging.value ||
+    !current(id, generation) ||
+    sequence !== readSequence ||
+    detail.value !== displayed
+  )
+    return;
+  const controller = new AbortController();
+  acknowledgementController?.abort();
+  acknowledgementController = controller;
+  acknowledging.value = true;
+  acknowledgementError.value = "";
+  try {
+    await markOrderRead(merchant.value, id, activityVersion, controller.signal);
+    if (
+      !current(id, generation) ||
+      sequence !== readSequence ||
+      detail.value !== displayed ||
+      controller.signal.aborted
+    )
+      return;
+    displayed.order.hasUnread = false;
+    emit("read");
+  } catch {
+    if (
+      current(id, generation) &&
+      sequence === readSequence &&
+      !controller.signal.aborted
+    )
+      acknowledgementError.value = "未读状态更新失败，可重试；订单操作不受影响";
+  } finally {
+    if (acknowledgementController === controller) {
+      acknowledgementController = undefined;
+      acknowledging.value = false;
+    }
   }
 }
 async function downloadModel(item: OrderItem) {
@@ -264,6 +370,23 @@ async function changed(id = activeOrderId) {
       class="mb-4"
     />
     <Flex v-if="detail" vertical gap="large">
+      <Alert
+        v-if="acknowledgementError"
+        :message="acknowledgementError"
+        type="warning"
+        show-icon
+        data-testid="l3dp-order-read-error"
+      >
+        <template #action
+          ><Button
+            size="small"
+            :loading="acknowledging"
+            data-testid="l3dp-order-read-retry"
+            @click="acknowledgeDisplayed"
+            >重试标为已读</Button
+          ></template
+        >
+      </Alert>
       <div class="flex flex-wrap items-start justify-between gap-5">
         <div class="min-w-0">
           <div class="mb-2 flex flex-wrap items-center gap-3">
@@ -279,7 +402,14 @@ async function changed(id = activeOrderId) {
           <h2
             class="l3dp-dialog-record m-0 text-[24px] font-semibold leading-8"
           >
-            {{ detail.order.orderNo }}
+            <Badge :dot="detail.order.hasUnread" :offset="[8, 0]"
+              ><span
+                :aria-label="
+                  detail.order.hasUnread ? '此订单有未读客户动态' : undefined
+                "
+                >{{ detail.order.orderNo }}</span
+              ></Badge
+            >
           </h2>
           <div
             class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground"

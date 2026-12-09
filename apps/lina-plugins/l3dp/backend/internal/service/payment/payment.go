@@ -10,6 +10,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 )
 
 // Config defines deployment-owned trusted proxies; merchant credentials belong to the protocol owner.
@@ -66,7 +67,8 @@ type Service interface {
 	Get(context.Context, string) (Payment, error)
 	// Close queries then closes the current owned unpaid attempt; canonical absence retires only a never-acknowledged attempt, while uncertainty and receipts prevent cancellation.
 	Close(context.Context, int64) error
-	// ApplyPayment accepts only a result already authenticated by the integration verifier or query client.
+	// ApplyPayment accepts only a result already authenticated by integration; each new successful receipt
+	// records customer activity in the same transaction, while already-applied receipts remain idempotent.
 	ApplyPayment(context.Context, integration.PaymentResult) error
 	// ApplyRefund accepts only a verified original full-refund result and atomically completes the commercial refund.
 	ApplyRefund(context.Context, integration.RefundResult) error
@@ -74,19 +76,20 @@ type Service interface {
 	ProcessPending(context.Context, int) error
 }
 
-// serviceImpl shares startup authorization and protocol clients; it owns neither identity storage nor credentials.
+// serviceImpl shares startup authorization, protocol and transactional activity owners; it owns neither identity storage nor credentials.
 type serviceImpl struct {
 	access         access.Service
 	remote         integration.Service
+	activity       orderactivity.Service
 	trustedProxies []netip.Prefix
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New validates all startup dependencies while allowing deployment credentials to remain absent until call time.
-func New(a access.Service, r integration.Service, c Config) (Service, error) {
-	if a == nil || r == nil {
-		return nil, gerror.New("payment requires access and the shared protocol client")
+func New(a access.Service, r integration.Service, activity orderactivity.Service, c Config) (Service, error) {
+	if a == nil || r == nil || activity == nil {
+		return nil, gerror.New("payment requires access, the shared protocol client and order activity")
 	}
 	var trusted []netip.Prefix
 	for _, raw := range c.TrustedProxyCIDRs {
@@ -96,7 +99,7 @@ func New(a access.Service, r integration.Service, c Config) (Service, error) {
 		}
 		trusted = append(trusted, prefix.Masked())
 	}
-	return &serviceImpl{access: a, remote: r, trustedProxies: trusted}, nil
+	return &serviceImpl{access: a, remote: r, activity: activity, trustedProxies: trusted}, nil
 }
 
 // utcNow is kept explicit at each business fact boundary.

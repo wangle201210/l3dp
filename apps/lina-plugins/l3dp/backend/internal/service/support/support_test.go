@@ -23,6 +23,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 )
 
 // testContext uses the published host context projection without reaching into host internals.
@@ -70,6 +71,16 @@ func identity(ctx context.Context, id int, permissions ...string) context.Contex
 	return bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: id, DataScope: 1, Permissions: permissions})
 }
 
+// failingActivity proves business writes and an already incremented activity roll back together.
+type failingActivity struct{ orderactivity.Service }
+
+func (a failingActivity) Record(ctx context.Context, id int64) error {
+	if err := a.Service.Record(ctx, id); err != nil {
+		return err
+	}
+	return domain.Unavailable(nil)
+}
+
 // TestSupportLifecycle verifies consultation, after-sales, assignment, pagination, idempotency and immutable evaluations.
 func TestSupportLifecycle(t *testing.T) {
 	link := os.Getenv("L3DP_TEST_DATABASE")
@@ -89,7 +100,10 @@ func TestSupportLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, testUsers{})
+	if _, err := New(actor, testUsers{}, nil); err == nil {
+		t.Fatal("missing activity dependency was accepted")
+	}
+	svc, err := New(actor, testUsers{}, orderactivity.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +139,16 @@ func TestSupportLifecycle(t *testing.T) {
 			}
 			ownedOrder := completedOrder(cid, "support-owned-order")
 			otherOrder := completedOrder(otherID, "support-other-order")
+			assertActivity := func(id, want int64) {
+				t.Helper()
+				var row *entity.Order
+				if err := dao.Order.Ctx(ctx).Where(do.Order{Id: id}).Scan(&row); err != nil || row == nil {
+					t.Fatalf("read order activity: %+v %v", row, err)
+				}
+				if row.CustomerActivityVersion != want || row.Version != 0 {
+					t.Fatalf("support activity changed commercial version or wrong unread version: %+v want=%d", row, want)
+				}
+			}
 			pendingOrder, err := dao.Order.Ctx(ctx).Data(do.Order{OrderNo: "support-pending", CustomerId: cid, ReceiverSnapshot: "{}", GoodsAmountFen: 10000, TotalAmountFen: 10000, IdempotencyKey: "support-pending", RequestHash: strings.Repeat("b", 64)}).InsertAndGetId()
 			if err != nil {
 				t.Fatal(err)
@@ -147,8 +171,47 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: otherOrder, Title: "他人订单", MessageInput: first}); err == nil {
 				t.Fatal("cross-customer after-sales accepted")
 			}
-			if _, err = svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: first}); err != nil {
+			assertActivity(ownedOrder, 0)
+			assertActivity(otherOrder, 0)
+			linkedTicket, err := svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: first})
+			if err != nil {
 				t.Fatal(err)
+			}
+			assertActivity(ownedOrder, 1)
+			linkedMessage := MessageInput{Content: "关联订单的客户补充", ClientMessageKey: "linked-new"}
+			linkedID, err := svc.CustomerSend(customer, linkedTicket, linkedMessage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if retry, err := svc.CustomerSend(customer, linkedTicket, linkedMessage); err != nil || retry != linkedID {
+				t.Fatalf("linked message replay changed identity: %d %v", retry, err)
+			}
+			if _, err := svc.CustomerSend(other, linkedTicket, linkedMessage); err == nil {
+				t.Fatal("foreign linked message accepted")
+			}
+			if _, err := svc.PlatformSend(operator, linkedTicket, MessageInput{Content: "平台回复不是客户活动", ClientMessageKey: "operator-linked"}); err != nil {
+				t.Fatal(err)
+			}
+			assertActivity(ownedOrder, 2)
+			broken, err := New(actor, testUsers{}, failingActivity{Service: orderactivity.New()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := broken.CustomerSend(customer, linkedTicket, MessageInput{Content: "必须回滚", ClientMessageKey: "rollback-send"}); err == nil {
+				t.Fatal("activity failure did not reject message")
+			}
+			if _, err := broken.Create(customer, CreateInput{Kind: Consultation, OrderID: ownedOrder, Title: "必须整体回滚", MessageInput: first}); err == nil {
+				t.Fatal("activity failure did not reject initial ticket")
+			}
+			if _, err := broken.Review(customer, ownedOrder, ReviewInput{Score: 4, Content: "必须回滚"}); err == nil {
+				t.Fatal("activity failure did not reject review")
+			}
+			assertActivity(ownedOrder, 2)
+			if count, err := dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{TicketId: linkedTicket}).Count(); err != nil || count != 3 {
+				t.Fatalf("failed customer activity left a message: %d %v", count, err)
+			}
+			if count, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{OrderId: ownedOrder}).Count(); err != nil || count != 0 {
+				t.Fatalf("failed customer activity left a review: %d %v", count, err)
 			}
 			// The platform filter uses the visible commercial number, never an internal ID the page no longer shows.
 			byNumber, err := svc.PlatformTickets(operator, Query{Page: 1, PageSize: 20, OrderNo: "support-owned-order"})
@@ -222,6 +285,7 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.CustomerSend(customer, ticket, MessageInput{Content: " \t\n", ClientMessageKey: "empty-text"}); err == nil {
 				t.Fatal("blank message accepted")
 			}
+			assertActivity(ownedOrder, 2)
 			operatorMessage, err := svc.PlatformSend(operator, ticket, MessageInput{Content: "客服答复", ClientMessageKey: "same-key"})
 			if err != nil || operatorMessage == mid {
 				t.Fatalf("sender keys collided %d %v", operatorMessage, err)
@@ -336,6 +400,8 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.Review(customer, ownedOrder, ReviewInput{Score: 1, Content: "另一个评价"}); err == nil {
 				t.Fatal("customer original review overwritten")
 			}
+			assertActivity(ownedOrder, 3)
+			assertActivity(otherOrder, 0)
 			hidden := Hidden
 			if err = svc.Moderate(customer, review, ModerateInput{Visibility: &hidden}); err == nil {
 				t.Fatal("customer moderated a review")
@@ -343,6 +409,7 @@ func TestSupportLifecycle(t *testing.T) {
 			if err = svc.Moderate(operator, review, ModerateInput{Visibility: &hidden, Reply: pointer("已联系客户处理")}); err != nil {
 				t.Fatal(err)
 			}
+			assertActivity(ownedOrder, 3)
 			if unmatched, err := svc.Reviews(operator, ReviewQuery{Page: 1, PageSize: 20, OrderNo: "support-no-such-order"}); err != nil || unmatched.Total != 0 {
 				t.Fatalf("unknown order number matched reviews: %+v %v", unmatched, err)
 			}
