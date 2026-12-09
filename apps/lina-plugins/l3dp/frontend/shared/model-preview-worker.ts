@@ -20,6 +20,7 @@ worker.onmessage = async ({ data }) => {
     const transfer = geometry.meshes.flatMap((mesh) => [
       mesh.positions.buffer,
       ...(mesh.indices ? [mesh.indices.buffer] : []),
+      ...(mesh.normals ? [mesh.normals.buffer] : []),
     ]) as ArrayBuffer[];
     // Include source notice URLs as metadata so both client builds emit the unmodified license resources.
     const notices = data.file.format === "stl" ? [] : assets.notices;

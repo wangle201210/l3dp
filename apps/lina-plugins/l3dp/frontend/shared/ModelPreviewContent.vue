@@ -2,14 +2,39 @@
 import type { PreviewFile, PreviewModel } from "./model-preview-file";
 import { maxPreviewMiB } from "./model-preview-file";
 import type { PreviewViewer } from "./model-preview";
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Alert, Button, Flex, Spin, theme } from "ant-design-vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import {
+  Alert,
+  Button,
+  Divider,
+  Flex,
+  Popover,
+  Spin,
+  Tooltip,
+  Typography,
+  theme,
+} from "ant-design-vue";
+import {
+  HomeOutlined,
+  PauseOutlined,
+  QuestionCircleOutlined,
+  ReloadOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined,
+} from "@ant-design/icons-vue";
 
 const props = defineProps<{
   model: PreviewModel | null;
   load: (id: number, signal: AbortSignal) => Promise<PreviewFile>;
 }>();
 const { token } = theme.useToken();
+const filename = computed(
+  () =>
+    props.model?.name ||
+    (props.model
+      ? `模型 #${props.model.id}.${props.model.extension}`
+      : "模型预览"),
+);
 const stage = ref<HTMLElement>();
 const loading = ref(false),
   error = ref(""),
@@ -100,63 +125,206 @@ onBeforeUnmount(dispose);
 </script>
 
 <template>
-  <Flex vertical gap="middle">
-    <Alert
-      type="info"
-      show-icon
-      :message="`网页预览支持单文件${maxPreviewMiB}MiB以内，仅供核对外形；打印文件和报价不受影响。`"
-    />
-    <Alert v-if="error" :message="error" type="error" show-icon />
-    <Spin :spinning="loading" tip="正在加载真实模型…">
+  <Flex vertical class="model-preview-content">
+    <div class="model-preview-viewport">
       <div
         ref="stage"
         class="model-preview-stage"
-        :style="{
-          background: token.colorFillAlter,
-          borderColor: token.colorBorderSecondary,
-        }"
         data-testid="l3dp-model-preview-stage"
       />
-    </Spin>
-    <Flex justify="space-between" align="center" gap="small" wrap="wrap">
-      <span>拖动旋转 · 滚轮或双指缩放</span>
-      <Flex gap="small" wrap="wrap">
-        <Button :disabled="!ready" @click="viewer?.zoom(0.8)">放大</Button>
-        <Button :disabled="!ready" @click="viewer?.zoom(1.25)">缩小</Button>
-        <Button :disabled="!ready" @click="viewer?.reset()">复位</Button>
-        <Button
-          :disabled="!ready"
-          :type="rotating ? 'primary' : 'default'"
-          @click="autoRotate"
-          >{{ rotating ? "暂停旋转" : "自动旋转" }}</Button
-        >
-        <Button v-if="error" @click="load">重新加载</Button>
+      <div class="model-preview-heading">
+        <Typography.Title
+          :level="4"
+          :content="filename"
+          :ellipsis="{ tooltip: filename }"
+        />
+      </div>
+      <Flex
+        v-if="loading"
+        class="model-preview-status"
+        vertical
+        align="center"
+        justify="center"
+        gap="middle"
+        role="status"
+      >
+        <Spin size="large" />
+        <Typography.Text>正在加载真实模型…</Typography.Text>
       </Flex>
-    </Flex>
-    <span v-if="model?.metrics?.dimensionsMm?.length"
-      >尺寸
-      {{ model.metrics.dimensionsMm.map(formatMeasurement).join(" × ") }}
-      mm · 体积 {{ formatMeasurement(model.metrics.volumeCm3) }} cm³</span
+      <Flex
+        v-else-if="error"
+        class="model-preview-status"
+        vertical
+        align="center"
+        justify="center"
+        gap="middle"
+      >
+        <Alert :message="error" type="error" show-icon />
+        <Button @click="load">重新加载</Button>
+      </Flex>
+      <div class="model-preview-tools-position">
+        <Flex
+          class="model-preview-tools"
+          align="center"
+          gap="small"
+          role="toolbar"
+          aria-label="模型预览操作"
+          :style="{
+            background: token.colorBgContainer,
+            boxShadow: token.boxShadowSecondary,
+          }"
+        >
+          <Tooltip title="回到原点">
+            <Button
+              type="text"
+              shape="circle"
+              size="large"
+              :disabled="!ready"
+              aria-label="回到原点"
+              @click="viewer?.reset()"
+            >
+              <template #icon><HomeOutlined /></template>
+            </Button>
+          </Tooltip>
+          <Tooltip :title="rotating ? '暂停旋转' : '自动旋转'">
+            <Button
+              :type="rotating ? 'primary' : 'text'"
+              shape="circle"
+              size="large"
+              :disabled="!ready"
+              :aria-label="rotating ? '暂停旋转' : '自动旋转'"
+              :aria-pressed="rotating"
+              @click="autoRotate"
+            >
+              <template #icon>
+                <PauseOutlined v-if="rotating" />
+                <ReloadOutlined v-else />
+              </template>
+            </Button>
+          </Tooltip>
+          <Divider type="vertical" />
+          <Tooltip title="放大">
+            <Button
+              type="text"
+              shape="circle"
+              size="large"
+              :disabled="!ready"
+              aria-label="放大"
+              @click="viewer?.zoom(0.8)"
+            >
+              <template #icon><ZoomInOutlined /></template>
+            </Button>
+          </Tooltip>
+          <Tooltip title="缩小">
+            <Button
+              type="text"
+              shape="circle"
+              size="large"
+              :disabled="!ready"
+              aria-label="缩小"
+              @click="viewer?.zoom(1.25)"
+            >
+              <template #icon><ZoomOutOutlined /></template>
+            </Button>
+          </Tooltip>
+          <Popover title="查看帮助" trigger="click" placement="topRight">
+            <template #content>
+              <Flex vertical gap="small" class="model-preview-help">
+                <Typography.Text>拖动旋转 · 滚轮或双指缩放</Typography.Text>
+                <Typography.Text type="secondary">
+                  网页预览支持单文件{{ maxPreviewMiB }}MiB以内，仅供核对外形。
+                </Typography.Text>
+                <Typography.Text type="secondary">
+                  打印文件、模型指标与报价不受预览影响。
+                </Typography.Text>
+              </Flex>
+            </template>
+            <Button
+              type="text"
+              shape="circle"
+              size="large"
+              aria-label="查看帮助"
+            >
+              <template #icon><QuestionCircleOutlined /></template>
+            </Button>
+          </Popover>
+        </Flex>
+      </div>
+    </div>
+    <Flex
+      class="model-preview-summary"
+      align="center"
+      justify="space-between"
+      gap="small"
+      wrap="wrap"
+      :style="{ background: token.colorBgContainer }"
     >
+      <Typography.Text type="secondary">仅供外形核对 · 单位 mm</Typography.Text>
+      <Typography.Text
+        v-if="model?.metrics?.dimensionsMm?.length"
+        type="secondary"
+      >
+        尺寸
+        {{ model.metrics.dimensionsMm.map(formatMeasurement).join(" × ") }} mm ·
+        体积 {{ formatMeasurement(model.metrics.volumeCm3) }} cm³
+      </Typography.Text>
+    </Flex>
   </Flex>
 </template>
 
 <style scoped>
-/* A 3D canvas needs a measurable viewport; all controls and typography keep native Ant styles. */
-.model-preview-stage {
+/* The native full-screen shell supplies the height. Only the 3D viewport and its floating overlays need local layout. */
+.model-preview-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.model-preview-viewport {
   position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  min-height: 200px;
-  max-height: 58vh;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
-  border: 1px solid;
-  border-radius: 6px;
+  background: #e3e7e7;
+}
+.model-preview-stage {
+  position: absolute;
+  inset: 0;
 }
 .model-preview-stage :deep(canvas) {
   display: block;
   width: 100%;
   height: 100%;
   touch-action: none;
+}
+.model-preview-heading {
+  position: absolute;
+  inset-block-start: 20px;
+  /* Reserve the orientation cube and its outer gutter on both sides. */
+  inset-inline: 108px;
+  text-align: center;
+}
+.model-preview-tools-position {
+  position: absolute;
+  inset-inline: 12px;
+  inset-block-end: 24px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.model-preview-tools {
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+.model-preview-status {
+  position: absolute;
+  inset: 80px 24px;
+}
+.model-preview-summary {
+  padding: 12px 20px;
+}
+.model-preview-help {
+  max-width: 260px;
 }
 </style>

@@ -7,7 +7,9 @@ import {
   Color,
   DirectionalLight,
   DoubleSide,
-  GridHelper,
+  EdgesGeometry,
+  LineBasicMaterial,
+  LineSegments,
   HemisphereLight,
   Line,
   Points,
@@ -15,13 +17,14 @@ import {
   Mesh,
   MeshStandardMaterial,
   Object3D,
-  PerspectiveCamera,
+  OrthographicCamera,
   Scene,
   Texture,
   Vector3,
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { ViewportGizmo } from "three-viewport-gizmo";
 import type { PreviewGeometry } from "./model-preview-mesh";
 
 // Dispose shared geometry/material/texture objects once, including resources created by official source loaders.
@@ -55,22 +58,69 @@ export function disposeObject(root: Object3D) {
   });
 }
 
+const maxOutlineTriangles = 120000;
+const maxOutlineSegments = 30000;
+
 // All placements and unit conversion have already been applied by the real decoder.
 export function createPreviewObject(source: PreviewGeometry): Object3D {
   const root = new Group(),
-    neutral = new MeshStandardMaterial({
-      color: new Color("#4387d9"),
-      roughness: 0.65,
-      metalness: 0.05,
-      side: DoubleSide,
-    });
+    materials = new Map<string, MeshStandardMaterial>();
+  const triangleCount = source.meshes.reduce(
+    (sum, mesh) =>
+      sum +
+      (mesh.indices ? mesh.indices.length / 3 : mesh.positions.length / 9),
+    0,
+  );
+  let outlineSegments = 0,
+    outlineMaterial: LineBasicMaterial | undefined;
   try {
     for (const mesh of source.meshes) {
       const geometry = new BufferGeometry();
       geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
       if (mesh.indices) geometry.setIndex(new BufferAttribute(mesh.indices, 1));
-      root.add(new Mesh(geometry, neutral));
-      geometry.computeVertexNormals();
+      // Preserve source shading. A common STL exporter writes only zero facet normals;
+      // use Three's ordinary fallback only when no usable source normals exist.
+      if (mesh.normals?.some((value) => value !== 0))
+        geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
+      else geometry.computeVertexNormals();
+      const key = mesh.color?.join(",") || "neutral";
+      let material = materials.get(key);
+      if (!material) {
+        const color = mesh.color
+          ? new Color().setRGB(...mesh.color)
+          : new Color("#e6e6e2");
+        material = new MeshStandardMaterial({
+          color,
+          roughness: 0.85,
+          metalness: 0,
+          side: DoubleSide,
+        });
+        materials.set(key, material);
+      }
+      const surface = new Mesh(geometry, material);
+      root.add(surface);
+      // Feature edges are generated once, never the full triangle wireframe.
+      // Large/over-budget meshes keep their original surface without blocking preview.
+      if (
+        triangleCount <= maxOutlineTriangles &&
+        outlineSegments < maxOutlineSegments
+      ) {
+        const edges = new EdgesGeometry(geometry, 30),
+          segments = edges.getAttribute("position").count / 2;
+        if (segments && outlineSegments + segments <= maxOutlineSegments) {
+          outlineMaterial ||= new LineBasicMaterial({
+            color: 0x3f4548,
+            transparent: true,
+            opacity: 0.72,
+            depthWrite: false,
+          });
+          surface.add(new LineSegments(edges, outlineMaterial));
+          outlineSegments += segments;
+          material.polygonOffset = true;
+          material.polygonOffsetFactor = 1;
+          material.polygonOffsetUnits = 1;
+        } else edges.dispose();
+      }
     }
     const bounds = new Box3().setFromObject(root),
       size = bounds.getSize(new Vector3());
@@ -83,9 +133,27 @@ export function createPreviewObject(source: PreviewGeometry): Object3D {
     return root;
   } catch (error) {
     disposeObject(root);
-    if (!root.children.length) neutral.dispose();
+    if (!root.children.length)
+      for (const material of materials.values()) material.dispose();
     throw error;
   }
+}
+
+// A sphere bound fits every orientation, including thin/long models and portrait viewports.
+// Frustum changes preserve the user's independent zoom level.
+export function fitPreviewCamera(
+  camera: OrthographicCamera,
+  size: Vector3,
+  aspect: number,
+) {
+  const radius = size.length() / 2;
+  // Leave room around the fitted model for the title and floating viewer controls.
+  const halfHeight = (radius * 1.35) / Math.min(1, aspect);
+  camera.left = -halfHeight * aspect;
+  camera.right = halfHeight * aspect;
+  camera.top = halfHeight;
+  camera.bottom = -halfHeight;
+  camera.updateProjectionMatrix();
 }
 
 export interface PreviewViewer {
@@ -103,7 +171,7 @@ export function createPreviewViewer(
   const model = createPreviewObject(geometry);
   let renderer: WebGLRenderer;
   try {
-    renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    renderer = new WebGLRenderer({ antialias: true });
   } catch {
     disposeObject(model);
     throw new Error("当前浏览器暂不支持3D预览，请更换浏览器后重试。");
@@ -111,80 +179,157 @@ export function createPreviewViewer(
   const scene = new Scene(),
     bounds = new Box3().setFromObject(model),
     size = bounds.getSize(new Vector3()),
-    center = bounds.getCenter(new Vector3());
-  const extent = Math.max(size.x, size.y, size.z);
+    center = bounds.getCenter(new Vector3()),
+    radius = size.length() / 2;
   model.position.sub(center);
-  scene.add(model);
-  scene.add(new HemisphereLight(0xffffff, 0x7d91aa, 2.5));
-  const light = new DirectionalLight(0xffffff, 3);
-  light.position.set(extent * 2, -extent, extent * 3);
-  scene.add(light);
-  const grid = new GridHelper(extent * 2, 10, 0xa6b6cd, 0xd4dfec);
-  grid.rotation.x = Math.PI / 2;
-  grid.position.z = -size.z / 2 - extent * 0.01;
-  scene.add(grid);
-  const camera = new PerspectiveCamera(
-    45,
-    1,
-    Math.max(extent / 1000, 0.00001),
-    extent * 100,
+  // The source and metrics remain Z-up. Only this display parent maps them into
+  // Three's conventional Y-up frame, which the official orientation cube supports.
+  const display = new Group();
+  display.rotation.x = -Math.PI / 2;
+  display.add(model);
+  scene.add(display);
+  scene.add(new HemisphereLight(0xffffff, 0xa7acaf, 2));
+  const key = new DirectionalLight(0xffffff, 2.2);
+  key.position.set(radius * 3, radius * 4, radius * 3);
+  const fill = new DirectionalLight(0xffffff, 0.8);
+  fill.position.set(-radius * 3, radius, -radius * 2);
+  scene.add(key, fill);
+  const camera = new OrthographicCamera(
+    -radius,
+    radius,
+    radius,
+    -radius,
+    radius / 1000,
+    radius * 20,
   );
-  camera.up.set(0, 0, 1);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
-  controls.minDistance = extent * 0.15;
-  controls.maxDistance = extent * 20;
+  controls.minZoom = 0.1;
+  controls.maxZoom = 20;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setClearColor(0, 0);
+  renderer.setClearColor(0xe3e7e7, 1);
   renderer.domElement.setAttribute(
     "aria-label",
     "模型3D预览，可拖动旋转、滚轮或双指缩放",
   );
   renderer.domElement.setAttribute("role", "img");
   container.appendChild(renderer.domElement);
+  const gizmo = new ViewportGizmo(camera, renderer, {
+    container,
+    type: "cube",
+    placement: "top-right",
+    size: 88,
+    animated: true,
+    speed: 1.4,
+    font: {
+      family: '"Microsoft YaHei", "PingFang SC", sans-serif',
+      weight: 500,
+    },
+    x: {
+      label: "右",
+      color: "#fafbfc",
+      labelColor: "#657079",
+      hover: { color: "#dce9f4" },
+    },
+    nx: {
+      label: "左",
+      color: "#fafbfc",
+      labelColor: "#657079",
+      hover: { color: "#dce9f4" },
+    },
+    y: {
+      label: "上",
+      color: "#fafbfc",
+      labelColor: "#657079",
+      hover: { color: "#dce9f4" },
+    },
+    ny: {
+      label: "下",
+      color: "#fafbfc",
+      labelColor: "#657079",
+      hover: { color: "#dce9f4" },
+    },
+    z: {
+      label: "前",
+      color: "#fafbfc",
+      labelColor: "#657079",
+      hover: { color: "#dce9f4" },
+    },
+    nz: {
+      label: "后",
+      color: "#fafbfc",
+      labelColor: "#657079",
+      hover: { color: "#dce9f4" },
+    },
+    background: {
+      color: "#f6f7f8",
+      opacity: 1,
+      hover: { color: "#f6f7f8", opacity: 1 },
+    },
+    corners: { color: "#ffffff", hover: { color: "#dce9f4" } },
+    edges: {
+      color: "#ffffff",
+      opacity: 0.55,
+      hover: { color: "#dce9f4", opacity: 1 },
+    },
+  });
+  gizmo.attachControls(controls);
   let frame = 0,
     disposed = false,
     rotating = false,
     lastTime = 0;
-  const render = () => {
-    if (!disposed) renderer.render(scene, camera);
+  const schedule = () => {
+    if (!frame && !disposed && !document.hidden)
+      frame = requestAnimationFrame(animate);
+  };
+  const animate = (time: number) => {
+    frame = 0;
+    if (disposed || document.hidden) return;
+    if (rotating && !gizmo.animating)
+      controls.update(lastTime ? Math.min((time - lastTime) / 1000, 0.1) : 0);
+    lastTime = time;
+    renderer.render(scene, camera);
+    gizmo.render();
+    if (rotating) schedule();
   };
   const resize = () => {
     const width = Math.max(container.clientWidth, 1),
       height = Math.max(container.clientHeight, 1);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    fitPreviewCamera(camera, size, width / height);
     renderer.setSize(width, height, false);
-    render();
+    gizmo.update(false);
+    schedule();
   };
   const reset = () => {
-    const distance =
-      (extent / (2 * Math.tan((camera.fov * Math.PI) / 360))) *
-      1.6 *
-      Math.max(1, 1 / camera.aspect);
-    camera.position.set(distance * 0.7, -distance, distance * 0.65);
-    controls.target.set(0, 0, 0);
-    controls.update();
-    render();
-  };
-  const animate = (time: number) => {
-    if (disposed || !rotating || document.hidden) {
-      frame = 0;
-      return;
+    // Finish any in-flight cube transition through its public animation option,
+    // so a later animation frame cannot overwrite the requested home view.
+    if (gizmo.animating) {
+      const animated = gizmo.animated;
+      gizmo.animated = false;
+      gizmo.render();
+      gizmo.animated = animated;
     }
-    controls.update(lastTime ? Math.min((time - lastTime) / 1000, 0.1) : 0);
-    lastTime = time;
-    frame = requestAnimationFrame(animate);
+    camera.zoom = 1;
+    camera.position.set(radius * 3, radius * 2.4, radius * 3);
+    controls.target.set(0, 0, 0);
+    fitPreviewCamera(
+      camera,
+      size,
+      Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1),
+    );
+    controls.update();
+    gizmo.update(false);
+    schedule();
   };
   const resume = () => {
     if (document.hidden) {
       cancelAnimationFrame(frame);
       frame = 0;
       lastTime = 0;
-    } else if (rotating && !frame && !disposed)
-      frame = requestAnimationFrame(animate);
+    } else schedule();
   };
-  controls.addEventListener("change", render);
+  controls.addEventListener("change", schedule);
+  gizmo.addEventListener("change", schedule);
   document.addEventListener("visibilitychange", resume);
   const observer = new ResizeObserver(resize);
   observer.observe(container);
@@ -193,34 +338,33 @@ export function createPreviewViewer(
   return {
     reset,
     zoom(factor) {
-      const offset = camera.position.clone().sub(controls.target),
-        distance = offset.length();
-      offset.setLength(
-        Math.min(
-          controls.maxDistance,
-          Math.max(controls.minDistance, distance * factor),
-        ),
+      camera.zoom = Math.min(
+        controls.maxZoom,
+        Math.max(controls.minZoom, camera.zoom / factor),
       );
-      camera.position.copy(controls.target).add(offset);
+      camera.updateProjectionMatrix();
       controls.update();
-      render();
+      schedule();
     },
     autoRotate(enabled) {
       rotating = enabled;
       controls.autoRotate = enabled;
-      if (!enabled) {
-        cancelAnimationFrame(frame);
-        frame = 0;
-        lastTime = 0;
-      } else resume();
+      lastTime = 0;
+      schedule();
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
-      controls.removeEventListener("change", render);
-      controls.dispose();
       document.removeEventListener("visibilitychange", resume);
+      controls.removeEventListener("change", schedule);
+      gizmo.removeEventListener("change", schedule);
+      gizmo.enabled = false;
+      disposeObject(gizmo);
+      gizmo.clear();
+      gizmo.dispose();
+      controls.dispose();
       disposeObject(scene);
       renderer.dispose();
       renderer.forceContextLoss();

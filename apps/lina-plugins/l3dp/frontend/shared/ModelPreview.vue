@@ -1,31 +1,30 @@
 <script setup lang="ts">
-// H5 uses the native Ant shell; both clients share one real rendering/lifecycle component.
+// The native full-height H5 drawer gives the model a usable viewport without manual height calculations.
 import type { PreviewFile, PreviewModel } from "./model-preview-file";
-import { computed } from "vue";
-import { Modal } from "ant-design-vue";
+import { Drawer } from "ant-design-vue";
 import ModelPreviewContent from "./ModelPreviewContent.vue";
-const props = defineProps<{
+defineProps<{
   model: PreviewModel | null;
   load: (id: number, signal: AbortSignal) => Promise<PreviewFile>;
 }>();
 const emit = defineEmits<{ close: [] }>();
-const title = computed(
-  () =>
-    props.model?.name ||
-    (props.model
-      ? `模型 #${props.model.id}.${props.model.extension}`
-      : "模型预览"),
-);
 </script>
 <template>
-  <Modal
+  <Drawer
     :open="!!model"
-    :title="title"
-    :footer="null"
-    :width="960"
-    @cancel="emit('close')"
+    title="速立印 · 3D预览"
+    placement="bottom"
+    height="100%"
+    destroy-on-close
+    :body-style="{
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden',
+      padding: 0,
+    }"
+    @close="emit('close')"
     data-testid="l3dp-model-preview"
   >
     <ModelPreviewContent :model="model" :load="load" />
-  </Modal>
+  </Drawer>
 </template>

@@ -67,7 +67,7 @@ async function rendering(t) {
     source = source.replace(
       /from "(three[^\"]*)"/g,
       (_, specifier) =>
-        `from "${pathToFileURL(specifier === "three" ? join(dirname(frontend.resolve("three")), "three.module.js") : frontend.resolve(specifier)).href}"`,
+        `from "${pathToFileURL(specifier === "three" ? join(dirname(frontend.resolve("three")), "three.module.js") : specifier === "three-viewport-gizmo" ? join(dirname(frontend.resolve(specifier)), "three-viewport-gizmo.js") : frontend.resolve(specifier)).href}"`,
     );
     writeFileSync(join(target, `${name}.mjs`), source);
   }
@@ -156,8 +156,13 @@ test("binary and ASCII STL show the actual mesh dimensions rather than a placeho
     assert.deepEqual(size.toArray(), [7, 11, 13]);
     let triangles = 0;
     object.traverse((entry) => {
-      if (entry.isMesh)
+      if (entry.isMesh) {
         triangles += entry.geometry.attributes.position.count / 3;
+        assert.ok(
+          entry.geometry.attributes.normal.array.some((value) => value !== 0),
+          "zero facet normals use the ordinary Three normal fallback",
+        );
+      }
     });
     assert.equal(triangles, 4);
     renderer.disposeObject(object);
@@ -230,6 +235,7 @@ test("real npm OCCT reads STEP/STP millimetres, centimetres and placed assembly 
     ],
     ["step", assembly, [5080, 2209.8, 3810], 18],
   ]) {
+    let original;
     const geometry = await renderer.decodePreview(
       {
         format,
@@ -238,13 +244,33 @@ test("real npm OCCT reads STEP/STP millimetres, centimetres and placed assembly 
           data.byteOffset + data.byteLength,
         ),
       },
-      async () => cad,
+      async () => ({
+        ReadStepFile(...args) {
+          original = cad.ReadStepFile(...args);
+          return original;
+        },
+      }),
     );
     assert.equal(geometry.meshes.length, groups);
-    for (const mesh of geometry.meshes) {
+    for (const [i, mesh] of geometry.meshes.entries()) {
       assert.ok(mesh.positions instanceof Float32Array);
       assert.ok(mesh.indices instanceof Uint32Array);
+      assert.ok(mesh.normals instanceof Float32Array);
+      assert.deepEqual(
+        mesh.positions,
+        new Float32Array(original.meshes[i].attributes.position.array),
+      );
+      assert.deepEqual(
+        mesh.indices,
+        new Uint32Array(original.meshes[i].index.array),
+      );
+      assert.deepEqual(
+        mesh.normals,
+        new Float32Array(original.meshes[i].attributes.normal.array),
+      );
+      assert.deepEqual(mesh.color, original.meshes[i].color);
     }
+    if (groups === 18) assert.ok(geometry.meshes.some((mesh) => mesh.color));
     const object = renderer.createPreviewObject(geometry);
     const size = new renderer.three.Box3()
       .setFromObject(object)
@@ -255,6 +281,45 @@ test("real npm OCCT reads STEP/STP millimetres, centimetres and placed assembly 
     );
     renderer.disposeObject(object);
   }
+  // This public single-material STEP uses an actual mid-gray COLOUR_RGB surface,
+  // unlike assembly files that also carry unused color palette records.
+  const colored = readFileSync(
+    frontend.resolve("occt-import-js/test/testfiles/cube-units/cube-mm.step"),
+  );
+  const gray = colored
+    .toString("ascii")
+    .match(/COLOUR_RGB\('',([\d.Ee+-]+),([\d.Ee+-]+),([\d.Ee+-]+)\)/);
+  assert.ok(gray);
+  const expectedHex = gray
+    .slice(1)
+    .map((value) =>
+      Math.round(Number(value) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
+  const coloredGeometry = await renderer.decodePreview(
+    {
+      format: "step",
+      data: colored.buffer.slice(
+        colored.byteOffset,
+        colored.byteOffset + colored.byteLength,
+      ),
+    },
+    async () => cad,
+  );
+  const coloredObject = renderer.createPreviewObject(coloredGeometry);
+  try {
+    assert.equal(
+      coloredObject.children
+        .find((entry) => entry.isMesh)
+        .material.color.getHexString(),
+      expectedHex,
+      "OCCT linear RGB must reproduce source STEP sRGB without a second gamma conversion",
+    );
+  } finally {
+    renderer.disposeObject(coloredObject);
+  }
   await assert.rejects(
     renderer.decodePreview(
       { format: "step", data: new TextEncoder().encode("not STEP").buffer },
@@ -262,6 +327,201 @@ test("real npm OCCT reads STEP/STP millimetres, centimetres and placed assembly 
     ),
     /真实几何/,
   );
+});
+
+test("source colors and normals remain bounded display attributes without changing geometry", async (t) => {
+  const renderer = await rendering(t);
+  const source = {
+    positions: [0, 0, 0, 7, 0, 0, 0, 11, 0],
+    indices: [0, 1, 2],
+    normals: [1, 0, 0, 1, 0, 0, 1, 0, 0],
+    color: [0.25, 0.5, 0.75],
+  };
+  const packed = renderer.packPreviewMeshes([source], "step").meshes[0];
+  assert.deepEqual(Array.from(packed.positions), source.positions);
+  assert.deepEqual(Array.from(packed.indices), source.indices);
+  assert.deepEqual(Array.from(packed.normals), source.normals);
+  assert.deepEqual(packed.color, source.color);
+  assert.notEqual(packed.color, source.color);
+  const geometryOnly = renderer.packPreviewMeshes(
+    [{ positions: source.positions }],
+    "stl",
+  ).meshes[0];
+  assert.equal(geometryOnly.normals, undefined);
+  assert.equal(geometryOnly.color, undefined);
+  for (const normals of [
+    [],
+    source.normals.slice(1),
+    { ...source.normals, length: 100000000 },
+    [NaN, ...source.normals.slice(1)],
+    [Infinity, ...source.normals.slice(1)],
+    [1e100, ...source.normals.slice(1)],
+  ])
+    assert.throws(
+      () => renderer.packPreviewMeshes([{ ...source, normals }], "step"),
+      /不完整/,
+    );
+  for (const color of [
+    [1, 0],
+    [0, 0, 0, 0],
+    [-0.01, 0, 0],
+    [1.01, 0, 0],
+    [NaN, 0, 0],
+    [Infinity, 0, 0],
+  ])
+    assert.throws(
+      () => renderer.packPreviewMeshes([{ ...source, color }], "step"),
+      /不完整/,
+    );
+});
+
+test("viewer preserves supplied source normals and mesh color while geometry stays unchanged", async (t) => {
+  const renderer = await rendering(t);
+  const packed = renderer.packPreviewMeshes(
+    [
+      {
+        positions: [0, 0, 0, 7, 0, 0, 0, 11, 0],
+        indices: [0, 1, 2],
+        // A distinct source normal catches accidental smoothing or recomputation by the renderer.
+        normals: [1, 0, 0, 1, 0, 0, 1, 0, 0],
+        color: [0.25, 0.5, 0.75],
+      },
+      { positions: [0, 0, 1, 7, 0, 1, 0, 11, 1] },
+    ],
+    "step",
+  );
+  const object = renderer.createPreviewObject(packed);
+  try {
+    const meshes = object.children.filter((entry) => entry.isMesh);
+    assert.equal(meshes.length, 2);
+    assert.deepEqual(
+      meshes[0].geometry.getAttribute("position").array,
+      packed.meshes[0].positions,
+    );
+    assert.deepEqual(meshes[0].geometry.index.array, packed.meshes[0].indices);
+    assert.deepEqual(
+      meshes[0].geometry.getAttribute("normal").array,
+      packed.meshes[0].normals,
+    );
+    assert.deepEqual(
+      meshes[0].material.color.toArray(),
+      packed.meshes[0].color,
+    );
+    assert.notEqual(meshes[0].material, meshes[1].material);
+    assert.equal(meshes[1].geometry.getAttribute("normal").count, 3);
+  } finally {
+    renderer.disposeObject(object);
+  }
+});
+
+test("STL decode retains the official loader's supplied facet normals", async (t) => {
+  const renderer = await rendering(t);
+  const data = tetraSTL(),
+    view = new DataView(data);
+  for (let i = 0; i < 4; i++) view.setFloat32(84 + i * 50, 1, true);
+  const result = await renderer.decodePreview({ format: "stl", data }, () => {
+    throw new Error("must not load CAD");
+  });
+  const { normals } = result.meshes[0];
+  assert.equal(normals.length, result.meshes[0].positions.length);
+  for (let i = 0; i < normals.length; i += 3)
+    assert.deepEqual(Array.from(normals.slice(i, i + 3)), [1, 0, 0]);
+});
+
+test("orthographic framing contains long, thin and compact models at mobile and desktop aspect ratios", async (t) => {
+  const renderer = await rendering(t);
+  const { OrthographicCamera, Vector3 } = renderer.three;
+  for (const dimensions of [
+    [1000, 2, 3],
+    [1, 800, 0.01],
+    [0.001, 0.001, 0.00001],
+    [40, 50, 80],
+  ])
+    for (const aspect of [320 / 844, 1, 1600 / 900])
+      for (const direction of [
+        [1, -1, 1],
+        [0, 0, 1],
+      ]) {
+        const camera = new OrthographicCamera(-1, 1, 1, -1, 0.000001, 100000);
+        camera.up.set(0, 1, 0);
+        camera.position.set(...direction).multiplyScalar(2000);
+        camera.lookAt(0, 0, 0);
+        renderer.fitPreviewCamera(camera, new Vector3(...dimensions), aspect);
+        camera.updateMatrixWorld(true);
+        for (const x of [-1, 1])
+          for (const y of [-1, 1])
+            for (const z of [-1, 1]) {
+              const projected = new Vector3(
+                (x * dimensions[0]) / 2,
+                (y * dimensions[1]) / 2,
+                (z * dimensions[2]) / 2,
+              ).project(camera);
+              assert.ok(
+                Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1,
+                `clipped model ${dimensions} at aspect ${aspect}: ${projected.toArray()}`,
+              );
+            }
+        camera.zoom = 0.5;
+        renderer.fitPreviewCamera(
+          camera,
+          new Vector3(...dimensions),
+          aspect * 0.75,
+        );
+        assert.equal(camera.zoom, 0.5, "resizing must retain the user's zoom");
+      }
+});
+
+test("preview Worker transfers normal buffers alongside original positions and indices", async (t) => {
+  const renderer = await rendering(t);
+  const geometry = renderer.packPreviewMeshes(
+    [
+      {
+        positions: [0, 0, 0, 7, 0, 0, 0, 11, 0],
+        indices: [0, 1, 2],
+        normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+        color: [1, 0, 0],
+      },
+    ],
+    "step",
+  );
+  const responses = [],
+    worker = {
+      postMessage: (message, transfer) => responses.push({ message, transfer }),
+    };
+  const compiled = ts.transpileModule(
+    readFileSync(
+      new URL("../../frontend/shared/model-preview-worker.ts", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    },
+  ).outputText;
+  vm.runInNewContext(compiled, {
+    exports: {},
+    self: worker,
+    require(name) {
+      if (name === "./model-preview-decode")
+        return { decodePreview: async () => geometry };
+      if (name === "./model-preview-cad-assets")
+        return { default: { notices: ["license.txt"] } };
+      if (name === "occt-import-js") return {};
+      throw new Error(name);
+    },
+  });
+  await worker.onmessage({ data: { file: { format: "step" } } });
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].message.ok, true);
+  assert.equal(responses[0].message.geometry, geometry);
+  const mesh = geometry.meshes[0];
+  assert.deepEqual(Array.from(responses[0].transfer), [
+    mesh.positions.buffer,
+    mesh.indices.buffer,
+    mesh.normals.buffer,
+  ]);
 });
 
 test("display meshes enforce triangle, group, coordinate and index budgets before transferable allocation", async (t) => {
@@ -514,6 +774,7 @@ test("closing or switching preview cancels old work and releases the current ren
         };
       if (name === "ant-design-vue")
         return { theme: { useToken: () => ({ token: {} }) } };
+      if (name === "@ant-design/icons-vue") return {};
       if (name === "./model-preview-parser")
         return {
           parsePreview: async (file, signal) => {

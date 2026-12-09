@@ -19,8 +19,12 @@ export interface CADModule {
   ): {
     success: boolean;
     meshes?: {
-      attributes?: { position?: { array: number[] } };
+      attributes?: {
+        position?: { array: number[] };
+        normal?: { array: number[] };
+      };
       index?: { array: number[] };
+      color?: number[];
     }[];
   };
 }
@@ -40,7 +44,12 @@ export async function decodePreview(
     const geometry = new STLLoader().parse(file.data);
     try {
       return packPreviewMeshes(
-        [{ positions: geometry.getAttribute("position").array }],
+        [
+          {
+            positions: geometry.getAttribute("position").array,
+            normals: geometry.getAttribute("normal")?.array,
+          },
+        ],
         file.format,
       );
     } finally {
@@ -63,6 +72,8 @@ export async function decodePreview(
     result.meshes.map((mesh) => ({
       positions: mesh.attributes?.position?.array || [],
       indices: mesh.index?.array || [],
+      normals: mesh.attributes?.normal?.array,
+      color: mesh.color,
     })),
     file.format,
   );

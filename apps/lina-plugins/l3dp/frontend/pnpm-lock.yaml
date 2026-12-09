@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@ant-design/icons-vue':
+        specifier: link:../../../lina-vben/node_modules/.pnpm/node_modules/@ant-design/icons-vue
+        version: link:../../../lina-vben/node_modules/.pnpm/node_modules/@ant-design/icons-vue
       ant-design-vue:
         specifier: link:../../../lina-vben/apps/web-antd/node_modules/ant-design-vue
         version: link:../../../lina-vben/apps/web-antd/node_modules/ant-design-vue
@@ -17,6 +20,9 @@ importers:
       three:
         specifier: 0.187.0
         version: 0.187.0
+      three-viewport-gizmo:
+        specifier: 2.2.0
+        version: 2.2.0(three@0.187.0)
       vue:
         specifier: link:../../../lina-vben/apps/web-antd/node_modules/vue
         version: link:../../../lina-vben/apps/web-antd/node_modules/vue
@@ -51,6 +57,11 @@ packages:
   occt-import-js@0.0.23:
     resolution: {integrity: sha512-RFfYQXYFX5C1mB1Aywm0ShcUKzXOr/VzTnlzhBSDJOR6YCAPt1HYCzeXWg1vwwjn/cUxwqRNhhtf1dlewoZYCQ==}
 
+  three-viewport-gizmo@2.2.0:
+    resolution: {integrity: sha512-Jo9Liur1rUmdKk75FZumLU/+hbF+RtJHi1qsKZpntjKlCYScK6tjbYoqvJ9M+IJphrlQJF5oReFW7Sambh0N4Q==}
+    peerDependencies:
+      three: '>=0.162.0 <1.0.0'
+
   three@0.187.0:
     resolution: {integrity: sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==}
 
@@ -78,5 +89,9 @@ snapshots:
   meshoptimizer@1.1.1: {}
 
   occt-import-js@0.0.23: {}
+
+  three-viewport-gizmo@2.2.0(three@0.187.0):
+    dependencies:
+      three: 0.187.0
 
   three@0.187.0: {}
