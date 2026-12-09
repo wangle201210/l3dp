@@ -9,7 +9,7 @@ import (
 
 // UploadReq accepts one multipart file; ownership and byte counts come from the authenticated host and actual stream.
 type UploadReq struct {
-	g.Meta `path:"/customer/files" method:"post" mime:"multipart/form-data" tags:"模型" summary:"上传模型文件" dc:"已确认注册的普通用户上传一个multipart字段file；仅stl、stp、step、obj、3mf，实际内容最大100MiB（104857600字节）。不接受上传人、租户、对象路径或客户端模型指标。"`
+	g.Meta `path:"/customer/files" method:"post" mime:"multipart/form-data" tags:"模型" summary:"上传模型文件" dc:"已确认注册的普通用户上传一个multipart字段file；仅stl、stp、step，实际内容最大100MiB（104857600字节）。不接受上传人、租户、对象路径或客户端模型指标。"`
 }
 
 // UploadRes returns the official file reference and actual byte count, without a public storage URL.

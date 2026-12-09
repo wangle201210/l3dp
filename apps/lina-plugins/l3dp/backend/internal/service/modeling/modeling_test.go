@@ -29,26 +29,92 @@ import (
 	"time"
 )
 
-const cubeOBJ = `v 0 0 0
-v 10 0 0
-v 10 10 0
-v 0 10 0
-v 0 0 10
-v 10 0 10
-v 10 10 10
-v 0 10 10
-f 1 3 2
-f 1 4 3
-f 5 6 7
-f 5 7 8
-f 1 2 6
-f 1 6 5
-f 4 8 7
-f 4 7 3
-f 1 5 8
-f 1 8 4
-f 2 3 7
-f 2 7 6
+const cubeSTL = `solid cube
+facet normal 0 0 0
+outer loop
+vertex 0 0 0
+vertex 10 10 0
+vertex 10 0 0
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 0
+vertex 0 10 0
+vertex 10 10 0
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 10
+vertex 10 0 10
+vertex 10 10 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 10
+vertex 10 10 10
+vertex 0 10 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 0
+vertex 10 0 0
+vertex 10 0 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 0
+vertex 10 0 10
+vertex 0 0 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 10 0
+vertex 0 10 10
+vertex 10 10 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 10 0
+vertex 10 10 10
+vertex 10 10 0
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 0
+vertex 0 0 10
+vertex 0 10 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 0 0 0
+vertex 0 10 10
+vertex 0 10 0
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 10 0 0
+vertex 10 10 0
+vertex 10 10 10
+endloop
+endfacet
+facet normal 0 0 0
+outer loop
+vertex 10 0 0
+vertex 10 10 10
+vertex 10 0 10
+endloop
+endfacet
+endsolid cube
 `
 
 type testAuthorization struct{ authz.Service }
@@ -81,7 +147,7 @@ func (f testFileService) Open(_ context.Context, id filecap.FileID) (*filecap.Fi
 	if id == "invisible" {
 		return nil, domain.NotFound()
 	}
-	return &filecap.FileContent{Reader: io.NopCloser(bytes.NewReader(f.body)), Filename: "part.obj", SizeBytes: int64(len(f.body))}, nil
+	return &filecap.FileContent{Reader: io.NopCloser(bytes.NewReader(f.body)), Filename: "part.stl", SizeBytes: int64(len(f.body))}, nil
 }
 
 func (f testFileService) OpenMine(ctx context.Context, id filecap.FileID) (*filecap.FileContent, error) {
@@ -140,7 +206,7 @@ func TestModelLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	storage := &testStorage{data: make(map[string][]byte)}
-	svc, err := New(actor, testFileService{body: []byte(cubeOBJ)}, storage, testPricing{}, Config{WorkerCommand: modelTestWorker(t)})
+	svc, err := New(actor, testFileService{body: []byte(cubeSTL)}, storage, testPricing{}, Config{WorkerCommand: modelTestWorker(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +223,7 @@ func TestModelLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if registered.SizeBytes != int64(len(cubeOBJ)) || registered.Filename != "part.obj" {
+			if registered.SizeBytes != int64(len(cubeSTL)) || registered.Filename != "part.stl" {
 				t.Fatalf("source size was not counted from the actual registered bytes: %+v", registered)
 			}
 			again, err := svc.Register(ctx, "visible-file")
@@ -174,7 +240,7 @@ func TestModelLifecycle(t *testing.T) {
 			model, err := svc.Get(ctx, registered.ID)
 			volume, valid := new(big.Rat).SetString(model.Metrics.VolumeCM3)
 			if err != nil || model.Status != string(domain.Ready) || !valid || volume.Cmp(big.NewRat(1, 1)) != 0 {
-				t.Fatalf("actual OBJ parsing: %+v %v", model, err)
+				t.Fatalf("actual STL parsing: %+v %v", model, err)
 			}
 			materialID, err := dao.Material.Ctx(ctx).Data(do.Material{Code: "modeling-test-material", Name: "PLA", DensityGCm3: "1.240000", PricePerGramFen: "20.000000", PricingParams: `{"weightFactor":"1"}`, Status: domain.Active}).InsertAndGetId()
 			if err != nil {
@@ -229,7 +295,7 @@ func TestQuoteRoundingAndRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &entity.Model{Id: 1, ArchiveStoragePath: "models/1/source", ArchivedAt: &now, BaseMetrics: string(raw)}
+	model := &entity.Model{Id: 1, Extension: "stl", ArchiveStoragePath: "models/1/source", ArchivedAt: &now, BaseMetrics: string(raw)}
 	material := &entity.Material{Id: 1, DensityGCm3: "1", PricePerGramFen: "0.5", PricingParams: `{"weightFactor":"1"}`}
 	item, err := quoteLine(QuoteItemInput{ModelID: 1, MaterialID: 1, Quantity: 3}, model, material)
 	if err != nil || item.UnitAmountFen != 1 || item.GoodsAmountFen != 3 {

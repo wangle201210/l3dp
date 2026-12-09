@@ -15,15 +15,13 @@ import (
 // Version pins the SDK revision and worker protocol recorded in immutable order snapshots.
 const Version = "volume3d-1d2c2dc-v1"
 
-// Format is the confirmed five-extension source whitelist; both STEP names use the same actual CAD kernel.
+// Format is the confirmed three-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string
 
 const (
-	STL     Format = "stl"
-	OBJ     Format = "obj"
-	ThreeMF Format = "3mf"
-	STP     Format = "stp"
-	STEP    Format = "step"
+	STL  Format = "stl"
+	STP  Format = "stp"
+	STEP Format = "step"
 )
 
 // Metrics keeps exact decimal strings at the monetary boundary and excludes private executable paths.
@@ -42,7 +40,7 @@ type Config struct {
 	WorkerCommand []string
 }
 
-// Parse calls the same SDK worker for all five formats; a missing worker is recoverable infrastructure failure, never fake geometry.
+// Parse calls the same SDK worker for all three formats; a missing worker is recoverable infrastructure failure, never fake geometry.
 func Parse(ctx context.Context, format Format, data []byte, config Config) (Metrics, error) {
 	format = Format(strings.ToLower(string(format)))
 	if !ValidFormat(string(format)) || len(data) == 0 || int64(len(data)) > 500*1024*1024 {
@@ -65,7 +63,7 @@ func PreviewSTL(ctx context.Context, format Format, data []byte, config Config) 
 // ValidFormat checks the exact file whitelist without MIME guessing or aliasing proprietary formats.
 func ValidFormat(value string) bool {
 	switch Format(strings.ToLower(value)) {
-	case STL, OBJ, ThreeMF, STP, STEP:
+	case STL, STP, STEP:
 		return true
 	default:
 		return false

@@ -202,10 +202,10 @@ func TestUploadQuotaAndRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = limited.Upload(t.Context(), "part.obj", bytes.NewReader([]byte("12345")), 1); !bizerr.Is(err, domain.CodeInvalid) || files.stored != 1 {
+	if _, err = limited.Upload(t.Context(), "part.stl", bytes.NewReader([]byte("12345")), 1); !bizerr.Is(err, domain.CodeInvalid) || files.stored != 1 {
 		t.Fatal("misdeclared source bypassed actual-stream enforcement")
 	}
-	if _, err = limited.Upload(t.Context(), "part.obj", bytes.NewReader([]byte("1234")), 4); err != nil || files.stored != 2 {
+	if _, err = limited.Upload(t.Context(), "part.stl", bytes.NewReader([]byte("1234")), 4); err != nil || files.stored != 2 {
 		t.Fatalf("exact configured stream boundary was rejected: %v", err)
 	}
 	unregistered, err := New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{})

@@ -45,7 +45,7 @@ type Model struct {
 	FileID    string  `json:"fileId" dc:"官方文件中心引用" eg:"1"`
 	Filename  string  `json:"filename" dc:"登记时官方原始文件名的快照；旧记录可为空，展示回退模型编号" eg:"gear.stl"`
 	SizeBytes int64   `json:"sizeBytes" dc:"注册时服务端实际读取的原始模型字节数；新登记最多104857600，历史记录保留原快照" eg:"1024"`
-	Extension string  `json:"extension" dc:"stl、stp、step、obj或3mf" eg:"stl"`
+	Extension string  `json:"extension" dc:"stl、stp或step" eg:"stl"`
 	Status    string  `json:"status" dc:"pending待解析、processing解析中、ready可报价、failed失败" eg:"ready"`
 	Metrics   Metrics `json:"metrics" dc:"真实解析的几何指标，尚未解析时为空值" eg:"{\"volumeCm3\":\"1\",\"dimensionsMm\":[\"10\",\"10\",\"10\"],\"unit\":\"mm\",\"unitAssumed\":true,\"watertight\":true,\"triangles\":12}"`
 	Error     string  `json:"error" dc:"解析失败时可读说明" eg:""`
@@ -56,7 +56,7 @@ type Model struct {
 // UploadedFile is an official file-center reference, with its source size counted on the server while streaming.
 type UploadedFile struct {
 	FileID    string `json:"fileId" dc:"本人官方文件中心引用，后续传模型登记接口" eg:"1"`
-	Filename  string `json:"filename" dc:"文件中心确认的原始文件名，仅支持stl、stp、step、obj、3mf" eg:"model.stl"`
+	Filename  string `json:"filename" dc:"文件中心确认的原始文件名，仅支持stl、stp、step" eg:"model.stl"`
 	SizeBytes int64  `json:"sizeBytes" dc:"服务端实际读取的文件字节数，单文件最多104857600" eg:"1024"`
 }
 

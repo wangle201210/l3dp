@@ -43,6 +43,9 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	if row == nil {
 		return domain.NotFound()
 	}
+	if !geometry.ValidFormat(row.Extension) {
+		return domain.Invalid()
+	}
 	if row.ParseStatus == string(domain.Ready) || row.ParseStatus == string(domain.Failed) {
 		return nil
 	}
@@ -154,6 +157,9 @@ func retryDescription(err error) string {
 
 // parseArchived verifies original content before invoking native or OCCT geometry processing.
 func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geometry.Metrics, error) {
+	if !geometry.ValidFormat(row.Extension) {
+		return geometry.Metrics{}, domain.Invalid()
+	}
 	readCtx, cancelRead := context.WithTimeout(ctx, s.config.ParseTimeout)
 	defer cancelRead()
 	source, err := s.storage.Get(readCtx, storagecap.GetInput{Path: row.ArchiveStoragePath})
@@ -188,7 +194,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 	ctx, cancel := context.WithTimeout(ctx, recoveryBatchTimeout)
 	defer cancel()
 	var rows []*entity.Model
-	if err := dao.Model.Ctx(ctx).WhereIn("parse_status", []domain.Status{domain.ReviewPending, domain.Processing}).WhereLTE("next_action_at", time.Now().UTC()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
+	if err := dao.Model.Ctx(ctx).WhereIn("parse_status", []domain.Status{domain.ReviewPending, domain.Processing}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP}).WhereLTE("next_action_at", time.Now().UTC()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}
 	var failures []error

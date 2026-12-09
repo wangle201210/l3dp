@@ -16,7 +16,7 @@ import (
 	volume3d "github.com/wangle201210/volume3D"
 )
 
-// TestWorkerUsesActualSDK covers every supported extension, source units, kernel identity and a known Boolean union regression.
+// TestWorkerUsesActualSDK covers every supported extension, source units, kernel identity and thin STL precision.
 func TestWorkerUsesActualSDK(t *testing.T) {
 	root := os.Getenv("L3DP_VOLUME3D_SDK")
 	if root == "" {
@@ -30,12 +30,8 @@ func TestWorkerUsesActualSDK(t *testing.T) {
 		assumed bool
 	}{
 		{"testdata/samples/cube_binary.stl", volume3d.FormatSTL, 8, "manifold", true},
-		{"testdata/samples/box.obj", volume3d.FormatOBJ, 0.001, "manifold", true},
-		{"testdata/samples/box.3mf", volume3d.Format3MF, 6, "manifold", false},
 		{"testdata/samples/red_cube_blue_cylinder.step", volume3d.FormatSTEP, 1.7853981633974477, "opencascade", false},
 		{"testdata/samples/red_cube_blue_cylinder.step", volume3d.FormatSTP, 1.7853981633974477, "opencascade", false},
-		{"testdata/regression/audit/overlap_components.3mf", volume3d.Format3MF, 0.015, "manifold", false},
-		{"testdata/regression/fixtures/thin_box.obj", volume3d.FormatOBJ, 2.4000000000000003e-12, "manifold", true},
 		{"testdata/regression/fixtures/thin_box.stl", volume3d.FormatSTL, 2.4000000742264067e-12, "manifold", true},
 	} {
 		t.Run(string(tc.format)+"/"+tc.file, func(t *testing.T) {
@@ -72,10 +68,20 @@ func TestDecimalPreservesPositiveMetrics(t *testing.T) {
 
 // TestWorkerRejectsBadSources never emits a geometry result when the actual SDK rejects the source.
 func TestWorkerRejectsBadSources(t *testing.T) {
-	for _, format := range []volume3d.Format{volume3d.FormatSTL, volume3d.FormatOBJ, volume3d.Format3MF, volume3d.FormatSTEP, volume3d.FormatSTP} {
+	for _, format := range []volume3d.Format{volume3d.FormatSTL, volume3d.FormatSTEP, volume3d.FormatSTP} {
 		var output, diagnostic bytes.Buffer
 		if exit := execute(bytes.NewBufferString("invalid source"), &output, &diagnostic, format, 2_000_000); exit != 2 || output.Len() != 0 {
 			t.Fatalf("bad %s emitted success: exit=%d %s", format, exit, output.String())
+		}
+	}
+}
+
+// TestWorkerRejectsRemovedFormats guards direct executable calls even though the upstream SDK still supports these formats.
+func TestWorkerRejectsRemovedFormats(t *testing.T) {
+	for _, format := range []volume3d.Format{"obj", "3mf"} {
+		var output, diagnostic bytes.Buffer
+		if exit := execute(bytes.NewBufferString("unsupported source"), &output, &diagnostic, format, 2_000_000); exit != 2 || output.Len() != 0 {
+			t.Fatalf("removed format emitted metrics: format=%s exit=%d output=%s", format, exit, output.String())
 		}
 	}
 }

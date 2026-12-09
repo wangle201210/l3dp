@@ -147,8 +147,8 @@ async function upload(file: File) {
     return false;
   }
   error.value = "";
-  if (!/\.(stl|stp|step|obj|3mf)$/i.test(file.name)) {
-    error.value = "仅支持 STL、STP、STEP、OBJ、3MF 文件";
+  if (!/\.(stl|stp|step)$/i.test(file.name)) {
+    error.value = "仅支持 STL、STP、STEP 文件";
     return false;
   }
   if (file.size > uploadFileLimit) {
@@ -345,7 +345,7 @@ onUnmounted(() => {
       <Spin :spinning="loading">
         <template v-if="step === 0">
           <Upload.Dragger
-            accept=".stl,.stp,.step,.obj,.3mf"
+            accept=".stl,.stp,.step"
             :multiple="false"
             :show-upload-list="false"
             :disabled="uploading"
@@ -357,7 +357,7 @@ onUnmounted(() => {
               {{ uploading ? "模型上传中，请稍候" : "点击或拖拽上传模型" }}
             </p>
             <p class="ant-upload-hint">
-              STL / STP / STEP / OBJ / 3MF · 单文件100MiB · 每单500MiB
+              STL / STP / STEP · 单文件100MiB · 每单500MiB
             </p>
           </Upload.Dragger>
           <Card size="small" class="card-section">

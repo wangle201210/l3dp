@@ -37,7 +37,7 @@ func TestQuoteMinimumRepresentableWeight(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
-			model := &entity.Model{Id: 1, ArchiveStoragePath: "owned/source", ArchivedAt: &now, BaseMetrics: string(raw)}
+			model := &entity.Model{Id: 1, Extension: "stl", ArchiveStoragePath: "owned/source", ArchivedAt: &now, BaseMetrics: string(raw)}
 			material := &entity.Material{Id: 1, DensityGCm3: "1", PricePerGramFen: "500000", PricingParams: `{"weightFactor":"1"}`}
 			item, err := quoteLine(QuoteItemInput{ModelID: 1, MaterialID: 1, Quantity: 2}, model, material)
 			if scenario.weight == "" {
@@ -55,11 +55,11 @@ func TestQuoteMinimumRepresentableWeight(t *testing.T) {
 
 // TestTinyReadyModelReturnsPrecisionError measures the real source with the SDK and rejects before applying even a nonzero start fee.
 func TestTinyReadyModelReturnsPrecisionError(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("internal", "geometry", "testdata", "thin_box.obj"))
+	body, err := os.ReadFile(filepath.Join("internal", "geometry", "testdata", "thin_box.stl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	withRecoveryModel(t, "thin.obj", body, Config{}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+	withRecoveryModel(t, "thin.stl", body, Config{}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 		if err := svc.Process(ctx, model.ID); err != nil {
 			t.Fatal(err)
 		}

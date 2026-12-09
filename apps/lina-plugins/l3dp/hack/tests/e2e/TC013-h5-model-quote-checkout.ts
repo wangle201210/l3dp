@@ -1,13 +1,12 @@
 import { test, expect } from "@host-tests/fixtures/auth";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { L3dpClientPage } from "../pages/l3dp-client";
 import {
   ClientFixture,
   clientPath,
   clientSuccess,
   clientDenied,
-  closedCubeOBJ,
+  closedCubeSTL,
+  boxSTL,
 } from "../support/l3dp-client-fixture";
 
 test.describe("TC-13 H5真实模型三步报价下单", () => {
@@ -31,10 +30,10 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item("quote-step")).toContainText("1");
       await expect(
         ui.item("model-input").locator('input[type="file"]'),
-      ).toHaveAttribute("accept", /\.obj/);
+      ).toHaveAttribute("accept", ".stl,.stp,.step");
       await expect(
         ui.item("model-input").locator('input[type="file"]'),
-      ).not.toHaveAttribute("accept", /matpart/);
+      ).not.toHaveAttribute("accept", /obj|3mf|matpart/);
       const uploaded = page.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === clientPath("customer/files") &&
@@ -45,13 +44,13 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           new URL(r.url()).pathname === clientPath("customer/models") &&
           r.request().method() === "POST",
       );
-      // The bytes are a valid OBJ. The initial wrong extension must genuinely fail in the SDK.
-      await ui.upload(`h5-cube-${fixture.stamp}.stl`, closedCubeOBJ);
+      // The bytes are a valid STL. Mislabeling them as STEP must genuinely fail before correcting the format.
+      await ui.upload(`h5-cube-${fixture.stamp}.step`, closedCubeSTL);
       const file = await clientSuccess<{ fileId: string; sizeBytes: number }>(
         uploaded,
       );
       fixture.files.add(file.fileId);
-      expect(file.sizeBytes).toBe(closedCubeOBJ.length);
+      expect(file.sizeBytes).toBe(closedCubeSTL.length);
       const mistaken = await clientSuccess<{ id: number }>(registered);
       await expect(ui.item(`model-status-${mistaken.id}`)).toContainText(
         "解析失败",
@@ -68,7 +67,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           new URL(r.url()).pathname === clientPath("customer/models") &&
           r.request().method() === "POST",
       );
-      await ui.upload(`h5-cube-${fixture.stamp}.obj`, closedCubeOBJ);
+      await ui.upload(`h5-cube-${fixture.stamp}.stl`, closedCubeSTL);
       const correctedFile = await clientSuccess<{ fileId: string }>(
         correctedUpload,
       );
@@ -77,7 +76,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         correctedRegistration,
       );
       expect(model.id).toBe(mistaken.id);
-      expect(model.extension).toBe("obj");
+      expect(model.extension).toBe("stl");
       await expect(ui.item(`model-status-${model.id}`)).toContainText(
         "解析完成",
         { timeout: 100000 },
@@ -259,11 +258,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const actor = await fixture.actor("tiny");
       await fixture.register(actor);
       await fixture.material();
-      const tinySource = await readFile(
-        path.resolve(
-          process.cwd(),
-          "../../apps/lina-plugins/l3dp/backend/internal/service/modeling/internal/geometry/testdata/thin_box.obj",
-        ),
+      const tinySource = boxSTL(
+        `thin-${fixture.stamp}`,
+        [0.0002, 0.003, 0.004],
       );
       const ui = new L3dpClientPage(page);
       await page.setViewportSize({ width: 390, height: 844 });
@@ -280,7 +277,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           new URL(r.url()).pathname === clientPath("customer/models") &&
           r.request().method() === "POST",
       );
-      await ui.upload(`thin-${fixture.stamp}.obj`, tinySource);
+      await ui.upload(`thin-${fixture.stamp}.stl`, tinySource);
       fixture.files.add(
         (await clientSuccess<{ fileId: string }>(uploading)).fileId,
       );

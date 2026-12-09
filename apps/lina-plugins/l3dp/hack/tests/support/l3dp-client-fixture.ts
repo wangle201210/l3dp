@@ -203,7 +203,7 @@ export class ClientFixture {
     if (existing) return existing;
     const id = Number(
       queryPgScalar(
-        `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,sha256,extension,size_bytes,parse_status,next_action_at) VALUES(${customerId},'h5-metadata-${customerId}-${this.stamp}','${String(this.stamp).padStart(64, "0")}','obj',214,'ready','2099-01-01') RETURNING id`,
+        `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,sha256,extension,size_bytes,parse_status,next_action_at) VALUES(${customerId},'h5-metadata-${customerId}-${this.stamp}','${String(this.stamp).padStart(64, "0")}','stl',684,'ready','2099-01-01') RETURNING id`,
       ),
     );
     this.metadataModels.set(customerId, id);
@@ -270,6 +270,55 @@ export class ClientFixture {
     await this.admin.dispose();
   }
 }
-export const closedCubeOBJ = Buffer.from(
-  `v 0 0 0\nv 10 0 0\nv 10 10 0\nv 0 10 0\nv 0 0 10\nv 10 0 10\nv 10 10 10\nv 0 10 10\nf 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 4 8 7\nf 4 7 3\nf 1 5 8\nf 1 8 4\nf 2 3 7\nf 2 7 6\n`,
-);
+// A real binary STL box with outward faces, in millimeters. The header distinguishes independent uploaded sources.
+export function boxSTL(
+  label: string,
+  dimensions: readonly [number, number, number] = [10, 10, 10],
+): Buffer {
+  const [x, y, z] = dimensions;
+  const vertices = [
+    [0, 0, 0],
+    [x, 0, 0],
+    [x, y, 0],
+    [0, y, 0],
+    [0, 0, z],
+    [x, 0, z],
+    [x, y, z],
+    [0, y, z],
+  ];
+  const faces = [
+    [0, 2, 1],
+    [0, 3, 2],
+    [4, 5, 6],
+    [4, 6, 7],
+    [0, 1, 5],
+    [0, 5, 4],
+    [3, 7, 6],
+    [3, 6, 2],
+    [0, 4, 7],
+    [0, 7, 3],
+    [1, 2, 6],
+    [1, 6, 5],
+  ];
+  const data = Buffer.alloc(84 + faces.length * 50);
+  data.write(label, 0, 80, "ascii");
+  data.writeUInt32LE(faces.length, 80);
+  const normals = [
+    [0, 0, -1],
+    [0, 0, 1],
+    [0, -1, 0],
+    [0, 1, 0],
+    [-1, 0, 0],
+    [1, 0, 0],
+  ];
+  for (const [i, face] of faces.entries()) {
+    for (const [axis, normal] of normals[Math.floor(i / 2)]!.entries())
+      data.writeFloatLE(normal, 84 + i * 50 + axis * 4);
+    for (const [j, vertex] of face.entries())
+      for (const [axis, coordinate] of vertices[vertex]!.entries())
+        data.writeFloatLE(coordinate, 84 + i * 50 + 12 + j * 12 + axis * 4);
+  }
+  return data;
+}
+
+export const closedCubeSTL = boxSTL("l3dp closed 10 mm cube");

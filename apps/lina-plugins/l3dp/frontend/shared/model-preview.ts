@@ -1,4 +1,4 @@
-// Render only real source geometry with the official Three loaders; viewing never supplies measurements or alters commercial data.
+// Render real STL geometry with the official Three loader; viewing never supplies measurements or alters commercial data.
 import {
   Box3,
   Color,
@@ -8,7 +8,6 @@ import {
   HemisphereLight,
   Line,
   Points,
-  LoadingManager,
   Material,
   Mesh,
   MeshStandardMaterial,
@@ -21,13 +20,8 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
-import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
-import { ThreeMFLoader } from "three/addons/loaders/3MFLoader.js";
 import { previewFile, type PreviewFile } from "./model-preview-file";
-import { inspectThreeMF } from "./model-preview-3mf";
 const maxPreviewTriangles = 500000;
-const neutralPixel =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=";
 
 // Dispose shared geometry/material/texture objects once, including resources created by official source loaders.
 export function disposeObject(root: Object3D) {
@@ -60,39 +54,14 @@ export function disposeObject(root: Object3D) {
   });
 }
 
-// A neutral surface keeps geometry readable; texture URLs never initiate external file or network access.
+// A neutral surface keeps the original or server-converted STL geometry readable.
 export function parsePreview(file: PreviewFile): Object3D {
   previewFile(file.data, file.format);
-  const metadata =
-    file.format === "3mf"
-      ? inspectThreeMF(file.data, maxPreviewTriangles)
-      : undefined;
-  const manager = new LoadingManager();
-  manager.setURLModifier((url) => {
-    if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-    return neutralPixel;
-  });
   let root: Object3D;
   try {
-    if (file.format === "stl")
-      root = new Mesh(new STLLoader(manager).parse(file.data));
-    else if (file.format === "obj")
-      root = new OBJLoader(manager).parse(new TextDecoder().decode(file.data));
-    else root = new ThreeMFLoader(manager).parse(metadata!.data);
+    root = new Mesh(new STLLoader().parse(file.data));
   } catch {
     throw new Error("未能读取模型的真实几何，请联系平台检查原件。");
-  }
-  if (metadata) {
-    if (root.children.length !== metadata.printable.length) {
-      disposeObject(root);
-      throw new Error("此3MF的打印组合无法准确预览；原文件仍可用于下单。");
-    }
-    // Three clones build items in their source order. Removed instances have not reached the GPU;
-    // their shared mesh buffers must remain intact for retained printable clones.
-    root.children.slice().forEach((child, index) => {
-      if (!metadata.printable[index]) child.removeFromParent();
-    });
-    root.scale.multiplyScalar(metadata.unitScale);
   }
   let triangles = 0;
   const neutral = new MeshStandardMaterial({
@@ -101,10 +70,8 @@ export function parsePreview(file: PreviewFile): Object3D {
     metalness: 0.05,
     side: DoubleSide,
   });
-  const helpers: Object3D[] = [];
   try {
     root.traverse((node) => {
-      if (node instanceof Line || node instanceof Points) helpers.push(node);
       if (!(node instanceof Mesh)) return;
       const positions = node.geometry.getAttribute("position");
       if (!positions) return;
@@ -124,11 +91,6 @@ export function parsePreview(file: PreviewFile): Object3D {
       node.material = neutral;
       node.geometry.computeVertexNormals();
     });
-    // OBJ drawing helpers are not printable surfaces and must not distort the mesh's framing bounds.
-    for (const helper of helpers) {
-      helper.removeFromParent();
-      disposeObject(helper);
-    }
     const bounds = new Box3().setFromObject(root),
       size = bounds.getSize(new Vector3());
     if (

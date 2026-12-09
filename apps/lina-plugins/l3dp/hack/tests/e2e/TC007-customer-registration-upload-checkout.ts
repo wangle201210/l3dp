@@ -1,3 +1,4 @@
+import { boxSTL } from "../support/l3dp-client-fixture";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { request } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -39,29 +40,6 @@ interface Quotation {
   }>;
   goodsAmountFen: number;
 }
-
-// The real OBJ parser must derive 1 cm³ from this closed 10 mm cube.
-const cubeOBJ = `v 0 0 0
-v 10 0 0
-v 10 10 0
-v 0 10 0
-v 0 0 10
-v 10 0 10
-v 10 10 10
-v 0 10 10
-f 1 3 2
-f 1 4 3
-f 5 6 7
-f 5 7 8
-f 1 2 6
-f 1 6 5
-f 4 8 7
-f 4 7 3
-f 1 5 8
-f 1 8 4
-f 2 3 7
-f 2 7 6
-`;
 
 async function success<T>(
   response: Promise<APIResponse>,
@@ -105,9 +83,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
       `../../temp/${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`,
     );
     await mkdir(artifactRoot, { recursive: true });
-    const source = Buffer.from(
-      `# isolated customer fixture ${stamp}\n${cubeOBJ}`,
-    );
+    const source = boxSTL(`isolated customer fixture ${stamp}`);
     const sourceHash = createHash("sha256").update(source).digest("hex");
     const uploadedFileIDs: string[] = [];
     const users: Array<{ id: number; api?: APIRequestContext }> = [];
@@ -173,7 +149,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         customerA.post(pluginApiPath("l3dp", "customer/files"), {
           multipart: {
             file: {
-              name: `before-${stamp}.obj`,
+              name: `before-${stamp}.stl`,
               mimeType: "application/octet-stream",
               buffer: source,
             },
@@ -324,7 +300,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         customerA.post(pluginApiPath("l3dp", "customer/files"), {
           multipart: {
             file: {
-              name: `bound-unregistered-${stamp}.obj`,
+              name: `bound-unregistered-${stamp}.stl`,
               mimeType: "application/octet-stream",
               buffer: source,
             },
@@ -366,24 +342,24 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         customerA.post(pluginApiPath("l3dp", "customer/files"), {
           multipart: {
             file: {
-              name: `cube-${stamp}.obj`,
+              name: `cube-${stamp}.stl`,
               mimeType: "application/octet-stream",
               buffer: source,
             },
           },
         }),
-        "普通客户上传本人OBJ",
+        "普通客户上传本人STL",
       );
       expect(typeof uploaded.fileId).toBe("string");
       expect(uploaded.fileId).toMatch(/^[1-9]\d*$/);
       uploadedFileIDs.push(String(uploaded.fileId));
-      expect(uploaded.filename).toBe(`cube-${stamp}.obj`);
+      expect(uploaded.filename).toBe(`cube-${stamp}.stl`);
       expect(uploaded.sizeBytes).toBe(source.length);
       await denied(
         customerA.post("file/upload", {
           multipart: {
             file: {
-              name: `admin-denied-${stamp}.obj`,
+              name: `admin-denied-${stamp}.stl`,
               mimeType: "application/octet-stream",
               buffer: source,
             },
@@ -472,7 +448,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
           { timeout: 90000, intervals: [500, 1000, 2000, 5000] },
         )
         .toBe("ready");
-      expect(parsed.extension).toBe("obj");
+      expect(parsed.extension).toBe("stl");
       expect(parsed.metrics.watertight).toBe(true);
       expect(Number(parsed.metrics.volumeCm3)).toBe(1);
       expect(parsed.metrics.dimensionsMm.map(Number)).toEqual([10, 10, 10]);
@@ -480,7 +456,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         `SELECT archive_storage_path FROM plugin_l3dp_model WHERE id=${modelId} AND customer_id=${registeredA.customerId}`,
       );
       expect(archivedKey).toBe(
-        `models/${registeredA.customerId}/${sourceHash}/source.obj`,
+        `models/${registeredA.customerId}/${sourceHash}/source.stl`,
       );
       const nativeArchiveRoot = await realpath(path.resolve(archiveRoot!));
       const archivedObject = await realpath(
@@ -757,7 +733,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         for (const key of archiveKeys) {
           expect(
             customerIDs.some(
-              (cid) => key === `models/${cid}/${sourceHash}/source.obj`,
+              (cid) => key === `models/${cid}/${sourceHash}/source.stl`,
             ),
           ).toBe(true);
           const root = await realpath(path.resolve(archiveRoot!));

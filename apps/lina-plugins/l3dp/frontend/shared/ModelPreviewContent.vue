@@ -53,7 +53,7 @@ async function load() {
     )
       return;
     await nextTick();
-    // Parsing is synchronous main-thread work (3MF needs the window-only DOM parser); let the loading state paint first.
+    // Let the loading state paint before synchronously parsing the display mesh.
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => setTimeout(resolve, 0)),
     );

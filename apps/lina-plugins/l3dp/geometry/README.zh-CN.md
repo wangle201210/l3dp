@@ -1,8 +1,8 @@
 # volume3D几何解析进程
 
-支持的五种扩展名（`stl`、`obj`、`3mf`、`stp`、`step`）统一通过一个可信`Go`可执行进程调用真实[volume3D SDK](https://github.com/wangle201210/volume3D/tree/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308)。固定提交为`1d2c2dca9428f5e5bd666c632c6aeca4b36e1308`，需要`Go 1.26+`、强制`CGO`、`Gmsh 4.15.2/OpenCASCADE`及`Manifold 3.3.2`。
+支持的三种扩展名（`stl`、`stp`、`step`）统一通过一个可信`Go`可执行进程调用真实[volume3D SDK](https://github.com/wangle201210/volume3D/tree/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308)。固定提交为`1d2c2dca9428f5e5bd666c632c6aeca4b36e1308`，需要`Go 1.26+`、强制`CGO`、`Gmsh 4.15.2/OpenCASCADE`及`Manifold 3.3.2`。
 
-`Manifold`验证封闭网格壳并计算布尔并集体积，`Gmsh`导入并合并`CAD`实体后测量。`STL/OBJ`沿用现有业务的毫米假设，显式传入`UnitMillimeter`；`3MF/STEP`采用源文件声明单位。返回十进制立方厘米体积和毫米尺寸，表示实体几何，不是切片后的填充、支撑及换料消耗。
+`Manifold`验证封闭网格壳并计算布尔并集体积，`Gmsh`导入并合并`CAD`实体后测量。`STL`沿用现有业务的毫米假设，显式传入`UnitMillimeter`；`STP/STEP`采用源文件声明单位。返回十进制立方厘米体积和毫米尺寸，表示实体几何，不是切片后的填充、支撑及换料消耗。
 
 ## 构建与部署
 
@@ -22,7 +22,7 @@ go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D
 
 ## CAD显示预览
 
-同一可信进程接受`--preview --format=step`（或`stp`）及`--max-triangles=200000`。该分支只使用固定依赖已有的`Gmsh C`公开接口：`gmshModelOccImportShapes`强制按`STEP`导入，`Geometry.OCCTargetUnit=MM`归一为毫米，表面网格生成三角面，再用`gmshWrite`将二进制`STL`写入私有临时目录。不调用`CalculateReader`、不重算报价体积、不修改原件、模型字段或成交快照，也不将预览网格提供给计价。`STL/OBJ/3MF`的浏览器显示继续使用真实原件及前端加载器。
+同一可信进程接受`--preview --format=step`（或`stp`）及`--max-triangles=200000`。该分支只使用固定依赖已有的`Gmsh C`公开接口：`gmshModelOccImportShapes`强制按`STEP`导入，`Geometry.OCCTargetUnit=MM`归一为毫米，表面网格生成三角面，再用`gmshWrite`将二进制`STL`写入私有临时目录。不调用`CalculateReader`、不重算报价体积、不修改原件、模型字段或成交快照，也不将预览网格提供给计价。`STL`的浏览器显示继续使用真实原件及前端加载器。
 
 预览标准输入最多`32 MiB`，单文件主测量上限为`100 MiB`，与宿主维护的每单合计`500 MiB`分别校验。网格化采用单线程，在生成网格前拒绝超过128个实体、4096个面或20000个全部拓扑对象的文件。显示输出最多200000个三角面、`10000084`字节。父进程执行20秒截止时间，并与模型解析共享原生计算许可。预览入口不接收原件路径或输出路径参数，固定文件名由进程在私有目录内创建并在完成后删除；上传内容不会作为`Gmsh`脚本打开。
 
@@ -43,9 +43,9 @@ go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D
 L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry L3DP_PREVIEW_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/l3dp test -race ./backend/internal/service/modeling/... -count=1
 ```
 
-环境变量使用所用外壳的正常方式设置。未提供`L3DP_GEOMETRY_WORKER`时，依赖真实进程的集成测试明确跳过，额度及纯契约检查仍执行；真实CAD预览父进程专项还需将`L3DP_PREVIEW_WORKER`指向同一新构建进程；部署时五种格式均要求该真实进程。
+环境变量使用所用外壳的正常方式设置。未提供`L3DP_GEOMETRY_WORKER`时，依赖真实进程的集成测试明确跳过，额度及纯契约检查仍执行；真实CAD预览父进程专项还需将`L3DP_PREVIEW_WORKER`指向同一新构建进程；部署时三种格式均要求该真实进程。
 
-插件测试覆盖五格式、源单位换算、运行故障重试及非法源拒绝。回归样例验证重叠`3MF`组件及构建项得到`15 mm³`而非重复累计的`16 mm³`，独立反向`OBJ`壳得到`9 mm³`，向内的`3MF`外壳被拒绝。来源记录在`backend/internal/service/modeling/internal/geometry/testdata/SOURCES.md`，另已重新验证上游包含`47`份模型的参考测试及竞态测试。本地预览改动只运行解析进程原有8个真实SDK测量样例及预览专属CAD／单位、非法源、输入／面数上限及二进制校验，不重复执行上游47样例。
+插件测试覆盖三种格式、源单位换算、运行故障重试及非法源拒绝。回归样例保留极薄`STL`精度、封闭壳校验及`CAD`源单位验证。来源记录在`backend/internal/service/modeling/internal/geometry/testdata/SOURCES.md`，另已重新验证上游包含`47`份模型的参考测试及竞态测试。本地预览改动只运行解析进程三种格式的真实SDK测量样例及预览专属CAD／单位、非法源、输入／面数上限及二进制校验，不重复执行上游47样例。
 
 ## 许可
 

@@ -1,5 +1,6 @@
 // The two clients share a small binary boundary without eagerly importing the 3D renderer.
-export type PreviewFormat = "stl" | "obj" | "3mf";
+// STEP/STP previews are converted to STL by the server before this boundary.
+export type PreviewFormat = "stl";
 export interface PreviewFile {
   data: ArrayBuffer;
   format: PreviewFormat;
@@ -20,7 +21,6 @@ export function previewFile(data: ArrayBuffer, format: unknown): PreviewFile {
     throw new Error("暂未收到有效模型预览，请刷新后重试。");
   if (data.byteLength > maxPreviewBytes)
     throw new Error(previewTooLargeMessage);
-  if (format !== "stl" && format !== "obj" && format !== "3mf")
-    throw new Error("暂未收到有效模型预览，请刷新后重试。");
+  if (format !== "stl") throw new Error("暂未收到有效模型预览，请刷新后重试。");
   return { data, format };
 }

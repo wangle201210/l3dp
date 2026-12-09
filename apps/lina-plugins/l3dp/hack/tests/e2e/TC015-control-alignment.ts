@@ -11,7 +11,7 @@ import {
   ClientFixture,
   clientPath,
   clientSuccess,
-  closedCubeOBJ,
+  closedCubeSTL,
 } from "../support/l3dp-client-fixture";
 
 test.describe("TC-15 H5原生控件内容垂直对齐", () => {
@@ -107,8 +107,8 @@ test.describe("TC-15 H5原生控件内容垂直对齐", () => {
               response.request().method() === "POST",
           );
           await ui.upload(
-            `alignment-${width}-${fixture.stamp}.obj`,
-            closedCubeOBJ,
+            `alignment-${width}-${fixture.stamp}.stl`,
+            closedCubeSTL,
           );
           fixture.files.add(
             (await clientSuccess<{ fileId: string }>(uploaded)).fileId,

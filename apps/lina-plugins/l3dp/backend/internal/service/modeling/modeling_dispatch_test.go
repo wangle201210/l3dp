@@ -144,7 +144,7 @@ func (s dispatchFiles) OpenMine(_ context.Context, id filecap.FileID) (*filecap.
 	if !ok {
 		return nil, domain.NotFound()
 	}
-	return &filecap.FileContent{Filename: "cube.obj", Reader: io.NopCloser(bytes.NewReader(body)), SizeBytes: int64(len(body))}, nil
+	return &filecap.FileContent{Filename: "cube.stl", Reader: io.NopCloser(bytes.NewReader(body)), SizeBytes: int64(len(body))}, nil
 }
 
 // dispatchFixture owns a fresh actor, source references and service for exactly one test.
@@ -219,8 +219,8 @@ func newDispatchFixture(t *testing.T, hold <-chan struct{}) *dispatchFixture {
 	}
 	fixture.storage = &dispatchStorage{testStorage: &testStorage{data: make(map[string][]byte)}, hold: hold, seen: make(chan dispatchObservation, 32)}
 	files := dispatchFiles{sources: map[filecap.FileID][]byte{
-		filecap.FileID(fixture.files[0]): []byte(cubeOBJ),
-		filecap.FileID(fixture.files[1]): []byte(cubeOBJ + "# distinct archived source\n"),
+		filecap.FileID(fixture.files[0]): []byte(cubeSTL),
+		filecap.FileID(fixture.files[1]): []byte(cubeSTL + "\n"),
 	}}
 	service, err := New(actor, files, fixture.storage, testPricing{}, Config{WorkerCommand: worker, ParseTimeout: 2 * time.Second})
 	if err != nil {

@@ -65,7 +65,7 @@ func platformModelContext(ctx context.Context, permissions ...string) context.Co
 
 // TestPlatformModelsKeepBoundedCustomerProjection verifies existence, scope and no private archive disclosure.
 func TestPlatformModelsKeepBoundedCustomerProjection(t *testing.T) {
-	withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 		service := svc.(*serviceImpl)
 		service.access = platformModelAccess{Service: service.access}
 		row := recoveryModelRow(t, ctx, model.ID)
@@ -102,7 +102,7 @@ func TestPlatformModelsKeepBoundedCustomerProjection(t *testing.T) {
 func TestPlatformReparseVersionAndSources(t *testing.T) {
 	for _, status := range []domain.Status{domain.Failed, domain.ReviewPending} {
 		t.Run(string(status), func(t *testing.T) {
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 				service := svc.(*serviceImpl)
 				service.access = platformModelAccess{Service: service.access}
 				var (
@@ -142,7 +142,7 @@ func TestPlatformReparseVersionAndSources(t *testing.T) {
 func TestPlatformReparseRejectsActiveReadyAndCleanPending(t *testing.T) {
 	for _, status := range []domain.Status{domain.Processing, domain.Ready, domain.ReviewPending} {
 		t.Run(string(status), func(t *testing.T) {
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 				service := svc.(*serviceImpl)
 				service.access = platformModelAccess{Service: service.access}
 				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{ParseStatus: status}).Update(); err != nil {

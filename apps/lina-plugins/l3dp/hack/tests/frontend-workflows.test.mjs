@@ -214,6 +214,34 @@ const order = (id) => ({
   events: [],
 });
 
+test("retired OBJ and 3MF formats are refused before any upload or model registration request", async () => {
+  const calls = [];
+  const fixture = component(
+    "client/views/Quote.vue",
+    ["upload", "error", "uploading"],
+    {
+      "../client": {
+        key: () => "format-fixture",
+        errorText: (error) => error.message,
+        api: async (url) => {
+          calls.push(url);
+        },
+      },
+    },
+  );
+  for (const name of [
+    "retired.obj",
+    "retired.OBJ",
+    "retired.3mf",
+    "retired.3MF",
+  ]) {
+    assert.equal(await fixture.bindings.upload({ name, size: 684 }), false);
+    assert.match(fixture.bindings.error.value, /STL.*STP.*STEP/);
+    assert.equal(fixture.bindings.uploading.value, false);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test("upload limits distinguish one 100MiB source from a 500MiB order and preserve deduplicated selections", async () => {
   const MiB = 1024 * 1024,
     calls = [],

@@ -3,7 +3,6 @@
 package geometry
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -51,61 +50,15 @@ func cubeSTL(binaryFormat bool) []byte {
 	b.WriteString("endsolid cube\n")
 	return []byte(b.String())
 }
-func cubeOBJ() []byte {
-	vertices, faces := cube()
-	var b strings.Builder
-	for _, p := range vertices {
-		fmt.Fprintf(&b, "v %g %g %g\n", p[0], p[1], p[2])
-	}
-	for _, f := range faces {
-		fmt.Fprintf(&b, "f %d/1/1 %d/1/1 %d/1/1\n", f[0]-8, f[1]-8, f[2]-8)
-	}
-	return []byte(b.String())
-}
-func cube3MF(t *testing.T, transform string) []byte {
-	t.Helper()
-	vertices, faces := cube()
-	var model strings.Builder
-	model.WriteString(`<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" unit="centimeter"><resources><object id="1" type="model"><mesh><vertices>`)
-	for _, p := range vertices {
-		fmt.Fprintf(&model, `<vertex x="%g" y="%g" z="%g"/>`, p[0]/10, p[1]/10, p[2]/10)
-	}
-	model.WriteString(`</vertices><triangles>`)
-	for _, f := range faces {
-		fmt.Fprintf(&model, `<triangle v1="%d" v2="%d" v3="%d"/>`, f[0], f[1], f[2])
-	}
-	model.WriteString(`</triangles></mesh></object><object id="2" type="model"><components><component objectid="1"/></components></object></resources><build>`)
-	fmt.Fprintf(&model, `<item objectid="2" transform="%s"/></build></model>`, transform)
-	var archive bytes.Buffer
-	z := zip.NewWriter(&archive)
-	file, err := z.Create("3D/3dmodel.model")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = file.Write([]byte(model.String())); err != nil {
-		t.Fatal(err)
-	}
-	relations, err := z.Create("_rels/.rels")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = relations.Write([]byte(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`)); err != nil {
-		t.Fatal(err)
-	}
-	if err = z.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return archive.Bytes()
-}
 
-// TestParseMeshFormats checks ASCII/binary STL, negative-index OBJ and component-based3MF with declared unit conversion.
+// TestParseMeshFormats checks ASCII and binary STL from independent closed-solid fixtures.
 func TestParseMeshFormats(t *testing.T) {
 	cases := []struct {
 		name              string
 		format            Format
 		data              []byte
 		volume, dimension float64
-	}{{"ascii STL", STL, cubeSTL(false), 1, 10}, {"binary STL", STL, cubeSTL(true), 1, 10}, {"OBJ negative indices", OBJ, cubeOBJ(), 1, 10}, {"3MF units/components", ThreeMF, cube3MF(t, "1 0 0 0 1 0 0 0 1 0 0 0"), 1, 10}, {"3MF scaled translated build", ThreeMF, cube3MF(t, "2 0 0 0 2 0 0 0 2 5 6 7"), 8, 20}}
+	}{{"ascii STL", STL, cubeSTL(false), 1, 10}, {"binary STL", STL, cubeSTL(true), 1, 10}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := Parse(t.Context(), tc.format, tc.data, Config{WorkerCommand: workerCommand(t)})
@@ -138,7 +91,7 @@ func TestParseRejectsInvalidGeometry(t *testing.T) {
 		format Format
 		data   []byte
 		config Config
-	}{{STL, data, Config{}}, {OBJ, []byte("v 0 0 0\nf 1 2 3\n"), Config{}}, {STL, cubeSTL(true), Config{MaxTriangles: 1}}, {ThreeMF, []byte("not a zip"), Config{}}, {STL, []byte("solid nan\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\n"), Config{}}} {
+	}{{STL, data, Config{}}, {STL, cubeSTL(true), Config{MaxTriangles: 1}}, {STL, []byte("solid nan\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\n"), Config{}}} {
 		if _, err := Parse(t.Context(), tc.format, tc.data, withWorker(t, tc.config)); err == nil {
 			t.Fatalf("invalid %s model was accepted", tc.format)
 		}
@@ -194,56 +147,32 @@ func TestParseSTEP(t *testing.T) {
 	}
 }
 
-// TestSDKUnionRegressions proves the previous duplicated-volume and reversed-shell defects use actual SDK union geometry.
-func TestSDKUnionRegressions(t *testing.T) {
-	for _, test := range []struct {
-		file   string
-		format Format
-		volume float64
-		reject bool
-	}{
-		{"overlap_components.3mf", ThreeMF, 0.015, false},
-		{"overlap_build.3mf", ThreeMF, 0.015, false},
-		{"reversed_disconnected.obj", OBJ, 0.009, false},
-		{"inward_shell.3mf", ThreeMF, 0, true},
-	} {
-		t.Run(test.file, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("testdata", test.file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			out, err := Parse(t.Context(), test.format, data, Config{WorkerCommand: workerCommand(t)})
-			if test.reject {
-				if err == nil || IsRuntimeUnavailable(err) {
-					t.Fatalf("invalid source accepted or retried: %+v %v", out, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			volume, err := strconv.ParseFloat(out.VolumeCM3, 64)
-			if err != nil || math.Abs(volume-test.volume) > 1e-9 {
-				t.Fatalf("actual union: %+v %v", out, err)
-			}
-		})
-	}
-}
-
 // TestWorkerFailureBoundaries rejects absent runtime, deadline and invalid output without supplying guessed model metrics.
 func TestWorkerFailureBoundaries(t *testing.T) {
-	if _, err := Parse(t.Context(), OBJ, cubeOBJ(), Config{}); !IsRuntimeUnavailable(err) {
+	if _, err := Parse(t.Context(), STL, cubeSTL(false), Config{}); !IsRuntimeUnavailable(err) {
 		t.Fatalf("missing worker: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Parse(ctx, OBJ, cubeOBJ(), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
+	if _, err := Parse(ctx, STL, cubeSTL(false), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
 		t.Fatalf("cancelled worker: %v", err)
 	}
 	ctx, cancel = context.WithTimeout(t.Context(), time.Nanosecond)
 	defer cancel()
-	if _, err := Parse(ctx, OBJ, cubeOBJ(), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
+	if _, err := Parse(ctx, STL, cubeSTL(false), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
 		t.Fatalf("deadline worker: %v", err)
+	}
+}
+
+// TestRetiredFormatsNeverReachWorker rejects removed and unknown formats before a missing runtime can obscure the contract.
+func TestRetiredFormatsNeverReachWorker(t *testing.T) {
+	for _, format := range []Format{"obj", "3mf", "matpart", ""} {
+		if ValidFormat(string(format)) {
+			t.Fatalf("removed format remains active: %q", format)
+		}
+		if _, err := Parse(t.Context(), format, cubeSTL(false), Config{}); err == nil || IsRuntimeUnavailable(err) {
+			t.Fatalf("unsupported format reached the worker: %q %v", format, err)
+		}
 	}
 }
 
@@ -253,7 +182,7 @@ func TestSDKThinGeometryPrecision(t *testing.T) {
 		file   string
 		format Format
 		volume float64
-	}{{"thin_box.obj", OBJ, 2.4000000000000003e-12}, {"thin_box.stl", STL, 2.4000000742264067e-12}} {
+	}{{"thin_box.stl", STL, 2.4000000742264067e-12}} {
 		t.Run(tc.file, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("testdata", tc.file))
 			if err != nil {

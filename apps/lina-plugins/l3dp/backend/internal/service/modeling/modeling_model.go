@@ -186,7 +186,7 @@ func (s *serviceImpl) Get(ctx context.Context, id int64) (Model, error) {
 		return Model{}, err
 	}
 	var row *entity.Model
-	if err = dao.Model.Ctx(ctx).Where(do.Model{Id: id, CustomerId: cid}).Scan(&row); err != nil {
+	if err = dao.Model.Ctx(ctx).Where(do.Model{Id: id, CustomerId: cid}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP}).Scan(&row); err != nil {
 		return Model{}, domain.Database(err)
 	}
 	if row == nil {
@@ -205,7 +205,7 @@ func (s *serviceImpl) List(ctx context.Context, page, pageSize int) (Page, error
 		return Page{}, domain.Invalid()
 	}
 	var rows []*entity.Model
-	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid})
+	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
 	total, err := m.Count()
 	if err != nil {
 		return Page{}, domain.Database(err)

@@ -38,7 +38,7 @@ type metrics struct {
 
 // main preserves measurement exit codes 2/3 and adds preview resource refusal 4; no error emits a volume or display mesh.
 func main() {
-	format := flag.String("format", "", "Source format: stl, obj, 3mf, stp or step")
+	format := flag.String("format", "", "Source format: stl, stp or step")
 	triangles := flag.Int("max-triangles", 2_000_000, "Maximum resulting mesh triangles")
 	preview := flag.Bool("preview", false, "Render a bounded STEP/STP binary STL preview in millimeters; does not calculate quotation metrics")
 	flag.Parse()
@@ -53,8 +53,11 @@ func main() {
 	}
 }
 
-// execute performs one actual SDK calculation with explicit millimeter assumptions for unitless STL/OBJ.
+// execute performs one actual SDK calculation with explicit millimeter assumptions for unitless STL.
 func execute(input io.Reader, output, diagnostic io.Writer, format volume3d.Format, maxTriangles int) int {
+	if format != volume3d.FormatSTL && format != volume3d.FormatSTP && format != volume3d.FormatSTEP {
+		return failure(diagnostic, "source format is not supported by this printing service", 2)
+	}
 	if maxTriangles <= 0 {
 		return failure(diagnostic, "invalid trusted worker triangle budget", 3)
 	}
@@ -74,7 +77,7 @@ func execute(input io.Reader, output, diagnostic io.Writer, format volume3d.Form
 			return failure(diagnostic, "volume3D returned invalid metrics", 3)
 		}
 	}
-	out := metrics{VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: result.Format == volume3d.FormatSTL || result.Format == volume3d.FormatOBJ, Watertight: true, Triangles: result.Triangles, Backend: string(result.Backend), SDKRevision: sdkRevision, SHA256: result.SHA256}
+	out := metrics{VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: result.Format == volume3d.FormatSTL, Watertight: true, Triangles: result.Triangles, Backend: string(result.Backend), SDKRevision: sdkRevision, SHA256: result.SHA256}
 	for i, value := range result.DimensionsMM {
 		out.DimensionsMM[i] = decimal(value)
 	}

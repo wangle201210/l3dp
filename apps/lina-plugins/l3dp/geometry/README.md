@@ -1,8 +1,8 @@
 # volume3D geometry worker
 
-All five accepted source extensions (`stl`, `obj`, `3mf`, `stp`, `step`) use one trusted Go executable calling the actual [volume3D SDK](https://github.com/wangle201210/volume3D/tree/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308). The pinned SDK revision is `1d2c2dca9428f5e5bd666c632c6aeca4b36e1308`, requiring `Go 1.26+`, mandatory `CGO`, `Gmsh 4.15.2` / `OpenCASCADE`, and `Manifold 3.3.2`.
+All three accepted source extensions (`stl`, `stp`, `step`) use one trusted Go executable calling the actual [volume3D SDK](https://github.com/wangle201210/volume3D/tree/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308). The pinned SDK revision is `1d2c2dca9428f5e5bd666c632c6aeca4b36e1308`, requiring `Go 1.26+`, mandatory `CGO`, `Gmsh 4.15.2` / `OpenCASCADE`, and `Manifold 3.3.2`.
 
-`Manifold` validates closed mesh shells and computes Boolean union volume. `Gmsh` imports and unions CAD solids before measurement. STL/OBJ use the current business assumption of millimeters, passed explicitly as `UnitMillimeter`; 3MF and STEP use source-declared units. Metrics return decimal cubic centimeters and millimeter dimensions. They describe solid geometry, not slicer infill/support/purge consumption.
+`Manifold` validates closed mesh shells and computes Boolean union volume. `Gmsh` imports and unions CAD solids before measurement. STL uses the current business assumption of millimeters, passed explicitly as `UnitMillimeter`; STP and STEP use source-declared units. Metrics return decimal cubic centimeters and millimeter dimensions. They describe solid geometry, not slicer infill/support/purge consumption.
 
 ## Build and deploy
 
@@ -22,7 +22,7 @@ Configure plugin `model.workerCommand` as an array containing the deployed binar
 
 ## CAD display preview
 
-The same trusted executable accepts `--preview --format=step` (or `stp`) and `--max-triangles=200000`. This branch uses only the public Gmsh C API already provided by the pinned dependency: `gmshModelOccImportShapes` forces STEP interpretation, `Geometry.OCCTargetUnit=MM` normalizes coordinates, surface meshing creates triangles, and `gmshWrite` creates a binary STL in a private temporary directory. It does not call `CalculateReader`, recompute quoted volume, alter source archives, write model fields, or supply metrics to pricing. STL, OBJ and 3MF browser display use the original models and their frontend loaders instead.
+The same trusted executable accepts `--preview --format=step` (or `stp`) and `--max-triangles=200000`. This branch uses only the public Gmsh C API already provided by the pinned dependency: `gmshModelOccImportShapes` forces STEP interpretation, `Geometry.OCCTargetUnit=MM` normalizes coordinates, surface meshing creates triangles, and `gmshWrite` creates a binary STL in a private temporary directory. It does not call `CalculateReader`, recompute quoted volume, alter source archives, write model fields, or supply metrics to pricing. STL browser display uses the original model and its frontend loader instead.
 
 Preview stdin is limited to `32 MiB`; measurement of one source is limited to `100 MiB`, independently from the host’s `500 MiB` total order budget. Preview meshing is single-threaded and rejects more than 128 solids, 4096 faces or 20000 total entities before meshing. Preview output is limited to 200000 triangles and `10000084` bytes. The parent process enforces a 20-second execution deadline and shares its native-execution permit with model parsing. The CAD entry accepts no source or output path arguments: its fixed filenames are created within a private worker-owned directory and removed afterward, and uploaded text is never opened as a Gmsh script.
 
@@ -45,7 +45,7 @@ L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry L3DP_PREVIEW_WORKER=/absolute/l3dp-
 
 Set these environment values using your shell's normal syntax. Without `L3DP_GEOMETRY_WORKER`, real process-dependent integration tests explicitly skip; quota and pure contract checks still run. The real CAD-preview wrapper check also requires `L3DP_PREVIEW_WORKER` pointing to that same freshly built binary. Deployment requires a built worker for every supported format.
 
-Plugin tests cover all five formats, source-unit conversion, missing runtime/retry behavior and invalid-source rejection. Regression samples prove overlapping 3MF components/build items produce `15 mm³` instead of a duplicated `16 mm³`, disconnected reversed OBJ shells produce `9 mm³`, and inward 3MF shells are rejected. Sample provenance is recorded in `backend/internal/service/modeling/internal/geometry/testdata/SOURCES.md`. The SDK itself was separately verified with its 47-file reference suite and race tests. Local preview changes run only the worker’s existing eight SDK-backed measurement cases plus preview-specific CAD/unit, malformed-source, source/triangle-budget and binary-validation tests; they do not rerun the upstream 47-file suite.
+Plugin tests cover all three formats, source-unit conversion, missing runtime/retry behavior and invalid-source rejection. Regression samples retain thin STL precision, closed-shell validation and source-declared CAD units. Sample provenance is recorded in `backend/internal/service/modeling/internal/geometry/testdata/SOURCES.md`. The SDK itself was separately verified with its 47-file reference suite and race tests. Local preview changes run only the worker’s supported SDK-backed measurement cases plus preview-specific CAD/unit, malformed-source, source/triangle-budget and binary-validation tests; they do not rerun the upstream 47-file suite.
 
 ## Licenses
 

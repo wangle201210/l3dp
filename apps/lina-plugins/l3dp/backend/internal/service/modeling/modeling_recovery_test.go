@@ -76,7 +76,7 @@ func (s *recoveryModelStorage) Get(ctx context.Context, input storagecap.GetInpu
 func TestModelRecoveryBatchDeadline(t *testing.T) {
 	for _, scenario := range []string{"batch-budget", "caller-cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: 10 * time.Minute}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: 10 * time.Minute}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				var (
 					past   = time.Now().UTC().Add(-time.Minute)
 					future = time.Now().UTC().Add(time.Hour)
@@ -86,7 +86,7 @@ func TestModelRecoveryBatchDeadline(t *testing.T) {
 					t.Fatal(err)
 				}
 				original := recoveryModelRow(t, ctx, model.ID)
-				second, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: original.CustomerId, SourceFileId: "batch-second", Sha256: strings.Repeat("a", 64), Extension: "obj", SizeBytes: original.SizeBytes, ArchiveStoragePath: original.ArchiveStoragePath + "-second", ArchivedAt: original.ArchivedAt, NextActionAt: &past}).InsertAndGetId()
+				second, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: original.CustomerId, SourceFileId: "batch-second", Sha256: strings.Repeat("a", 64), Extension: "stl", SizeBytes: original.SizeBytes, ArchiveStoragePath: original.ArchiveStoragePath + "-second", ArchivedAt: original.ArchivedAt, NextActionAt: &past}).InsertAndGetId()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -194,7 +194,7 @@ func recoveryModelRow(t *testing.T, ctx context.Context, id int64) *entity.Model
 
 // TestTemporaryModelStorageFailureRecovers proves an outage preserves the original archive, schedules bounded retry and later measures real geometry.
 func TestTemporaryModelStorageFailureRecovers(t *testing.T) {
-	withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 		storage.readError = true
 		if err := svc.Process(ctx, model.ID); !bizerr.Is(err, domain.CodeUnavailable) {
 			t.Fatalf("storage outage must be recoverable: %+v", err)
@@ -296,7 +296,7 @@ func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
 			} else if scenario == "worker-runtime-error" {
 				config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
 			}
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				storage.readError = scenario == "storage"
 				storage.missing = scenario == "missing-source"
 				if scenario == "storage-timeout" {
@@ -304,7 +304,7 @@ func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
 				}
 				if scenario == "archive-mismatch" || scenario == "empty-archive" {
 					row := recoveryModelRow(t, ctx, model.ID)
-					data := []byte(cubeOBJ + "# unexpected storage mutation\n")
+					data := []byte(cubeSTL + "\n")
 					if scenario == "empty-archive" {
 						data = nil
 					}
@@ -369,7 +369,7 @@ func TestModelAutomaticRetryBudget(t *testing.T) {
 
 // TestModelFinalAttemptCanRecover ensures the retry cap does not reject a successful third parse.
 func TestModelFinalAttemptCanRecover(t *testing.T) {
-	withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 		storage.readError = true
 		for range maxParseAttempts - 1 {
 			past := time.Now().UTC().Add(-time.Second)
@@ -402,7 +402,7 @@ func TestModelFinalAttemptCanRecover(t *testing.T) {
 func TestModelExhaustedStaleClaimsStopWithoutIO(t *testing.T) {
 	for _, attempts := range []int{maxParseAttempts, maxParseAttempts + 10} {
 		t.Run(strconv.Itoa(attempts), func(t *testing.T) {
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				past := time.Now().UTC().Add(-time.Second)
 				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{ParseStatus: domain.Processing, AttemptCount: attempts, SourceFailureCount: maxParseAttempts, NextActionAt: &past}).Update(); err != nil {
 					t.Fatal(err)
@@ -422,7 +422,7 @@ func TestModelExhaustedStaleClaimsStopWithoutIO(t *testing.T) {
 
 // TestInvalidMeshDoesNotRetry keeps malformed source terminal so infrastructure recovery cannot create a permanent invalid-input queue.
 func TestInvalidMeshDoesNotRetry(t *testing.T) {
-	withRecoveryModel(t, "open.obj", []byte("v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n"), Config{}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+	withRecoveryModel(t, "open.stl", []byte("solid open\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid open\n"), Config{}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 		if err := svc.Process(ctx, model.ID); err != nil {
 			t.Fatal(err)
 		}

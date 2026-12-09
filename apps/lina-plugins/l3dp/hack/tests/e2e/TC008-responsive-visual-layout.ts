@@ -175,7 +175,7 @@ test.describe("TC-8 l3dp 平台与商户响应式视觉布局", () => {
       ).id;
       modelId = Number(
         queryPgScalar(
-          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,sha256,extension,size_bytes,parse_status,parse_version,base_metrics,next_action_at) VALUES (${customerId},'visual-${stamp}','${String(stamp).padStart(64, "0")}','obj',214,'ready','visual-fixture','{"volumeCm3":"80","dimensionsMm":["120","80","35"],"watertight":true}','2099-01-01') RETURNING id`,
+          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,sha256,extension,size_bytes,parse_status,parse_version,base_metrics,next_action_at) VALUES (${customerId},'visual-${stamp}','${String(stamp).padStart(64, "0")}','stl',684,'ready','visual-fixture','{"volumeCm3":"80","dimensionsMm":["120","80","35"],"watertight":true}','2099-01-01') RETURNING id`,
         ),
       );
       // Paid/review states are isolated layout fixtures, never external payment claims.

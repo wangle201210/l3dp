@@ -11,6 +11,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 )
 
 // ListForCustomer authorizes platform scope before any existence or model query; count and page reads stay fixed in number.
@@ -29,7 +30,7 @@ func (s *serviceImpl) ListForCustomer(ctx context.Context, customerID int64, pag
 		return PlatformPage{}, domain.NotFound()
 	}
 	var rows []*entity.Model
-	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: customerID})
+	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: customerID}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
 	total, err := m.Count()
 	if err != nil {
 		return PlatformPage{}, domain.Database(err)
@@ -63,6 +64,9 @@ func (s *serviceImpl) Reparse(ctx context.Context, id int64, version int) error 
 		}
 		if row == nil {
 			return domain.NotFound()
+		}
+		if !geometry.ValidFormat(row.Extension) {
+			return domain.Invalid()
 		}
 		if row.Version != version || (row.ParseStatus != string(domain.Failed) && (row.ParseStatus != string(domain.ReviewPending) || row.ParseError == "")) {
 			return domain.Conflict()

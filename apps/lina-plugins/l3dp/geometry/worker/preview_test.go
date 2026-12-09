@@ -127,7 +127,7 @@ func TestCADPreviewRejectsUnsafeOrOversizedResults(t *testing.T) {
 	}{
 		{"invalid-step", []byte("not CAD; Include /etc/passwd;"), volume3d.FormatSTEP, maxPreviewTriangles, 2},
 		{"not-a-script", []byte("SetFactory(\"OpenCASCADE\"); Box(1)={0,0,0,1,1,1};"), volume3d.FormatSTEP, maxPreviewTriangles, 2},
-		{"unsupported-format", data, volume3d.FormatOBJ, maxPreviewTriangles, 2},
+		{"unsupported-format", data, volume3d.Format("obj"), maxPreviewTriangles, 2},
 		{"triangle-budget", data, volume3d.FormatSTEP, 1, 4},
 		{"invalid-budget", data, volume3d.FormatSTEP, 0, 3},
 	} {

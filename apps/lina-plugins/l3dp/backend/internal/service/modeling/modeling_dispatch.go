@@ -13,10 +13,14 @@ import (
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 )
 
 // registeredModel projects registration before submitting eligible work; caller transactions must become visible through normal recovery after commit.
 func (s *serviceImpl) registeredModel(ctx context.Context, row *entity.Model) (Model, error) {
+	if !geometry.ValidFormat(row.Extension) {
+		return Model{}, domain.Invalid()
+	}
 	model, err := modelProjection(row)
 	if err != nil {
 		return Model{}, err

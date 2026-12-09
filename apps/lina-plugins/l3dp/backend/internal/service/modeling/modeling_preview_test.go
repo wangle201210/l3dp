@@ -65,7 +65,7 @@ func readPreview(t *testing.T, preview *Preview) []byte {
 
 // TestModelPreviewOwnershipAndLifetime streams the original bytes and admits several concurrent viewers while bounding each viewer.
 func TestModelPreviewOwnershipAndLifetime(t *testing.T) {
-	withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 		service := svc.(*serviceImpl)
 		service.access = platformModelAccess{Service: service.access}
 		makePreviewReady(t, ctx, model.ID)
@@ -92,8 +92,8 @@ func TestModelPreviewOwnershipAndLifetime(t *testing.T) {
 		}
 		for _, preview := range []*Preview{first, second, platform} {
 			data := readPreview(t, preview)
-			if !bytes.Equal(data, []byte(cubeOBJ)) || preview.Format != "obj" || preview.ContentType != "model/obj" || preview.SizeBytes != int64(len(data)) {
-				t.Fatalf("preview did not stream the original OBJ: %+v", preview)
+			if !bytes.Equal(data, []byte(cubeSTL)) || preview.Format != "stl" || preview.ContentType != "model/stl" || preview.SizeBytes != int64(len(data)) {
+				t.Fatalf("preview did not stream the original STL: %+v", preview)
 			}
 		}
 		if err := first.Body.Close(); err != nil {
@@ -166,7 +166,7 @@ func TestPreviewGateBudgets(t *testing.T) {
 func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 	for _, scenario := range []string{"pending", "processing", "failed", "source-size", "triangles", "missing", "native-busy"} {
 		t.Run(scenario, func(t *testing.T) {
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				service := svc.(*serviceImpl)
 				makePreviewReady(t, ctx, model.ID)
 				expected := domain.CodeConflict
@@ -216,7 +216,7 @@ func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 func TestCADPreviewStreamsCachedMesh(t *testing.T) {
 	for _, scenario := range []string{"cached", "wrong-source", "refused"} {
 		t.Run(scenario, func(t *testing.T) {
-			withRecoveryModel(t, "cube.obj", []byte(cubeOBJ), Config{ParseTimeout: time.Second, WorkerCommand: []string{filepath.Join(t.TempDir(), "missing-worker")}}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second, WorkerCommand: []string{filepath.Join(t.TempDir(), "missing-worker")}}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				service := svc.(*serviceImpl)
 				makePreviewReady(t, ctx, model.ID)
 				// A dense pricing mesh must not block a CAD display mesh that has its own triangle budget.

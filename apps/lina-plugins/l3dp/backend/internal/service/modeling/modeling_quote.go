@@ -9,6 +9,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 	"lina-plugin-l3dp/backend/internal/service/pricing"
 	"maps"
 	"math/big"
@@ -227,6 +228,9 @@ func sourceSizeBytes(models []*entity.Model) (int64, error) {
 
 // quoteLine rounds single-part weight to6 decimal grams, then computes integer fen with half-up rounding.
 func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material) (QuoteItem, error) {
+	if !geometry.ValidFormat(model.Extension) {
+		return QuoteItem{}, domain.Invalid()
+	}
 	var metrics Metrics
 	if err := json.Unmarshal([]byte(model.BaseMetrics), &metrics); err != nil {
 		return QuoteItem{}, domain.Database(err)

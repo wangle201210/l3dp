@@ -390,7 +390,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       // It does not test parsing, original download, payment or shipping; TC007 owns actual source retention.
       modelId = Number(
         queryPgScalar(
-          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,size_bytes,sha256,extension,archive_storage_path,archived_at,parse_status,base_metrics,next_action_at) VALUES(${customerId},'fee-${stamp}',214,'${String(stamp).padStart(64, "0")}','obj','pricing-fixture/${stamp}/source.obj',CURRENT_TIMESTAMP,'ready','{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}','2099-01-01') RETURNING id`,
+          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,size_bytes,sha256,extension,archive_storage_path,archived_at,parse_status,base_metrics,next_action_at) VALUES(${customerId},'fee-${stamp}',684,'${String(stamp).padStart(64, "0")}','stl','pricing-fixture/${stamp}/source.stl',CURRENT_TIMESTAMP,'ready','{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}','2099-01-01') RETURNING id`,
         ),
       );
       const query = {

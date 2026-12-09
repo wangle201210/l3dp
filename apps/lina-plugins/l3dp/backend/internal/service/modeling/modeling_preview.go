@@ -131,6 +131,9 @@ func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) 
 		return nil, bizerr.NewCode(domain.CodePreviewTooLarge)
 	}
 	format := geometry.Format(row.Extension)
+	if !geometry.ValidFormat(row.Extension) {
+		return nil, domain.Invalid()
+	}
 	cad := format == geometry.STEP || format == geometry.STP
 	if !cad {
 		// CAD display meshes are re-triangulated within their own budget, so only mesh sources use the measured count.
@@ -153,7 +156,7 @@ func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) 
 	switch {
 	case cad:
 		preview, err = s.openCADPreview(ctx, row, release)
-	case format == geometry.STL || format == geometry.OBJ || format == geometry.ThreeMF:
+	case format == geometry.STL:
 		preview, err = s.openSourcePreview(ctx, row, release)
 	default:
 		err = domain.Invalid()

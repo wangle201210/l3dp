@@ -5,7 +5,7 @@ import {
   ClientFixture,
   clientPath,
   clientSuccess,
-  closedCubeOBJ,
+  closedCubeSTL,
 } from "../support/l3dp-client-fixture";
 
 test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
@@ -37,9 +37,9 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       const rejected = await actor.api.post(clientPath("customer/files"), {
         multipart: {
           file: {
-            name: "before.obj",
+            name: "before.stl",
             mimeType: "application/octet-stream",
-            buffer: closedCubeOBJ,
+            buffer: closedCubeSTL,
           },
         },
       });
@@ -255,9 +255,9 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       const rejected = await actor.api.post(clientPath("customer/files"), {
         multipart: {
           file: {
-            name: "before-wechat-account-confirmation.obj",
+            name: "before-wechat-account-confirmation.stl",
             mimeType: "application/octet-stream",
-            buffer: closedCubeOBJ,
+            buffer: closedCubeSTL,
           },
         },
       });

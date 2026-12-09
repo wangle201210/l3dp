@@ -12,7 +12,7 @@ import {
   ClientFixture,
   clientPath,
   clientSuccess,
-  closedCubeOBJ,
+  boxSTL,
 } from "../support/l3dp-client-fixture";
 
 test.describe("TC-18 H5长内容及窄容器布局", () => {
@@ -148,11 +148,8 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
               response.request().method() === "POST",
           );
           await ui.upload(
-            `Distinct-${suffix}-${"LongRevisionWithoutSpaces".repeat(5)}.obj`,
-            Buffer.concat([
-              closedCubeOBJ,
-              Buffer.from(`\n# distinct source ${suffix}\n`),
-            ]),
+            `Distinct-${suffix}-${"LongRevisionWithoutSpaces".repeat(5)}.stl`,
+            boxSTL(`distinct source ${suffix}`),
           );
           fixture.files.add(
             (await clientSuccess<{ fileId: string }>(uploaded)).fileId,

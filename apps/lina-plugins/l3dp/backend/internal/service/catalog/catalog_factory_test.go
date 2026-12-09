@@ -135,7 +135,7 @@ func TestFactorySuggestions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			model, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: customer, SourceFileId: "factory-suggestion-model", SizeBytes: 10, Sha256: strings.Repeat("c", 64), Extension: "obj"}).InsertAndGetId()
+			model, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: customer, SourceFileId: "factory-suggestion-model", SizeBytes: 10, Sha256: strings.Repeat("c", 64), Extension: "stl"}).InsertAndGetId()
 			if err != nil {
 				t.Fatal(err)
 			}

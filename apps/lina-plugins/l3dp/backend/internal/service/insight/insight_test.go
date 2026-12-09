@@ -125,7 +125,7 @@ func TestOperatingFacts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			model, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: customer, SourceFileId: "insight-model", SizeBytes: 10, Sha256: strings.Repeat("a", 64), Extension: "obj"}).InsertAndGetId()
+			model, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: customer, SourceFileId: "insight-model", SizeBytes: 10, Sha256: strings.Repeat("a", 64), Extension: "stl"}).InsertAndGetId()
 			if err != nil {
 				t.Fatal(err)
 			}
