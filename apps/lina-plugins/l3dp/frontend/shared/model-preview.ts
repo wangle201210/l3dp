@@ -163,27 +163,16 @@ export interface PreviewViewer {
   dispose(): void;
 }
 
-// One visible modal owns one GPU context; idle viewing renders on interaction rather than continuously.
-export function createPreviewViewer(
-  container: HTMLElement,
-  geometry: PreviewGeometry,
-): PreviewViewer {
-  const model = createPreviewObject(geometry);
-  let renderer: WebGLRenderer;
-  try {
-    renderer = new WebGLRenderer({ antialias: true });
-  } catch {
-    disposeObject(model);
-    throw new Error("当前浏览器暂不支持3D预览，请更换浏览器后重试。");
-  }
-  const scene = new Scene(),
+// Both interactive and thumbnail views share the same display-only axis mapping and lighting.
+function createPreviewScene(geometry: PreviewGeometry) {
+  const model = createPreviewObject(geometry),
+    scene = new Scene(),
     bounds = new Box3().setFromObject(model),
     size = bounds.getSize(new Vector3()),
     center = bounds.getCenter(new Vector3()),
     radius = size.length() / 2;
   model.position.sub(center);
-  // The source and metrics remain Z-up. Only this display parent maps them into
-  // Three's conventional Y-up frame, which the official orientation cube supports.
+  // Source and metrics remain Z-up; only this display parent maps into Three's Y-up frame.
   const display = new Group();
   display.rotation.x = -Math.PI / 2;
   display.add(model);
@@ -194,6 +183,62 @@ export function createPreviewViewer(
   const fill = new DirectionalLight(0xffffff, 0.8);
   fill.position.set(-radius * 3, radius, -radius * 2);
   scene.add(key, fill);
+  return { scene, size, radius };
+}
+
+// Fixed bitmap resolution is independent of list UI sizing. No controls, DOM attachment or animation is created.
+export async function renderPreviewThumbnail(
+  geometry: PreviewGeometry,
+): Promise<Blob> {
+  const { scene, size, radius } = createPreviewScene(geometry);
+  let renderer: WebGLRenderer | undefined;
+  try {
+    renderer = new WebGLRenderer({
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(256, 256, false);
+    renderer.setClearColor(0xe3e7e7, 1);
+    const camera = new OrthographicCamera(
+      -radius,
+      radius,
+      radius,
+      -radius,
+      radius / 1000,
+      radius * 20,
+    );
+    camera.position.set(0, 0, radius * 4);
+    camera.lookAt(0, 0, 0);
+    fitPreviewCamera(camera, size, 1);
+    renderer.render(scene, camera);
+    const canvas = renderer.domElement;
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("模型缩略图暂时无法生成。"));
+      }, "image/png");
+    });
+  } finally {
+    disposeObject(scene);
+    renderer?.dispose();
+    renderer?.forceContextLoss();
+  }
+}
+
+// One visible modal owns one GPU context; idle viewing renders on interaction rather than continuously.
+export function createPreviewViewer(
+  container: HTMLElement,
+  geometry: PreviewGeometry,
+): PreviewViewer {
+  const { scene, size, radius } = createPreviewScene(geometry);
+  let renderer: WebGLRenderer;
+  try {
+    renderer = new WebGLRenderer({ antialias: true });
+  } catch {
+    disposeObject(scene);
+    throw new Error("当前浏览器暂不支持3D预览，请更换浏览器后重试。");
+  }
   const camera = new OrthographicCamera(
     -radius,
     radius,

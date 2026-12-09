@@ -471,6 +471,187 @@ test("orthographic framing contains long, thin and compact models at mobile and 
       }
 });
 
+test("thumbnail renders a detached 256px orthographic front view and releases resources on every exit", async (t) => {
+  const renderingModule = await rendering(t),
+    three = renderingModule.three;
+  const compiled = ts.transpileModule(
+    readFileSync(
+      new URL("../../frontend/shared/model-preview.ts", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    },
+  ).outputText;
+  const geometry = renderingModule.packPreviewMeshes(
+    [
+      {
+        positions: [0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 13],
+        indices: [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        color: [0.25, 0.5, 0.75],
+      },
+    ],
+    "step",
+  );
+  const originalPositions = geometry.meshes[0].positions.slice();
+  let releasedGeometries = 0,
+    releasedMaterials = 0;
+  const disposeGeometry = three.BufferGeometry.prototype.dispose,
+    disposeMaterial = three.Material.prototype.dispose;
+  t.mock.method(three.BufferGeometry.prototype, "dispose", function () {
+    releasedGeometries++;
+    return disposeGeometry.call(this);
+  });
+  t.mock.method(three.Material.prototype, "dispose", function () {
+    releasedMaterials++;
+    return disposeMaterial.call(this);
+  });
+  for (const outcome of [
+    "success",
+    "render-error",
+    "empty-blob",
+    "encoder-error",
+    "init-error",
+  ]) {
+    const instances = [],
+      exports = {};
+    const geometryBefore = releasedGeometries,
+      materialBefore = releasedMaterials;
+    vm.runInNewContext(compiled, {
+      exports,
+      require(name) {
+        if (name === "three")
+          return {
+            ...three,
+            WebGLRenderer: class {
+              constructor(options) {
+                assert.equal(options.preserveDrawingBuffer, true);
+                if (outcome === "init-error")
+                  throw new Error("unavailable GPU");
+                this.disposed = 0;
+                this.lost = 0;
+                instances.push(this);
+                this.domElement = {
+                  toBlob: (callback, type) => {
+                    assert.equal(type, "image/png");
+                    if (outcome === "encoder-error")
+                      throw new Error("encoder failed");
+                    this.encoded = callback;
+                    if (outcome === "empty-blob") callback(null);
+                  },
+                };
+              }
+              setPixelRatio(value) {
+                assert.equal(value, 1);
+              }
+              setSize(width, height, updateStyle) {
+                assert.deepEqual(
+                  [width, height, updateStyle],
+                  [256, 256, false],
+                );
+              }
+              setClearColor(color, opacity) {
+                assert.deepEqual([color, opacity], [0xe3e7e7, 1]);
+              }
+              render(scene, camera) {
+                scene.updateMatrixWorld(true);
+                camera.updateMatrixWorld(true);
+                const bounds = new three.Box3().setFromObject(scene);
+                assert.deepEqual(
+                  bounds
+                    .getSize(new three.Vector3())
+                    .toArray()
+                    .map((n) => Math.round(n)),
+                  [7, 13, 11],
+                );
+                assert.equal(camera.isOrthographicCamera, true);
+                assert.equal(camera.position.x, 0);
+                assert.equal(camera.position.y, 0);
+                assert.ok(camera.position.z > 0);
+                const sourceMesh = scene.children[0].children[0].children[0];
+                assert.deepEqual(
+                  sourceMesh.material.color.toArray(),
+                  geometry.meshes[0].color,
+                );
+                for (const x of [bounds.min.x, bounds.max.x])
+                  for (const y of [bounds.min.y, bounds.max.y])
+                    for (const z of [bounds.min.z, bounds.max.z]) {
+                      const projected = new three.Vector3(x, y, z).project(
+                        camera,
+                      );
+                      assert.ok(
+                        Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1,
+                      );
+                    }
+                if (outcome === "render-error") throw new Error("draw failed");
+              }
+              dispose() {
+                this.disposed++;
+              }
+              forceContextLoss() {
+                this.lost++;
+              }
+            },
+          };
+        if (name === "three/addons/controls/OrbitControls.js")
+          return {
+            OrbitControls: class {
+              constructor() {
+                throw new Error("thumbnail must not create controls");
+              }
+            },
+          };
+        if (name === "three-viewport-gizmo")
+          return {
+            ViewportGizmo: class {
+              constructor() {
+                throw new Error("thumbnail must not create gizmo");
+              }
+            },
+          };
+        throw new Error(`unexpected import ${name}`);
+      },
+      requestAnimationFrame() {
+        throw new Error("thumbnail must not animate");
+      },
+      document: {
+        body: {
+          appendChild() {
+            throw new Error("thumbnail must stay detached");
+          },
+        },
+      },
+    });
+    const result = exports.renderPreviewThumbnail(geometry);
+    if (outcome === "success") {
+      assert.equal(
+        instances[0].disposed,
+        0,
+        "canvas must remain alive while PNG encoding is pending",
+      );
+      const png = new Blob(["PNG fixture"], { type: "image/png" });
+      instances[0].encoded(png);
+      assert.equal(await result, png);
+    } else await assert.rejects(result);
+    assert.equal(
+      releasedGeometries - geometryBefore,
+      2,
+      "surface and outline buffers must both release exactly once",
+    );
+    assert.equal(
+      releasedMaterials - materialBefore,
+      2,
+      "source and outline materials must both release exactly once",
+    );
+    for (const renderer of instances)
+      assert.deepEqual([renderer.disposed, renderer.lost], [1, 1]);
+    assert.deepEqual(geometry.meshes[0].positions, originalPositions);
+  }
+});
+
 test("preview Worker transfers normal buffers alongside original positions and indices", async (t) => {
   const renderer = await rendering(t);
   const geometry = renderer.packPreviewMeshes(

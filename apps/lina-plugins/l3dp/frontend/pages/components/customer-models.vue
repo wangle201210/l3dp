@@ -9,16 +9,25 @@ import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
-import { listCustomerModels, reparseCustomerModel } from "../catalog-client";
+import {
+  listCustomerModels,
+  reparseCustomerModel,
+  loadCustomerModelPreview,
+} from "../catalog-client";
 import CustomerModelPreview from "./customer-model-preview.vue";
+import ModelThumbnail from "../../shared/ModelThumbnail.vue";
 import { createPagerConfig } from "../use-grid-layout";
 
 const { hasAccessByCodes } = useAccess();
 const customer = ref<Customer | null>(null);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
 const reparsing = ref<number | null>(null);
+const previewOpen = ref(false);
 const [Preview, previewApi] = useVbenModal({
   connectedComponent: CustomerModelPreview,
+  onOpenChange(open) {
+    previewOpen.value = open;
+  },
 });
 let generation = 0,
   queryController: AbortController | undefined;
@@ -38,6 +47,14 @@ const [Grid, gridApi] = useVbenVxeGrid({
     align: "left",
     showOverflow: "tooltip",
     columns: [
+      {
+        field: "thumbnail",
+        title: "模型",
+        width: 96,
+        align: "center",
+        showOverflow: false,
+        slots: { default: "thumbnail" },
+      },
       {
         field: "id",
         title: "模型文件",
@@ -177,6 +194,16 @@ function preview(row: CustomerModel) {
         <Button @click="gridApi.query()">刷新状态</Button>
       </Flex>
       <Grid :separator="false" table-title="">
+        <template #thumbnail="{ row, isHidden }">
+          <ModelThumbnail
+            v-if="!isHidden"
+            :key="`${customer?.id}:${row.id}`"
+            :model="row"
+            :load="loadCustomerModelPreview"
+            :enabled="!!customer && !previewOpen"
+            @preview="preview(row)"
+          />
+        </template>
         <template #model="{ row }">{{
           row.filename || `模型 #${row.id}.${row.extension}`
         }}</template>

@@ -2,7 +2,6 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   Alert,
-  Avatar,
   Flex,
   Button,
   Card,
@@ -40,8 +39,10 @@ import {
   query,
   request,
   path,
+  account,
 } from "../client";
 import ModelPreview from "../../shared/ModelPreview.vue";
+import ModelThumbnail from "../../shared/ModelThumbnail.vue";
 import {
   previewFile,
   type PreviewModel,
@@ -78,6 +79,16 @@ const selections = reactive<
 >({});
 const names = reactive<Record<number, string>>({});
 const previewModel = ref<PreviewModel | null>(null);
+function openPreview(model: Model) {
+  if (model.status !== "ready") return;
+  previewModel.value = {
+    ...model,
+    name:
+      model.filename ||
+      names[model.id] ||
+      `模型 #${model.id}.${model.extension}`,
+  };
+}
 async function loadPreview(id: number, signal: AbortSignal) {
   const response = await request<Response>(
     path(`customer/models/${id}/preview`),
@@ -374,7 +385,7 @@ onUnmounted(() => {
             />
             <div
               v-for="m in models"
-              :key="m.id"
+              :key="`${account.revision}:${m.id}`"
               class="model-row"
               :data-testid="`l3dp-h5-model-${m.id}`"
             >
@@ -388,43 +399,41 @@ onUnmounted(() => {
                       : selected.filter((id) => id !== m.id);
                   }
                 "
-              /><Avatar shape="square" size="large"
-                ><template #icon><FileOutlined /></template
-              ></Avatar>
+              />
+              <ModelThumbnail
+                :model="m"
+                :load="loadPreview"
+                :enabled="!previewModel"
+                @preview="openPreview(m)"
+              />
               <div class="model-info">
-                <div class="quote-model-heading">
-                  <strong>{{
+                <Flex vertical gap="small">
+                  <Typography.Text strong>{{
                     m.filename || names[m.id] || `模型 #${m.id}.${m.extension}`
-                  }}</strong>
-                  <Tag
-                    :color="
-                      m.status === 'ready'
-                        ? 'success'
-                        : m.status === 'failed'
-                          ? 'error'
-                          : 'processing'
-                    "
-                    :data-testid="`l3dp-h5-model-status-${m.id}`"
-                    >{{ label("model_status", m.status) }}</Tag
-                  >
-                  <Button
-                    size="small"
-                    :disabled="m.status !== 'ready'"
-                    :data-testid="`l3dp-h5-preview-${m.id}`"
-                    @click="
-                      previewModel = {
-                        ...m,
-                        name:
-                          m.filename ||
-                          names[m.id] ||
-                          `模型 #${m.id}.${m.extension}`,
-                      }
-                    "
-                    >{{
-                      m.status === "ready" ? "预览" : "解析完成后预览"
-                    }}</Button
-                  >
-                </div>
+                  }}</Typography.Text>
+                  <Flex gap="small" align="center" wrap="wrap">
+                    <Tag
+                      :color="
+                        m.status === 'ready'
+                          ? 'success'
+                          : m.status === 'failed'
+                            ? 'error'
+                            : 'processing'
+                      "
+                      :data-testid="`l3dp-h5-model-status-${m.id}`"
+                      >{{ label("model_status", m.status) }}</Tag
+                    >
+                    <Button
+                      size="small"
+                      :disabled="m.status !== 'ready'"
+                      :data-testid="`l3dp-h5-preview-${m.id}`"
+                      @click="openPreview(m)"
+                      >{{
+                        m.status === "ready" ? "预览" : "解析完成后预览"
+                      }}</Button
+                    >
+                  </Flex>
+                </Flex>
                 <p>
                   {{ m.extension.toUpperCase() }} ·
                   {{ (m.sizeBytes / 1024 / 1024).toFixed(2) }} MiB<span
@@ -806,16 +815,6 @@ onUnmounted(() => {
 .client-quote .model-info {
   min-width: 0;
   font-size: 13px;
-}
-.quote-model-heading {
-  display: flex;
-  align-items: start;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.quote-model-heading strong {
-  flex: 1;
-  min-width: 0;
 }
 .quote-note {
   margin: 8px 0 0;
