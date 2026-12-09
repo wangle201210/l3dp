@@ -1,6 +1,6 @@
 //go:build ignore
 
-// This executable delegates measurements to the pinned volume3D SDK and offers a separate bounded CAD display mode using public Gmsh APIs.
+// This executable delegates all supported source measurements to the pinned volume3D SDK; browser previews do not use this process.
 // It is a trusted, startup-configured process; uploaded bytes are data, and native libraries never enter the host process.
 package main
 
@@ -23,7 +23,7 @@ const sdkRevision = "1d2c2dca9428f5e5bd666c632c6aeca4b36e1308"
 // maxSourceBytes mirrors the confirmed 100 MiB single-file upload ceiling; the separate 500 MiB order budget stays host-owned.
 const maxSourceBytes int64 = 100 * 1024 * 1024
 
-// metrics is the measurement-mode JSON output, including kernel and source hash; preview mode has an independent binary STL contract.
+// metrics is the sole output contract, including the measured kernel and source hash.
 type metrics struct {
 	VolumeCM3    string    `json:"volumeCm3"`
 	DimensionsMM [3]string `json:"dimensionsMm"`
@@ -36,18 +36,12 @@ type metrics struct {
 	SHA256       string    `json:"sha256"`
 }
 
-// main preserves measurement exit codes 2/3 and adds preview resource refusal 4; no error emits a volume or display mesh.
+// main maps explicit source rejection to exit 2 and platform failures to exit 3; failed measurements never emit metrics.
 func main() {
 	format := flag.String("format", "", "Source format: stl, stp or step")
 	triangles := flag.Int("max-triangles", 2_000_000, "Maximum resulting mesh triangles")
-	preview := flag.Bool("preview", false, "Render a bounded STEP/STP binary STL preview in millimeters; does not calculate quotation metrics")
 	flag.Parse()
-	var exit int
-	if *preview {
-		exit = executePreview(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
-	} else {
-		exit = execute(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
-	}
+	exit := execute(os.Stdin, os.Stdout, os.Stderr, volume3d.Format(*format), *triangles)
 	if exit != 0 {
 		os.Exit(exit)
 	}

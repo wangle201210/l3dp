@@ -42,9 +42,10 @@ async function load() {
   loading.value = true;
   try {
     // Heavy rendering code is fetched only when a user explicitly opens a preview.
-    const [file, rendering] = await Promise.all([
+    const [file, rendering, parser] = await Promise.all([
       props.load(model.id, abort.signal),
       import("./model-preview"),
+      import("./model-preview-parser"),
     ]);
     if (
       generation !== current ||
@@ -52,13 +53,20 @@ async function load() {
       props.model?.id !== model.id
     )
       return;
+    const geometry = await parser.parsePreview(file, abort.signal);
+    if (
+      generation !== current ||
+      abort.signal.aborted ||
+      props.model?.id !== model.id
+    )
+      return;
     await nextTick();
-    // Let the loading state paint before synchronously parsing the display mesh.
+    // Let loading paint before preparing GPU buffers; original geometry decoding stays in the Worker.
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => setTimeout(resolve, 0)),
     );
     if (generation !== current || !stage.value || abort.signal.aborted) return;
-    viewer = rendering.createPreviewViewer(stage.value, file);
+    viewer = rendering.createPreviewViewer(stage.value, geometry);
     ready.value = true;
   } catch (cause) {
     if (generation === current && !abort.signal.aborted)

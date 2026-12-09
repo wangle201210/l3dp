@@ -517,3 +517,16 @@ FB-77验证与审查：新版Worker经正式构建及自身真实SDK／CAD预览
 FB-78验证：在独立`git worktree`检出`635252d`，开始时两处前端均无`node_modules`；宿主按锁安装后，旧工作流的官方`make image.build config=.github/image/config.yaml platforms=linux/amd64 plugins=1`真实失败，报无法解析共享预览中的`three`。执行新工作流中原样的插件安装步骤后，在同一检出再次运行该官方命令，管理端、H5、全部插件及Linux amd64后端构建成功，`temp/image/linux/amd64/lina`经ELF头验证为amd64。插件依赖实际由独立冻结锁文件安装，未借用主工作区插件依赖；宿主安装仅通过本机包存储加速。验证记录为`temp/20261209/120000-build-order/`的前后构建日志、安装日志及产物摘要，结束后移除隔离检出。没有运行Docker发布步骤、推送或部署，也没有在服务器构建。
 
 按`lina-review`审查当前4个变更文件和未跟踪状态，独立审查确认工作流路径、宿主Vue／Ant链接、安装顺序与两个缓存锁路径正确，未发现阻塞问题。已读取根规范及`dev-tooling`、`openspec`、`documentation`、`testing`规则；无业务Go／UI／API／SQL修改，故不重复后端测试、lint或E2E，无运行时i18n、数据权限、DI或缓存一致性影响。YAML解析／顺序检查、差异格式检查与OpenSpec严格校验通过。本次结论覆盖l3dp的GitHub发布流程依赖准备，不宣称官方通用`make build/dev`已增加插件依赖安装能力；原生Worker和最终容器构建仍由已有后续镜像步骤执行。
+
+
+## 客户端原件预览（FB-79）
+
+用户明确将三种格式的预览处理交给客户端，本轮沿用`openspec-existing`替代此前服务端CAD预览约定。后端保留本人／平台权限、Ready状态、32MiB原件上限、64／2流准入及写出期限，直接返回不可变归档，响应格式为实际stl／stp／step，移除不适用于原始CAD单位的Unit头；删除原生预览协议、预热、派生缓存和仅供显示的C API及构建参数，不删除既有存储对象或业务记录。原始度量Worker、真实计量、单位语义、重试及报价保持。没有SQL／DAO或运行期服务DI变更，存储与权限复用启动期共享实例。
+
+前端精确锁定`occt-import-js 0.0.23`并复用既有Three／Vue／Ant及Vben壳。独立预览Worker使用官方STL读取器和公开`ReadStepFile`，CAD归一毫米，转移受限positions／indices后立即终止；关闭、切换、失败和60秒截止时间同样终止。WASM只在CAD预览实例化，静态factory导入兼容宿主默认IIFE，不修改宿主Vite配置，不加载外部CDN。原件32MiB、STL50万／CAD20万面、2048分组、有限坐标与合法索引限制的是输入、接受结果和生命周期，不能声称为OCCT内部硬内存沙箱。CAD网格仅用于外形核对；全部报价依赖服务端原计量。浏览器WASM及原始许可独立打包、字节未改，说明见插件`THIRD_PARTY_NOTICES.md`。原服务端派生对象不再被读取，无失效同步需求或新增缓存。
+
+验证：正式重建测量Worker及其真实SDK`-race`1.156s通过；显式使用该Worker的全后端`-race`通过，含启动绑定5.115s、真实DB集成35.069s、模型15.699s及几何1.963s。原件直传测试覆盖STP／STEP的毫米与厘米、原生许可繁忙／Worker缺失不影响预览、原件不变及零派生写入；早期定向轮既有重试计时断言波动，单项复跑及最终整包均通过，未改重试逻辑。官方`make ctrl`重入及最终定向`make lint`零问题。前端7项测试涵盖实际npm WASM的单位／18部件装配、STL、错误输入／面数／分组／索引、完成／失败／取消／首次WASM加载超时及迟到结果；两端类型检查通过。
+
+H5及插件启用的生产构建通过；本机发现Turbo缓存可能复用插件目录外的旧前端产物，清理可再生缓存后完成新生产构建，确认两端均输出Worker、原始WASM与独立许可，WASM SHA与npm完全一致。使用生产后端直接承载两端而非Vite开发代理，在独立复制库`l3dp_test_ui_client_preview`真实上传50mm STL、毫米STEP、厘米STP，H5分别显示125cm³立方体及3mm／30mm部件，平台客户模型弹窗同样成功；缩放、复位、自动旋转、Tab焦点和关闭无canvas均通过，截图已实际审查。实际HTTP三格式原件SHA全部匹配，Unit头为空，归档未生成preview-v1派生对象。验收服务、复制库、上传及临时凭据已清理，原库、备份与生产未动。证据为`temp/20261209/130000-client-preview/`及定向代理`160000-client-preview/`。
+
+按`lina-review`展开已跟踪、未跟踪和删除文件审查，前后端独立审查均未发现本轮剩余阻塞。已读取根／插件规范及`openspec`、`documentation`、`architecture`、`data-permission`、`plugin`、`cache-consistency`、`api-contract`、`backend-go`、`frontend-ui`、`testing`、`i18n`、`dev-tooling`规则。无新数据权限范围、N+1或持久化模型；源码插件的原运行期DI保持。使用原跨平台Go／pnpm／Node构建入口，WASM由两个前端各自发布；插件单语言，`make i18n.check`的消息／键覆盖通过，硬编码中文扫描保留用户确认的既有例外。按用户要求未执行E2E。清单为`v0.11.0`；本轮仅本地提交，未推送或部署，未在服务器构建。

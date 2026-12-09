@@ -62,7 +62,6 @@ func writePreview(ctx context.Context, file *service.Preview) error {
 	r.Response.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	r.Response.Header().Set("X-Content-Type-Options", "nosniff")
 	r.Response.Header().Set("X-L3DP-Preview-Format", file.Format)
-	r.Response.Header().Set("X-L3DP-Preview-Unit", "mm")
 	if _, err := io.Copy(r.Response.RawWriter(), file.Body); err != nil {
 		logger.Warningf(ctx, "l3dp model preview write interrupted: %v", err)
 	}

@@ -52,14 +52,6 @@ func Parse(ctx context.Context, format Format, data []byte, config Config) (Metr
 	return parseWorker(ctx, format, data, config)
 }
 
-// PreviewSTL renders only STEP/STP through the trusted worker without calculating or replacing commercial metrics.
-func PreviewSTL(ctx context.Context, format Format, data []byte, config Config) ([]byte, error) {
-	if (format != STEP && format != STP) || len(data) == 0 || int64(len(data)) > 500*1024*1024 {
-		return nil, gerror.New("invalid CAD preview source or format")
-	}
-	return previewWorker(ctx, format, data, config)
-}
-
 // ValidFormat checks the exact file whitelist without MIME guessing or aliasing proprietary formats.
 func ValidFormat(value string) bool {
 	switch Format(strings.ToLower(value)) {

@@ -26,6 +26,7 @@ type previewRouteOwner struct {
 	platform bool
 	closed   bool
 	failure  error
+	format   string
 }
 
 type previewRouteBody struct {
@@ -59,7 +60,15 @@ func (owner *previewRouteOwner) OpenPreview(_ context.Context, id int64, platfor
 	if owner.failure != nil {
 		return nil, owner.failure
 	}
-	return &service.Preview{Body: previewRouteBody{Reader: bytes.NewReader([]byte{0, 1, 2, 3, 4}), owner: owner}, SizeBytes: 5, Format: "stl", Filename: "model-31.stl", ContentType: "model/stl"}, nil
+	format := owner.format
+	if format == "" {
+		format = "stl"
+	}
+	contentType := "model/stl"
+	if format != "stl" {
+		contentType = "model/step"
+	}
+	return &service.Preview{Body: previewRouteBody{Reader: bytes.NewReader([]byte{0, 1, 2, 3, 4}), owner: owner}, SizeBytes: 5, Format: format, Filename: "model-31." + format, ContentType: contentType}, nil
 }
 
 // TestModelPreviewRouteBinding verifies raw body framing and dedicated platform permission metadata without embedding authentication tokens in URLs.
@@ -107,7 +116,20 @@ func TestModelPreviewRouteBinding(t *testing.T) {
 		if len(response.deadlines) != 2 || response.deadlines[0].Before(before.Add(previewWriteTimeout-time.Second)) || response.deadlines[0].After(time.Now().Add(previewWriteTimeout)) || !response.deadlines[1].IsZero() {
 			t.Fatalf("preview write deadline was not set to 60 seconds and cleared: %v", response.deadlines)
 		}
+		if response.Header().Get("X-L3DP-Preview-Unit") != "" {
+			t.Fatal("original CAD sources cannot declare normalized server units")
+		}
 	}
+	// CAD originals retain their actual extension and source units for the browser's own parser.
+	for _, format := range []string{"step", "stp"} {
+		owner.format = format
+		response := &previewDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/models/31/preview", nil).WithContext(t.Context()))
+		if !owner.closed || response.Header().Get("X-L3DP-Preview-Format") != format || response.Header().Get("Content-Type") != "model/step" || response.Header().Get("Content-Disposition") != "inline; filename=model-31."+format || response.Header().Get("X-L3DP-Preview-Unit") != "" {
+			t.Fatal("CAD source framing changed its original format or declared normalized units")
+		}
+	}
+	owner.format = ""
 	// A partial/failed response must still release the service's held admission and clear the connection deadline.
 	broken := &previewDeadlineRecorder{ResponseRecorder: httptest.NewRecorder(), writeErr: io.ErrClosedPipe}
 	server.ServeHTTP(broken, httptest.NewRequest("GET", "/x/customer/models/31/preview", nil).WithContext(t.Context()))

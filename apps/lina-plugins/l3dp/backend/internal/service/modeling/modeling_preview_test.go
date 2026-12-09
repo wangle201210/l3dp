@@ -1,14 +1,12 @@
-// This file proves preview ownership, read-only streaming, concurrent admission and one-time CAD display mesh caching.
+// This file proves preview ownership, immutable source streaming and bounded concurrent admission without native rendering or cache IO.
 
 package modeling
 
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +16,7 @@ import (
 
 	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/bizctxcap"
+	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -33,21 +32,6 @@ func makePreviewReady(t *testing.T, ctx context.Context, id int64) {
 	if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: id}).Data(do.Model{ParseStatus: domain.Ready, BaseMetrics: string(metrics)}).Update(); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// previewMesh builds a finite binary STL whose header proves the source digest, matching the trusted worker contract.
-func previewMesh(t *testing.T, digest string, triangles int) []byte {
-	t.Helper()
-	data := make([]byte, 84+50*triangles)
-	copy(data, "L3DP_PREVIEW_V1 "+digest)
-	binary.LittleEndian.PutUint32(data[80:84], uint32(triangles))
-	for triangle := range triangles {
-		for coordinate := range 12 {
-			offset := 84 + 50*triangle + 4*coordinate
-			binary.LittleEndian.PutUint32(data[offset:offset+4], math.Float32bits(float32(coordinate)))
-		}
-	}
-	return data
 }
 
 // readPreview drains and closes one preview body, failing the test on stream errors.
@@ -164,7 +148,7 @@ func TestPreviewGateBudgets(t *testing.T) {
 
 // TestModelPreviewRefusesNonReadyAndBudgets verifies metadata gates precede source reads and never affect quotation eligibility.
 func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
-	for _, scenario := range []string{"pending", "processing", "failed", "source-size", "triangles", "missing", "native-busy"} {
+	for _, scenario := range []string{"pending", "processing", "failed", "source-size", "triangles", "missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 				service := svc.(*serviceImpl)
@@ -187,12 +171,6 @@ func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 				case "missing":
 					storage.Service = &testStorage{data: make(map[string][]byte)}
 					expected = domain.CodeUnavailable
-				case "native-busy":
-					// Without a cached display mesh, CAD generation needs the shared native permit and fails fast.
-					update.Extension = "step"
-					service.parsePermit <- struct{}{}
-					defer func() { <-service.parsePermit }()
-					expected = domain.CodePreviewBusy
 				}
 				if scenario != "missing" {
 					if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(update).Update(); err != nil {
@@ -211,90 +189,71 @@ func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 	}
 }
 
-// TestCADPreviewStreamsCachedMesh proves cached display meshes need no native work, ignore the pricing mesh count,
-// reject a wrong-source cache and return a stable refusal once generation was refused.
-func TestCADPreviewStreamsCachedMesh(t *testing.T) {
-	for _, scenario := range []string{"cached", "wrong-source", "refused"} {
-		t.Run(scenario, func(t *testing.T) {
-			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: time.Second, WorkerCommand: []string{filepath.Join(t.TempDir(), "missing-worker")}}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
-				service := svc.(*serviceImpl)
-				makePreviewReady(t, ctx, model.ID)
-				// A dense pricing mesh must not block a CAD display mesh that has its own triangle budget.
-				encoded, err := json.Marshal(Metrics{Triangles: maxPreviewTriangles + 1})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{Extension: "step", BaseMetrics: string(encoded)}).Update(); err != nil {
-					t.Fatal(err)
-				}
-				row := recoveryModelRow(t, ctx, model.ID)
-				archive := storage.Service.(*testStorage)
-				mesh := previewMesh(t, row.Sha256, 2)
-				switch scenario {
-				case "cached":
-					archive.data[cadPreviewPath(row, cadPreviewObject)] = mesh
-				case "wrong-source":
-					archive.data[cadPreviewPath(row, cadPreviewObject)] = previewMesh(t, "0000000000000000000000000000000000000000000000000000000000000000", 2)
-				case "refused":
-					archive.data[cadPreviewPath(row, cadPreviewRefusal)] = []byte("refused")
-				}
-				preview, err := svc.OpenPreview(ctx, model.ID, false)
-				switch scenario {
-				case "cached":
-					if err != nil {
-						t.Fatal(err)
-					}
-					data := readPreview(t, preview)
-					if !bytes.Equal(data, mesh) || preview.Format != "stl" || preview.SizeBytes != int64(len(mesh)) {
-						t.Fatalf("cached CAD mesh was not streamed intact: %+v", preview)
-					}
-				case "wrong-source":
-					if !bizerr.Is(err, domain.CodeUnavailable) {
-						t.Fatalf("a mesh for another source was served: %v", err)
-					}
-				case "refused":
-					if !bizerr.Is(err, domain.CodePreviewTooLarge) {
-						t.Fatalf("cached refusal did not short-circuit native work: %v", err)
-					}
-				}
-				if service.previewGate.total != 0 || len(service.parsePermit) != 0 {
-					t.Fatal("CAD preview leaked admission or the native permit")
-				}
-			})
-		})
-	}
+// sourceOnlyPreviewStorage observes every storage operation after registration so display reads cannot silently use derived objects.
+type sourceOnlyPreviewStorage struct {
+	storagecap.Service
+	reads  []string
+	writes int
 }
 
-// TestCADPreviewGeneratedOnce runs the real trusted worker once, then streams the cached mesh without native execution.
-func TestCADPreviewGeneratedOnce(t *testing.T) {
-	worker := os.Getenv("L3DP_PREVIEW_WORKER")
-	if worker == "" {
-		t.Skip("set L3DP_PREVIEW_WORKER to a freshly built trusted preview worker")
-	}
-	source, err := os.ReadFile(filepath.Join("internal", "geometry", "testdata", "cube.step"))
+func (s *sourceOnlyPreviewStorage) Get(ctx context.Context, input storagecap.GetInput) (*storagecap.GetOutput, error) {
+	s.reads = append(s.reads, input.Path)
+	return s.Service.Get(ctx, input)
+}
+
+func (s *sourceOnlyPreviewStorage) Put(context.Context, storagecap.PutInput) (*storagecap.PutOutput, error) {
+	s.writes++
+	return nil, domain.Unavailable(nil)
+}
+
+// TestCADPreviewStreamsOriginalSource keeps STEP/STP bytes and units intact and needs neither native capacity nor derived storage.
+func TestCADPreviewStreamsOriginalSource(t *testing.T) {
+	original, err := os.ReadFile(filepath.Join("internal", "geometry", "testdata", "cube.step"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	withRecoveryModel(t, "cube.step", source, Config{ParseTimeout: time.Minute, WorkerCommand: []string{worker}}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
-		service := svc.(*serviceImpl)
-		makePreviewReady(t, ctx, model.ID)
-		row := recoveryModelRow(t, ctx, model.ID)
-		generated, err := svc.OpenPreview(ctx, model.ID, false)
-		if err != nil {
-			t.Fatal(err)
+	for _, format := range []string{"step", "stp"} {
+		for _, unit := range []string{"MILLI", "CENTI"} {
+			t.Run(format+"-"+unit, func(t *testing.T) {
+				source := bytes.ReplaceAll(original, []byte("SI_UNIT(.MILLI.,.METRE.)"), []byte("SI_UNIT(."+unit+".,.METRE.)"))
+				if unit == "CENTI" && bytes.Equal(source, original) {
+					t.Fatal("centimeter fixture was not changed")
+				}
+				withRecoveryModel(t, "cube."+format, source, Config{ParseTimeout: time.Second, WorkerCommand: []string{filepath.Join(t.TempDir(), "missing-worker")}}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+					service := svc.(*serviceImpl)
+					makePreviewReady(t, ctx, model.ID)
+					// The quotation mesh count does not describe the browser's own CAD display tessellation.
+					encoded, err := json.Marshal(Metrics{Triangles: maxPreviewTriangles + 1})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{BaseMetrics: string(encoded)}).Update(); err != nil {
+						t.Fatal(err)
+					}
+					before := recoveryModelRow(t, ctx, model.ID)
+					archive := storage.Service.(*testStorage)
+					puts := archive.puts
+					archived := bytes.Clone(archive.data[before.ArchiveStoragePath])
+					observed := &sourceOnlyPreviewStorage{Service: storage}
+					service.storage = observed
+					service.parsePermit <- struct{}{}
+					defer func() { <-service.parsePermit }()
+					preview, err := svc.OpenPreview(ctx, model.ID, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					received := readPreview(t, preview)
+					if !bytes.Equal(received, source) || preview.Format != format || preview.ContentType != "model/step" || preview.SizeBytes != int64(len(source)) || preview.Filename != "model-"+strconv.FormatInt(model.ID, 10)+"."+format {
+						t.Fatalf("CAD original bytes, units or metadata changed: %+v", preview)
+					}
+					if !reflect.DeepEqual(observed.reads, []string{before.ArchiveStoragePath}) || observed.writes != 0 || archive.puts != puts || !bytes.Equal(archive.data[before.ArchiveStoragePath], archived) {
+						t.Fatal("read-only CAD preview accessed derived storage or changed original bytes")
+					}
+					if len(service.parsePermit) != 1 || service.previewGate.total != 0 || !reflect.DeepEqual(before, recoveryModelRow(t, ctx, model.ID)) {
+						t.Fatal("CAD preview used the native permit, changed parsing state or leaked stream admission")
+					}
+				})
+			})
 		}
-		first := readPreview(t, generated)
-		archive := storage.Service.(*testStorage)
-		if cached := archive.data[cadPreviewPath(row, cadPreviewObject)]; !bytes.Equal(cached, first) {
-			t.Fatal("generated CAD mesh was not cached beside the archive")
-		}
-		service.config.WorkerCommand = []string{filepath.Join(t.TempDir(), "missing-worker")}
-		cached, err := svc.OpenPreview(ctx, model.ID, false)
-		if err != nil {
-			t.Fatalf("second viewer needed native work again: %v", err)
-		}
-		if !bytes.Equal(readPreview(t, cached), first) {
-			t.Fatal("cached CAD preview differs from the generated mesh")
-		}
-	})
+	}
 }

@@ -1,6 +1,9 @@
-// Render real STL geometry with the official Three loader; viewing never supplies measurements or alters commercial data.
+// Render only the bounded display mesh produced by the preview Worker; commercial measurements remain server-owned.
 import {
   Box3,
+  BufferAttribute,
+  BufferGeometry,
+  Group,
   Color,
   DirectionalLight,
   DoubleSide,
@@ -19,9 +22,7 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { STLLoader } from "three/addons/loaders/STLLoader.js";
-import { previewFile, type PreviewFile } from "./model-preview-file";
-const maxPreviewTriangles = 500000;
+import type { PreviewGeometry } from "./model-preview-mesh";
 
 // Dispose shared geometry/material/texture objects once, including resources created by official source loaders.
 export function disposeObject(root: Object3D) {
@@ -54,48 +55,26 @@ export function disposeObject(root: Object3D) {
   });
 }
 
-// A neutral surface keeps the original or server-converted STL geometry readable.
-export function parsePreview(file: PreviewFile): Object3D {
-  previewFile(file.data, file.format);
-  let root: Object3D;
-  try {
-    root = new Mesh(new STLLoader().parse(file.data));
-  } catch {
-    throw new Error("未能读取模型的真实几何，请联系平台检查原件。");
-  }
-  let triangles = 0;
-  const neutral = new MeshStandardMaterial({
-    color: new Color("#4387d9"),
-    roughness: 0.65,
-    metalness: 0.05,
-    side: DoubleSide,
-  });
-  try {
-    root.traverse((node) => {
-      if (!(node instanceof Mesh)) return;
-      const positions = node.geometry.getAttribute("position");
-      if (!positions) return;
-      triangles += (node.geometry.index?.count ?? positions.count) / 3;
-      if (triangles > maxPreviewTriangles)
-        throw new Error("模型过于复杂，暂不支持网页预览。");
-      for (let i = 0; i < positions.array.length; i++)
-        if (!Number.isFinite(positions.array[i]))
-          throw new Error("模型预览数据不完整，请联系平台检查原件。");
-      for (const material of Array.isArray(node.material)
-        ? node.material
-        : [node.material]) {
-        for (const value of Object.values(material))
-          if (value instanceof Texture) value.dispose();
-        material.dispose();
-      }
-      node.material = neutral;
-      node.geometry.computeVertexNormals();
+// All placements and unit conversion have already been applied by the real decoder.
+export function createPreviewObject(source: PreviewGeometry): Object3D {
+  const root = new Group(),
+    neutral = new MeshStandardMaterial({
+      color: new Color("#4387d9"),
+      roughness: 0.65,
+      metalness: 0.05,
+      side: DoubleSide,
     });
+  try {
+    for (const mesh of source.meshes) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+      if (mesh.indices) geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+      root.add(new Mesh(geometry, neutral));
+      geometry.computeVertexNormals();
+    }
     const bounds = new Box3().setFromObject(root),
       size = bounds.getSize(new Vector3());
     if (
-      !triangles ||
-      !Number.isInteger(triangles) ||
       bounds.isEmpty() ||
       !Number.isFinite(size.length()) ||
       size.length() <= 0
@@ -103,8 +82,8 @@ export function parsePreview(file: PreviewFile): Object3D {
       throw new Error("未能读取模型的真实几何，请联系平台检查原件。");
     return root;
   } catch (error) {
-    neutral.dispose();
     disposeObject(root);
+    if (!root.children.length) neutral.dispose();
     throw error;
   }
 }
@@ -119,9 +98,9 @@ export interface PreviewViewer {
 // One visible modal owns one GPU context; idle viewing renders on interaction rather than continuously.
 export function createPreviewViewer(
   container: HTMLElement,
-  file: PreviewFile,
+  geometry: PreviewGeometry,
 ): PreviewViewer {
-  const model = parsePreview(file);
+  const model = createPreviewObject(geometry);
   let renderer: WebGLRenderer;
   try {
     renderer = new WebGLRenderer({ antialias: true, alpha: true });

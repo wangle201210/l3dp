@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "ant-design-vue": "link:../../../lina-vben/apps/web-antd/node_modules/ant-design-vue",
+    "occt-import-js": "0.0.23",
     "three": "0.187.0",
     "vue": "link:../../../lina-vben/apps/web-antd/node_modules/vue"
   },

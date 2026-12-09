@@ -132,10 +132,6 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 		return domain.Unavailable(parseErr)
 	}
-	if parseErr == nil && gdb.TXFromCtx(ctx, dao.Model.DB().GetGroup()) == nil {
-		// The parse permit is still held: a CAD display mesh is derived once here, never during concurrent viewing.
-		s.prepareCADPreview(ctx, row)
-	}
 	return nil
 }
 

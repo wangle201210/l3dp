@@ -148,9 +148,7 @@ func compileWorker(ctx context.Context, sdk, temp, output string) error {
 	}
 	command := exec.CommandContext(ctx, "go", "build", "-modfile", modfile, "-ldflags", "-extldflags="+linker, "-o", output, ".")
 	command.Dir = temp
-	command.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=1",
-		"CGO_CFLAGS="+os.Getenv("CGO_CFLAGS")+" "+strconv.Quote("-I"+filepath.Join(sdk, "vendor-sdk", "include")),
-		"CGO_LDFLAGS="+os.Getenv("CGO_LDFLAGS")+" "+strconv.Quote("-L"+filepath.Join(sdk, "vendor-sdk", "lib")))
+	command.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=1")
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	test := exec.CommandContext(ctx, "go", "test", "-modfile", modfile, "-race", "-count=1", "./...")
 	test.Dir = temp
