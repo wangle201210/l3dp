@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import {
+  computed,
+  onDeactivated,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import {
   Alert,
   Flex,
   Button,
   Card,
   Checkbox,
+  Collapse,
+  CollapsePanel,
   Empty,
   Input,
   InputNumber,
@@ -36,7 +46,6 @@ import {
   key,
   label,
   money,
-  unitPrice,
   query,
   request,
   path,
@@ -57,7 +66,14 @@ import type {
   Page,
   Policy,
   Quotation,
+  QuoteItem,
 } from "../types";
+import {
+  indexMaterialPrices,
+  materialPriceKey,
+  materialProcessTitle,
+  type MaterialQuoteSelection,
+} from "./quote-material-prices";
 const step = ref(0),
   loading = ref(true),
   uploading = ref(false),
@@ -79,6 +95,204 @@ const selections = reactive<
   Record<number, { materialId: number | undefined; quantity: number }>
 >({});
 const names = reactive<Record<number, string>>({});
+const livePrices = ref<Record<string, QuoteItem>>({}),
+  optionPrices = ref<Record<string, QuoteItem>>({});
+const pricesLoading = ref(false),
+  optionLoading = ref(false),
+  priceError = ref("");
+const expandedMaterialModel = ref<number>();
+let priceGeneration = 0;
+let priceTimer: ReturnType<typeof setTimeout> | undefined;
+let selectedPriceController: AbortController | undefined;
+let optionsPriceController: AbortController | undefined;
+let finalQuoteController: AbortController | undefined;
+const printSubtotal = computed(() => {
+  if (!chosen.value.length) return undefined;
+  let total = 0;
+  for (const model of chosen.value) {
+    const item =
+      livePrices.value[
+        materialPriceKey(model.id, selections[model.id]?.materialId || 0)
+      ];
+    if (!item || !Number.isSafeInteger(total + item.goodsAmountFen))
+      return undefined;
+    total += item.goodsAmountFen;
+  }
+  return total;
+});
+function selectedPrice(modelId: number) {
+  const materialId = selections[modelId]?.materialId;
+  return materialId
+    ? livePrices.value[materialPriceKey(modelId, materialId)]
+    : undefined;
+}
+function materialOptions(modelId: number) {
+  const groups = new Map<
+    string,
+    { label: string; options: Array<{ value: number; label: string }> }
+  >();
+  for (const item of materials.value) {
+    const group = groups.get(item.processCode) || {
+      label: materialProcessTitle(
+        item.processCode,
+        label("print_process", item.processCode),
+      ),
+      options: [],
+    };
+    const price =
+      optionPrices.value[materialPriceKey(modelId, item.id)] ||
+      livePrices.value[materialPriceKey(modelId, item.id)];
+    group.options.push({
+      value: item.id,
+      label: `${item.name} ${item.color} · ${price ? money(price.goodsAmountFen) : "待报价"}`,
+    });
+    groups.set(item.processCode, group);
+  }
+  return [...groups.values()];
+}
+function stopMaterialPrices() {
+  priceGeneration++;
+  clearTimeout(priceTimer);
+  selectedPriceController?.abort();
+  optionsPriceController?.abort();
+  finalQuoteController?.abort();
+  finalQuoteController = undefined;
+  calculating.value = false;
+  selectedPriceController = undefined;
+  optionsPriceController = undefined;
+  livePrices.value = {};
+  optionPrices.value = {};
+  pricesLoading.value = false;
+  optionLoading.value = false;
+}
+async function fetchMaterialPrices(
+  inputs: MaterialQuoteSelection[],
+  signal: AbortSignal,
+) {
+  if (inputs.length < 1 || inputs.length > 100)
+    throw new Error("单次最多比较100项材料报价");
+  const result = await api<Quotation>(
+    `customer/quotation?${query({
+      modelIds: inputs.map((input) => input.modelId),
+      materialIds: inputs.map((input) => input.materialId),
+      quantities: inputs.map((input) => input.quantity),
+      postProcessCodes: [...posts.value],
+      expedited: expedited.value,
+    })}`,
+    { signal },
+  );
+  return indexMaterialPrices(result, inputs);
+}
+async function refreshSelectedPrices(observed = priceGeneration) {
+  if (
+    !alive ||
+    step.value !== 1 ||
+    !chosen.value.length ||
+    chosen.value.some((model) => model.status !== "ready")
+  )
+    return;
+  const inputs = chosen.value.map((model) => ({
+    modelId: model.id,
+    materialId: selections[model.id]?.materialId || 0,
+    quantity: selections[model.id]?.quantity || 0,
+  }));
+  if (
+    inputs.some(
+      (input) =>
+        !input.materialId ||
+        !Number.isSafeInteger(input.quantity) ||
+        input.quantity < 1 ||
+        input.quantity > 10000,
+    )
+  )
+    return;
+  selectedPriceController?.abort();
+  const controller = new AbortController();
+  selectedPriceController = controller;
+  pricesLoading.value = true;
+  priceError.value = "";
+  try {
+    const result = await fetchMaterialPrices(inputs, controller.signal);
+    if (
+      alive &&
+      step.value === 1 &&
+      observed === priceGeneration &&
+      !controller.signal.aborted
+    )
+      livePrices.value = result;
+  } catch (cause) {
+    if (alive && observed === priceGeneration && !controller.signal.aborted)
+      priceError.value = errorText(cause);
+  } finally {
+    if (selectedPriceController === controller) {
+      pricesLoading.value = false;
+      selectedPriceController = undefined;
+    }
+  }
+}
+async function refreshOptionPrices(
+  modelId: number,
+  observed = priceGeneration,
+) {
+  if (
+    !alive ||
+    step.value !== 1 ||
+    expandedMaterialModel.value !== modelId ||
+    !chosen.value.some(
+      (model) => model.id === modelId && model.status === "ready",
+    )
+  )
+    return;
+  optionsPriceController?.abort();
+  const controller = new AbortController();
+  optionsPriceController = controller;
+  optionLoading.value = true;
+  optionPrices.value = {};
+  try {
+    const inputs = materials.value.map((material) => ({
+      modelId,
+      materialId: material.id,
+      quantity: selections[modelId]?.quantity || 0,
+    }));
+    const result = await fetchMaterialPrices(inputs, controller.signal);
+    if (
+      alive &&
+      step.value === 1 &&
+      observed === priceGeneration &&
+      expandedMaterialModel.value === modelId &&
+      !controller.signal.aborted
+    )
+      optionPrices.value = result;
+  } catch (cause) {
+    if (alive && observed === priceGeneration && !controller.signal.aborted)
+      priceError.value = errorText(cause);
+  } finally {
+    if (optionsPriceController === controller) {
+      optionsPriceController = undefined;
+      optionLoading.value = false;
+    }
+  }
+}
+function materialDropdown(modelId: number, open: boolean) {
+  expandedMaterialModel.value = open ? modelId : undefined;
+  if (open) void refreshOptionPrices(modelId);
+  else {
+    optionsPriceController?.abort();
+    optionLoading.value = false;
+    optionPrices.value = {};
+  }
+}
+function scheduleMaterialPrices() {
+  stopMaterialPrices();
+  priceError.value = "";
+  if (!alive || step.value !== 1) return;
+  const observed = priceGeneration;
+  priceTimer = setTimeout(() => {
+    void refreshSelectedPrices(observed);
+    if (expandedMaterialModel.value)
+      void refreshOptionPrices(expandedMaterialModel.value, observed);
+  }, 250);
+}
 const previewModel = ref<PreviewModel | null>(null);
 function openPreview(model: Model) {
   if (model.status !== "ready") return;
@@ -219,8 +433,12 @@ async function next() {
     return;
   }
   calculating.value = true;
+  const observed = priceGeneration,
+    controller = new AbortController();
+  finalQuoteController?.abort();
+  finalQuoteController = controller;
   try {
-    quotation.value = await api<Quotation>(
+    const result = await api<Quotation>(
       `customer/quotation?${query({
         modelIds: chosen.value.map((m) => m.id),
         materialIds: chosen.value.map((m) => selections[m.id]?.materialId),
@@ -228,16 +446,31 @@ async function next() {
         postProcessCodes: posts.value,
         expedited: expedited.value,
       })}`,
+      { signal: controller.signal },
     );
-    addresses.value =
-      (await api<{ items: Address[] }>("customer/addresses")).items || [];
+    const book = await api<{ items: Address[] }>("customer/addresses", {
+      signal: controller.signal,
+    });
+    if (
+      !alive ||
+      step.value !== 1 ||
+      observed !== priceGeneration ||
+      controller.signal.aborted
+    )
+      return;
+    quotation.value = result;
+    addresses.value = book.items || [];
     addressId.value =
       addresses.value.find((a) => a.isDefault)?.id || addresses.value[0]?.id;
     step.value = 2;
   } catch (e) {
-    error.value = errorText(e);
+    if (!controller.signal.aborted && observed === priceGeneration)
+      error.value = errorText(e);
   } finally {
-    calculating.value = false;
+    if (finalQuoteController === controller) {
+      finalQuoteController = undefined;
+      calculating.value = false;
+    }
   }
 }
 async function place() {
@@ -295,9 +528,27 @@ watch(
   () => {
     quotation.value = null;
     checkoutKey.value = key();
+    scheduleMaterialPrices();
   },
-  { deep: true },
+  { deep: true, flush: "sync" },
 );
+watch(
+  step,
+  () => {
+    expandedMaterialModel.value = undefined;
+    scheduleMaterialPrices();
+  },
+  { flush: "sync" },
+);
+watch(
+  () => account.revision,
+  () => {
+    stopMaterialPrices();
+    expandedMaterialModel.value = undefined;
+  },
+  { flush: "sync" },
+);
+onDeactivated(stopMaterialPrices);
 watch(step, () => quoteRoot.value?.scrollIntoView({ block: "start" }), {
   flush: "post",
 });
@@ -319,6 +570,7 @@ onMounted(async () => {
 onUnmounted(() => {
   alive = false;
   clearTimeout(timer);
+  stopMaterialPrices();
 });
 </script>
 <template>
@@ -481,6 +733,17 @@ onUnmounted(() => {
           </Card>
         </template>
         <template v-else-if="step === 1">
+          <Alert
+            v-if="priceError"
+            :message="priceError"
+            type="warning"
+            show-icon
+            ><template #action
+              ><Button size="small" @click="scheduleMaterialPrices"
+                >重新获取打印价</Button
+              ></template
+            ></Alert
+          >
           <Card
             v-for="m in chosen"
             :key="m.id"
@@ -499,13 +762,10 @@ onUnmounted(() => {
                 ><Select
                   v-model:value="selections[m.id]!.materialId"
                   class="full-width"
-                  :options="
-                    materials.map((item) => ({
-                      value: item.id,
-                      label: `${label('print_process', item.processCode)} · ${
-                        item.name
-                      } ${item.color} · ${unitPrice(item.pricePerGramFen)}/克`,
-                    }))
+                  :options="materialOptions(m.id)"
+                  :loading="expandedMaterialModel === m.id && optionLoading"
+                  @dropdown-visible-change="
+                    (open: boolean) => materialDropdown(m.id, open)
                   "
                   :data-testid="`l3dp-h5-material-${m.id}`"
                 />
@@ -529,10 +789,24 @@ onUnmounted(() => {
               :key="item.id"
               class="quote-material-summary"
             >
-              <Tag>{{ label("print_process", item.processCode) }}</Tag>
+              <Tag>{{
+                materialProcessTitle(
+                  item.processCode,
+                  label("print_process", item.processCode),
+                )
+              }}</Tag>
               <span>{{ item.name }} {{ item.color }}</span>
-              <strong>{{ unitPrice(item.pricePerGramFen) }} / 克</strong>
+              <strong :data-testid="`l3dp-h5-material-price-${m.id}`">{{
+                selectedPrice(m.id)
+                  ? money(selectedPrice(m.id)!.goodsAmountFen)
+                  : "待报价"
+              }}</strong>
             </div>
+            <Typography.Text type="secondary"
+              >{{
+                selections[m.id]?.quantity
+              }}件打印价，含开机及所选后处理，不含运费、加急</Typography.Text
+            >
             <p class="muted small quote-note">
               {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
               耗材估重由模型体积、材料密度及配置系数计算
@@ -648,49 +922,57 @@ onUnmounted(() => {
               />
             </Card>
             <Card size="small" class="card-section checkout-summary">
-              <template #title>费用明细</template>
-              <template
-                v-if="
-                  quotation.pricingSnapshot.materialGoodsAmountFen !== undefined
-                "
+              <Collapse
+                :default-active-key="[]"
+                :bordered="false"
+                data-testid="l3dp-h5-quote-fees"
               >
-                <div class="fee-row">
-                  <span>材料费</span
-                  ><strong>{{
-                    money(quotation.pricingSnapshot.materialGoodsAmountFen)
-                  }}</strong>
-                </div>
-                <div class="fee-row">
-                  <span>开机费</span
-                  ><strong>{{
-                    money(quotation.pricingSnapshot.startFeeFen)
-                  }}</strong>
-                </div>
-                <div class="fee-row">
-                  <span>后处理</span
-                  ><strong>{{
-                    money(quotation.pricingSnapshot.postProcessFen)
-                  }}</strong>
-                </div>
-              </template>
-              <div class="fee-row">
-                <span>商品金额（含开机及后处理）</span
-                ><strong data-testid="l3dp-h5-quote-goods">{{
-                  money(quotation.goodsAmountFen)
-                }}</strong>
-              </div>
-              <div class="fee-row">
-                <span>顺丰配送</span
-                ><strong data-testid="l3dp-h5-quote-shipping">{{
-                  money(quotation.shippingAmountFen)
-                }}</strong>
-              </div>
-              <div class="fee-row">
-                <span>加急费</span
-                ><strong data-testid="l3dp-h5-quote-rush">{{
-                  money(quotation.rushAmountFen)
-                }}</strong>
-              </div>
+                <CollapsePanel key="fees" header="费用明细">
+                  <template
+                    v-if="
+                      quotation.pricingSnapshot.materialGoodsAmountFen !==
+                      undefined
+                    "
+                  >
+                    <div class="fee-row">
+                      <span>材料费</span
+                      ><strong>{{
+                        money(quotation.pricingSnapshot.materialGoodsAmountFen)
+                      }}</strong>
+                    </div>
+                    <div class="fee-row">
+                      <span>开机费</span
+                      ><strong>{{
+                        money(quotation.pricingSnapshot.startFeeFen)
+                      }}</strong>
+                    </div>
+                    <div class="fee-row">
+                      <span>后处理</span
+                      ><strong>{{
+                        money(quotation.pricingSnapshot.postProcessFen)
+                      }}</strong>
+                    </div>
+                  </template>
+                  <div class="fee-row">
+                    <span>商品金额（含开机及后处理）</span
+                    ><strong data-testid="l3dp-h5-quote-goods">{{
+                      money(quotation.goodsAmountFen)
+                    }}</strong>
+                  </div>
+                  <div class="fee-row">
+                    <span>顺丰配送</span
+                    ><strong data-testid="l3dp-h5-quote-shipping">{{
+                      money(quotation.shippingAmountFen)
+                    }}</strong>
+                  </div>
+                  <div class="fee-row">
+                    <span>加急费</span
+                    ><strong data-testid="l3dp-h5-quote-rush">{{
+                      money(quotation.rushAmountFen)
+                    }}</strong>
+                  </div>
+                </CollapsePanel>
+              </Collapse>
               <div class="fee-total">
                 <span>应付合计</span
                 ><strong data-testid="l3dp-h5-quote-total">{{
@@ -719,9 +1001,19 @@ onUnmounted(() => {
                   >
                 </template>
                 <template v-else-if="step === 1">
-                  <Typography.Text strong>确认后获取报价</Typography.Text>
+                  <Typography.Text
+                    strong
+                    data-testid="l3dp-h5-print-subtotal"
+                    >{{
+                      printSubtotal !== undefined
+                        ? `打印小计 ${money(printSubtotal)}`
+                        : pricesLoading
+                          ? "正在获取打印价"
+                          : "确认后获取报价"
+                    }}</Typography.Text
+                  >
                   <Typography.Text type="secondary"
-                    >按所选模型、材料及服务计算</Typography.Text
+                    >含开机及后处理，不含运费、加急</Typography.Text
                   >
                 </template>
                 <template v-else-if="quotation">
@@ -813,83 +1105,104 @@ onUnmounted(() => {
   max-width: 100%;
   margin: 0;
 }
+
 .client-quote .quote-steps {
   padding: 12px 0 16px;
 }
+
 .client-quote .card-section {
   margin-bottom: 12px;
 }
+
 .quote-heading {
-  white-space: normal;
   overflow-wrap: anywhere;
+  white-space: normal;
 }
+
 .client-quote .model-row {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr);
   gap: 10px;
   padding: 12px 0;
 }
+
 .client-quote .model-info {
   min-width: 0;
   font-size: 13px;
 }
+
 .quote-note {
   margin: 8px 0 0;
 }
+
 .client-quote .parameter-grid {
   grid-template-columns: minmax(0, 1fr) minmax(90px, 0.4fr);
   gap: 12px;
 }
+
 .client-quote .parameter-grid label {
   margin-bottom: 6px;
 }
+
 .quote-material-summary {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  align-items: center;
   margin-top: 10px;
   font-size: 13px;
 }
+
 .quote-material-summary strong {
   margin-left: auto;
   color: var(--blue);
 }
+
 .client-quote .service-line {
-  margin-top: 12px;
   padding: 12px 0;
+  margin-top: 12px;
 }
+
 .client-quote .checkout-grid {
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
+
 .checkout-grid .card-section {
   margin-bottom: 0;
 }
+
 .client-quote .checkout-summary {
   position: static;
 }
+
 .client-quote .summary-line {
   gap: 12px;
   padding: 10px 0;
 }
+
 .client-quote .address-options {
   gap: 10px;
 }
+
 .client-quote .field-label {
   margin: 12px 0 6px;
 }
+
 .client-quote .fee-row {
   margin: 10px 0;
   font-size: 13px;
 }
+
 .client-quote .fee-total {
-  margin-top: 12px;
   padding: 12px 0;
+  margin-top: 12px;
 }
+
 .client-quote .fee-total strong {
   font-size: 22px;
 }
+
 /* Native card and block buttons remain in flow so no content is covered. */
 .client-quote .quote-actions {
   margin-top: 12px;

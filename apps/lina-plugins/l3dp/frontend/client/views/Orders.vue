@@ -5,6 +5,7 @@ import {
   Avatar,
   Button,
   Card,
+  Collapse,
   Empty,
   Descriptions,
   Divider,
@@ -640,21 +641,25 @@ onMounted(async () => {
               >
             </Flex>
           </Card>
-          <Card size="small" title="费用明细">
-            <Flex vertical gap="small">
-              <Flex justify="space-between" gap="small">
-                <span>商品金额</span
-                ><strong>{{ money(order.goodsAmountFen) }}</strong>
-              </Flex>
-              <Flex justify="space-between" gap="small">
-                <span>运费</span
-                ><strong>{{ money(order.shippingAmountFen) }}</strong>
-              </Flex>
-              <Flex justify="space-between" gap="small">
-                <span>加急费</span
-                ><strong>{{ money(order.rushAmountFen) }}</strong>
-              </Flex>
-            </Flex>
+          <Card size="small">
+            <Collapse ghost :default-active-key="[]">
+              <Collapse.Panel key="fees" header="费用明细">
+                <Flex vertical gap="small">
+                  <Flex justify="space-between" gap="small">
+                    <span>商品金额</span
+                    ><strong>{{ money(order.goodsAmountFen) }}</strong>
+                  </Flex>
+                  <Flex justify="space-between" gap="small">
+                    <span>运费</span
+                    ><strong>{{ money(order.shippingAmountFen) }}</strong>
+                  </Flex>
+                  <Flex justify="space-between" gap="small">
+                    <span>加急费</span
+                    ><strong>{{ money(order.rushAmountFen) }}</strong>
+                  </Flex>
+                </Flex>
+              </Collapse.Panel>
+            </Collapse>
             <Divider />
             <Flex vertical gap="small">
               <Flex justify="space-between" gap="small">

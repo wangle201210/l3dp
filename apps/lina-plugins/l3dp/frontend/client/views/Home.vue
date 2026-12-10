@@ -125,6 +125,10 @@ onMounted(async () => {
         </div>
         <Flex vertical gap="middle"
           ><Alert v-if="error" :message="error" type="error" show-icon />
+          <Space wrap>
+            <TypographyText type="secondary">支持打印工艺</TypographyText>
+            <Tag>FDM</Tag><Tag>SLA</Tag><Tag>SLM</Tag>
+          </Space>
           <Row v-if="materials.length" :gutter="[12, 12]">
             <Col v-for="m in materials.slice(0, 6)" :key="m.id" :span="12">
               <TypographyLink href="#/quote" class="home-material-link">
@@ -166,6 +170,16 @@ onMounted(async () => {
                   >登录查看材料与报价</TypographyText
                 >
                 <p>外观手板 · 精细展示模型</p></Card
+              ></Col
+            >
+            <Col :span="12"
+              ><Card size="small" class="home-material-card"
+                ><Tag>SLM</Tag>
+                <h3>SLM 金属激光熔融</h3>
+                <TypographyText type="secondary"
+                  >登录查看材料与报价</TypographyText
+                >
+                <p>金属零件 · 精密制造</p></Card
               ></Col
             >
           </Row>

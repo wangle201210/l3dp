@@ -263,7 +263,14 @@ onUnmounted(() => {
       </LayoutHeader>
       <main ref="scrollArea" class="app-main">
         <Flex vertical gap="middle">
-          <div v-if="top !== 'home'" class="page-heading">
+          <div
+            v-if="
+              top !== 'home' &&
+              (!['quote', 'orders', 'mine'].includes(top || '') ||
+                route.includes('/'))
+            "
+            class="page-heading"
+          >
             <div>
               <Button
                 v-if="
@@ -276,14 +283,10 @@ onUnmounted(() => {
                 @click="go(top === 'orders' ? 'orders' : 'mine')"
                 ><template #icon><ArrowLeftOutlined /></template
               ></Button>
-              <h1>{{ title }}</h1>
+              <h1 v-if="!['quote', 'orders', 'mine'].includes(top || '')">
+                {{ title }}
+              </h1>
             </div>
-            <span
-              v-if="top !== 'mine' && account.registration?.shopId"
-              class="bound-shop"
-              data-testid="l3dp-h5-bound-shop"
-              >{{ account.shopName || "已绑定合作门店" }}</span
-            >
           </div>
           <Alert
             v-if="pageError"
