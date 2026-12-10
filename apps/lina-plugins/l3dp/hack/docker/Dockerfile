@@ -10,7 +10,7 @@ RUN apt-get update \
 WORKDIR /sdk
 RUN git init \
     && git remote add origin https://github.com/wangle201210/volume3D.git \
-    && git fetch --depth=1 origin 1d2c2dca9428f5e5bd666c632c6aeca4b36e1308 \
+    && git fetch --depth=1 origin 0103047af52677370d9089e3673629549ab98102 \
     && git checkout --detach FETCH_HEAD
 
 # Use the official Linux SDK distribution and verify its published checksum.

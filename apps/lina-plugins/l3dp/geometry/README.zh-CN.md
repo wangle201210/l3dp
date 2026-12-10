@@ -1,8 +1,10 @@
 # volume3D几何解析进程
 
-支持的三种扩展名（`stl`、`stp`、`step`）统一通过一个可信`Go`可执行进程调用真实[volume3D SDK](https://github.com/wangle201210/volume3D/tree/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308)。固定提交为`1d2c2dca9428f5e5bd666c632c6aeca4b36e1308`，需要`Go 1.26+`、强制`CGO`、`Gmsh 4.15.2/OpenCASCADE`及`Manifold 3.3.2`。
+支持的三种扩展名（`stl`、`stp`、`step`）统一通过一个可信`Go`可执行进程调用真实[volume3D SDK](https://github.com/wangle201210/volume3D/tree/0103047af52677370d9089e3673629549ab98102)。固定提交为`0103047af52677370d9089e3673629549ab98102`，需要`Go 1.26+`、强制`CGO`、`Gmsh 4.15.2/OpenCASCADE`及`Manifold 3.3.2`。
 
 `Manifold`验证封闭网格壳并计算布尔并集体积，`Gmsh`导入并合并`CAD`实体后测量。`STL`沿用现有业务的毫米假设，显式传入`UnitMillimeter`；`STP/STEP`采用源文件声明单位。返回十进制立方厘米体积和毫米尺寸，表示实体几何，不是切片后的填充、支撑及换料消耗。
+
+当前固定提交跳过STL自交检查中已遍历的三角面索引，保留原有几何判断；本机macOS ARM64验收的210692面模型由67.003秒降至1.857秒，度量与原件摘要一致，具体耗时取决于模型与硬件。
 
 ## 构建与部署
 
@@ -36,4 +38,4 @@ L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/
 
 ## 许可
 
-所选`SDK`为`GPL-3.0-or-later`，`Gmsh`与`Manifold`保留各自上游许可。构建产物附带`SDK LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md`和依赖说明，参见固定提交的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/1d2c2dca9428f5e5bd666c632c6aeca4b36e1308/THIRD_PARTY_NOTICES.md)。文件和存储仍复用官方能力，不新建文件中心、账号、队列或调度器。
+所选`SDK`为`GPL-3.0-or-later`，`Gmsh`与`Manifold`保留各自上游许可。构建产物附带`SDK LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md`和依赖说明，参见固定提交的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/0103047af52677370d9089e3673629549ab98102/THIRD_PARTY_NOTICES.md)。文件和存储仍复用官方能力，不新建文件中心、账号、队列或调度器。

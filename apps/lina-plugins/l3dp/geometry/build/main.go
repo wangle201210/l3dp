@@ -17,7 +17,7 @@ import (
 )
 
 // revision is the only accepted upstream source revision for the reproducible worker artifact.
-const revision = "1d2c2dca9428f5e5bd666c632c6aeca4b36e1308"
+const revision = "0103047af52677370d9089e3673629549ab98102"
 
 func main() {
 	sdk := flag.String("sdk-dir", os.Getenv("L3DP_VOLUME3D_SDK"), "Prepared SDK checkout at the pinned revision; defaults to L3DP_VOLUME3D_SDK")

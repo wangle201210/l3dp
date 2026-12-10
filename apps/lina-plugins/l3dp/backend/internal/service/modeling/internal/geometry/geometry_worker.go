@@ -81,7 +81,7 @@ func parseWorker(ctx context.Context, format Format, data []byte, config Config)
 	if format == STEP || format == STP {
 		backend = "opencascade"
 	}
-	if provenance.Revision != "1d2c2dca9428f5e5bd666c632c6aeca4b36e1308" || provenance.Backend != backend || provenance.SHA256 != hex.EncodeToString(digest[:]) || metrics.Triangles > config.MaxTriangles || metrics.UnitAssumed != (format == STL) {
+	if provenance.Revision != "0103047af52677370d9089e3673629549ab98102" || provenance.Backend != backend || provenance.SHA256 != hex.EncodeToString(digest[:]) || metrics.Triangles > config.MaxTriangles || metrics.UnitAssumed != (format == STL) {
 		return Metrics{}, runtimeFailure(gerror.New("geometry worker provenance does not match the source or configured SDK"))
 	}
 	return metrics, nil
