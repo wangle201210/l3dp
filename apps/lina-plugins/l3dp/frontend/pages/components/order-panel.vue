@@ -238,6 +238,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         },
         // VXE ignores reload while loading. Resume the last submitted filters only after its current commit has ended.
         querySuccess: () => {
+          refreshOrderAttention(props.merchant);
           void finishQuery();
         },
         queryError: () => {
@@ -257,7 +258,7 @@ function observeVisiblePage() {
   if (stopObserving) return;
   stopObserving = observeOrderAttention(props.merchant, () => {
     void refreshIdlePage().catch(() => {
-      // Background attention must not replace the visible data or interrupt the user's form on a transient failure.
+      // A failed navigation refresh preserves the current data and any unfinished form edits.
     });
   });
 }
@@ -391,15 +392,14 @@ function detail(row: Order) {
   detailApi.open();
 }
 async function readAcknowledged() {
-  refreshOrderAttention(props.merchant);
   if (queryRunning.value || filtering.value) {
     queuedReadRefresh = true;
     return;
   }
-  // Read acknowledgements retain the currently submitted filters/page; polling never refreshes the table.
+  // Read acknowledgements retain the currently submitted filters/page; query success also refreshes the shared dots.
   await gridApi.query(gridApi.formApi.getLatestSubmissionValues());
 }
-// The shared summary drives this bounded current-page query, including when its boolean stays true.
+// Returning to a page/tab drives this bounded current-page query, including when its unread boolean stays true.
 // Do not apply unsubmitted form values, reset pagination, or replace data underneath an active detail/filter interaction.
 async function refreshIdlePage() {
   if (

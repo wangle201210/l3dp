@@ -1,4 +1,4 @@
-// A detached plugin singleton keeps already-open order tabs current outside business pages. Only visible page subscriptions may refresh tables.
+// Share order dots across business pages; refresh only on navigation, tab activation and explicit user actions.
 import type { Component } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -19,7 +19,7 @@ const unread = { platform: ref(false), shop: ref(false) };
 const observers = new Set<{ merchant: boolean; update: () => void }>();
 let runtime: ReturnType<typeof createAttentionRuntime> | undefined;
 
-// Successful same-scope checks announce true-to-true changes too. Components own subscription removal and idle-page guards.
+// Navigation checks announce true-to-true changes too. Explicit list refreshes update dots without querying the table again.
 export function observeOrderAttention(merchant: boolean, update: () => void) {
   const observer = { merchant, update };
   observers.add(observer);
@@ -43,7 +43,6 @@ function createAttentionRuntime() {
     | undefined;
   let generation = 0;
   let controller: AbortController | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let requestTimeout: ReturnType<typeof setTimeout> | undefined;
   let listening = false;
   const paths = { platform: "/l3dp/orders", shop: "/l3dp/shop/orders" };
@@ -69,6 +68,7 @@ function createAttentionRuntime() {
     const keys = new Set(opened.map((tab) => tab.fullPath));
     for (const key of originalIcons.keys())
       if (!keys.has(key)) originalIcons.delete(key);
+    let changed = false;
     for (const tab of [...opened]) {
       if (tab.path !== path) continue;
       if (!originalIcons.has(tab.fullPath))
@@ -79,14 +79,15 @@ function createAttentionRuntime() {
       const icon = unread[scope].value
         ? icons[scope]
         : originalIcons.get(tab.fullPath);
-      if (tab.meta.icon !== icon)
+      if (tab.meta.icon !== icon) {
         tabs.addTab({ ...tab, meta: { ...tab.meta, icon } });
+        changed = true;
+      }
     }
-    tabs.setUpdateTime();
+    if (changed) tabs.setUpdateTime();
   }
   function pause() {
     generation++;
-    clearTimeout(timer);
     clearTimeout(requestTimeout);
     controller?.abort();
     controller = undefined;
@@ -121,7 +122,7 @@ function createAttentionRuntime() {
     project("platform");
     project("shop");
   }
-  async function refresh() {
+  async function refresh(notifyPage = true) {
     if (!allowed()) {
       reset();
       return;
@@ -145,22 +146,16 @@ function createAttentionRuntime() {
       const scope = observed.merchant ? "shop" : "platform";
       unread[scope].value = result.hasUnread;
       project(scope);
-      for (const observer of observers)
-        if (observer.merchant === observed.merchant) observer.update();
+      if (notifyPage)
+        for (const observer of observers)
+          if (observer.merchant === observed.merchant) observer.update();
     } catch {
-      // Transient errors cannot declare unread events read; retry only the bounded summary, not an entire table.
+      // Preserve the last verified dot on failure; the next user action retries without any background polling.
     } finally {
       if (controller === request) {
         clearTimeout(requestTimeout);
         controller = undefined;
       }
-      if (
-        selected === observed &&
-        observedGeneration === generation &&
-        allowed() &&
-        !document.hidden
-      )
-        timer = setTimeout(() => void refresh(), 15000);
     }
   }
   function visibility() {
@@ -177,6 +172,7 @@ function createAttentionRuntime() {
     ) {
       if (allowed()) {
         project(merchant ? "shop" : "platform");
+        if (!controller) void refresh();
         return;
       }
       reset();
@@ -197,7 +193,7 @@ function createAttentionRuntime() {
     void refresh();
   }
   detached.run(() => {
-    // A token rotation invalidates old responses but can continue the same authenticated user's authorized channel.
+    // Token rotation invalidates old responses; the next user action refreshes the authorized account.
     watch(
       () => [
         access.accessToken,
@@ -207,7 +203,6 @@ function createAttentionRuntime() {
       () => {
         pause();
         if (!allowed()) reset();
-        else void refresh();
       },
       { flush: "sync" },
     );
@@ -234,7 +229,7 @@ function createAttentionRuntime() {
   return {
     activate,
     refreshFor: (merchant: boolean) => {
-      if (selected?.merchant === merchant) void refresh();
+      if (selected?.merchant === merchant) void refresh(false);
     },
     dispose: () => {
       reset();
@@ -243,7 +238,7 @@ function createAttentionRuntime() {
   };
 }
 
-// First legal business entry starts the singleton. Leaving or unmounting that page never stops open-tab summaries.
+// Mounting or returning to a business page refreshes the shared dots; idle pages never schedule refreshes.
 export function useOrderAttention(
   merchant: boolean,
   shopId: () => number = () => 0,
@@ -259,7 +254,7 @@ export function useOrderAttention(
   };
 }
 
-// Development module replacement must not leave a second detached watcher/timer graph alive.
+// Development module replacement must not leave a second detached watcher graph alive.
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
     runtime?.dispose();

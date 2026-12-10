@@ -485,8 +485,9 @@ test("an external grid query drains pending filters and a failed last filter can
   assert.equal(exports.length, 0);
 });
 
-test("unread summary current-page refresh preserves submitted filters and pauses for drafts, details and busy pages", async () => {
+test("navigation refresh preserves submitted filters and busy-page edits; toolbar queries refresh dots once", async () => {
   const requests = [];
+  let dotRefreshes = 0;
   const fixture = component(
     "pages/components/order-panel.vue",
     [
@@ -498,6 +499,10 @@ test("unread summary current-page refresh preserves submitted filters and pauses
       "pageActive",
     ],
     {
+      "../use-order-attention": {
+        observeOrderAttention: () => () => {},
+        refreshOrderAttention: () => dotRefreshes++,
+      },
       "../order-client": {
         listOrders: async (_merchant, params) => {
           requests.push(params);
@@ -509,6 +514,7 @@ test("unread summary current-page refresh preserves submitted filters and pauses
   fixture.bindings.initialized.value = true;
   fixture.setValues({ status: "producing", keyword: "kept" });
   await fixture.bindings.submitFilters();
+  assert.equal(dotRefreshes, 1);
   await fixture.bindings.refreshIdlePage();
   assert.equal(requests.length, 2);
   assert.equal(requests[1].status, "producing");
@@ -530,6 +536,15 @@ test("unread summary current-page refresh preserves submitted filters and pauses
   fixture.bindings.pageActive.value = false;
   await fixture.bindings.refreshIdlePage();
   assert.equal(requests.length, 2);
+  fixture.bindings.pageActive.value = true;
+  // The framework toolbar uses this same public query path.
+  await fixture.grids[0].api.query();
+  assert.equal(dotRefreshes, 3);
+  assert.equal(
+    requests.length,
+    3,
+    "refreshing dots must not query the table twice",
+  );
 });
 
 test("customer support can return from page two to page one and ignores old page results", async () => {

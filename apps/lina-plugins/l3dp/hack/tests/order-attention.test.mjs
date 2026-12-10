@@ -264,7 +264,10 @@ function attentionModule() {
   const user = { userInfo: { userId: 1 } };
   const tabs = {
     getTabs: [],
-    setUpdateTime() {},
+    updates: 0,
+    setUpdateTime() {
+      tabs.updates++;
+    },
     addTab(next) {
       const i = tabs.getTabs.findIndex((t) => t.fullPath === next.fullPath);
       if (i >= 0) tabs.getTabs[i] = next;
@@ -359,19 +362,12 @@ function attentionModule() {
     },
     authChanged: () => runtimeWatches[0].cb(),
     menusChanged: () => runtimeWatches[1].cb(),
-    async tick() {
-      const entry = [...timers].find(([, t]) => t.delay === 15000);
-      assert.ok(entry, "summary timer should remain live");
-      timers.delete(entry[0]);
-      entry[1].cb();
-      await settle();
-    },
     refresh: exports.refreshOrderAttention,
     observe: exports.observeOrderAttention,
   };
 }
 
-test("all business pages may unmount while the singleton keeps an open tab current, pauses hidden, and stops on logout", async () => {
+test("idle and unmounted pages never poll; page/tab activation and browser-tab return refresh dots, while logout aborts stale results", async () => {
   const m = attentionModule(),
     a = m.attach(),
     b = m.attach();
@@ -390,19 +386,26 @@ test("all business pages may unmount while the singleton keeps an open tab curre
   );
   m.requests[0].pending.resolve({ hasUnread: false });
   await settle();
-  a.deactivated.forEach((cb) => cb());
-  b.deactivated.forEach((cb) => cb());
-  a.unmounted.forEach((cb) => cb());
-  b.unmounted.forEach((cb) => cb());
-  await m.tick();
+  assert.equal(
+    m.timers.size,
+    0,
+    "successful requests must not schedule polling",
+  );
+  a.activated.forEach((cb) => cb());
   assert.equal(
     m.requests.length,
     2,
-    "leaving all business pages must not stop the open-tab summary",
+    "returning to the page refreshes its dots",
   );
   m.requests[1].pending.resolve({ hasUnread: true });
   await settle();
   assert.equal(m.tabs.getTabs[0].meta.icon().type, "Badge");
+  a.deactivated.forEach((cb) => cb());
+  b.deactivated.forEach((cb) => cb());
+  a.unmounted.forEach((cb) => cb());
+  b.unmounted.forEach((cb) => cb());
+  assert.equal(m.timers.size, 0, "unmounted pages leave no polling timer");
+  assert.equal(m.requests.length, 2);
   await m.visible(true);
   assert.equal(m.timers.size, 0);
   await m.visible(false);
@@ -421,11 +424,11 @@ test("all business pages may unmount while the singleton keeps an open tab curre
   assert.equal(
     m.requests.length,
     3,
-    "logout removes the visibility listener and cannot restart polling",
+    "logout removes the visibility listener and cannot restart requests",
   );
 });
 
-test("same-user token renewal continues the detached channel, but account and menu changes discard old responses", async () => {
+test("token renewal does not refresh an idle page; account and menu changes discard old responses", async () => {
   const m = attentionModule(),
     a = m.attach();
   a.mounted.forEach((cb) => cb());
@@ -437,9 +440,11 @@ test("same-user token renewal continues the detached channel, but account and me
   await settle();
   assert.equal(
     m.requests.length,
-    2,
-    "token rotation cannot wait for an unmounted page to reactivate",
+    1,
+    "token rotation must not cause background refreshes",
   );
+  a.activated.forEach((cb) => cb());
+  assert.equal(m.requests.length, 2);
   m.user.userInfo.userId = 2;
   m.authChanged();
   await settle();
@@ -461,7 +466,7 @@ test("same-user token renewal continues the detached channel, but account and me
   assert.equal(m.requests.length, 3);
 });
 
-test("native menu and open-tab icon dots reflect verified summary, survive failed polls, and serialize without broken component objects", async () => {
+test("native menu and tab dots change only when necessary, survive failed manual refreshes and serialize safely", async () => {
   const m = attentionModule();
   m.access.accessMenus.push({ path: "/l3dp/orders" });
   m.tabs.getTabs.push({
@@ -479,19 +484,33 @@ test("native menu and open-tab icon dots reflect verified summary, survive faile
   assert.equal(tab.meta.icon().type, "Badge");
   assert.equal(JSON.parse(JSON.stringify(tab)).meta.icon, undefined);
   assert.equal(tab.meta.title, "打印订单");
+  const updates = m.tabs.updates;
   m.refresh(false);
-  m.requests[1].pending.reject(new Error("unavailable"));
+  m.requests[1].pending.resolve({ hasUnread: true });
+  await settle();
+  assert.equal(
+    m.tabs.updates,
+    updates,
+    "an unchanged dot must not rerender the tabbar",
+  );
+  m.refresh(false);
+  m.requests[2].pending.reject(new Error("unavailable"));
   await settle();
   assert.equal(m.access.accessMenus[0].badgeType, "dot");
+  assert.equal(
+    m.timers.size,
+    0,
+    "failed requests wait for the next user action",
+  );
   m.refresh(false);
-  m.requests[2].pending.resolve({ hasUnread: false });
+  m.requests[3].pending.resolve({ hasUnread: false });
   await settle();
   assert.equal(m.access.accessMenus[0].badgeType, undefined);
   assert.equal(m.tabs.getTabs[0].meta.icon, "original-icon");
   a.unmounted.forEach((cb) => cb());
 });
 
-test("every successful same-scope summary announces even true-to-true updates, without a table-fetch timer", async () => {
+test("page/tab activation refreshes the current table, while a manual list refresh updates dots without querying the table twice", async () => {
   const m = attentionModule(),
     a = m.attach();
   let platform = 0,
@@ -504,11 +523,23 @@ test("every successful same-scope summary announces even true-to-true updates, w
   m.refresh(false);
   m.requests[1].pending.resolve({ hasUnread: true });
   await settle();
-  assert.equal(platform, 2);
+  assert.equal(
+    platform,
+    1,
+    "list refresh does not trigger another table query",
+  );
+  a.activated.forEach((cb) => cb());
+  m.requests[2].pending.resolve({ hasUnread: true });
+  await settle();
+  assert.equal(
+    platform,
+    2,
+    "returning to a page refreshes even an unchanged unread boolean",
+  );
   assert.equal(shop, 0);
   stop();
   m.refresh(false);
-  m.requests[2].pending.resolve({ hasUnread: false });
+  m.requests[3].pending.resolve({ hasUnread: false });
   await settle();
   assert.equal(platform, 2);
   stopShop();
