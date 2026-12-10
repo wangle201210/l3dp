@@ -39,6 +39,7 @@ import {
 } from "../client";
 import type { Notice, OrderPage } from "../types";
 import AddressBook from "./AddressBook.vue";
+import CustomerManager from "./CustomerManager.vue";
 const props = defineProps<{ view: string }>();
 defineEmits<{ logout: [] }>();
 const nickname = ref(account.profile?.nickname || ""),
@@ -298,6 +299,7 @@ onMounted(async () => {
                 @click="go(item.route)"
                 ><template #icon><RightOutlined /></template></Button></template
           ></List.Item>
+          <CustomerManager />
         </List>
       </Card>
     </Flex>
@@ -308,10 +310,12 @@ onMounted(async () => {
   color: white;
   background: linear-gradient(125deg, #133a66, #1d5685);
 }
+
 .mine-identity-copy {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
 .mine-order-link {
   display: block;
   text-align: center;

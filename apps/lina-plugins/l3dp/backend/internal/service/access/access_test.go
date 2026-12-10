@@ -93,6 +93,28 @@ func withAccessRollback(t *testing.T, run func(*testing.T, context.Context)) {
 }
 
 // TestOperatorAuthorization checks original read-only grants, supported ranges, tenant isolation and no unearned platform permission.
+// TestAccountManagerIdentity keeps manager-only platform grants out of both customer and merchant business identities.
+func TestAccountManagerIdentity(t *testing.T) {
+	withAccessRollback(t, func(t *testing.T, parent context.Context) {
+		for _, permission := range []authz.PermissionKey{"l3dp:account-manager:read", "l3dp:account-manager:write"} {
+			svc, err := New(testBusinessContext{}, &testAuthorization{grants: map[authz.PermissionKey]bool{permission: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9428301, DataScope: 1})
+			if _, err = svc.Operator(ctx, string(permission)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.Customer(ctx); !bizerr.Is(err, domain.CodeDenied) {
+				t.Fatalf("manager-only account treated as customer: %s %v", permission, err)
+			}
+			if _, err = svc.Shop(ctx); !bizerr.Is(err, domain.CodeDenied) {
+				t.Fatalf("manager-only account treated as merchant: %s %v", permission, err)
+			}
+		}
+	})
+}
+
 func TestOperatorAuthorization(t *testing.T) {
 	withAccessRollback(t, func(t *testing.T, parent context.Context) {
 		svc, err := New(testBusinessContext{}, &testAuthorization{grants: map[authz.PermissionKey]bool{"l3dp:shops:read": true}})

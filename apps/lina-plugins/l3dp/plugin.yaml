@@ -1,6 +1,6 @@
 id: l3dp
 name: 速立印
-version: v0.12.0
+version: v0.13.0
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -130,6 +130,20 @@ menus:
   component: system/plugin/dynamic-page
   icon: lucide:users
   sort: 5
+- key: plugin:l3dp:account-manager-read
+  parent_key: plugin:l3dp:platform
+  name: 客户经理
+  type: M
+  perms: l3dp:account-manager:read
+  path: /l3dp/account-manager
+  component: system/plugin/dynamic-page
+  icon: lucide:contact-round
+  sort: 6
+- key: plugin:l3dp:account-manager-write
+  parent_key: plugin:l3dp:account-manager-read
+  name: 维护客户经理
+  type: B
+  perms: l3dp:account-manager:write
 - key: plugin:l3dp:orders-read
   parent_key: plugin:l3dp:platform
   name: 打印订单

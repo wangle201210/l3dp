@@ -12,6 +12,7 @@ import (
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/accountmanager"
 	"lina-plugin-l3dp/backend/internal/service/catalog"
 	"lina-plugin-l3dp/backend/internal/service/finance"
 	"lina-plugin-l3dp/backend/internal/service/insight"
@@ -30,6 +31,7 @@ import (
 
 // Runtime is an assembly-only service graph; business constructors still receive individual explicit dependencies.
 type Runtime struct {
+	Manager   accountmanager.Service
 	Access    access.Service
 	Storage   storagecap.Service
 	Catalog   catalog.Service
@@ -75,6 +77,10 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 		return nil, err
 	}
 	a, err := access.New(h.BizCtx(), h.Auth().Authz())
+	if err != nil {
+		return nil, err
+	}
+	manager, err := accountmanager.New(a, h.HostConfig(), h.Lock(), h.Files(), h.Storage())
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +153,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared = &Runtime{Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
+	shared = &Runtime{Manager: manager, Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
 	return shared, nil
 }
 

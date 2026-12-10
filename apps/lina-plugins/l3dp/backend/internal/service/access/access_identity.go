@@ -98,6 +98,7 @@ var platformPermissions = [...]authz.PermissionKey{
 	"l3dp:factories:read", "l3dp:factories:write",
 	"l3dp:materials:read", "l3dp:materials:write",
 	"l3dp:customers:read",
+	"l3dp:account-manager:read", "l3dp:account-manager:write",
 	"l3dp:orders:read", "l3dp:orders:write", "l3dp:orders:review", "l3dp:orders:export",
 	"l3dp:logistics:write",
 	"l3dp:finance:read", "l3dp:finance:write", "l3dp:finance:pay",

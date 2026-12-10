@@ -7,6 +7,7 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	"lina-core/pkg/plugin/pluginhost"
 	assets "lina-plugin-l3dp"
+	managerctrl "lina-plugin-l3dp/backend/internal/controller/accountmanager"
 	catalogctrl "lina-plugin-l3dp/backend/internal/controller/catalog"
 	financectrl "lina-plugin-l3dp/backend/internal/controller/finance"
 	h5ctrl "lina-plugin-l3dp/backend/internal/controller/h5"
@@ -61,6 +62,10 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 		middleware = routes.Middlewares()
 	)
 	app, err := pluginruntime.Resolve(ctx, host)
+	if err != nil {
+		return err
+	}
+	manager, err := managerctrl.NewV1(app.Manager)
 	if err != nil {
 		return err
 	}
@@ -122,7 +127,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 			g.Bind(login)
 			g.Group("/", func(protected pluginhost.RouteGroup) {
 				protected.Middleware(middleware.Auth(), middleware.Tenancy(), middleware.Permission())
-				protected.Bind(controller, models, orders, finance, payments, logistics, waybills, support, insights, prices)
+				protected.Bind(manager, controller, models, orders, finance, payments, logistics, waybills, support, insights, prices)
 			})
 		})
 	})
