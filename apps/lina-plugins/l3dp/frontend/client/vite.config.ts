@@ -18,6 +18,10 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 15668,
     strictPort: true,
+    // The preview Worker and CAD assets are shared with the admin app outside this H5 root.
+    fs: {
+      allow: [fileURLToPath(new URL("..", import.meta.url))],
+    },
     proxy: {
       "/api": "http://127.0.0.1:19120",
       "/x": "http://127.0.0.1:19120",
