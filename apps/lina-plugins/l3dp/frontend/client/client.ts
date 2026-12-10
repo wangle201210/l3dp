@@ -5,9 +5,26 @@ import type { Profile, Registration, Session } from "./types";
 const sessionKey = "l3dp.h5.session";
 function readSession(): Session | null {
   try {
-    return JSON.parse(sessionStorage.getItem(sessionKey) || "null");
+    const value = JSON.parse(localStorage.getItem(sessionKey) || "null");
+    return value &&
+      typeof value.accessToken === "string" &&
+      value.accessToken &&
+      typeof value.refreshToken === "string"
+      ? value
+      : null;
   } catch {
     return null;
+  }
+}
+function persistSession(value: Session | null, previous?: Session | null) {
+  try {
+    // A delayed refresh/logout from another page must not overwrite its newer login.
+    if (previous && readSession()?.refreshToken !== previous.refreshToken)
+      return;
+    if (value) localStorage.setItem(sessionKey, JSON.stringify(value));
+    else localStorage.removeItem(sessionKey);
+  } catch {
+    // Storage-disabled browsers may still use the current login in memory.
   }
 }
 export const session = ref<Session | null>(readSession());
@@ -64,9 +81,9 @@ const invalidShopCodeNotice =
   "商户码无效或门店已停用，请重新扫描有效的门店码。";
 export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
+  const previous = session.value;
   session.value = value;
-  if (value) sessionStorage.setItem(sessionKey, JSON.stringify(value));
-  else sessionStorage.removeItem(sessionKey);
+  persistSession(value, value ? undefined : previous);
   account.profile = null;
   account.registration = null;
   account.shopName = "";
@@ -115,10 +132,32 @@ async function refresh() {
         );
         if (session.value !== original)
           throw new RequestError("登录状态已变化，请重新操作。", 0, -1);
+        if (
+          typeof result?.accessToken !== "string" ||
+          !result.accessToken ||
+          typeof result.refreshToken !== "string" ||
+          !result.refreshToken
+        )
+          throw new RequestError(
+            "响应未完整收到，请重试本次操作，或查询订单确认结果。",
+            0,
+            -1,
+          );
         session.value = result;
-        sessionStorage.setItem(sessionKey, JSON.stringify(result));
+        persistSession(result, original);
       } catch (error) {
-        if (session.value === original) saveSession(null);
+        // Only the host's definitive rejection ends the login. Network/5xx failures remain retryable.
+        if (
+          session.value === original &&
+          error instanceof RequestError &&
+          (error.status === 401 ||
+            [
+              "AUTH_TOKEN_INVALID",
+              "AUTH_USER_DISABLED",
+              "AUTH_TENANT_UNAVAILABLE",
+            ].includes(error.errorCode))
+        )
+          saveSession(null);
         throw error;
       } finally {
         refreshing = null;
@@ -165,8 +204,16 @@ export async function request<T>(
       -1,
     );
   }
-  if (response.status === 401 && auth && session.value !== original)
+  if (response.status === 401 && auth && session.value !== original) {
+    // Another request may already have renewed this same host session.
+    if (
+      retry &&
+      original?.refreshToken &&
+      session.value?.refreshToken === original.refreshToken
+    )
+      return request<T>(url, options, auth, false);
     throw new RequestError("登录状态已变化，请重新操作。", 0, -1);
+  }
   if (response.status === 401 && auth && retry && original?.refreshToken) {
     await refresh();
     return request<T>(url, options, auth, false);
@@ -186,6 +233,8 @@ export async function request<T>(
   try {
     data = await response.json();
   } catch {
+    if (response.status === 401)
+      throw new RequestError("登录已过期，请重新登录。", 401, 401);
     throw new RequestError(
       "响应未完整收到，请重试本次操作，或查询订单确认结果。",
       0,

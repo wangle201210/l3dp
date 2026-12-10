@@ -84,10 +84,16 @@ test("preview resource errors remain structured Chinese errors even on a success
 // Each fixture has its own module state and storage; only Vue's ref/reactive primitives are shimmed.
 function createClient(
   fetch,
-  { href = "https://client.example/x/l3dp/h5", shopCode } = {},
+  {
+    href = "https://client.example/x/l3dp/h5",
+    shopCode,
+    storage = new Map([[sessionKey, JSON.stringify(originalSession)]]),
+    userAgent = "H5 client test",
+    storageBlocked = false,
+  } = {},
 ) {
-  const storage = new Map([[sessionKey, JSON.stringify(originalSession)]]);
-  if (shopCode) storage.set("l3dp.h5.shopCode", shopCode);
+  const pageStorage = new Map();
+  if (shopCode) pageStorage.set("l3dp.h5.shopCode", shopCode);
   const location = { href, hash: new URL(href).hash };
   const history = {
     state: { retained: true },
@@ -108,11 +114,25 @@ function createClient(
         return { reactive: (value) => value, ref: (value) => ({ value }) };
       },
       sessionStorage: {
-        getItem: (key) => storage.get(key) ?? null,
-        setItem: (key, value) => storage.set(key, String(value)),
-        removeItem: (key) => storage.delete(key),
+        getItem: (key) => pageStorage.get(key) ?? null,
+        setItem: (key, value) => pageStorage.set(key, String(value)),
+        removeItem: (key) => pageStorage.delete(key),
       },
-      navigator: { userAgent: "H5 client test" },
+      localStorage: {
+        getItem: (key) => {
+          if (storageBlocked) throw new Error("Storage disabled");
+          return storage.get(key) ?? null;
+        },
+        setItem: (key, value) => {
+          if (storageBlocked) throw new Error("Storage disabled");
+          storage.set(key, String(value));
+        },
+        removeItem: (key) => {
+          if (storageBlocked) throw new Error("Storage disabled");
+          storage.delete(key);
+        },
+      },
+      navigator: { userAgent },
       location,
       history,
       fetch,
@@ -128,7 +148,7 @@ function createClient(
     },
     { filename: fileURLToPath(sourceURL) },
   );
-  return { client: exports, storage, location, history };
+  return { client: exports, storage, pageStorage, location, history };
 }
 
 function response(data, status = 200, extra = {}) {
@@ -152,6 +172,57 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+test("a new WeChat webview restores the saved login and logout removes it for the next opening", async () => {
+  const storage = new Map();
+  const saved = { accessToken: "mobile-login", refreshToken: "mobile-refresh" };
+  const first = createClient(
+    () => {
+      throw new Error("no login request expected");
+    },
+    { storage, userAgent: "MicroMessenger" },
+  );
+  assert.equal(first.client.session.value, null);
+  first.client.saveSession(saved);
+  assert.equal(first.pageStorage.has(sessionKey), false);
+  // The previous page and its sessionStorage are gone; only origin-scoped persistent storage survives.
+  const reopened = createClient(
+    async (_url, options) => {
+      assert.equal(
+        new Headers(options.headers).get("Authorization"),
+        "Bearer mobile-login",
+      );
+      return response({ customerId: 7 });
+    },
+    { storage, userAgent: "MicroMessenger" },
+  );
+  assert.equal(reopened.client.wechat, true);
+  assert.equal(reopened.client.session.value.accessToken, saved.accessToken);
+  assert.equal((await reopened.client.request("/profile")).customerId, 7);
+  reopened.client.saveSession(null);
+  const next = createClient(() => {}, { storage });
+  assert.equal(next.client.session.value, null);
+});
+
+test("corrupt or unavailable persistent storage does not prevent an in-memory login", () => {
+  for (const value of [
+    "{broken",
+    "[]",
+    "null",
+    '{"accessToken":7,"refreshToken":"x"}',
+  ]) {
+    const { client } = createClient(() => {}, {
+      storage: new Map([[sessionKey, value]]),
+    });
+    assert.equal(client.session.value, null);
+  }
+  const { client } = createClient(() => {}, { storageBlocked: true });
+  assert.equal(client.session.value, null);
+  client.saveSession(originalSession);
+  assert.equal(client.session.value.accessToken, originalSession.accessToken);
+  client.saveSession(null);
+  assert.equal(client.session.value, null);
+});
+
 test("refresh retries once with the host-issued token", async () => {
   const calls = [];
   const { client, storage } = createClient(async (url, options) => {
@@ -174,6 +245,80 @@ test("refresh retries once with the host-issued token", async () => {
   assert.equal((await client.request("/orders")).orderId, 7);
   assert.deepEqual(calls, ["/orders", "/api/v1/auth/refresh", "/orders"]);
   assert.equal(JSON.parse(storage.get(sessionKey)).accessToken, "renewed");
+});
+
+test("concurrent startup requests share refresh and a late old 401 uses the already renewed session", async () => {
+  const late = deferred(),
+    refreshing = deferred();
+  let refreshes = 0;
+  const { client } = createClient(async (url, options) => {
+    if (url === "/api/v1/auth/refresh") {
+      refreshes++;
+      return refreshing.promise;
+    }
+    if (new Headers(options.headers).get("Authorization") === "Bearer original")
+      return url === "/late" ? late.promise : response(null, 401);
+    return response({ ok: true });
+  });
+  const a = client.request("/a"),
+    b = client.request("/b"),
+    c = client.request("/late");
+  await new Promise((resolve) => setImmediate(resolve));
+  refreshing.resolve(
+    response({ accessToken: "renewed", refreshToken: "original-refresh" }),
+  );
+  assert.equal((await a).ok, true);
+  assert.equal((await b).ok, true);
+  late.resolve(response(null, 401));
+  assert.equal((await c).ok, true);
+  assert.equal(refreshes, 1);
+});
+
+test("a stale page refresh or logout cannot overwrite another page's newer persistent login", async () => {
+  for (const outcome of ["success", "rejected", "logout"]) {
+    const storage = new Map([[sessionKey, JSON.stringify(originalSession)]]);
+    const pending = deferred(),
+      started = deferred();
+    const oldPage = createClient(
+      async (url) => {
+        if (url === "/api/v1/auth/refresh") {
+          started.resolve();
+          return pending.promise;
+        }
+        if (
+          outcome === "success" &&
+          oldPage.client.session.value.accessToken === "old-page-renewed"
+        )
+          return response({ ok: true });
+        return response(null, 401);
+      },
+      { storage },
+    );
+    const operation =
+      outcome === "logout" ? null : oldPage.client.request("/profile");
+    if (operation) await started.promise;
+    const next = {
+      accessToken: "different-account",
+      refreshToken: "different-refresh",
+    };
+    createClient(() => {}, { storage }).client.saveSession(next);
+    if (outcome === "logout") oldPage.client.saveSession(null);
+    else if (outcome === "rejected") {
+      pending.resolve(
+        response(null, 200, { code: 51, errorCode: "AUTH_TOKEN_INVALID" }),
+      );
+      await assert.rejects(operation);
+    } else {
+      pending.resolve(
+        response({
+          accessToken: "old-page-renewed",
+          refreshToken: "original-refresh",
+        }),
+      );
+      await operation;
+    }
+    assert.deepEqual(JSON.parse(storage.get(sessionKey)), next);
+  }
 });
 
 test("an old refresh cannot restore logout or replace a new login", async (t) => {
@@ -261,35 +406,63 @@ test("a final plain-text 401 clears the original expired session", async (t) => 
   }
 });
 
-test("failed refresh clears only the account that started it", async (t) => {
-  for (const changed of [false, true]) {
-    await t.test(
-      changed ? "new account remains" : "expired account exits",
-      async () => {
-        const started = deferred(),
-          refresh = deferred();
-        const { client } = createClient(async (url) => {
-          if (url === "/api/v1/auth/refresh") {
-            started.resolve();
-            return refresh.promise;
-          }
-          return response(null, 401);
-        });
-        const pending = client.request("/orders");
-        await started.promise;
-        if (changed)
-          client.saveSession({
-            accessToken: "next-account",
-            refreshToken: "next-refresh",
+test("temporary refresh failures preserve the login; definitive rejection clears only the initiating account", async (t) => {
+  for (const failure of [
+    "network",
+    "503",
+    "malformed",
+    "401",
+    "invalid",
+    "disabled",
+  ]) {
+    for (const changed of [false, true]) {
+      await t.test(
+        `${failure}: ${changed ? "new account remains" : "original account"}`,
+        async () => {
+          const started = deferred(),
+            refresh = deferred();
+          const { client } = createClient(async (url) => {
+            if (url === "/api/v1/auth/refresh") {
+              started.resolve();
+              return refresh.promise;
+            }
+            return response(null, 401);
           });
-        refresh.reject(new Error("network disconnected"));
-        await assert.rejects(pending);
-        assert.equal(
-          client.session.value?.accessToken ?? null,
-          changed ? "next-account" : null,
-        );
-      },
-    );
+          const pending = client.request("/orders");
+          await started.promise;
+          if (changed)
+            client.saveSession({
+              accessToken: "next-account",
+              refreshToken: "next-refresh",
+            });
+          if (failure === "network")
+            refresh.reject(new Error("network disconnected"));
+          else if (failure === "401")
+            refresh.resolve(new Response("Unauthorized", { status: 401 }));
+          else if (failure === "503") refresh.resolve(response(null, 503));
+          else if (failure === "malformed") refresh.resolve(response({}));
+          else
+            refresh.resolve(
+              response(null, 200, {
+                code: 51,
+                errorCode:
+                  failure === "invalid"
+                    ? "AUTH_TOKEN_INVALID"
+                    : "AUTH_USER_DISABLED",
+              }),
+            );
+          await assert.rejects(pending);
+          assert.equal(
+            client.session.value?.accessToken ?? null,
+            changed
+              ? "next-account"
+              : ["network", "503", "malformed"].includes(failure)
+                ? "original"
+                : null,
+          );
+        },
+      );
+    }
   }
 });
 
@@ -379,7 +552,12 @@ test("invalid shop codes are removed without losing the login, account or dictio
   for (const errorCode of ["L3DP_NOT_FOUND", "L3DP_INVALID"]) {
     await t.test(errorCode, async () => {
       let bindings = 0;
-      const { client, storage, location, history } = createClient(
+      const {
+        client,
+        pageStorage: storage,
+        location,
+        history,
+      } = createClient(
         async (url) => {
           if (url === "/api/v1/user/profile")
             return response({ username: "customer", nickname: "客户" });
@@ -425,7 +603,11 @@ test("transient shop failures retain attribution intent while dictionaries still
     await t.test(failure, async () => {
       let failing = true,
         bound = false;
-      const { client, storage, location } = createClient(
+      const {
+        client,
+        pageStorage: storage,
+        location,
+      } = createClient(
         async (url) => {
           if (url === "/api/v1/user/profile")
             return response({ username: "customer" });
@@ -477,7 +659,11 @@ test("malformed shop codes are discarded locally before API validation can block
     "<invalid>",
   ]) {
     await t.test(shopCode, async () => {
-      const { client, storage, location } = createClient(
+      const {
+        client,
+        pageStorage: storage,
+        location,
+      } = createClient(
         async (url) => {
           assert.notEqual(
             url,
@@ -531,7 +717,11 @@ test("WeChat authorization drops malformed scans before login but keeps valid at
     "SHOP_71-a",
   ]) {
     await t.test(shopCode, () => {
-      const { client, storage, location } = createClient(
+      const {
+        client,
+        pageStorage: storage,
+        location,
+      } = createClient(
         () => {
           throw new Error(
             "authorization URL preparation must not send a request",

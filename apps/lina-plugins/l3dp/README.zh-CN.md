@@ -82,6 +82,8 @@ L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/
 
 ## H5用户端
 
+持久保存宿主签发的登录凭证，在现有宿主会话有效期内重新打开同一站点可恢复登录。访问令牌过期时复用宿主续期接口；断网或服务异常保留凭证，主动退出或明确失效时清理。不保存密码，登录有效期及撤销仍由宿主控制。
+
 独立Vue3／Ant Design Vue客户端位于`frontend/client`，构建输出相对资源引用，由稳定HTML入口指向官方源码插件`public_assets`资源，页面Hash路由仍保持稳定地址，不含管理员布局或菜单。
 
 先执行`make build dir=apps/lina-plugins/l3dp`生成嵌入资源，再执行`make dev`；普通`make dev`不运行源码插件构建命令。构建复用已安装宿主前端依赖，不改宿主锁文件。仅调试客户端时可用`pnpm --dir apps/lina-plugins/l3dp/frontend/client dev`，默认端口`15668`，接口代理到`19120`。

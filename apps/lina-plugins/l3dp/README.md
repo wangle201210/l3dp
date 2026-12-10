@@ -82,6 +82,8 @@ This iteration uses Chinese only. Per the user's instruction, the official i18n 
 
 ## H5 customer client
 
+Host-issued login tokens are persisted for reopening the same site within the existing host session lifetime. Expired access tokens use the host refresh endpoint; network/server failures retain credentials, while sign-out or definitive authentication rejection clears them. Passwords are never stored, and the host's expiry and revocation rules remain authoritative.
+
 The standalone Vue 3 / Ant Design Vue client lives in `frontend/client`. Its build emits relative resource references; the stable HTML entry resolves them through the official source-plugin `public_assets` gateway while preserving hash routing at the stable page URL. It has no administrator shell or menus.
 
 Run `make build dir=apps/lina-plugins/l3dp` before `make dev` to generate embedded client assets; ordinary `make dev` does not run source-plugin build commands. The build reuses the installed host frontend dependencies and changes no host lock file. For local frontend-only editing, `pnpm --dir apps/lina-plugins/l3dp/frontend/client dev` starts port `15668` with API proxies to `19120`.
