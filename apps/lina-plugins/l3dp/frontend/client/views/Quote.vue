@@ -27,6 +27,7 @@ import {
   ArrowRightOutlined,
   ArrowLeftOutlined,
   PlusOutlined,
+  SafetyCertificateOutlined,
 } from "@ant-design/icons-vue";
 import {
   api,
@@ -365,10 +366,26 @@ onUnmounted(() => {
             data-testid="l3dp-h5-model-input"
             ><p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
             <p class="ant-upload-text">
-              {{ uploading ? "模型上传中，请稍候" : "点击或拖拽上传模型" }}
+              {{
+                uploading
+                  ? "模型上传中，请稍候"
+                  : "请将文件拖拽到此上传，或点击上传"
+              }}
             </p>
             <p class="ant-upload-hint">
-              STL / STP / STEP · 单文件100MiB · 每单500MiB
+              支持 STL、STP、STEP 格式，单个文件最大100MiB，每单文件总计500MiB
+            </p>
+            <p>
+              <Typography.Text type="danger">
+                STP、STEP 文件需进行格式转换，建议优先上传 STL
+                文件并核对解析结果
+              </Typography.Text>
+            </p>
+            <p class="ant-upload-hint">
+              <Space size="small">
+                <SafetyCertificateOutlined />
+                <span>所有上传文件均会安全保管与保密处理</span>
+              </Space>
             </p>
           </Upload.Dragger>
           <Card size="small" class="card-section">

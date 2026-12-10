@@ -232,6 +232,7 @@ onBeforeUnmount(stop);
                   v-if="imageURL"
                   :src="imageURL"
                   :width="200"
+                  :preview-mask="false"
                   alt="客户经理微信二维码"
                   @error="imageError = '微信二维码暂时无法显示，请重试'"
               /></Spin>
