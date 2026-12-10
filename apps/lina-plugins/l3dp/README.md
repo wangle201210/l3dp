@@ -115,3 +115,8 @@ The viewer supports successfully parsed ordinary STL/STP/STEP models up to `32 M
 ## Dedicated account manager
 
 The platform maintains one shared contact card under “Orders and services → Account manager”, with a name, position, phone, email and WeChat QR image. Customers open it from the H5 “My → Dedicated account manager” entry. Management requires `l3dp:account-manager:read/write`; all ordinary customers see the same published information without manager accounts or assignment records. QR uploads accept PNG, JPEG or WebP up to 5MiB and are published only after saving the contact card; clearing the image also requires saving. The feature reuses host configuration, locks, files and storage, adds no business table and displays an empty state before configuration.
+
+
+## Data synchronization skill
+
+Use the project [$l3dp-data-sync](../../../.agents/skills/l3dp-data-sync/SKILL.md) skill to restore a verified business snapshot into an existing deployment. Reusable preparation, isolated verification and cutover tools live under [hack/tools/data-sync](hack/tools/data-sync/README.md); target credentials, configuration and rollback data are preserved.

@@ -115,3 +115,8 @@ docker pull --platform linux/amd64 ghcr.io/wangle201210/l3dp:latest
 ## 专属客户经理
 
 平台在“订单与服务 → 客户经理”维护一份共享联系卡，包括姓名、岗位、手机、邮箱和微信二维码；用户在H5“我的 → 专属客户经理”按需查看。维护需`l3dp:account-manager:read/write`权限，所有普通客户读取相同已发布信息，不创建经理账号或分配关系。二维码支持5MiB以内PNG／JPEG／WebP，上传候选在保存资料后发布，清空需再次保存。资料复用官方系统配置与锁，图片复用官方文件／存储；未配置显示空状态，不新增业务表。
+
+
+## 数据同步技能
+
+使用项目[$l3dp-data-sync](../../../.agents/skills/l3dp-data-sync/SKILL.md)技能，将已验证的业务快照恢复到已有部署。准备、隔离验证和切换工具位于[hack/tools/data-sync](hack/tools/data-sync/README.zh-CN.md)，保留现场凭据、配置及回退资料。

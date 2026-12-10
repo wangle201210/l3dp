@@ -1,0 +1,4 @@
+interface:
+  display_name: "l3dp 数据同步"
+  short_description: "验证 l3dp 业务快照并同步到已有部署，保留线上账号及环境配置"
+  default_prompt: "使用 $l3dp-data-sync 将已验证的业务快照同步到指定 l3dp 部署，先核对数据范围及线上新增交易。"
