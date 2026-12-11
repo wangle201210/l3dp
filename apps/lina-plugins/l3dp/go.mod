@@ -1,6 +1,6 @@
 module lina-plugin-l3dp
 
-go 1.25.0
+go 1.26.0
 
 replace lina-core => ../../lina-core
 
@@ -9,6 +9,7 @@ replace lina-plugin-linapro-extlogin-core => ../linapro-extlogin-core
 require (
 	github.com/gogf/gf/contrib/drivers/pgsql/v2 v2.10.0
 	github.com/gogf/gf/v2 v2.10.1
+	github.com/wangle201210/volume3D v0.0.0-20261211030701-11a0b84db49d
 	lina-core v0.0.0
 )
 

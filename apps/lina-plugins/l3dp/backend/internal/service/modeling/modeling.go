@@ -21,12 +21,12 @@ const MaxSourceBytes int64 = 500 * 1024 * 1024
 // MaxUploadBytes is the independently confirmed hard ceiling for one newly uploaded or registered source: exactly 100 MiB.
 const MaxUploadBytes int64 = 100 * 1024 * 1024
 
-// Config contains deployment-owned parsing limits and a trusted volume3D worker command, never request-provided executable values.
+// Config contains deployment-owned resource budgets for the linked volume3D SDK.
 type Config struct {
-	MaxBytes      int64
-	MaxTriangles  int
-	ParseTimeout  time.Duration
-	WorkerCommand []string
+	MaxBytes     int64
+	MaxTriangles int
+	// ParseTimeout is checked around synchronous SDK execution; native calculations cannot be forcibly interrupted.
+	ParseTimeout time.Duration
 }
 
 // Metrics is a stable model-domain geometry projection, with base-ten strings for exact downstream pricing.
@@ -159,6 +159,8 @@ type serviceImpl struct {
 	parseAdmission chan struct{}
 	parsePermit    chan struct{}
 	previewGate    *previewGate
+	// parseGeometry defaults to the linked SDK adapter; instance-owned substitution is limited to deterministic failure tests.
+	parseGeometry func(context.Context, geometry.Format, []byte, geometry.Config) (geometry.Metrics, error)
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -180,10 +182,10 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 	if c.ParseTimeout <= 0 {
 		c.ParseTimeout = 2 * time.Minute
 	}
-	c.WorkerCommand = append([]string(nil), c.WorkerCommand...)
 	return &serviceImpl{
 		access: a, files: f, storage: s, pricing: p, config: c,
 		parsePool: grpool.New(1), parseAdmission: make(chan struct{}, 16), parsePermit: make(chan struct{}, 1), previewGate: newPreviewGate(),
+		parseGeometry: geometry.Parse,
 	}, nil
 }
 

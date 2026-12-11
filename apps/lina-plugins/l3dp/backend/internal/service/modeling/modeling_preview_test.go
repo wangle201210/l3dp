@@ -20,6 +20,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 )
 
 // makePreviewReady supplies real archived cube bytes with their stable measured result; preview does not invoke or substitute quotation geometry.
@@ -219,8 +220,12 @@ func TestCADPreviewStreamsOriginalSource(t *testing.T) {
 				if unit == "CENTI" && bytes.Equal(source, original) {
 					t.Fatal("centimeter fixture was not changed")
 				}
-				withRecoveryModel(t, "cube."+format, source, Config{ParseTimeout: time.Second, WorkerCommand: []string{filepath.Join(t.TempDir(), "missing-worker")}}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				withRecoveryModel(t, "cube."+format, source, Config{ParseTimeout: time.Second}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
 					service := svc.(*serviceImpl)
+					service.parseGeometry = func(context.Context, geometry.Format, []byte, geometry.Config) (geometry.Metrics, error) {
+						t.Error("browser preview invoked server-side quotation geometry")
+						return geometry.Metrics{}, domain.Unavailable(nil)
+					}
 					makePreviewReady(t, ctx, model.ID)
 					// The quotation mesh count does not describe the browser's own CAD display tessellation.
 					encoded, err := json.Marshal(Metrics{Triangles: maxPreviewTriangles + 1})

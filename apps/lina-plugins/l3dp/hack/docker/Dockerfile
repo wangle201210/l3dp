@@ -1,5 +1,6 @@
-# The geometry SDK requires glibc; keep it separate from the CGO-free host.
-FROM golang:1.26-bookworm AS geometry
+# Linux amd64 delivery: compile the source plugin and its native SDK into one host.
+FROM node:22.22.0-bookworm-slim AS node
+FROM golang:1.26-bookworm AS build
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -38,11 +39,25 @@ RUN curl -fsSL --retry 3 --connect-timeout 20 --max-time 180 \
     && cp -R /tmp/manifold-source/include vendor-manifold/ \
     && rm -rf /tmp/manifold-source /tmp/manifold.tar.gz
 
-COPY apps/lina-plugins/l3dp/geometry /build/geometry
+# Reuse the official build entrypoint for frontend assets, plugins and the host.
+COPY --from=node /usr/local/bin/ /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+RUN npm install --global pnpm@10.30.3
+ENV GOFLAGS="-trimpath -ldflags=-s"
+WORKDIR /workspace
+COPY Makefile go.work go.work.sum ./
+COPY hack ./hack
+COPY apps ./apps
+COPY .github/image/config.yaml .github/image/config.yaml
+# Native libraries stay in this verified SDK checkout rather than the Go module cache.
+RUN cd apps/lina-plugins/l3dp \
+    && GOWORK=off go mod edit -replace=github.com/wangle201210/volume3D=/sdk
+# Source-plugin pages are compiled with the host before plugin build hooks run.
+RUN pnpm --dir apps/lina-vben install --frozen-lockfile \
+    && pnpm --dir apps/lina-plugins/l3dp/frontend install --frozen-lockfile --ignore-scripts
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    GOWORK=off go run /build/geometry/build/main.go \
-        -sdk-dir /sdk -worker-dir /build/geometry/worker \
-        -output /out/geometry/l3dp-geometry
+    --mount=type=cache,target=/go/pkg/mod \
+    make build config=.github/image/config.yaml platforms=linux/amd64 plugins=1
 
 FROM debian:bookworm-slim
 RUN apt-get update \
@@ -53,9 +68,13 @@ RUN apt-get update \
 
 ENV TZ=Asia/Shanghai
 WORKDIR /app
-COPY temp/image/linux/amd64/lina /app/lina
+COPY --from=build /workspace/temp/output/lina /app/lina
 COPY temp/image/config.runtime.yaml /app/config.yaml
-COPY --from=geometry /out/geometry /opt/l3dp/geometry
-RUN /app/lina --help >/dev/null && /opt/l3dp/geometry/l3dp-geometry --help
+COPY --from=build /sdk/vendor-sdk/lib/libgmsh.so.4.15 /usr/local/lib/libgmsh.so.4.15
+COPY --from=build /sdk/LICENSE /opt/l3dp/licenses/volume3D-LICENSE
+COPY --from=build /sdk/NOTICE /opt/l3dp/licenses/volume3D-NOTICE
+COPY --from=build /sdk/THIRD_PARTY_NOTICES.md /opt/l3dp/licenses/volume3D-THIRD_PARTY_NOTICES.md
+COPY --from=build /sdk/licenses/ /opt/l3dp/licenses/
+RUN ldconfig && /app/lina --help >/dev/null
 EXPOSE 9120
 ENTRYPOINT ["/app/lina"]

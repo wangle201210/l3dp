@@ -19,4 +19,4 @@ Source and build materials:
 - [Three Viewport Gizmo source and license](https://github.com/Fennec-hub/three-viewport-gizmo)
 - [Three.js license](https://github.com/mrdoob/three.js/blob/r187/LICENSE)
 
-The browser importer is separate from the server's pinned `volume3D` measurement worker. Browser geometry is used only for display and never determines prices. Server worker notices remain in `geometry/README.md` and its deployed license directory.
+The browser importer is separate from server-side measurements performed by the pinned `volume3D` SDK linked into the plugin backend. Browser geometry is used only for display and never determines prices. See the [native SDK guide](backend/internal/service/modeling/internal/geometry/README.md); server-side SDK and dependency notices are packaged under `/opt/l3dp/licenses/` in the runtime image.

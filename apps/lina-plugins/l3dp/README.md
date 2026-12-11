@@ -6,7 +6,7 @@
 
 - Shops, merchant account mappings, factory process capabilities, materials, permanent customer attribution and owned address books.
 - WeChat web OAuth inside WeChat with manual switching to host account login/registration, and host accounts outside WeChat, followed by explicit printing registration confirmation; optional nickname uses the host self-profile API, and phone belongs to the shipping address. Upload and checkout require confirmed registration.
-- Actual `STL`, `STP` and `STEP` geometry through one pinned `volume3D` SDK worker, exact-decimal weight/price calculation and one immutable archive per model.
+- Actual `STL`, `STP` and `STEP` geometry through the pinned `volume3D` SDK linked directly into the plugin backend, exact-decimal weight/price calculation and one immutable archive per model.
 - Confirmed quotation checkout, Sanrun WeChat QR / Alipay web payments, human review, pre-review/rejected full refunds and persisted recovery.
 - Platform-created `SF` pickup requests, factory handover, production progress and explicit completion after delivery.
 - Goods-paid commission snapshots, Shanghai natural-week settlements, missed-order catch-up and separate payout references.
@@ -32,7 +32,7 @@ All business tables use `plugin_l3dp_`. The schema has 19 tables and 40 explicit
 
 ## Native commands
 
-Run commands from the repository root; see the [host setup](../../../README.md) for database and frontend prerequisites. On Windows use the corresponding `make.cmd` entry and your shell's environment-variable syntax.
+Run commands from the repository root; see the [host setup](../../../README.md) for database and frontend prerequisites. Backend builds require the native SDK setup described below on macOS or Linux. The pinned SDK does not support Windows native linking.
 
 ```text
 make dao dir=apps/lina-plugins/l3dp/backend
@@ -46,20 +46,16 @@ The model adapter enforces `100 MiB` (`104857600` bytes) per file and keeps `500
 
 Copy `manifest/config/config.example.yaml` to its ignored `config.yaml` and supply deployment credentials there. Never commit real secrets, payment keys or `SF` credentials. `orders.paymentTTL` remains deployment-owned and disabled by default; commercial charges are edited through the versioned pricing page.
 
-All three source extensions require the [SDK geometry worker](geometry/README.md). Build it against a prepared absolute checkout of the pinned SDK, then configure `model.workerCommand` as an array containing the deployed binary's absolute path:
+All three source extensions use the [in-process SDK adapter](backend/internal/service/modeling/internal/geometry/README.md). The plugin directly calls `volume3D.Calculate` at revision `11a0b84db49d19fc4671e2aef2b2e12e3b414aa2`, using the already verified source bytes. Build the host with `Go 1.26+`, `CGO`, `Gmsh 4.15.2`/`OpenCASCADE` and `Manifold 3.3.2`; there is one `lina` application executable. Native libraries and license notices are packaged with the image. For local macOS development, prepare a clean pinned SDK checkout and use a temporary modfile to point the SDK dependency at that checkout without changing the module cache.
+
+STL explicitly uses millimeters; STP/STEP honor source units. Union volume describes solid geometry, not slicer infill/support consumption. The native SDK cannot interrupt an active calculation: the model service checks cancellation/deadlines before and after it returns, discards expired results and holds its single execution permit until calculation actually ends. Native-library crashes can terminate the host process. File timeouts or invalid measurements retain the bounded file retry budget; storage and SDK runtime faults retain platform backoff.
+
+After standalone registration, pending models are immediately submitted to the model service's shared `GoFrame grpool`, with admission limited to `16` running or queued model IDs. All parsing entries share a single execution permit. Tasks copy only tracing, never request or transaction context; registration inside a caller transaction waits for minute-based recovery after commit. Existing states, version claims and retry backoff remain authoritative. Saturation or submission failure leaves durable pending work for recovery, without changing payment/shipping cadence or adding a task table. Peak memory per file depends on whole-file reads and native geometry allocations in the host process; the per-file ceiling is `100 MiB` and the distinct-source order ceiling remains `500 MiB`.
+
+Backend tests use the isolated `l3dp_test` database on port `55494` by default; override `L3DP_TEST_DATABASE` for another dedicated test database and install its schema first. Most fixtures roll back; immediate-parsing fixtures create their own records and clean them after background work ends. Native SDK dependencies must be prepared before running the tests. The following macOS/Linux example assumes a prepared temporary modfile as described in the geometry guide:
 
 ```text
-GOWORK=off go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D -output .runtime/geometry-worker/l3dp-geometry
-```
-
-Deploy the whole output directory, including adjacent native libraries and notices. The worker requires `Go 1.26+`, `CGO`, `Gmsh 4.15.2`/`OpenCASCADE` and `Manifold 3.3.2`; it does not alter the host's `Go 1.25` module. Native execution was verified on macOS ARM64 and in Linux AMD64 containers; other upstream-supported platforms still need their own validation, and the pinned SDK does not support Windows native linking. STL explicitly uses millimeters; STP/STEP honor source units. Union volume describes solid geometry, not slicer infill/support consumption. No alternate native/Python parsing path is retained.
-
-After standalone registration, pending models are immediately submitted to the model service's shared `GoFrame grpool`, with admission limited to `16` running or queued model IDs. All parsing entries share a single execution permit. Tasks copy only tracing, never request or transaction context; registration inside a caller transaction waits for minute-based recovery after commit. Existing states, version claims, deadlines and retry backoff remain authoritative. Saturation or submission failure leaves durable pending work for recovery, without changing payment/shipping cadence or adding a task table. Peak memory per file still depends on existing whole-file reads and the native process; the per-file ceiling is `100 MiB` and the distinct-source order ceiling remains `500 MiB`.
-
-Backend tests use the isolated `l3dp_test` database on port `55494` by default; override `L3DP_TEST_DATABASE` for another dedicated test database and install its schema first. Most fixtures roll back; immediate-parsing fixtures create their own records and clean them after background work ends. Set `L3DP_GEOMETRY_WORKER` to include real process-dependent tests; otherwise those tests explicitly skip.
-
-```text
-L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/l3dp test ./backend/... -count=1
+GOWORK=off CGO_ENABLED=1 go -C apps/lina-plugins/l3dp test -modfile=/absolute/l3dp-native.mod ./backend/... -count=1
 ```
 
 Plugin browser cases live in `hack/tests/e2e/`; use the official `lina-e2e` runner and a dedicated test database. See the geometry guide for SDK revision, native dependency provenance, limits and licensing notices.
@@ -86,7 +82,7 @@ Host-issued login tokens are persisted for reopening the same site within the ex
 
 The standalone Vue 3 / Ant Design Vue client lives in `frontend/client`. Its build emits relative resource references; the stable HTML entry resolves them through the official source-plugin `public_assets` gateway while preserving hash routing at the stable page URL. It has no administrator shell or menus.
 
-Run `make build dir=apps/lina-plugins/l3dp` before `make dev` to generate embedded client assets; ordinary `make dev` does not run source-plugin build commands. The build reuses the installed host frontend dependencies and changes no host lock file. For local frontend-only editing, `pnpm --dir apps/lina-plugins/l3dp/frontend/client dev` starts port `15668` with API proxies to `19120`.
+Run `make build dir=apps/lina-plugins/l3dp` to generate embedded client assets. Use the backend built by the Dockerfile, or configure the pinned native SDK source replacement and CGO environment before building a local backend. Ordinary `make dev` does not prepare native dependencies or run source-plugin asset build commands. The asset build reuses installed host frontend dependencies and changes no host lock file. For local frontend-only editing, `pnpm --dir apps/lina-plugins/l3dp/frontend/client dev` starts port `15668` with API proxies to `19120`.
 
 Open `http://127.0.0.1:15667/x/l3dp/h5` (or core port `19120`). Merchant links append `?shopCode=YOUR_CODE`. The stable entry directly returns HTML. Navigation, refresh and OAuth returns keep `/x/l3dp/h5` in the address bar; only script/style resources use official versioned URLs. No HTML base element redirects fragment anchors. Merchant QR codes use the same stable entry. Configure `h5.siteUrl` with the deployed public origin; HTTPS is required outside local development.
 
@@ -95,14 +91,14 @@ Inside WeChat the client offers public-account web OAuth and manual switching to
 
 ## GitHub container image
 
-The `L3DP Image` workflow builds `linux/amd64` on GitHub Actions and publishes `ghcr.io/wangle201210/l3dp:latest` plus a `sha-<commit>` tag. It runs on relevant `main` pushes or manual dispatch, uses the official `make image.build` entry, and authenticates to GHCR with the workflow token. It does not run browser E2E tests. The plugin-owned [Dockerfile](hack/docker/Dockerfile) packages the host, production admin/H5 assets, pinned SDK worker, native libraries and license notices in a Debian runtime; it does not include local deployment credentials.
+The `L3DP Image` workflow builds `linux/amd64` on GitHub Actions and publishes `ghcr.io/wangle201210/l3dp:latest` plus a `sha-<commit>` tag. It runs on relevant `main` pushes or manual dispatch and authenticates to GHCR with the workflow token. The plugin-owned [Dockerfile](hack/docker/Dockerfile) prepares the pinned native SDK and runs the official `make build` entry for the host, plugin and production admin/H5 assets. The Debian runtime contains the single `lina` application executable, required native libraries and license notices. Local deployment credentials are excluded, and the server only pulls and runs the image; it performs no builds. This workflow does not run browser E2E tests.
 
 ```text
 gh workflow run l3dp-image.yml --ref main --repo wangle201210/l3dp
 docker pull --platform linux/amd64 ghcr.io/wangle201210/l3dp:latest
 ```
 
-The container listens on `9120`. Mount your host configuration under `GF_GCFG_PATH` and the plugin configuration at `<GF_GCFG_PATH>/plugins/l3dp/config.yaml`; retain `model.workerCommand: ["/opt/l3dp/geometry/l3dp-geometry"]`. Configure PostgreSQL and initialize the chosen database with the official `init --confirm=init` command before starting the HTTP service. Image defaults enable external login, published announcements and `l3dp` without mock data. Payment/SF credentials, public callback URLs and the JWT secret remain deployment configuration. New GHCR packages may require an authenticated pull according to their package visibility.
+The container listens on `9120`. Mount your host configuration under `GF_GCFG_PATH` and the plugin configuration at `<GF_GCFG_PATH>/plugins/l3dp/config.yaml`. Configure PostgreSQL and initialize the chosen database with the official `init --confirm=init` command before starting the HTTP service. Image defaults enable external login, published announcements and `l3dp` without mock data. Payment/SF credentials, public callback URLs and the JWT secret remain deployment configuration. New GHCR packages may require an authenticated pull according to their package visibility.
 
 
 ## Model preview

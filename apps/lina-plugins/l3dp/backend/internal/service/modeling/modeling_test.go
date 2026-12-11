@@ -206,7 +206,7 @@ func TestModelLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	storage := &testStorage{data: make(map[string][]byte)}
-	svc, err := New(actor, testFileService{body: []byte(cubeSTL)}, storage, testPricing{}, Config{WorkerCommand: modelTestWorker(t)})
+	svc, err := New(actor, testFileService{body: []byte(cubeSTL)}, storage, testPricing{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,16 +313,6 @@ func TestQuoteRoundingAndRejection(t *testing.T) {
 	if _, err = readSource(io.NopCloser(strings.NewReader("over budget")), 2); err == nil {
 		t.Fatal("resource budget bypassed")
 	}
-}
-
-// modelTestWorker selects the actual built SDK process for source-parsing database tests.
-func modelTestWorker(t *testing.T) []string {
-	t.Helper()
-	path := os.Getenv("L3DP_GEOMETRY_WORKER")
-	if path == "" {
-		t.Skip("set L3DP_GEOMETRY_WORKER to the built volume3D worker")
-	}
-	return []string{path}
 }
 
 // testPricing injects a zero policy into model tests without creating a second runtime config owner.

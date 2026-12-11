@@ -1,0 +1,43 @@
+# 进程内几何SDK
+
+插件后端直接调用`volume3D.Calculate`处理`STL`、`STP`和`STEP`，SDK链接进同一`lina`应用。固定提交为[`11a0b84db49d19fc4671e2aef2b2e12e3b414aa2`](https://github.com/wangle201210/volume3D/tree/11a0b84db49d19fc4671e2aef2b2e12e3b414aa2)。适配器传入已核验的原件字节，不再复制到子进程；模型归属、私有归档、持久化认领、注册及报价继续由既有模型服务与官方能力负责。
+
+## 度量与额度
+
+构建需要`Go 1.26+`、强制`CGO`、`Gmsh 4.15.2`／`OpenCASCADE`及`Manifold 3.3.2`。`Manifold`验证网格实体并测量并集，`Gmsh`导入和合并CAD实体后计量。`STL`明确按毫米解释，`STP/STEP`采用源文件声明单位。输出保留立方厘米体积及毫米尺寸的十进制往返精度，包括极薄模型的正体积；这些指标表达实体几何，不代表切片填充、支撑或换料耗材。
+
+单原件上限保持`100MiB`（`104857600`字节），每单不同模型合计上限为`500MiB`（`524288000`字节），三角面额度独立配置。无效源几何拒绝返回替代指标。文件计算超时或非法度量沿用2秒／5秒重试和三次文件失败上限；存储与SDK运行故障继续按逐次分钟、单次最多15分钟的平台退避恢复，不消耗文件失败次数。即时派发和分钟补漏仍由模型服务及官方调度负责。
+
+## 原生执行边界
+
+原生SDK没有取消接口。调用保持同步，计算前及实际返回后分别检查上下文，过期结果不持久化。模型服务一直持有单并发解析名额，直到原生调用真正结束，不提前返回并遗留后台计算。因此截止时间是软执行预算，不保证强制终止原生计算。
+
+单并发名额作用于当前宿主实例。当前部署为单实例；未来多实例中，若SDK调用长于持久认领租约，另一实例可能重新认领同一模型。行版本校验仍阻止旧结果覆盖新认领；多实例长计算的租约续期不在本次单实例交付范围。
+
+SDK与宿主共用进程；原生段错误可能终止整个宿主，不能用Go异常恢复声称存在进程隔离。整文件快照及原生几何分配也占用宿主内存，部署容量和重启安排需考虑该边界。
+
+## 构建与部署
+
+插件[Dockerfile](../../../../../../hack/docker/Dockerfile)准备固定SDK及原生库，再复用官方`make build`完成应用、插件与前端资源构建。最终`Debian`镜像包含`/app/lina`、位于`/usr/local/lib/libgmsh.so.4.15`的动态`Gmsh`和`/opt/l3dp/licenses/`下的SDK及依赖许可说明；`Manifold`静态链接，运行时启动单一`lina`应用可执行程序。
+
+`L3DP Image`工作流在`GitHub Actions`构建并发布`linux/amd64`镜像。生产服务器只拉取运行该镜像，不在服务器构建。本地原生开发使用准备好的`macOS/Linux`上游工具链；固定SDK不支持`Windows`原生链接，不提供其他解析后备。
+
+## 本地开发与测试
+
+按SDK自身说明准备固定提交的干净检出目录及原生依赖，检出目录和生成的原生产物放在插件源码之外，不通过修改Go模块缓存来补头文件或库。
+
+本地`macOS`开发可把插件`go.mod`和`go.sum`复制为忽略目录中的临时`modfile`文件对，将原有相对`replace`目标改为绝对路径，并把`github.com/wangle201210/volume3D`替换为准备好的SDK绝对检出路径。这样复用SDK现有头文件／库配置，不提交本机专用依赖覆盖。
+
+在仓库根目录执行以下`macOS/Linux`终端示例，假设已按上述方法准备`/absolute/l3dp-native.mod`：
+
+```text
+GOWORK=off CGO_ENABLED=1 go -C apps/lina-plugins/l3dp test -modfile=/absolute/l3dp-native.mod -race ./backend/internal/service/modeling/... -count=1
+```
+
+数据库相关用例需要已安装结构的独立测试库，非默认测试库通过`L3DP_TEST_DATABASE`指定。几何样本与来源保留在[testdata](testdata/SOURCES.md)。原生依赖是构建前置条件，几何测试覆盖不再由独立可执行文件变量启用。
+
+## 浏览器显示与许可
+
+浏览器预览保持独立：通过授权读取原件，由浏览器`Web Worker`解码和显示，`STP/STEP`使用`OpenCascade WebAssembly`。显示网格不能用于报价，服务器不生成预览网格或派生缓存。
+
+SDK采用`GPL-3.0-or-later`，`Gmsh`和`Manifold`保留各自上游许可。镜像打包`volume3D-LICENSE`、`volume3D-NOTICE`、`volume3D-THIRD_PARTY_NOTICES.md`、`Gmsh-LICENSE.txt`及`Manifold-Apache-2.0.txt`，参见固定SDK的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/11a0b84db49d19fc4671e2aef2b2e12e3b414aa2/THIRD_PARTY_NOTICES.md)。

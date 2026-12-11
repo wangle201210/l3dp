@@ -1,5 +1,5 @@
 // This file verifies recoverable infrastructure failures and permanent source rejection using rollback-only PostgreSQL models.
-// Runtime subprocess substitutes never return geometry; successful recovery is measured from the actual native cube source.
+// Per-instance failure substitutes never return geometry; successful recovery is measured by the linked SDK from the actual cube source.
 
 package modeling
 
@@ -10,7 +10,6 @@ import (
 	"io"
 	"math/big"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +27,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 )
 
 // recoveryModelFiles supplies each test's original bytes through the same public host capability used by registration.
@@ -143,9 +143,6 @@ func withRecoveryModel(t *testing.T, filename string, body []byte, config Config
 	}
 	archive := &testStorage{data: make(map[string][]byte)}
 	storage := &recoveryModelStorage{Service: archive}
-	if config.ParseTimeout == 0 && len(config.WorkerCommand) == 0 {
-		config.WorkerCommand = modelTestWorker(t)
-	}
 	svc, err := New(actor, recoveryModelFiles{filename: filename, data: body}, storage, testPricing{}, config)
 	if err != nil {
 		t.Fatal(err)
@@ -232,71 +229,40 @@ func TestTemporaryModelStorageFailureRecovers(t *testing.T) {
 	})
 }
 
-// TestModelWorkerRuntimeFailuresRemainPending proves absence, startup errors and deadline termination retain retry qualification.
-func TestModelWorkerRuntimeFailuresRemainPending(t *testing.T) {
-	for _, scenario := range []string{"unconfigured", "missing-executable", "timeout", "worker-runtime-error"} {
-		t.Run(scenario, func(t *testing.T) {
-			config := Config{ParseTimeout: 100 * time.Millisecond}
-			switch scenario {
-			case "missing-executable":
-				config.WorkerCommand = []string{filepath.Join(t.TempDir(), "missing-occt-worker")}
-			case "timeout", "worker-runtime-error":
-				config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
-			}
-			withRecoveryModel(t, "cube.step", []byte("ISO-10303-21; runtime failure fixture"), config, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
-				if err := svc.Process(ctx, model.ID); !bizerr.Is(err, domain.CodeUnavailable) {
-					t.Fatalf("runtime failure classified as invalid source: %+v", err)
-				}
-				row := recoveryModelRow(t, ctx, model.ID)
-				if row.ParseStatus != string(domain.ReviewPending) || row.NextActionAt == nil || !row.NextActionAt.After(time.Now()) || row.ParseError == "" {
-					t.Fatalf("worker failure did not schedule retry: %+v", row)
-				}
-			})
-		})
-	}
+// expiredSourceParse obtains the linked adapter's actual deadline classification without a subprocess or fabricated metrics.
+func expiredSourceParse(ctx context.Context, format geometry.Format, data []byte, config geometry.Config) (geometry.Metrics, error) {
+	ctx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	return geometry.Parse(ctx, format, data, config)
 }
 
-// TestModelWorkerFailureProcess is a subprocess-only runtime fixture; it never supplies a geometry volume or successful model.
-func TestModelWorkerFailureProcess(t *testing.T) {
-	scenario := ""
-	for i, arg := range os.Args {
-		if arg == "--" && i+1 < len(os.Args) {
-			scenario = os.Args[i+1]
-			break
+// TestModelSDKRuntimeFailureRemainsPending preserves SDK platform faults without consuming the source failure budget.
+func TestModelSDKRuntimeFailureRemainsPending(t *testing.T) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+		svc.(*serviceImpl).parseGeometry = func(context.Context, geometry.Format, []byte, geometry.Config) (geometry.Metrics, error) {
+			return geometry.Metrics{}, domain.Unavailable(gerror.New("temporary native SDK outage"))
 		}
-	}
-	switch scenario {
-	case "timeout":
-		<-time.After(time.Minute)
-	case "signal":
-		process, err := os.FindProcess(os.Getpid())
-		if err != nil {
-			t.Fatal(err)
+		if err := svc.Process(ctx, model.ID); !bizerr.Is(err, domain.CodeUnavailable) {
+			t.Fatalf("SDK platform failure classified as invalid source: %+v", err)
 		}
-		if err := process.Kill(); err != nil {
-			t.Fatal(err)
+		row := recoveryModelRow(t, ctx, model.ID)
+		if row.ParseStatus != string(domain.ReviewPending) || row.SourceFailureCount != 0 || row.NextActionAt == nil || !row.NextActionAt.After(time.Now()) || row.ParseError == "" {
+			t.Fatalf("SDK platform failure did not preserve retry qualification: %+v", row)
 		}
-	case "worker-runtime-error":
-		os.Exit(3)
-	case "malformed-output":
-		if _, err := os.Stdout.WriteString("invalid worker output"); err != nil {
-			os.Exit(3)
-		}
-	}
-
+	})
 }
 
 // TestModelPlatformOutagesKeepRetrying proves infrastructure failures do not consume the source-specific failure budget.
 func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
-	for _, scenario := range []string{"storage", "missing-source", "storage-timeout", "empty-archive", "archive-mismatch", "missing-executable", "worker-runtime-error"} {
+	for _, scenario := range []string{"storage", "missing-source", "storage-timeout", "empty-archive", "archive-mismatch", "sdk-runtime-error"} {
 		t.Run(scenario, func(t *testing.T) {
 			config := Config{ParseTimeout: time.Second}
-			if scenario == "missing-executable" {
-				config.WorkerCommand = []string{filepath.Join(t.TempDir(), "missing-worker")}
-			} else if scenario == "worker-runtime-error" {
-				config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
-			}
 			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				if scenario == "sdk-runtime-error" {
+					svc.(*serviceImpl).parseGeometry = func(context.Context, geometry.Format, []byte, geometry.Config) (geometry.Metrics, error) {
+						return geometry.Metrics{}, domain.Unavailable(gerror.New("temporary native SDK outage"))
+					}
+				}
 				storage.readError = scenario == "storage"
 				storage.missing = scenario == "missing-source"
 				if scenario == "storage-timeout" {
@@ -329,42 +295,37 @@ func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
 	}
 }
 
-// TestModelAutomaticRetryBudget proves file execution failures become terminal after exactly three failures.
+// TestModelAutomaticRetryBudget proves classified SDK file failures become terminal after exactly three failures.
 func TestModelAutomaticRetryBudget(t *testing.T) {
-	for _, scenario := range []string{"timeout", "signal", "malformed-output"} {
-		t.Run(scenario, func(t *testing.T) {
-			config := Config{ParseTimeout: 100 * time.Millisecond}
-			config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", scenario}
-			withRecoveryModel(t, "cube.step", []byte("ISO-10303-21; retry budget fixture"), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
-				storage.reads = 0
-				for attempt := 1; attempt <= maxParseAttempts; attempt++ {
-					past := time.Now().UTC().Add(-time.Second)
-					if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
-						t.Fatal(err)
-					}
-					err := svc.Process(ctx, model.ID)
-					row := recoveryModelRow(t, ctx, model.ID)
-					if row.AttemptCount != attempt || row.SourceFailureCount != attempt || row.ArchiveStoragePath == "" || row.Sha256 == "" {
-						t.Fatalf("attempt or immutable source lost: %+v", row)
-					}
-					if attempt < maxParseAttempts {
-						if !bizerr.Is(err, domain.CodeUnavailable) || row.ParseStatus != string(domain.ReviewPending) || row.ParsedAt != nil {
-							t.Fatalf("recoverable attempt not deferred: %+v err=%v", row, err)
-						}
-					} else if err != nil || row.ParseStatus != string(domain.Failed) || row.ParseError != exhaustedParseDescription || row.ParsedAt == nil {
-						t.Fatalf("retry budget did not stop runtime work: %+v err=%v", row, err)
-					}
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+		svc.(*serviceImpl).parseGeometry = expiredSourceParse
+		storage.reads = 0
+		for attempt := 1; attempt <= maxParseAttempts; attempt++ {
+			past := time.Now().UTC().Add(-time.Second)
+			if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &past}).Update(); err != nil {
+				t.Fatal(err)
+			}
+			err := svc.Process(ctx, model.ID)
+			row := recoveryModelRow(t, ctx, model.ID)
+			if row.AttemptCount != attempt || row.SourceFailureCount != attempt || row.ArchiveStoragePath == "" || row.Sha256 == "" {
+				t.Fatalf("attempt or immutable source lost: %+v", row)
+			}
+			if attempt < maxParseAttempts {
+				if !bizerr.Is(err, domain.CodeUnavailable) || row.ParseStatus != string(domain.ReviewPending) || row.ParsedAt != nil {
+					t.Fatalf("recoverable attempt not deferred: %+v err=%v", row, err)
 				}
-				terminal := recoveryModelRow(t, ctx, model.ID)
-				if err := svc.Process(ctx, model.ID); err != nil {
-					t.Fatal(err)
-				}
-				if row := recoveryModelRow(t, ctx, model.ID); row.Version != terminal.Version || row.AttemptCount != maxParseAttempts || storage.reads != maxParseAttempts {
-					t.Fatalf("terminal model was processed again: %+v reads=%d", row, storage.reads)
-				}
-			})
-		})
-	}
+			} else if err != nil || row.ParseStatus != string(domain.Failed) || row.ParseError != exhaustedParseDescription || row.ParsedAt == nil {
+				t.Fatalf("retry budget did not stop SDK work: %+v err=%v", row, err)
+			}
+		}
+		terminal := recoveryModelRow(t, ctx, model.ID)
+		if err := svc.Process(ctx, model.ID); err != nil {
+			t.Fatal(err)
+		}
+		if row := recoveryModelRow(t, ctx, model.ID); row.Version != terminal.Version || row.AttemptCount != maxParseAttempts || storage.reads != maxParseAttempts {
+			t.Fatalf("terminal model was processed again: %+v reads=%d", row, storage.reads)
+		}
+	})
 }
 
 // TestModelFinalAttemptCanRecover ensures the retry cap does not reject a successful third parse.

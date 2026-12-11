@@ -61,7 +61,7 @@ func TestParseMeshFormats(t *testing.T) {
 	}{{"ascii STL", STL, cubeSTL(false), 1, 10}, {"binary STL", STL, cubeSTL(true), 1, 10}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := Parse(t.Context(), tc.format, tc.data, Config{WorkerCommand: workerCommand(t)})
+			out, err := Parse(t.Context(), tc.format, tc.data, Config{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,39 +92,23 @@ func TestParseRejectsInvalidGeometry(t *testing.T) {
 		data   []byte
 		config Config
 	}{{STL, data, Config{}}, {STL, cubeSTL(true), Config{MaxTriangles: 1}}, {STL, []byte("solid nan\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\n"), Config{}}} {
-		if _, err := Parse(t.Context(), tc.format, tc.data, withWorker(t, tc.config)); err == nil {
+		if _, err := Parse(t.Context(), tc.format, tc.data, tc.config); err == nil {
 			t.Fatalf("invalid %s model was accepted", tc.format)
 		}
 	}
 	if _, err := Parse(t.Context(), STEP, []byte("ISO-10303-21;"), Config{}); err == nil {
-		t.Fatal("unconfigured STEP must fail closed")
+		t.Fatal("invalid STEP must fail closed")
 	}
-}
-
-// workerCommand reads the explicitly built native SDK worker; it never returns a substitute geometry implementation.
-func workerCommand(t *testing.T) []string {
-	t.Helper()
-	path := os.Getenv("L3DP_GEOMETRY_WORKER")
-	if path == "" {
-		t.Skip("set L3DP_GEOMETRY_WORKER to the built volume3D worker")
-	}
-	return []string{path}
-}
-
-func withWorker(t *testing.T, config Config) Config {
-	config.WorkerCommand = workerCommand(t)
-	return config
 }
 
 // TestParseSTEP verifies both extensions and actual file-unit conversion through the same SDK used for meshes.
 func TestParseSTEP(t *testing.T) {
-	command := workerCommand(t)
 	data, err := os.ReadFile(filepath.Join("testdata", "cube.step"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, format := range []Format{STP, STEP} {
-		out, err := Parse(t.Context(), format, data, Config{WorkerCommand: command})
+		out, err := Parse(t.Context(), format, data, Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,11 +117,11 @@ func TestParseSTEP(t *testing.T) {
 			t.Fatalf("invalid STEP metrics: %+v %v", out, err)
 		}
 	}
-	if _, err = Parse(t.Context(), STEP, []byte("ISO-10303-21; DATA; ENDSEC; END-ISO-10303-21;"), Config{WorkerCommand: command}); err == nil || IsRuntimeUnavailable(err) {
+	if _, err = Parse(t.Context(), STEP, []byte("ISO-10303-21; DATA; ENDSEC; END-ISO-10303-21;"), Config{}); err == nil || IsRuntimeUnavailable(err) {
 		t.Fatalf("invalid STEP not permanently rejected: %v", err)
 	}
 	centimeter := bytes.ReplaceAll(data, []byte("SI_UNIT(.MILLI.,.METRE.)"), []byte("SI_UNIT(.CENTI.,.METRE.)"))
-	out, err := Parse(t.Context(), STEP, centimeter, Config{WorkerCommand: command})
+	out, err := Parse(t.Context(), STEP, centimeter, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,36 +131,33 @@ func TestParseSTEP(t *testing.T) {
 	}
 }
 
-// TestWorkerFailureBoundaries rejects absent runtime, deadline and invalid output without supplying guessed model metrics.
-func TestWorkerFailureBoundaries(t *testing.T) {
-	if _, err := Parse(t.Context(), STL, cubeSTL(false), Config{}); !IsRuntimeUnavailable(err) {
-		t.Fatalf("missing worker: %v", err)
-	}
+// TestNativeContextBoundaries retains cancellation and file execution deadline classifications without a subprocess.
+func TestNativeContextBoundaries(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Parse(ctx, STL, cubeSTL(false), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
-		t.Fatalf("cancelled worker: %v", err)
+	if _, err := Parse(ctx, STL, cubeSTL(false), Config{}); !IsRuntimeUnavailable(err) || IsSourceFailure(err) {
+		t.Fatalf("cancelled SDK call: %v", err)
 	}
-	ctx, cancel = context.WithTimeout(t.Context(), time.Nanosecond)
+	ctx, cancel = context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
-	if _, err := Parse(ctx, STL, cubeSTL(false), Config{WorkerCommand: workerCommand(t)}); !IsRuntimeUnavailable(err) {
-		t.Fatalf("deadline worker: %v", err)
+	if _, err := Parse(ctx, STL, cubeSTL(false), Config{}); !IsSourceFailure(err) {
+		t.Fatalf("expired SDK file budget: %v", err)
 	}
 }
 
-// TestRetiredFormatsNeverReachWorker rejects removed and unknown formats before a missing runtime can obscure the contract.
-func TestRetiredFormatsNeverReachWorker(t *testing.T) {
+// TestRetiredFormatsNeverReachSDK rejects removed and unknown formats before the SDK can accept unsupported business formats.
+func TestRetiredFormatsNeverReachSDK(t *testing.T) {
 	for _, format := range []Format{"obj", "3mf", "matpart", ""} {
 		if ValidFormat(string(format)) {
 			t.Fatalf("removed format remains active: %q", format)
 		}
 		if _, err := Parse(t.Context(), format, cubeSTL(false), Config{}); err == nil || IsRuntimeUnavailable(err) {
-			t.Fatalf("unsupported format reached the worker: %q %v", format, err)
+			t.Fatalf("unsupported format reached the SDK: %q %v", format, err)
 		}
 	}
 }
 
-// TestSDKThinGeometryPrecision traverses the actual worker boundary, preserving thin SDK source volume without a fixed decimal scale.
+// TestSDKThinGeometryPrecision traverses the actual SDK boundary, preserving thin SDK source volume without a fixed decimal scale.
 func TestSDKThinGeometryPrecision(t *testing.T) {
 	for _, tc := range []struct {
 		file   string
@@ -188,7 +169,7 @@ func TestSDKThinGeometryPrecision(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := Parse(t.Context(), tc.format, data, Config{WorkerCommand: workerCommand(t)})
+			out, err := Parse(t.Context(), tc.format, data, Config{})
 			if err != nil {
 				t.Fatal(err)
 			}

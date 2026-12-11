@@ -8,10 +8,9 @@ build:
   # 每一项使用 goos/goarch 格式，或使用 "auto" 表示当前系统平台。
   platforms:
     - "linux/amd64"
-    - "linux/arm64"
   # Whether to enable CGO when building the host binary.
   # 构建宿主二进制时是否启用 CGO。
-  cgoEnabled: false
+  cgoEnabled: true
   # Standard build output path, relative to the repository root.
   # 标准构建产物路径，相对于仓库根目录。
   outputDir: "temp/output"
@@ -35,7 +34,7 @@ image:
   push: false
   # Runtime base image used by hack/docker/Dockerfile.
   # hack/docker/Dockerfile 使用的运行时基础镜像。
-  baseImage: "alpine:3.22"
+  baseImage: "debian:bookworm-slim"
   # Dockerfile path, relative to the repository root.
   # Dockerfile 路径，相对于仓库根目录。
-  dockerfile: ".github/image/Dockerfile"
+  dockerfile: "apps/lina-plugins/l3dp/hack/docker/Dockerfile"

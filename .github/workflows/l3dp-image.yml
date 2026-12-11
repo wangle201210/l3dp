@@ -27,36 +27,10 @@ jobs:
     timeout-minutes: 45
     env:
       TZ: Asia/Shanghai
-      GOFLAGS: -trimpath -ldflags=-s
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.25"
-          cache-dependency-path: |
-            apps/lina-core/go.sum
-            apps/lina-plugins/**/go.sum
-            hack/tools/linactl/go.sum
-      - uses: pnpm/action-setup@v6
-        with:
-          version: "10.30.3"
-          run_install: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version-file: apps/lina-vben/.node-version
-          cache: pnpm
-          cache-dependency-path: |
-            apps/lina-vben/pnpm-lock.yaml
-            apps/lina-plugins/l3dp/frontend/pnpm-lock.yaml
-      - name: Install frontend dependencies
-        working-directory: apps/lina-vben
-        run: pnpm install --frozen-lockfile
-      # Source plugin pages are compiled with the host frontend, before plugin build hooks run.
-      - name: Install L3DP preview dependencies
-        working-directory: apps/lina-plugins/l3dp/frontend
-        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare deployment defaults
         run: |
           python3 - <<'PY'
@@ -68,11 +42,7 @@ jobs:
           if target.exists():
               raise SystemExit('Refusing to embed an existing deployment config')
           defaults = (plugin / 'config.example.yaml').read_text()
-          assert defaults.count('workerCommand: []') == 1
-          target.write_text(defaults.replace(
-              'workerCommand: []',
-              'workerCommand: ["/opt/l3dp/geometry/l3dp-geometry"]',
-          ))
+          target.write_text(defaults)
 
           runtime = Path('apps/lina-core/manifest/config/config.template.yaml').read_text()
           assert runtime.count('  autoEnable:\n') == 1
@@ -93,8 +63,6 @@ jobs:
               stream.write('ref=' + image + '\n')
           PY
         id: image
-      - name: Build application with official tools
-        run: make image.build config=.github/image/config.yaml platforms=linux/amd64 plugins=1
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

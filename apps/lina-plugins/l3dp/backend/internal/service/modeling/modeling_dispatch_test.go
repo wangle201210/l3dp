@@ -1,4 +1,4 @@
-// This file verifies immediate parsing, detached task context and bounded recovery against an isolated test database and the real SDK worker.
+// This file verifies immediate parsing, detached task context and bounded recovery against an isolated test database and the linked SDK.
 // Each fixture owns its committed customer/models and drains background work before deleting rows or restoring database configuration.
 
 package modeling
@@ -29,6 +29,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 )
 
 // dispatchRequestKey represents request-owned state that must not survive task submission.
@@ -87,7 +88,7 @@ func (s *dispatchStorage) Get(ctx context.Context, in storagecap.GetInput) (*sto
 // TestModelFileFailuresRetryWithinSeconds observes real persisted attempts without a cron tick or manually changing due times.
 func TestModelFileFailuresRetryWithinSeconds(t *testing.T) {
 	fixture := newDispatchFixture(t, nil)
-	fixture.service.config.WorkerCommand = []string{os.Args[0], "-test.run=^TestModelWorkerFailureProcess$", "--", "malformed-output"}
+	fixture.service.parseGeometry = expiredSourceParse
 	model, err := fixture.service.Register(fixture.ctx, fixture.files[0])
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +117,71 @@ func TestModelFileFailuresRetryWithinSeconds(t *testing.T) {
 	if row.ParseStatus != string(domain.Failed) || row.SourceFailureCount != 3 || row.AttemptCount != 3 || fixture.storage.reads.Load() != 3 {
 		t.Fatalf("file retry limit or original record lost: %+v", row)
 	}
+}
+
+// TestModelSDKSoftDeadlineRetainsPermit prevents a timed-out native calculation from admitting concurrent work before it returns.
+func TestModelSDKSoftDeadlineRetainsPermit(t *testing.T) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{ParseTimeout: 30 * time.Millisecond}, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+		var (
+			service  = svc.(*serviceImpl)
+			entered  = make(chan context.Context, 1)
+			release  = make(chan struct{})
+			finished = make(chan struct{})
+			result   = make(chan error, 1)
+		)
+		unblock := sync.OnceFunc(func() { close(release) })
+		service.parseGeometry = func(parseCtx context.Context, format geometry.Format, data []byte, config geometry.Config) (geometry.Metrics, error) {
+			entered <- parseCtx
+			<-release
+			return geometry.Parse(parseCtx, format, data, config)
+		}
+		go func() {
+			defer close(finished)
+			result <- service.Process(ctx, model.ID)
+		}()
+		t.Cleanup(func() {
+			unblock()
+			<-finished
+		})
+		var parseCtx context.Context
+		select {
+		case parseCtx = <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("model did not enter its synchronous SDK calculation")
+		}
+		select {
+		case <-parseCtx.Done():
+		case <-time.After(time.Second):
+			t.Fatal("SDK soft deadline was not carried into the calculation")
+		}
+		select {
+		case <-finished:
+			t.Fatal("Process abandoned a still-running native calculation")
+		default:
+		}
+		if len(service.parsePermit) != 1 {
+			t.Fatal("soft timeout released the shared parser permit early")
+		}
+		waitingCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		if err := service.Process(waitingCtx, model.ID); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("another parsing entry bypassed the occupied permit: %v", err)
+		}
+		unblock()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("completed calculation lost its elapsed deadline: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("SDK return did not release Process")
+		}
+		<-finished
+		row := recoveryModelRow(t, ctx, model.ID)
+		if len(service.parsePermit) != 0 || row.ParseStatus != string(domain.ReviewPending) || row.AttemptCount != 1 || row.SourceFailureCount != 1 || row.ParsedAt != nil {
+			t.Fatalf("soft deadline published metrics, claimed twice or leaked capacity: %+v", row)
+		}
+	})
 }
 
 // TestDelayedParserClosedPoolReleasesAdmission proves a delayed submission cannot leak capacity after shutdown.
@@ -160,7 +226,6 @@ type dispatchFixture struct {
 func newDispatchFixture(t *testing.T, hold <-chan struct{}) *dispatchFixture {
 	t.Helper()
 	var (
-		worker   = modelTestWorker(t)
 		original = slices.Clone(gdb.GetConfig("default"))
 		link     = cmp.Or(os.Getenv("L3DP_TEST_DATABASE"), "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable")
 		fixture  = &dispatchFixture{}
@@ -222,7 +287,7 @@ func newDispatchFixture(t *testing.T, hold <-chan struct{}) *dispatchFixture {
 		filecap.FileID(fixture.files[0]): []byte(cubeSTL),
 		filecap.FileID(fixture.files[1]): []byte(cubeSTL + "\n"),
 	}}
-	service, err := New(actor, files, fixture.storage, testPricing{}, Config{WorkerCommand: worker, ParseTimeout: 2 * time.Second})
+	service, err := New(actor, files, fixture.storage, testPricing{}, Config{ParseTimeout: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

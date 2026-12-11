@@ -1,0 +1,87 @@
+// This file calls the native SDK synchronously and separates invalid input, file execution failures and platform faults.
+
+package geometry
+
+import (
+	"context"
+	"errors"
+	"math"
+	"strconv"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+	volume3d "github.com/wangle201210/volume3D"
+)
+
+// errRuntimeUnavailable retains the owner's recoverable platform-failure classification.
+var errRuntimeUnavailable = gerror.New("geometry runtime is temporarily unavailable")
+
+// errSourceFailure marks expired file execution or invalid returned measurements for the bounded file retry budget.
+var errSourceFailure = gerror.New("source geometry execution failed")
+
+// IsSourceFailure distinguishes file execution failures from platform outages.
+func IsSourceFailure(err error) bool { return errors.Is(err, errSourceFailure) }
+
+// IsRuntimeUnavailable identifies failures recoverable without replacing the original model.
+func IsRuntimeUnavailable(err error) bool { return errors.Is(err, errRuntimeUnavailable) }
+
+// runtimeFailure preserves the internal diagnostic cause without exposing it to customers.
+func runtimeFailure(err error) error {
+	return gerror.Wrap(errors.Join(errRuntimeUnavailable, err), "volume3D calculation could not complete")
+}
+
+// sourceFailure preserves both the retryable runtime category and the file-specific budget marker.
+func sourceFailure(err error) error {
+	return runtimeFailure(errors.Join(errSourceFailure, err))
+}
+
+// executionContextError preserves the previous deadline classification while treating task cancellation as a platform interruption.
+func executionContextError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return sourceFailure(err)
+	}
+	return runtimeFailure(err)
+}
+
+// parseNative takes its calculator per call for deterministic fault tests; production always passes the actual pinned SDK.
+// It never detaches a native calculation into a goroutine when the deadline expires.
+func parseNative(ctx context.Context, format Format, data []byte, config Config, calculate func([]byte, volume3d.Options) (volume3d.Result, error)) (Metrics, error) {
+	if err := ctx.Err(); err != nil {
+		return Metrics{}, executionContextError(err)
+	}
+	result, err := calculate(data, volume3d.Options{Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Metrics{}, executionContextError(ctxErr)
+	}
+	if err != nil {
+		if errors.Is(err, volume3d.ErrInvalidData) || errors.Is(err, volume3d.ErrInvalidGeometry) || errors.Is(err, volume3d.ErrInputTooLarge) || errors.Is(err, volume3d.ErrHashMismatch) {
+			return Metrics{}, gerror.New("volume3D rejected invalid source geometry")
+		}
+		return Metrics{}, runtimeFailure(err)
+	}
+	if result.Triangles > config.MaxTriangles {
+		return Metrics{}, gerror.New("source triangle budget exceeded")
+	}
+	expectedBackend := volume3d.BackendManifold
+	if format == STP || format == STEP {
+		expectedBackend = volume3d.BackendOpenCASCADE
+	}
+	if result.Backend != expectedBackend {
+		return Metrics{}, runtimeFailure(gerror.New("geometry SDK returned an unexpected backend"))
+	}
+	if result.Triangles < 0 {
+		return Metrics{}, sourceFailure(gerror.New("geometry SDK returned an invalid triangle count"))
+	}
+	for _, value := range [4]float64{result.VolumeCM3, result.DimensionsMM[0], result.DimensionsMM[1], result.DimensionsMM[2]} {
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return Metrics{}, sourceFailure(gerror.New("geometry SDK returned an invalid measurement"))
+		}
+	}
+	out := Metrics{VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: format == STL, Watertight: true, Triangles: result.Triangles}
+	for i, value := range result.DimensionsMM {
+		out.DimensionsMM[i] = decimal(value)
+	}
+	return out, nil
+}
+
+// decimal preserves exact floating-point round trips at the decimal pricing boundary, including very thin solids.
+func decimal(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }

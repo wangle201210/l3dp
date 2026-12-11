@@ -39,11 +39,8 @@ integration:
 model:
   maxBytes: 104857600
   maxTriangles: 2000000
+  # A soft deadline around synchronous native SDK execution; an active calculation keeps its concurrency permit until completion.
   parseTimeout: "2m"
-  # Build the pinned volume3D Go worker as documented in geometry/README.md.
-  # Example: ["/deployment/l3dp/geometry-worker/l3dp-geometry"]
-  # An empty command keeps parsing pending for all formats; client-provided metrics are never substituted.
-  workerCommand: []
 orders:
   paymentTTL: "0s"
 

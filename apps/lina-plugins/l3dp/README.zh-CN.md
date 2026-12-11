@@ -6,7 +6,7 @@
 
 - 商户、商户账号映射、工厂工艺能力、材料、客户永久归属及本人地址簿。
 - 微信内支持网页授权及手动切换宿主账号登录／注册，微信外使用宿主账号，登录后主动确认打印注册；昵称可选并复用宿主本人资料接口，手机号在收货地址填写。确认注册后才允许上传和下单。
-- 真实`STL`、`STP`和`STEP`统一通过固定版本`volume3D` SDK Worker解析，精确十进制克重与计价，以及同一模型一次不可变归档。
+- 真实`STL`、`STP`和`STEP`统一通过直接编译进插件后端的固定版本`volume3D` SDK解析，精确十进制克重与计价，以及同一模型一次不可变归档。
 - 确认报价下单、三润微信扫码／支付宝网页支付、人工审图、审核前和驳回全额退款，以及持久化恢复。
 - 平台`SF`预约工厂取件、登记工厂交件、生产进度，以及签收后明确确认完成。
 - 商品实付分佣快照、北京时间自然周结、历史漏结补结与单独登记打款凭证。
@@ -32,7 +32,7 @@
 
 ## 原生命令
 
-在仓库根目录执行，数据库与前端前置条件见[宿主说明](../../../README.zh-CN.md)。在`Windows`使用对应的`make.cmd`入口及当前终端的环境变量设置语法。
+在仓库根目录执行，数据库与前端前置条件见[宿主说明](../../../README.zh-CN.md)。后端构建须在`macOS`或`Linux`上先准备下述原生SDK依赖，固定版本SDK不支持`Windows`原生链接。
 
 ```text
 make dao dir=apps/lina-plugins/l3dp/backend
@@ -46,20 +46,16 @@ make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 
 把`manifest/config/config.example.yaml`复制为同目录忽略跟踪的`config.yaml`并配置部署凭证。禁止提交真实密钥、支付私钥与`SF`凭证。`orders.paymentTTL`仍属部署配置且默认关闭；商业费用通过版本化计价页面维护。
 
-三种源格式均依赖[SDK几何解析进程](geometry/README.zh-CN.md)。准备固定版本SDK的绝对检出目录，构建后把部署二进制绝对路径放入`model.workerCommand`命令数组：
+三种源格式均使用[进程内SDK适配器](backend/internal/service/modeling/internal/geometry/README.zh-CN.md)。插件直接将已核验的原件字节传给固定提交`11a0b84db49d19fc4671e2aef2b2e12e3b414aa2`的`volume3D.Calculate`。主程序构建依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，仅生成一个`lina`应用可执行程序，原生库和许可说明随镜像打包。本地`macOS`开发应准备干净的固定SDK检出目录，通过临时`modfile`将SDK依赖指向该目录，不修改模块缓存。
+
+`STL`明确按毫米，`STP/STEP`尊重源单位；并集体积表达实心几何，不等于切片填充、支撑耗材。原生SDK不能中断已开始的计算，模型服务在调用前及返回后检查取消和截止时间，丢弃过期结果，直到计算实际结束才释放单并发名额；原生库崩溃可能终止宿主进程。文件计算超时或非法度量继续采用文件失败预算，存储及SDK运行故障继续按平台退避处理。
+
+独立登记完成后，待解析模型立即提交到同一模型服务持有的`GoFrame grpool`，最多接纳`16`个运行中或等待中的模型标识，所有解析入口共用单并发门禁。后台仅复制追踪标识，不保留请求或事务上下文；调用方事务中的登记待提交后由分钟恢复任务处理。已有状态、版本认领和退避继续生效；队列饱和或提交失败保留数据库待处理记录，不影响支付、物流调度频率，也不增加任务表。单文件峰值内存取决于整文件读取及宿主进程内的原生几何分配，单文件上限为`100MiB`，每单去重合计上限保持`500MiB`。
+
+后端测试默认使用端口`55494`的独立`l3dp_test`数据库，也可通过`L3DP_TEST_DATABASE`指定其他独立测试库，运行前须先安装结构；多数夹具回滚，即时解析用自建记录并等待后台结束后清理。测试前必须准备原生SDK依赖。以下`macOS/Linux`示例假设已按几何指南准备临时`modfile`：
 
 ```text
-GOWORK=off go run apps/lina-plugins/l3dp/geometry/build/main.go -sdk-dir /absolute/volume3D -output .runtime/geometry-worker/l3dp-geometry
-```
-
-部署整个输出目录，包括相邻原生库和许可说明。Worker依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，不改变宿主`Go 1.25`模块。原生执行已在`macOS ARM64`与`Linux AMD64`容器验证；上游支持的其他平台仍需各自验证，固定SDK不支持`Windows`原生链接。`STL`明确按毫米，`STP/STEP`尊重源单位；并集体积表达实心几何，不等于切片填充、支撑耗材，不保留另一条原生或`Python`解析路径。
-
-独立登记完成后，待解析模型立即提交到同一模型服务持有的`GoFrame grpool`，最多接纳`16`个运行中或等待中的模型标识，所有解析入口共用单并发门禁。后台仅复制追踪标识，不保留请求或事务上下文；调用方事务中的登记待提交后由分钟恢复任务处理。已有状态、版本认领、超时和退避继续生效；队列饱和或提交失败保留数据库待处理记录，不影响支付、物流调度频率，也不增加任务表。单文件峰值内存仍取决于既有整文件读取与原生进程，单文件上限为`100MiB`，每单去重合计上限保持`500MiB`。
-
-后端测试默认使用端口`55494`的独立`l3dp_test`数据库，也可通过`L3DP_TEST_DATABASE`指定其他独立测试库，运行前须先安装结构；多数夹具回滚，即时解析用自建记录并等待后台结束后清理。`L3DP_GEOMETRY_WORKER`指定真实进程以执行几何集成测试；未配置时这些进程相关测试会明确跳过。
-
-```text
-L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/l3dp test ./backend/... -count=1
+GOWORK=off CGO_ENABLED=1 go -C apps/lina-plugins/l3dp test -modfile=/absolute/l3dp-native.mod ./backend/... -count=1
 ```
 
 插件浏览器用例放在`hack/tests/e2e/`，使用官方`lina-e2e`入口和独立测试数据库。SDK提交、原生依赖来源、执行限制及许可说明见几何指南。
@@ -86,7 +82,7 @@ L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/
 
 独立Vue3／Ant Design Vue客户端位于`frontend/client`，构建输出相对资源引用，由稳定HTML入口指向官方源码插件`public_assets`资源，页面Hash路由仍保持稳定地址，不含管理员布局或菜单。
 
-先执行`make build dir=apps/lina-plugins/l3dp`生成嵌入资源，再执行`make dev`；普通`make dev`不运行源码插件构建命令。构建复用已安装宿主前端依赖，不改宿主锁文件。仅调试客户端时可用`pnpm --dir apps/lina-plugins/l3dp/frontend/client dev`，默认端口`15668`，接口代理到`19120`。
+执行`make build dir=apps/lina-plugins/l3dp`生成嵌入资源。后端使用Dockerfile构建的产物，或先配置固定SDK源码替换及CGO环境再进行本地编译；普通`make dev`不会准备原生依赖，也不运行源码插件资源构建命令。资源构建复用已安装宿主前端依赖，不改宿主锁文件。仅调试客户端时可用`pnpm --dir apps/lina-plugins/l3dp/frontend/client dev`，默认端口`15668`，接口代理到`19120`。
 
 本地打开`http://127.0.0.1:15667/x/l3dp/h5`，也可使用后端`19120`端口；商户链接附加`?shopCode=商户编码`。稳定入口直接返回HTML，导航、刷新和OAuth返回的地址栏保持`/x/l3dp/h5`，仅脚本和样式使用官方版本资源地址，不注入会改变片段锚点基址的`base`；二维码也使用同一稳定入口。部署配置`h5.siteUrl`为对外站点，非本机环境要求HTTPS。
 
@@ -95,14 +91,14 @@ L3DP_GEOMETRY_WORKER=/absolute/l3dp-geometry GOWORK=off go -C apps/lina-plugins/
 
 ## GitHub容器镜像
 
-`L3DP Image`工作流在`GitHub Actions`上构建`linux/amd64`，发布`ghcr.io/wangle201210/l3dp:latest`及`sha-<commit>`标签。相关`main`提交或手动触发均可执行，沿用官方`make image.build`入口，以工作流令牌登录`GHCR`，不运行浏览器`E2E`。插件自有[Dockerfile](hack/docker/Dockerfile)将宿主、生产管理端／H5资源、固定版本SDK解析进程、原生库和许可说明打入`Debian`运行镜像，不包含本地部署凭据。
+`L3DP Image`工作流在`GitHub Actions`上构建`linux/amd64`，发布`ghcr.io/wangle201210/l3dp:latest`及`sha-<commit>`标签。相关`main`提交或手动触发均可执行，以工作流令牌登录`GHCR`。插件自有[Dockerfile](hack/docker/Dockerfile)准备固定SDK及原生库，并复用官方`make build`完成宿主、插件和生产管理端／H5资源构建。`Debian`运行镜像包含单一`lina`应用可执行程序、所需原生库及许可说明，不包含本地部署凭据；服务器只拉取运行镜像，不执行构建。该工作流不运行浏览器`E2E`。
 
 ```text
 gh workflow run l3dp-image.yml --ref main --repo wangle201210/l3dp
 docker pull --platform linux/amd64 ghcr.io/wangle201210/l3dp:latest
 ```
 
-容器监听`9120`。将宿主配置挂载到`GF_GCFG_PATH`，插件配置放在`<GF_GCFG_PATH>/plugins/l3dp/config.yaml`，保留`model.workerCommand: ["/opt/l3dp/geometry/l3dp-geometry"]`。配置`PostgreSQL`后，通过官方`init --confirm=init`命令初始化选定数据库，再启动HTTP服务。镜像默认启用外部登录、已发布公告与`l3dp`，不加载演示数据。支付／顺丰凭据、公网回调地址与`JWT`密钥仍由部署配置提供。新建`GHCR`包是否需要登录拉取，取决于该包的可见性设置。
+容器监听`9120`。将宿主配置挂载到`GF_GCFG_PATH`，插件配置放在`<GF_GCFG_PATH>/plugins/l3dp/config.yaml`。配置`PostgreSQL`后，通过官方`init --confirm=init`命令初始化选定数据库，再启动HTTP服务。镜像默认启用外部登录、已发布公告与`l3dp`，不加载演示数据。支付／顺丰凭据、公网回调地址与`JWT`密钥仍由部署配置提供。新建`GHCR`包是否需要登录拉取，取决于该包的可见性设置。
 
 
 ## 模型预览

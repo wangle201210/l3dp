@@ -62,7 +62,7 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 		return nil
 	}
-	// Archive reads and worker execution have separate budgets; storage delays never consume the file's execution time.
+	// Archive reads and SDK execution have separate budgets; storage delays never consume the file's execution time.
 	next := now.Add(2*s.config.ParseTimeout + 30*time.Second)
 	result, err := dao.Model.Ctx(ctx).Where(do.Model{Id: id, Version: row.Version, ParseStatus: row.ParseStatus}).Data(do.Model{ParseStatus: domain.Processing, Version: gdb.Raw("version + 1"), AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next}).Update()
 	if err != nil {
@@ -179,7 +179,9 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 	cancelRead()
 	parseCtx, cancelParse := context.WithTimeout(ctx, s.config.ParseTimeout)
 	defer cancelParse()
-	return geometry.Parse(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, WorkerCommand: s.config.WorkerCommand})
+	// The SDK call stays synchronous: cancellation can reject a completed result but cannot stop native code.
+	// Process retains parsePermit until this call returns, including after the soft deadline has elapsed.
+	return s.parseGeometry(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles})
 }
 
 // ProcessPending bounds each batch by count and wall time; cancellation stops before claiming another source.
