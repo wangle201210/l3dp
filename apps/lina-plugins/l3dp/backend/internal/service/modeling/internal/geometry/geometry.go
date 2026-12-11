@@ -13,7 +13,7 @@ import (
 )
 
 // Version pins the SDK revision and worker protocol recorded in immutable order snapshots.
-const Version = "volume3d-0103047-v1"
+const Version = "volume3d-9f02aba-v1"
 
 // Format is the confirmed three-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string

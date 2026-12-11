@@ -1,10 +1,12 @@
 # volume3D geometry worker
 
-All three accepted source extensions (`stl`, `stp`, `step`) use one trusted Go executable calling the actual [volume3D SDK](https://github.com/wangle201210/volume3D/tree/0103047af52677370d9089e3673629549ab98102). The pinned SDK revision is `0103047af52677370d9089e3673629549ab98102`, requiring `Go 1.26+`, mandatory `CGO`, `Gmsh 4.15.2` / `OpenCASCADE`, and `Manifold 3.3.2`.
+All three accepted source extensions (`stl`, `stp`, `step`) use one trusted Go executable calling the actual [volume3D SDK](https://github.com/wangle201210/volume3D/tree/9f02aba0806bf8095ea55ecc27432ae0a8a20efc). The pinned SDK revision is `9f02aba0806bf8095ea55ecc27432ae0a8a20efc`, requiring `Go 1.26+`, mandatory `CGO`, `Gmsh 4.15.2` / `OpenCASCADE`, and `Manifold 3.3.2`.
 
 `Manifold` validates closed mesh shells and computes Boolean union volume. `Gmsh` imports and unions CAD solids before measurement. STL uses the current business assumption of millimeters, passed explicitly as `UnitMillimeter`; STP and STEP use source-declared units. Metrics return decimal cubic centimeters and millimeter dimensions. They describe solid geometry, not slicer infill/support/purge consumption.
 
 The pinned revision skips already-visited face indices during STL self-intersection checks while retaining all original geometric predicates. A 210,692-face private acceptance model improved from 67.003s to 1.857s on macOS ARM64 with identical measurements and source hash; timings depend on geometry and hardware.
+
+The pinned SDK now also uses exact hierarchical bounds for dense candidate filtering and a fixed 17-axis contact buffer. Cheap sparse sweeps finish before index construction. An additional local cow-model profile improved from a 2.143s median to 1.077s with identical results; this is model-specific rather than a universal runtime bound.
 
 ## Build and deploy
 
@@ -38,4 +40,4 @@ Plugin tests cover all three formats, source-unit conversion, missing runtime/re
 
 ## Licenses
 
-The selected SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their own upstream licenses. The build artifact includes the SDK `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` and dependency notices. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/0103047af52677370d9089e3673629549ab98102/THIRD_PARTY_NOTICES.md). This worker reuses official file and storage capabilities and introduces no file center, account, queue or scheduler.
+The selected SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their own upstream licenses. The build artifact includes the SDK `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` and dependency notices. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/9f02aba0806bf8095ea55ecc27432ae0a8a20efc/THIRD_PARTY_NOTICES.md). This worker reuses official file and storage capabilities and introduces no file center, account, queue or scheduler.
