@@ -264,7 +264,7 @@ test("upload limits distinguish one 100MiB source from a 500MiB order and preser
   let registered = files[4];
   const fixture = component(
     "client/views/Quote.vue",
-    ["upload", "next", "models", "selected", "error", "bytes"],
+    ["upload", "next", "models", "selected", "error", "bytes", "loading"],
     {
       "../client": {
         key: () => "upload-fixture",
@@ -281,6 +281,7 @@ test("upload limits distinguish one 100MiB source from a 500MiB order and preser
       },
     },
   );
+  fixture.bindings.loading.value = false;
   await fixture.bindings.upload({ name: "oversize.stl", size: 100 * MiB + 1 });
   assert.equal(calls.length, 0);
   assert.match(fixture.bindings.error.value, /100MiB/);

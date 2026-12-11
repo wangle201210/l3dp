@@ -94,6 +94,18 @@ function fixture(respond) {
     "materialOptions",
     "next",
     "quotation",
+    "printItems",
+    "addMaterial",
+    "removeMaterial",
+    "backToStep",
+    "loading",
+    "submitting",
+    "uncertain",
+    "addressId",
+    "remark",
+    "place",
+    "bytes",
+    "error",
   ];
   const result = compile(
     raw + `\nglobalThis.bindings={${names.join(",")}}`,
@@ -112,12 +124,14 @@ function fixture(respond) {
         onDeactivated: (cb) => deactivated.push(cb),
       },
       "./quote-material-prices": helper,
+      "ant-design-vue": { message: { success() {}, error() {} } },
       "../client": {
         account: { revision: 1 },
         key: () => "checkout-key",
         label: (_type, code) => code,
         money: (fen) => `¥${(fen / 100).toFixed(2)}`,
         errorText: (cause) => cause.message,
+        go() {},
         query: (values) => {
           const p = new URLSearchParams();
           for (const [key, value] of Object.entries(values))
@@ -133,7 +147,13 @@ function fixture(respond) {
             materialId: Number(params.getAll("materialIds[]")[i]),
             quantity: Number(params.getAll("quantities[]")[i]),
           }));
-          const call = { url, params, inputs, signal: options?.signal };
+          const call = {
+            url,
+            params,
+            inputs,
+            signal: options?.signal,
+            body: options?.body,
+          };
           calls.push(call);
           return respond(call, calls.length);
         },
@@ -156,10 +176,11 @@ function fixture(respond) {
     unmounted,
     deactivated,
     setup() {
+      result.loading.value = false;
       result.step.value = 1;
       result.models.value = [
-        { id: 1, status: "ready" },
-        { id: 2, status: "ready" },
+        { id: 1, status: "ready", sizeBytes: 1000 },
+        { id: 2, status: "ready", sizeBytes: 2000 },
       ];
       result.selected.value = [1, 2];
       result.materials.value = [
@@ -167,8 +188,8 @@ function fixture(respond) {
         { id: 12, name: "树脂", color: "灰", processCode: "sla" },
         { id: 13, name: "金属", color: "银", processCode: "slm" },
       ];
-      result.selections[1] = { materialId: 11, quantity: 2 };
-      result.selections[2] = { materialId: 12, quantity: 3 };
+      result.selections[1] = [{ id: 101, materialId: 11, quantity: 2 }];
+      result.selections[2] = [{ id: 102, materialId: 12, quantity: 3 }];
     },
     async debounce() {
       const pending = [...timers.entries()].filter(
@@ -231,14 +252,17 @@ test("selected models use one bounded batch and only an opened model fetches its
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].inputs.length, 2);
   assert.equal(f.printSubtotal.value, 100 + 22 + 200 + 36);
-  f.materialDropdown(1, true);
+  f.materialDropdown(1, 101, true);
   await settle();
   assert.equal(f.calls.length, 2);
   assert.equal(f.calls[1].inputs.length, 3);
   assert.ok(f.calls[1].inputs.every((input) => input.modelId === 1));
   assert.equal(f.calls[1].params.getAll("modelIds[]").length, 3);
   assert.equal(f.optionPrices.value["1:12"].goodsAmountFen, 124);
-  assert.match(f.materialOptions(1)[1].options[0].label, /树脂.*¥1\.24/);
+  assert.match(
+    f.materialOptions(1, f.selections[1][0])[1].options[0].label,
+    /树脂.*¥1\.24/,
+  );
   assert.equal(
     f.printSubtotal.value,
     358,
@@ -256,7 +280,7 @@ test("parameter edits clear old prices immediately, debounce a single batch and 
   const old = f.refreshSelectedPrices();
   await settle();
   f.livePrices.value = { "1:11": row(1, 11, 2, 100) };
-  f.selections[1].quantity = 4;
+  f.selections[1][0].quantity = 4;
   f.posts.value = ["polish"];
   f.scheduleMaterialPrices();
   assert.equal(Object.keys(f.livePrices.value).length, 0);
@@ -281,8 +305,8 @@ test("option switching and leaving the material step cancel pending model-specif
     count === 1 ? first.promise : second.promise,
   );
   f.setup();
-  f.materialDropdown(1, true);
-  f.materialDropdown(2, true);
+  f.materialDropdown(1, 101, true);
+  f.materialDropdown(2, 102, true);
   assert.equal(f.calls[0].signal.aborted, true);
   first.resolve(
     quotation([row(1, 11, 2, 10), row(1, 12, 2, 20), row(1, 13, 2, 30)]),
@@ -316,12 +340,12 @@ test("100 alternatives remain one request, 101 are refused before API I/O and un
     name: `material${i}`,
     processCode: "fdm",
   }));
-  f.materialDropdown(1, true);
+  f.materialDropdown(1, 101, true);
   await settle();
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].inputs.length, 100);
   f.materials.value.push({ id: 101, name: "too many", processCode: "fdm" });
-  f.materialDropdown(1, true);
+  f.materialDropdown(1, 101, true);
   await settle();
   assert.equal(f.calls.length, 1);
   assert.match(f.priceError.value, /100/);
@@ -356,11 +380,251 @@ test("identity change cancels displayed prices and parameter changes cannot comm
   final.setup();
   const confirming = final.next();
   await settle();
-  final.selections[1].quantity = 5;
+  final.selections[1][0].quantity = 5;
   final.scheduleMaterialPrices();
   assert.equal(final.calls[0].signal.aborted, true);
   pending.resolve(quotation([row(1, 11, 2, 100), row(2, 12, 3, 200)]));
   await confirming;
   assert.equal(final.step.value, 1);
   assert.equal(final.quotation.value, null);
+});
+
+test("one model has independent material quantities and prices while counting its file only once", async () => {
+  const f = fixture((call) =>
+    Promise.resolve(
+      quotation(
+        call.inputs
+          .map((input) =>
+            row(
+              input.modelId,
+              input.materialId,
+              input.quantity,
+              input.materialId * input.quantity * 100,
+            ),
+          )
+          .reverse(),
+      ),
+    ),
+  );
+  f.setup();
+  f.selected.value = [1];
+  f.models.value[0].sizeBytes = 104857600;
+  f.addMaterial(1);
+  const second = f.selections[1][1];
+  second.quantity = 3;
+  assert.equal(second.materialId, 12);
+  assert.equal(f.bytes.value, 104857600);
+  await f.refreshSelectedPrices();
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(
+    f.calls[0].inputs.map((item) => [
+      item.modelId,
+      item.materialId,
+      item.quantity,
+    ]),
+    [
+      [1, 11, 2],
+      [1, 12, 3],
+    ],
+  );
+  assert.equal(f.printSubtotal.value, 5800);
+  assert.equal(
+    f
+      .materialOptions(1, f.selections[1][0])
+      .flatMap((group) => group.options)
+      .some((option) => option.value === 12),
+    false,
+  );
+  f.addMaterial(1);
+  f.addMaterial(1);
+  assert.equal(
+    f.selections[1].length,
+    3,
+    "each available material can be added once",
+  );
+  f.removeMaterial(1, second.id);
+  assert.equal(f.selections[1].length, 2);
+  assert.equal(f.selections[1][0].quantity, 2);
+  f.removeMaterial(1, f.selections[1][1].id);
+  f.removeMaterial(1, 101);
+  assert.equal(
+    f.selections[1].length,
+    1,
+    "the selected model always retains one print item",
+  );
+});
+
+test("material alternatives belong to the opened print item and its quantity, including late closing events", async () => {
+  const f = fixture((call) =>
+    Promise.resolve(
+      quotation(
+        call.inputs.map((input) =>
+          row(
+            input.modelId,
+            input.materialId,
+            input.quantity,
+            input.materialId * input.quantity * 100,
+          ),
+        ),
+      ),
+    ),
+  );
+  f.setup();
+  f.addMaterial(1);
+  const first = f.selections[1][0],
+    second = f.selections[1][1];
+  second.quantity = 7;
+  f.materialDropdown(1, first.id, true);
+  await settle();
+  assert.match(
+    f
+      .materialOptions(1, first)
+      .flatMap((group) => group.options)
+      .find((option) => option.value === 13).label,
+    /26\.00/,
+  );
+  assert.match(
+    f
+      .materialOptions(1, second)
+      .flatMap((group) => group.options)
+      .find((option) => option.value === 13).label,
+    /待报价/,
+  );
+  f.materialDropdown(1, second.id, true);
+  f.materialDropdown(1, first.id, false);
+  await settle();
+  assert.equal(f.calls[1].signal.aborted, false);
+  assert.match(
+    f
+      .materialOptions(1, second)
+      .flatMap((group) => group.options)
+      .find((option) => option.value === 13).label,
+    /91\.00/,
+  );
+});
+
+test("multiple materials create one order; step return preserves all choices, address and remark", async () => {
+  const f = fixture((call) =>
+    Promise.resolve(
+      call.url === "customer/addresses"
+        ? { items: [{ id: 8, isDefault: true }, { id: 9 }] }
+        : call.url === "customer/orders"
+          ? { id: 300 }
+          : quotation(
+              call.inputs.map((input) =>
+                row(
+                  input.modelId,
+                  input.materialId,
+                  input.quantity,
+                  input.quantity * 100,
+                ),
+              ),
+            ),
+    ),
+  );
+  f.setup();
+  f.selected.value = [1];
+  f.addMaterial(1);
+  f.selections[1][1].quantity = 3;
+  f.posts.value = ["polish"];
+  f.expedited.value = true;
+  f.addressId.value = 9;
+  f.remark.value = "两种材料分别包装";
+  await f.next();
+  assert.equal(f.step.value, 2);
+  assert.equal(f.quotation.value.items.length, 2);
+  f.backToStep(0);
+  assert.equal(f.step.value, 0);
+  f.backToStep(2);
+  assert.equal(f.step.value, 0, "steps cannot skip validation");
+  await f.next();
+  assert.equal(f.step.value, 1);
+  f.selections[1][0].quantity = 4;
+  await f.next();
+  assert.equal(f.step.value, 2);
+  assert.equal(
+    f.addressId.value,
+    9,
+    "returning must not reset a non-default address",
+  );
+  assert.equal(f.remark.value, "两种材料分别包装");
+  assert.equal(f.posts.value[0], "polish");
+  assert.equal(f.expedited.value, true);
+  await f.place();
+  const orders = f.calls.filter((call) => call.url === "customer/orders");
+  assert.equal(orders.length, 1);
+  assert.deepEqual(
+    orders[0].body.items.map((item) => [
+      item.modelId,
+      item.materialId,
+      item.quantity,
+    ]),
+    [
+      [1, 11, 4],
+      [1, 12, 3],
+    ],
+  );
+  assert.equal(orders[0].body.addressId, 9);
+  assert.equal(orders[0].body.shippingAmountFen, 800);
+  assert.equal(orders[0].body.rushAmountFen, 1500);
+  assert.equal(orders[0].body.remark, "两种材料分别包装");
+});
+
+test("back navigation and print edits are blocked while submitting or awaiting confirmation, and retry retains one payload", async () => {
+  let attempts = 0;
+  const f = fixture((call) => {
+    if (call.url === "customer/orders") {
+      if (++attempts === 1)
+        return Promise.reject(new Error("network interrupted"));
+      return Promise.resolve({ id: 300 });
+    }
+    return Promise.resolve(
+      call.url === "customer/addresses"
+        ? { items: [{ id: 8 }] }
+        : quotation(
+            call.inputs.map((input) =>
+              row(input.modelId, input.materialId, input.quantity, 100),
+            ),
+          ),
+    );
+  });
+  f.setup();
+  await f.next();
+  f.submitting.value = true;
+  f.backToStep(0);
+  assert.equal(f.step.value, 2);
+  f.submitting.value = false;
+  await f.place();
+  assert.equal(f.uncertain.value, true);
+  f.backToStep(0);
+  f.addMaterial(1);
+  assert.equal(f.step.value, 2);
+  assert.equal(f.selections[1].length, 1);
+  await f.place();
+  const orders = f.calls.filter((call) => call.url === "customer/orders");
+  assert.equal(orders.length, 2);
+  assert.equal(orders[0].body, orders[1].body);
+});
+
+test("invalid quantities and more than 100 print items cannot reach final quotation", async () => {
+  const f = fixture(() => {
+    throw new Error("unexpected API call");
+  });
+  f.setup();
+  for (const quantity of [0, 1.5, 10001, null]) {
+    f.selections[1][0].quantity = quantity;
+    await f.next();
+    assert.match(f.error.value, /数量/);
+    assert.equal(f.calls.length, 0);
+  }
+  f.selections[1] = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 100,
+    materialId: i + 200,
+    quantity: 1,
+  }));
+  f.addMaterial(2);
+  assert.equal(f.selections[2].length, 1);
+  await f.next();
+  assert.match(f.error.value, /100项/);
+  assert.equal(f.calls.length, 0);
 });

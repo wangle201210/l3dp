@@ -14,12 +14,15 @@ import {
   Button,
   Card,
   Checkbox,
+  Col,
   Collapse,
   CollapsePanel,
   Empty,
+  Form,
   Input,
   InputNumber,
   Radio,
+  Row,
   Drawer,
   Select,
   Spin,
@@ -91,47 +94,75 @@ const selected = ref<number[]>([]),
   expedited = ref(false),
   addressId = ref<number>(),
   remark = ref("");
-const selections = reactive<
-  Record<number, { materialId: number | undefined; quantity: number }>
->({});
+interface PrintSelection {
+  id: number;
+  materialId: number | undefined;
+  quantity: number;
+}
+const selections = reactive<Record<number, PrintSelection[]>>({});
+let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
 const livePrices = ref<Record<string, QuoteItem>>({}),
   optionPrices = ref<Record<string, QuoteItem>>({});
 const pricesLoading = ref(false),
   optionLoading = ref(false),
   priceError = ref("");
-const expandedMaterialModel = ref<number>();
+const expandedMaterialItem = ref<number>();
 let priceGeneration = 0;
 let priceTimer: ReturnType<typeof setTimeout> | undefined;
 let selectedPriceController: AbortController | undefined;
 let optionsPriceController: AbortController | undefined;
 let finalQuoteController: AbortController | undefined;
 const printSubtotal = computed(() => {
-  if (!chosen.value.length) return undefined;
+  if (!printItems.value.length) return undefined;
   let total = 0;
-  for (const model of chosen.value) {
-    const item =
-      livePrices.value[
-        materialPriceKey(model.id, selections[model.id]?.materialId || 0)
-      ];
+  for (const input of printItems.value) {
+    const item = selectedPrice(input.modelId, input);
     if (!item || !Number.isSafeInteger(total + item.goodsAmountFen))
       return undefined;
     total += item.goodsAmountFen;
   }
   return total;
 });
-function selectedPrice(modelId: number) {
-  const materialId = selections[modelId]?.materialId;
-  return materialId
-    ? livePrices.value[materialPriceKey(modelId, materialId)]
-    : undefined;
+function selectedPrice(modelId: number, selection: PrintSelection) {
+  const item =
+    livePrices.value[materialPriceKey(modelId, selection.materialId || 0)];
+  return item?.quantity === selection.quantity ? item : undefined;
 }
-function materialOptions(modelId: number) {
+function availableMaterials(modelId: number, selectionId?: number) {
+  return materials.value.filter(
+    (material) =>
+      !selections[modelId]?.some(
+        (item) => item.id !== selectionId && item.materialId === material.id,
+      ),
+  );
+}
+function addMaterial(modelId: number) {
+  if (submitting.value || uncertain.value || printItems.value.length >= 100)
+    return;
+  const material = availableMaterials(modelId)[0];
+  if (material)
+    selections[modelId]!.push({
+      id: ++nextSelectionId,
+      materialId: material.id,
+      quantity: 1,
+    });
+}
+function removeMaterial(modelId: number, selectionId: number) {
+  if (submitting.value || uncertain.value || selections[modelId]!.length <= 1)
+    return;
+  selections[modelId] = selections[modelId]!.filter(
+    (item) => item.id !== selectionId,
+  );
+  if (expandedMaterialItem.value === selectionId)
+    materialDropdown(modelId, selectionId, false);
+}
+function materialOptions(modelId: number, selection: PrintSelection) {
   const groups = new Map<
     string,
     { label: string; options: Array<{ value: number; label: string }> }
   >();
-  for (const item of materials.value) {
+  for (const item of availableMaterials(modelId, selection.id)) {
     const group = groups.get(item.processCode) || {
       label: materialProcessTitle(
         item.processCode,
@@ -139,9 +170,13 @@ function materialOptions(modelId: number) {
       ),
       options: [],
     };
+    const priceKey = materialPriceKey(modelId, item.id);
+    const candidate =
+      (expandedMaterialItem.value === selection.id
+        ? optionPrices.value[priceKey]
+        : undefined) || livePrices.value[priceKey];
     const price =
-      optionPrices.value[materialPriceKey(modelId, item.id)] ||
-      livePrices.value[materialPriceKey(modelId, item.id)];
+      candidate?.quantity === selection.quantity ? candidate : undefined;
     group.options.push({
       value: item.id,
       label: `${item.name} ${item.color} · ${price ? money(price.goodsAmountFen) : "待报价"}`,
@@ -191,10 +226,10 @@ async function refreshSelectedPrices(observed = priceGeneration) {
     chosen.value.some((model) => model.status !== "ready")
   )
     return;
-  const inputs = chosen.value.map((model) => ({
-    modelId: model.id,
-    materialId: selections[model.id]?.materialId || 0,
-    quantity: selections[model.id]?.quantity || 0,
+  const inputs = printItems.value.map((item) => ({
+    modelId: item.modelId,
+    materialId: item.materialId || 0,
+    quantity: item.quantity,
   }));
   if (
     inputs.some(
@@ -232,12 +267,17 @@ async function refreshSelectedPrices(observed = priceGeneration) {
 }
 async function refreshOptionPrices(
   modelId: number,
+  selectionId: number,
   observed = priceGeneration,
 ) {
+  const selection = selections[modelId]?.find(
+    (item) => item.id === selectionId,
+  );
   if (
     !alive ||
+    !selection ||
     step.value !== 1 ||
-    expandedMaterialModel.value !== modelId ||
+    expandedMaterialItem.value !== selectionId ||
     !chosen.value.some(
       (model) => model.id === modelId && model.status === "ready",
     )
@@ -252,14 +292,14 @@ async function refreshOptionPrices(
     const inputs = materials.value.map((material) => ({
       modelId,
       materialId: material.id,
-      quantity: selections[modelId]?.quantity || 0,
+      quantity: selection.quantity,
     }));
     const result = await fetchMaterialPrices(inputs, controller.signal);
     if (
       alive &&
       step.value === 1 &&
       observed === priceGeneration &&
-      expandedMaterialModel.value === modelId &&
+      expandedMaterialItem.value === selectionId &&
       !controller.signal.aborted
     )
       optionPrices.value = result;
@@ -273,9 +313,11 @@ async function refreshOptionPrices(
     }
   }
 }
-function materialDropdown(modelId: number, open: boolean) {
-  expandedMaterialModel.value = open ? modelId : undefined;
-  if (open) void refreshOptionPrices(modelId);
+function materialDropdown(modelId: number, selectionId: number, open: boolean) {
+  // A closing event from the previous Select must not close the new one.
+  if (!open && expandedMaterialItem.value !== selectionId) return;
+  expandedMaterialItem.value = open ? selectionId : undefined;
+  if (open) void refreshOptionPrices(modelId, selectionId);
   else {
     optionsPriceController?.abort();
     optionLoading.value = false;
@@ -289,8 +331,11 @@ function scheduleMaterialPrices() {
   const observed = priceGeneration;
   priceTimer = setTimeout(() => {
     void refreshSelectedPrices(observed);
-    if (expandedMaterialModel.value)
-      void refreshOptionPrices(expandedMaterialModel.value, observed);
+    const expanded = printItems.value.find(
+      (item) => item.id === expandedMaterialItem.value,
+    );
+    if (expanded)
+      void refreshOptionPrices(expanded.modelId, expanded.id, observed);
   }, 250);
 }
 const previewModel = ref<PreviewModel | null>(null);
@@ -321,6 +366,14 @@ const chosen = computed(() =>
     .map((id) => models.value.find((m) => m.id === id))
     .filter((m): m is Model => !!m),
 );
+const printItems = computed(() =>
+  chosen.value.flatMap((model) =>
+    (selections[model.id] || []).map((item) => ({
+      ...item,
+      modelId: model.id,
+    })),
+  ),
+);
 const bytes = computed(() =>
   chosen.value.reduce((sum, m) => sum + m.sizeBytes, 0),
 );
@@ -342,7 +395,13 @@ async function loadModels() {
   models.value = result.items || [];
   for (const m of models.value)
     if (!selections[m.id])
-      selections[m.id] = { materialId: materials.value[0]?.id, quantity: 1 };
+      selections[m.id] = [
+        {
+          id: ++nextSelectionId,
+          materialId: materials.value[0]?.id,
+          quantity: 1,
+        },
+      ];
 }
 function schedulePoll() {
   clearTimeout(timer);
@@ -415,6 +474,14 @@ async function upload(file: File) {
   return false;
 }
 async function next() {
+  if (
+    loading.value ||
+    uploading.value ||
+    calculating.value ||
+    submitting.value ||
+    uncertain.value
+  )
+    return;
   error.value = "";
   if (!chosen.value.length || chosen.value.some((m) => m.status !== "ready")) {
     error.value = "请先选择至少一个解析完成的模型";
@@ -432,6 +499,26 @@ async function next() {
     step.value = 1;
     return;
   }
+  const inputs = printItems.value.map((item) => ({
+    modelId: item.modelId,
+    materialId: item.materialId || 0,
+    quantity: item.quantity,
+  }));
+  if (
+    !inputs.length ||
+    inputs.length > 100 ||
+    inputs.some(
+      (item) =>
+        !item.materialId ||
+        !Number.isSafeInteger(item.quantity) ||
+        item.quantity < 1 ||
+        item.quantity > 10000,
+    )
+  ) {
+    error.value =
+      "请为每个打印项选择材料和1至10000之间的整数数量，每单最多100项";
+    return;
+  }
   calculating.value = true;
   const observed = priceGeneration,
     controller = new AbortController();
@@ -440,14 +527,15 @@ async function next() {
   try {
     const result = await api<Quotation>(
       `customer/quotation?${query({
-        modelIds: chosen.value.map((m) => m.id),
-        materialIds: chosen.value.map((m) => selections[m.id]?.materialId),
-        quantities: chosen.value.map((m) => selections[m.id]?.quantity),
+        modelIds: inputs.map((item) => item.modelId),
+        materialIds: inputs.map((item) => item.materialId),
+        quantities: inputs.map((item) => item.quantity),
         postProcessCodes: posts.value,
         expedited: expedited.value,
       })}`,
       { signal: controller.signal },
     );
+    indexMaterialPrices(result, inputs);
     const book = await api<{ items: Address[] }>("customer/addresses", {
       signal: controller.signal,
     });
@@ -460,8 +548,9 @@ async function next() {
       return;
     quotation.value = result;
     addresses.value = book.items || [];
-    addressId.value =
-      addresses.value.find((a) => a.isDefault)?.id || addresses.value[0]?.id;
+    if (!addresses.value.some((item) => item.id === addressId.value))
+      addressId.value =
+        addresses.value.find((a) => a.isDefault)?.id || addresses.value[0]?.id;
     step.value = 2;
   } catch (e) {
     if (!controller.signal.aborted && observed === priceGeneration)
@@ -472,6 +561,20 @@ async function next() {
       calculating.value = false;
     }
   }
+}
+function backToStep(target: number) {
+  if (
+    !Number.isInteger(target) ||
+    target < 0 ||
+    target >= step.value ||
+    loading.value ||
+    uploading.value ||
+    submitting.value ||
+    uncertain.value
+  )
+    return;
+  error.value = "";
+  step.value = target;
 }
 async function place() {
   if (!quotation.value || !address.value || submitting.value) return;
@@ -535,7 +638,7 @@ watch(
 watch(
   step,
   () => {
-    expandedMaterialModel.value = undefined;
+    expandedMaterialItem.value = undefined;
     scheduleMaterialPrices();
   },
   { flush: "sync" },
@@ -544,7 +647,7 @@ watch(
   () => account.revision,
   () => {
     stopMaterialPrices();
-    expandedMaterialModel.value = undefined;
+    expandedMaterialItem.value = undefined;
   },
   { flush: "sync" },
 );
@@ -582,12 +685,20 @@ onUnmounted(() => {
     <Steps
       :current="step"
       :items="[
-        { title: '上传模型' },
-        { title: '材料与服务' },
-        { title: '确认下单' },
+        {
+          title: '上传模型',
+          disabled: loading || uploading || submitting || uncertain,
+        },
+        {
+          title: '材料与服务',
+          disabled: step < 1 || loading || submitting || uncertain,
+        },
+        { title: '确认下单', disabled: step < 2 || submitting || uncertain },
       ]"
       size="small"
       :responsive="false"
+      label-placement="vertical"
+      @change="backToStep"
       class="quote-steps"
     /><span class="sr-only" data-testid="l3dp-h5-quote-step">{{
       step + 1
@@ -753,64 +864,113 @@ onUnmounted(() => {
             <template #title>
               <span class="quote-heading">
                 <FileOutlined />
-                {{ names[m.id] || `模型 #${m.id}.${m.extension}` }}
+                {{
+                  m.filename || names[m.id] || `模型 #${m.id}.${m.extension}`
+                }}
               </span>
             </template>
-            <div class="parameter-grid">
-              <div>
-                <label>打印材料</label
-                ><Select
-                  v-model:value="selections[m.id]!.materialId"
-                  class="full-width"
-                  :options="materialOptions(m.id)"
-                  :loading="expandedMaterialModel === m.id && optionLoading"
-                  @dropdown-visible-change="
-                    (open: boolean) => materialDropdown(m.id, open)
-                  "
-                  :data-testid="`l3dp-h5-material-${m.id}`"
-                />
-              </div>
-              <div>
-                <label>打印数量</label
-                ><InputNumber
-                  v-model:value="selections[m.id]!.quantity"
-                  :min="1"
-                  :max="10000"
-                  :precision="0"
-                  class="full-width"
-                  :data-testid="`l3dp-h5-quantity-${m.id}`"
-                />
-              </div>
-            </div>
-            <div
-              v-for="item in materials.filter(
-                (item) => item.id === selections[m.id]?.materialId,
-              )"
-              :key="item.id"
-              class="quote-material-summary"
-            >
-              <Tag>{{
-                materialProcessTitle(
-                  item.processCode,
-                  label("print_process", item.processCode),
-                )
-              }}</Tag>
-              <span>{{ item.name }} {{ item.color }}</span>
-              <strong :data-testid="`l3dp-h5-material-price-${m.id}`">{{
-                selectedPrice(m.id)
-                  ? money(selectedPrice(m.id)!.goodsAmountFen)
-                  : "待报价"
-              }}</strong>
-            </div>
-            <Typography.Text type="secondary"
-              >{{
-                selections[m.id]?.quantity
-              }}件打印价，含开机及所选后处理，不含运费、加急</Typography.Text
-            >
-            <p class="muted small quote-note">
-              {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³ ·
-              耗材估重由模型体积、材料密度及配置系数计算
-            </p>
+            <Flex vertical gap="middle">
+              <Typography.Text type="secondary">
+                同一模型可选多种材料，分别打印后合并为一张订单
+              </Typography.Text>
+              <Card
+                v-for="(selection, index) in selections[m.id]"
+                :key="selection.id"
+                size="small"
+                :data-testid="`l3dp-h5-print-item-${selection.id}`"
+              >
+                <template #title>打印项 {{ index + 1 }}</template>
+                <template #extra>
+                  <Button
+                    v-if="selections[m.id]!.length > 1"
+                    type="text"
+                    danger
+                    :data-testid="`l3dp-h5-remove-material-${selection.id}`"
+                    @click="removeMaterial(m.id, selection.id)"
+                    >移除</Button
+                  >
+                </template>
+                <Form layout="vertical">
+                  <Row :gutter="12">
+                    <Col :span="16">
+                      <Form.Item label="打印材料">
+                        <Select
+                          v-model:value="selection.materialId"
+                          :options="materialOptions(m.id, selection)"
+                          :loading="
+                            expandedMaterialItem === selection.id &&
+                            optionLoading
+                          "
+                          @dropdown-visible-change="
+                            (open: boolean) =>
+                              materialDropdown(m.id, selection.id, open)
+                          "
+                          :data-testid="
+                            index === 0
+                              ? `l3dp-h5-material-${m.id}`
+                              : `l3dp-h5-material-item-${selection.id}`
+                          "
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col :span="8">
+                      <Form.Item label="打印数量">
+                        <InputNumber
+                          v-model:value="selection.quantity"
+                          :min="1"
+                          :max="10000"
+                          :precision="0"
+                          class="full-width"
+                          :data-testid="
+                            index === 0
+                              ? `l3dp-h5-quantity-${m.id}`
+                              : `l3dp-h5-quantity-item-${selection.id}`
+                          "
+                        />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                </Form>
+                <Flex
+                  justify="space-between"
+                  align="center"
+                  gap="small"
+                  wrap="wrap"
+                >
+                  <Typography.Text type="secondary">
+                    {{ selection.quantity }}件打印价
+                  </Typography.Text>
+                  <Typography.Text
+                    strong
+                    :data-testid="
+                      index === 0
+                        ? `l3dp-h5-material-price-${m.id}`
+                        : `l3dp-h5-material-price-item-${selection.id}`
+                    "
+                  >
+                    {{
+                      selectedPrice(m.id, selection)
+                        ? money(selectedPrice(m.id, selection)!.goodsAmountFen)
+                        : "待报价"
+                    }}
+                  </Typography.Text>
+                </Flex>
+              </Card>
+              <Button
+                type="dashed"
+                block
+                :disabled="
+                  !availableMaterials(m.id).length || printItems.length >= 100
+                "
+                :data-testid="`l3dp-h5-add-material-${m.id}`"
+                @click="addMaterial(m.id)"
+                ><template #icon><PlusOutlined /></template
+                >添加另一种材料</Button
+              >
+              <Typography.Text type="secondary">
+                打印价含开机及所选后处理，不含运费、加急；相同材料直接增加数量
+              </Typography.Text>
+            </Flex>
           </Card>
           <Card size="small" class="card-section">
             <template #title>服务选项</template>
@@ -858,16 +1018,21 @@ onUnmounted(() => {
               <template #title>打印清单</template>
               <div
                 v-for="item in quotation.items"
-                :key="item.modelId"
+                :key="materialPriceKey(item.modelId, item.materialId)"
                 class="summary-line"
               >
                 <div>
                   <strong
-                    >{{ names[item.modelId] || `模型 #${item.modelId}` }} ×
-                    {{ item.quantity }}</strong
+                    >{{
+                      models.find((m) => m.id === item.modelId)?.filename ||
+                      names[item.modelId] ||
+                      `模型 #${item.modelId}`
+                    }}
+                    × {{ item.quantity }}</strong
                   >
                   <p>
                     {{ materials.find((m) => m.id === item.materialId)?.name }}
+                    {{ materials.find((m) => m.id === item.materialId)?.color }}
                     · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
                   </p>
                 </div>
@@ -1029,7 +1194,7 @@ onUnmounted(() => {
                 v-if="step === 1"
                 size="small"
                 data-testid="l3dp-h5-quote-back"
-                @click="step = 0"
+                @click="backToStep(0)"
               >
                 <template #icon><ArrowLeftOutlined /></template>返回上传
               </Button>
@@ -1038,7 +1203,7 @@ onUnmounted(() => {
                 size="small"
                 :disabled="uncertain || submitting"
                 data-testid="l3dp-h5-quote-back"
-                @click="step = 1"
+                @click="backToStep(1)"
                 >返回修改</Button
               >
             </Flex>

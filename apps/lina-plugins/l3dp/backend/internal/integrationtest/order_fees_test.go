@@ -81,3 +81,78 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		}
 	})
 }
+
+// TestPlaceOneModelWithMultipleMaterials preserves distinct printing lines under one commercial order and one source quota.
+func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		var (
+			policy = &feePolicy{policy: pricing.Policy{Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
+			inputs = []modeling.QuoteItemInput{
+				{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}},
+				{ModelID: f.models[0], MaterialID: f.materials[1], Quantity: 3, PostProcessCodes: []string{"polish"}},
+			}
+		)
+		_, err := dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[0]}).Data(do.Model{SizeBytes: modeling.MaxUploadBytes, BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
+		requireNoError(t, err)
+		_, err = dao.Material.Ctx(f.ctx).Where(do.Material{Id: f.materials[0]}).Data(do.Material{Name: "PLA", ProcessCode: "FDM"}).Update()
+		requireNoError(t, err)
+		_, err = dao.Material.Ctx(f.ctx).Where(do.Material{Id: f.materials[1]}).Data(do.Material{Name: "Resin", ProcessCode: "SLA", DensityGCm3: "2", PricePerGramFen: "2000"}).Update()
+		requireNoError(t, err)
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
+		requireNoError(t, err)
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), ordering.Config{})
+		requireNoError(t, err)
+		quote, err := models.Quote(f.ctx, inputs, true)
+		requireNoError(t, err)
+		if quote.SourceSizeBytes != modeling.MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 14150 || quote.ShippingAmountFen != 50 || quote.RushAmountFen != 100 || quote.TotalAmountFen != 14300 {
+			t.Fatalf("one model's materials multiplied source bytes or whole-order fees: %+v", quote)
+		}
+		input := ordering.PlaceInput{AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "one-model-multiple-materials"}
+		for i, line := range quote.Items {
+			input.Items = append(input.Items, ordering.ConfirmedItem{ModelID: line.ModelID, MaterialID: line.MaterialID, Quantity: line.Quantity, UnitAmountFen: line.UnitAmountFen, GoodsAmountFen: line.GoodsAmountFen, PostProcessCodes: inputs[i].PostProcessCodes})
+		}
+		placed, err := orders.Place(f.ctx, input)
+		requireNoError(t, err)
+		replayed, err := orders.Place(f.ctx, input)
+		requireNoError(t, err)
+		if replayed.ID != placed.ID {
+			t.Fatal("replaying the multi-material order allocated another order")
+		}
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 1)
+		assertRows(t, dao.OrderItem.Ctx(f.ctx).Where(do.OrderItem{OrderId: placed.ID, ModelId: f.models[0]}), 2)
+		for _, view := range []ordering.View{ordering.Customer, ordering.Merchant, ordering.Platform} {
+			detail, err := orders.Get(f.ctx, placed.ID, view)
+			requireNoError(t, err)
+			if len(detail.Items) != 2 || detail.Items[0].ID == detail.Items[1].ID || detail.Order.ItemCount != 2 || detail.Order.Quantity != 5 || detail.Order.EstimatedWeightG != "8.000000" || detail.Order.GoodsAmountFen != 14150 || detail.Order.TotalAmountFen != 14300 {
+				t.Fatalf("%s detail lost independent material lines or production totals: %+v", view, detail)
+			}
+			for i, line := range detail.Items {
+				want := quote.Items[i]
+				if line.ModelID != want.ModelID || line.MaterialID != want.MaterialID || line.Quantity != want.Quantity || line.UnitAmountFen != want.UnitAmountFen || line.GoodsAmountFen != want.GoodsAmountFen {
+					t.Fatalf("%s line %d replaced a material's price or quantity: %+v", view, i, line)
+				}
+				var material struct {
+					ID          int64  `json:"id"`
+					ProcessCode string `json:"processCode"`
+				}
+				requireNoError(t, json.Unmarshal(line.Material, &material))
+				if material.ID != inputs[i].MaterialID || material.ProcessCode != []string{"FDM", "SLA"}[i] || !json.Valid(line.PrintSpec) {
+					t.Fatalf("%s line %d lost immutable material/process/model evidence: %+v", view, i, line)
+				}
+			}
+		}
+		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
+		requireNoError(t, err)
+		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), ordering.Config{})
+		requireNoError(t, err)
+		_, err = otherModels.Quote(f.ctx, inputs, true)
+		requireCode(t, err, domain.CodeNotFound)
+		_, err = otherOrders.Get(f.ctx, placed.ID, ordering.Customer)
+		requireCode(t, err, domain.CodeNotFound)
+		input.AddressID = f.otherAddressID
+		input.IdempotencyKey = "foreign-multi-material-model"
+		_, err = otherOrders.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeNotFound)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.other.customer}), 0)
+	})
+}
