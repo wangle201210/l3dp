@@ -169,7 +169,85 @@ async function refresh() {
 type Options = Omit<RequestInit, "body"> & {
   body?: unknown;
   responseReturn?: "response";
+  onUploadProgress?: (percent: number) => void;
 };
+// Fetch has no upload progress events. Use the browser transport only for opted-in multipart uploads,
+// then return a Response so authentication, refresh and business errors keep one shared path.
+function uploadResponse(
+  url: string,
+  options: Options,
+  headers: Headers,
+  onProgress: (percent: number) => void,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const signal = options.signal;
+    const abort = () => xhr.abort();
+    const cleanup = () => signal?.removeEventListener("abort", abort);
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    xhr.open(options.method || "POST", url, true);
+    xhr.responseType = "arraybuffer";
+    xhr.withCredentials = options.credentials === "include";
+    headers.forEach((value, name) => xhr.setRequestHeader(name, value));
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0)
+        onProgress(
+          Math.max(
+            0,
+            Math.min(99, Math.floor((event.loaded / event.total) * 100)),
+          ),
+        );
+    };
+    xhr.onload = () => {
+      cleanup();
+      try {
+        const responseHeaders = new Headers();
+        for (const line of xhr
+          .getAllResponseHeaders()
+          .trim()
+          .split(/[\r\n]+/)) {
+          const separator = line.indexOf(":");
+          if (separator > 0)
+            responseHeaders.append(
+              line.slice(0, separator),
+              line.slice(separator + 1).trim(),
+            );
+        }
+        resolve(
+          new Response(
+            [204, 205, 304].includes(xhr.status) ? null : xhr.response,
+            {
+              status: xhr.status,
+              statusText: xhr.statusText,
+              headers: responseHeaders,
+            },
+          ),
+        );
+      } catch (error) {
+        reject(error);
+      }
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new TypeError("Upload network error"));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      onProgress(0);
+      xhr.send(options.body as FormData);
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
 export async function request<T>(
   url: string,
   options: Options = {},
@@ -177,7 +255,7 @@ export async function request<T>(
   retry = true,
 ): Promise<T> {
   const original = session.value;
-  const { responseReturn, ...fetchOptions } = options;
+  const { responseReturn, onUploadProgress, ...fetchOptions } = options;
   const headers = new Headers(options.headers);
   if (!headers.has("Accept-Language")) headers.set("Accept-Language", "zh-CN");
   if (auth && original)
@@ -187,16 +265,19 @@ export async function request<T>(
     headers.set("Content-Type", "application/json");
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...fetchOptions,
-      headers,
-      body:
-        options.body === undefined
-          ? undefined
-          : multipart
-            ? (options.body as FormData)
-            : JSON.stringify(options.body),
-    });
+    response =
+      multipart && onUploadProgress
+        ? await uploadResponse(url, options, headers, onUploadProgress)
+        : await fetch(url, {
+            ...fetchOptions,
+            headers,
+            body:
+              options.body === undefined
+                ? undefined
+                : multipart
+                  ? (options.body as FormData)
+                  : JSON.stringify(options.body),
+          });
   } catch {
     throw new RequestError(
       "网络连接中断，请稍后重试；订单与付款结果请以查询为准。",

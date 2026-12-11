@@ -90,6 +90,7 @@ function createClient(
     storage = new Map([[sessionKey, JSON.stringify(originalSession)]]),
     userAgent = "H5 client test",
     storageBlocked = false,
+    xhr,
   } = {},
 ) {
   const pageStorage = new Map();
@@ -142,6 +143,8 @@ function createClient(
       URL,
       URLSearchParams,
       AbortController,
+      DOMException,
+      XMLHttpRequest: xhr,
       setTimeout,
       clearTimeout,
       crypto,
@@ -162,6 +165,281 @@ function response(data, status = 200, extra = {}) {
     { status, headers: { "Content-Type": "application/json" } },
   );
 }
+
+// Drive browser transport events directly; each test owns its pending requests and payloads.
+function uploadTransport() {
+  const requests = [];
+  class UploadRequest {
+    headers = new Headers();
+    upload = {};
+    open(method, url, async) {
+      Object.assign(this, { method, url, async });
+    }
+    setRequestHeader(name, value) {
+      this.headers.set(name, value);
+    }
+    send(body) {
+      this.body = body;
+      requests.push(this);
+    }
+    abort() {
+      this.aborted = true;
+      this.onabort?.();
+    }
+    getAllResponseHeaders() {
+      return "content-type: application/json\r\nx-upload-receipt: saved\r\n";
+    }
+    respond(body, status = 200) {
+      this.status = status;
+      this.statusText = status === 200 ? "OK" : "Rejected";
+      this.response = new TextEncoder().encode(
+        typeof body === "string" ? body : JSON.stringify(body),
+      ).buffer;
+      this.onload();
+    }
+    progress(loaded, total, lengthComputable = true) {
+      this.upload.onprogress({ loaded, total, lengthComputable });
+    }
+  }
+  return { requests, xhr: UploadRequest };
+}
+
+function uploadBody() {
+  const body = new FormData();
+  body.append("file", new Blob(["model-data"]), "model.stl");
+  return body;
+}
+
+test("multipart upload reports real byte progress, waits below 100 until accepted and reuses request envelopes", async () => {
+  const transport = uploadTransport(),
+    progress = [];
+  const { client } = createClient(
+    () => {
+      throw new Error("progress upload must use its native browser transport");
+    },
+    { xhr: transport.xhr },
+  );
+  const body = uploadBody();
+  const pending = client.api("customer/files", {
+    method: "POST",
+    body,
+    onUploadProgress: (percent) => progress.push(percent),
+  });
+  const xhr = transport.requests[0];
+  assert.equal(xhr.method, "POST");
+  assert.equal(xhr.url, "/x/l3dp/api/v1/customer/files");
+  assert.equal(xhr.body, body);
+  assert.equal(xhr.headers.get("Authorization"), "Bearer original");
+  assert.equal(xhr.headers.get("Accept-Language"), "zh-CN");
+  assert.equal(
+    xhr.headers.has("Content-Type"),
+    false,
+    "browser owns multipart boundary",
+  );
+  xhr.progress(250, 1000);
+  xhr.progress(1000, 1000);
+  xhr.progress(1, 0, false);
+  assert.deepEqual(progress, [0, 25, 99]);
+  xhr.respond({ code: 0, data: { fileId: "saved-file" } });
+  assert.equal((await pending).fileId, "saved-file");
+  assert.deepEqual(
+    progress,
+    [0, 25, 99],
+    "sending bytes alone must not claim accepted completion",
+  );
+});
+
+test("upload 401 shares host refresh and retries the same payload once with renewed headers", async () => {
+  const transport = uploadTransport(),
+    progress = [],
+    calls = [];
+  const { client } = createClient(
+    async (url) => {
+      calls.push(url);
+      assert.equal(url, "/api/v1/auth/refresh");
+      return response({
+        accessToken: "upload-renewed",
+        refreshToken: "upload-refresh",
+      });
+    },
+    { xhr: transport.xhr },
+  );
+  const body = uploadBody();
+  const pending = client.api("customer/files", {
+    method: "POST",
+    body,
+    onUploadProgress: (percent) => progress.push(percent),
+  });
+  transport.requests[0].progress(700, 1000);
+  transport.requests[0].respond("Expired host login", 401);
+  for (let i = 0; i < 15; i++) await Promise.resolve();
+  assert.equal(transport.requests.length, 2);
+  assert.equal(transport.requests[1].body, body);
+  assert.equal(
+    transport.requests[1].headers.get("Authorization"),
+    "Bearer upload-renewed",
+  );
+  transport.requests[1].progress(400, 1000);
+  transport.requests[1].respond({ code: 0, data: { fileId: "renewed-file" } });
+  assert.equal((await pending).fileId, "renewed-file");
+  assert.deepEqual(calls, ["/api/v1/auth/refresh"]);
+  assert.deepEqual(progress, [0, 70, 0, 40]);
+});
+
+test("upload failures keep the existing Chinese business and network error classifications", async (t) => {
+  for (const kind of ["business", "network", "truncated"]) {
+    await t.test(kind, async () => {
+      const transport = uploadTransport();
+      const { client } = createClient(
+        () => {
+          throw new Error("no fetch expected");
+        },
+        { xhr: transport.xhr },
+      );
+      const pending = client.api("customer/files", {
+        method: "POST",
+        body: uploadBody(),
+        onUploadProgress() {},
+      });
+      const rejected = assert.rejects(pending, (error) => {
+        assert.equal(error.status, kind === "business" ? 200 : 0);
+        if (kind === "business") {
+          assert.equal(error.errorCode, "L3DP_INVALID");
+          assert.match(error.message, /提交内容有误/);
+        } else
+          assert.match(
+            error.message,
+            kind === "network" ? /网络连接中断/ : /响应未完整收到/,
+          );
+        return true;
+      });
+      if (kind === "business")
+        transport.requests[0].respond({ code: 51, errorCode: "L3DP_INVALID" });
+      else if (kind === "network") transport.requests[0].onerror();
+      else transport.requests[0].respond("{incomplete-json");
+      await rejected;
+      assert.equal(client.session.value.accessToken, "original");
+    });
+  }
+});
+
+test("uploads abort promptly and detach AbortSignal listeners after every terminal event", async (t) => {
+  for (const event of ["success", "failure", "abort", "already-aborted"]) {
+    await t.test(event, async () => {
+      const transport = uploadTransport(),
+        controller = new AbortController(),
+        listeners = new Set();
+      const add = controller.signal.addEventListener.bind(controller.signal),
+        remove = controller.signal.removeEventListener.bind(controller.signal);
+      controller.signal.addEventListener = (type, listener, options) => {
+        listeners.add(listener);
+        add(type, listener, options);
+      };
+      controller.signal.removeEventListener = (type, listener) => {
+        listeners.delete(listener);
+        remove(type, listener);
+      };
+      const { client } = createClient(
+        () => {
+          throw new Error("no fetch expected");
+        },
+        { xhr: transport.xhr },
+      );
+      if (event === "already-aborted") controller.abort();
+      const pending = client.api("customer/files", {
+        method: "POST",
+        body: uploadBody(),
+        signal: controller.signal,
+        onUploadProgress() {},
+      });
+      const completed =
+        event === "success"
+          ? pending
+          : assert.rejects(pending, (error) => error.status === 0);
+      if (event === "success")
+        transport.requests[0].respond({ code: 0, data: { fileId: "saved" } });
+      else if (event === "failure") transport.requests[0].onerror();
+      else if (event === "abort") controller.abort();
+      await completed;
+      assert.equal(listeners.size, 0);
+      if (event === "abort") assert.equal(transport.requests[0].aborted, true);
+      if (event === "already-aborted")
+        assert.equal(transport.requests.length, 0);
+    });
+  }
+});
+
+test("a late upload 401 never repeats the old user's file under another login", async () => {
+  const transport = uploadTransport();
+  const { client } = createClient(
+    () => {
+      throw new Error("no cross-account refresh expected");
+    },
+    { xhr: transport.xhr },
+  );
+  const pending = client.api("customer/files", {
+    method: "POST",
+    body: uploadBody(),
+    onUploadProgress() {},
+  });
+  client.saveSession({
+    accessToken: "other-account",
+    refreshToken: "other-account-refresh",
+  });
+  const rejected = assert.rejects(pending, (error) =>
+    /登录状态已变化/.test(error.message),
+  );
+  transport.requests[0].respond("Old session expired", 401);
+  await rejected;
+  assert.equal(transport.requests.length, 1);
+  assert.equal(client.session.value.accessToken, "other-account");
+});
+
+test("canceling an expired upload while refresh is pending prevents retransmission", async () => {
+  const transport = uploadTransport(),
+    controller = new AbortController(),
+    refreshing = deferred();
+  const { client } = createClient(() => refreshing.promise, {
+    xhr: transport.xhr,
+  });
+  const pending = client.api("customer/files", {
+    method: "POST",
+    body: uploadBody(),
+    signal: controller.signal,
+    onUploadProgress() {},
+  });
+  const rejected = assert.rejects(pending, (error) => error.status === 0);
+  transport.requests[0].respond("Expired", 401);
+  controller.abort();
+  refreshing.resolve(
+    response({ accessToken: "renewed", refreshToken: "renewed-refresh" }),
+  );
+  await rejected;
+  assert.equal(transport.requests.length, 1);
+});
+
+test("ordinary JSON and uploads without progress keep fetch and never pass the progress callback to it", async () => {
+  const calls = [];
+  const { client } = createClient(async (_url, options) => {
+    calls.push(options);
+    assert.equal(options.onUploadProgress, undefined);
+    return response({ accepted: true });
+  });
+  await client.request("/ordinary-json", {
+    method: "POST",
+    body: { value: 1 },
+    onUploadProgress() {
+      throw new Error("JSON has no upload progress");
+    },
+  });
+  const multipart = uploadBody();
+  await client.request("/ordinary-multipart", {
+    method: "POST",
+    body: multipart,
+  });
+  assert.equal(calls[0].body, '{"value":1}');
+  assert.equal(calls[1].body, multipart);
+});
 
 function deferred() {
   let resolve, reject;

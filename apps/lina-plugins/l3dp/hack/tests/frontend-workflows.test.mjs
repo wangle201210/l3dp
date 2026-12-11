@@ -39,7 +39,8 @@ function component(path, names, dependencies = {}) {
     grids = [],
     forms = [],
     events = [],
-    notices = [];
+    notices = [],
+    unmounted = [];
   let values = {},
     latest = {};
   const formApi = {
@@ -122,7 +123,7 @@ function component(path, names, dependencies = {}) {
       }),
       onMounted() {},
       onActivated() {},
-      onUnmounted() {},
+      onUnmounted: (callback) => unmounted.push(callback),
       onBeforeUnmount() {},
       onDeactivated() {},
       nextTick: async () => {},
@@ -213,6 +214,7 @@ function component(path, names, dependencies = {}) {
     forms,
     events,
     notices,
+    unmounted,
     setValues: (next) => {
       values = next;
     },
@@ -306,6 +308,154 @@ test("upload limits distinguish one 100MiB source from a 500MiB order and preser
   fixture.bindings.selected.value.push(6);
   await fixture.bindings.next();
   assert.match(fixture.bindings.error.value, /每单.*500MiB/);
+});
+
+test("upload progress follows transport bytes then shows registration until the model is recorded", async (t) => {
+  const fileRequest = deferred(),
+    modelRequest = deferred(),
+    calls = [];
+  const model = { id: 11, status: "ready", extension: "stl", sizeBytes: 1024 };
+  const fixture = component(
+    "client/views/Quote.vue",
+    ["upload", "uploading", "uploadPercent", "uploadName", "selected"],
+    {
+      "../client": {
+        key: () => "upload-progress",
+        errorText: (error) => error.message,
+        api: async (url, options) => {
+          calls.push({ url, options });
+          if (url === "customer/files") return fileRequest.promise;
+          if (url === "customer/models") return modelRequest.promise;
+          return { items: [model] };
+        },
+      },
+    },
+  );
+  t.after(() => fixture.unmounted.forEach((callback) => callback()));
+  const pending = fixture.bindings.upload({ name: "model.stl", size: 1024 });
+  assert.equal(fixture.bindings.uploading.value, true);
+  assert.equal(fixture.bindings.uploadPercent.value, 0);
+  assert.equal(fixture.bindings.uploadName.value, "model.stl");
+  calls[0].options.onUploadProgress(25);
+  assert.equal(fixture.bindings.uploadPercent.value, 25);
+  calls[0].options.onUploadProgress(99);
+  assert.equal(fixture.bindings.uploadPercent.value, 99);
+  fileRequest.resolve({ fileId: "private-source" });
+  await settle();
+  assert.equal(fixture.bindings.uploadPercent.value, 100);
+  assert.equal(
+    fixture.bindings.uploading.value,
+    true,
+    "registration must still be pending",
+  );
+  modelRequest.resolve(model);
+  await pending;
+  assert.equal(fixture.bindings.uploading.value, false);
+  assert.deepEqual([...fixture.bindings.selected.value], [11]);
+  assert.match(fixture.notices[0], /模型已就绪/);
+});
+
+test("an already failed model or one failing between registration and reload is never auto-selected", async (t) => {
+  for (const initialStatus of ["pending", "failed"]) {
+    const model = {
+      id: 11,
+      status: "failed",
+      extension: "stl",
+      sizeBytes: 1024,
+    };
+    const fixture = component(
+      "client/views/Quote.vue",
+      ["upload", "selected", "uploading"],
+      {
+        "../client": {
+          key: () => "failed-upload",
+          errorText: (error) => error.message,
+          api: async (url) =>
+            url === "customer/files"
+              ? { fileId: "private-source" }
+              : url === "customer/models"
+                ? { ...model, status: initialStatus }
+                : { items: [model] },
+        },
+      },
+    );
+    t.after(() => fixture.unmounted.forEach((callback) => callback()));
+    await fixture.bindings.upload({ name: "invalid.stl", size: 1024 });
+    assert.equal(fixture.bindings.selected.value.length, 0);
+    assert.equal(fixture.bindings.uploading.value, false);
+    assert.match(fixture.notices[0], /解析失败/);
+  }
+});
+
+test("refreshing models deselects only failed files and never re-selects a retried model automatically", async () => {
+  const files = [
+    { id: 1, status: "failed" },
+    { id: 2, status: "ready" },
+    { id: 3, status: "pending" },
+  ];
+  const fixture = component(
+    "client/views/Quote.vue",
+    ["loadModels", "models", "selected"],
+    {
+      "../client": {
+        key: () => "failed-refresh",
+        api: async () => ({ items: files }),
+      },
+    },
+  );
+  fixture.bindings.selected.value = [1, 2, 3];
+  await fixture.bindings.loadModels();
+  assert.deepEqual([...fixture.bindings.selected.value], [2, 3]);
+  files[0].status = "ready";
+  const selection = fixture.bindings.selected.value;
+  await fixture.bindings.loadModels();
+  assert.equal(
+    fixture.bindings.selected.value,
+    selection,
+    "unchanged refresh must not invalidate current choices",
+  );
+  assert.deepEqual([...selection], [2, 3]);
+});
+
+test("failed upload resets busy state; leaving the page aborts and ignores late upload progress or success", async (t) => {
+  let first = true;
+  const later = deferred(),
+    calls = [];
+  const fixture = component(
+    "client/views/Quote.vue",
+    ["upload", "uploading", "uploadPercent", "error", "selected"],
+    {
+      "../client": {
+        key: () => "interrupted-upload",
+        errorText: (error) => error.message,
+        api: async (url, options) => {
+          calls.push({ url, options });
+          if (first) {
+            first = false;
+            throw new Error("upload interrupted");
+          }
+          return later.promise;
+        },
+      },
+    },
+  );
+  t.after(() => fixture.unmounted.forEach((callback) => callback()));
+  await fixture.bindings.upload({ name: "retry.stl", size: 1024 });
+  assert.equal(fixture.bindings.uploading.value, false);
+  assert.match(fixture.bindings.error.value, /interrupted/);
+  const pending = fixture.bindings.upload({ name: "retry.stl", size: 1024 });
+  assert.equal(fixture.bindings.uploadPercent.value, 0);
+  const upload = calls[1];
+  upload.options.onUploadProgress(20);
+  fixture.unmounted.forEach((callback) => callback());
+  assert.equal(upload.options.signal.aborted, true);
+  upload.options.onUploadProgress(80);
+  assert.equal(fixture.bindings.uploadPercent.value, 20);
+  later.resolve({ fileId: "private-source" });
+  await pending;
+  assert.equal(calls.length, 2, "an abandoned upload cannot register a model");
+  assert.equal(fixture.bindings.selected.value.length, 0);
+  assert.equal(fixture.notices.length, 0);
 });
 
 test("first order opening works before lazy child modal APIs expose close", async () => {

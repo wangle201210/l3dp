@@ -21,6 +21,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Progress,
   Radio,
   Row,
   Drawer,
@@ -84,6 +85,9 @@ const step = ref(0),
   submitting = ref(false),
   error = ref("");
 const quoteRoot = ref<HTMLElement>();
+const uploadPercent = ref(0),
+  uploadName = ref("");
+let uploadController: AbortController | undefined;
 const models = ref<Model[]>([]),
   materials = ref<Material[]>([]),
   addresses = ref<Address[]>([]),
@@ -393,6 +397,13 @@ async function loadModels() {
   const result = await api<Page<Model>>("customer/models?page=1&pageSize=100");
   if (!alive) return;
   models.value = result.items || [];
+  const failedIds = new Set(
+    models.value
+      .filter((model) => model.status === "failed")
+      .map((model) => model.id),
+  );
+  if (selected.value.some((id) => failedIds.has(id)))
+    selected.value = selected.value.filter((id) => !failedIds.has(id));
   for (const m of models.value)
     if (!selections[m.id])
       selections[m.id] = [
@@ -441,35 +452,55 @@ async function upload(file: File) {
     return false;
   }
   uploading.value = true;
+  uploadPercent.value = 0;
+  uploadName.value = file.name;
+  const controller = new AbortController();
+  uploadController = controller;
   try {
     const form = new FormData();
     form.append("file", file);
     const uploaded = await api<{ fileId: string }>("customer/files", {
       method: "POST",
       body: form,
+      signal: controller.signal,
+      onUploadProgress: (percent) => {
+        if (alive && !controller.signal.aborted) uploadPercent.value = percent;
+      },
     });
+    if (!alive || controller.signal.aborted) return false;
+    uploadPercent.value = 100;
     const model = await api<Model>("customer/models", {
       method: "POST",
       body: { fileId: uploaded.fileId },
+      signal: controller.signal,
     });
+    if (!alive || controller.signal.aborted) return false;
     names[model.id] = file.name;
     await loadModels();
-    if (!selected.value.includes(model.id)) {
+    if (!alive || controller.signal.aborted) return false;
+    const latest = models.value.find((item) => item.id === model.id) || model;
+    if (latest.status !== "failed" && !selected.value.includes(model.id)) {
       if (bytes.value + model.sizeBytes > orderSourceLimit)
         error.value = "模型已上传；当前订单已选文件超过500MiB，请调整选择。";
       else selected.value.push(model.id);
     }
     polls = 0;
     schedulePoll();
-    message.success(
-      model.status === "ready"
-        ? "模型已就绪，可预览或选择打印参数"
-        : "模型已上传，正在解析",
-    );
+    if (latest.status === "failed")
+      message.warning("模型解析失败，请查看原因后重新上传");
+    else
+      message.success(
+        latest.status === "ready"
+          ? "模型已就绪，可预览或选择打印参数"
+          : "模型已上传，正在解析",
+      );
   } catch (e) {
-    error.value = errorText(e);
+    if (alive && !controller.signal.aborted) error.value = errorText(e);
   } finally {
-    uploading.value = false;
+    if (uploadController === controller) {
+      uploadController = undefined;
+      uploading.value = false;
+    }
   }
   return false;
 }
@@ -672,6 +703,7 @@ onMounted(async () => {
 });
 onUnmounted(() => {
   alive = false;
+  uploadController?.abort();
   clearTimeout(timer);
   stopMaterialPrices();
 });
@@ -751,6 +783,27 @@ onUnmounted(() => {
               </Space>
             </p>
           </Upload.Dragger>
+          <div
+            v-if="uploading"
+            class="card-section"
+            role="status"
+            aria-live="polite"
+            data-testid="l3dp-h5-upload-progress"
+          >
+            <Flex vertical gap="small">
+              <Typography.Text :ellipsis="true">
+                {{
+                  uploadPercent < 100
+                    ? `正在上传：${uploadName}`
+                    : "文件已上传，正在登记模型"
+                }}
+              </Typography.Text>
+              <Progress :percent="uploadPercent" status="active" />
+              <Typography.Text type="secondary">
+                文件上传后自动解析，解析完成后可选择材料
+              </Typography.Text>
+            </Flex>
+          </div>
           <Card size="small" class="card-section">
             <template #title>我的模型</template>
             <template #extra>
