@@ -18,7 +18,7 @@ import (
 )
 
 // sdkRevision pins the geometry semantics that callers preserve with their immutable pricing snapshots.
-const sdkRevision = "9f02aba0806bf8095ea55ecc27432ae0a8a20efc"
+const sdkRevision = "b3fbc454819312911e8ded8b19b41ab78e8552c4"
 
 // maxSourceBytes mirrors the confirmed 100 MiB single-file upload ceiling; the separate 500 MiB order budget stays host-owned.
 const maxSourceBytes int64 = 100 * 1024 * 1024
