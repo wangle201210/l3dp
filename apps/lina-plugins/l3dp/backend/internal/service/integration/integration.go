@@ -35,7 +35,7 @@ const (
 	ChannelAliWap   PaymentChannel = protocol.ChannelAliWap
 )
 
-// PaymentRequest defines persisted merchant payment request.
+// PaymentRequest carries the prepared request and ledger facts for a single submission. Never log or persist it.
 type PaymentRequest = protocol.PaymentRequest
 
 // PaymentCreated defines verified gateway reference, safe client URLs and initial financial state.
@@ -78,8 +78,9 @@ const (
 type Service interface {
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
-	// PreparePayment validates local payment configuration and obtains the shared app token without creating any gateway order.
-	PreparePayment(context.Context) error
+	// PreparePayment validates configuration and returns a request authenticated for this client.
+	// On failure callers must not reserve a number. Fill in ledger facts and submit once via CreatePayment.
+	PreparePayment(context.Context) (PaymentRequest, error)
 	// CreatePayment signs an ordinary-merchant WX_NATIVE or ALI_WAP transaction and verifies the response before returning invocation data.
 	CreatePayment(context.Context, PaymentRequest) (PaymentCreated, error)
 	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state; NotFound is reserved for the canonical scoped provider absence response.

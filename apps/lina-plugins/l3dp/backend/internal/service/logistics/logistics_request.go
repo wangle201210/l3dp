@@ -286,7 +286,11 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 		return nil
 	}
 	if result.State == string(domain.Failed) {
-		if row.TrackingNo != "" || row.Status == string(domain.Ordered) {
+		assigned, err := hasWaybillEvidence(ctx, row)
+		if err != nil {
+			return err
+		}
+		if assigned {
 			return domain.Conflict()
 		}
 		result.State = string(domain.Cancelled)

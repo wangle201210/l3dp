@@ -185,7 +185,9 @@ export class MerchantFixture {
         expect(path.relative(root, directory)).toBe(
           path.join("shops", String(this.shopId)),
         );
-        await rm(path.join(directory, "qrcode.png"), { force: true });
+        await rm(path.join(directory, `qrcode-${this.qrFileId}.png`), {
+          force: true,
+        });
         await rmdir(directory);
       });
     }

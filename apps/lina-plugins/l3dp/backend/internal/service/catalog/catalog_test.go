@@ -54,9 +54,17 @@ func (s testAuthorization) BatchHasPermissions(ctx context.Context, keys []authz
 }
 
 // testUsers implements only the host-visible-user check consumed by this component.
-type testUsers struct{ usercap.Service }
+type testUsers struct {
+	usercap.Service
+	unavailable bool
+}
 
-func (testUsers) EnsureVisible(context.Context, []usercap.UserID) error { return nil }
+func (u testUsers) EnsureVisible(context.Context, []usercap.UserID) error {
+	if u.unavailable {
+		return domain.Denied()
+	}
+	return nil
+}
 
 // BatchGet leaves missing host profiles opaque for catalog enrichment fixtures.
 func (testUsers) BatchGet(context.Context, []usercap.UserID) (*capmodel.BatchResult[*usercap.UserInfo, usercap.UserID], error) {
@@ -207,8 +215,23 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err = svc.DeleteShop(ctx, s1); !bizerr.Is(err, codeShopActiveMembers) {
 				t.Fatalf("deleted a shop with an active member: %v", err)
 			}
-			if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: "410002", Status: string(domain.Disabled)}); err != nil {
+			// A deleted host user cannot be looked up. Only the existing, exact membership can be revoked.
+			afterDeletion, err := New(actor, testUsers{unavailable: true}, testFiles{})
+			if err != nil {
 				t.Fatal(err)
+			}
+			revoke := MemberInput{HostUserID: "410002", Status: string(domain.Disabled)}
+			if err = afterDeletion.SetMember(ctx, s1, revoke); err != nil {
+				t.Fatal("host deletion prevented membership revocation", err)
+			}
+			if err = afterDeletion.SetMember(ctx, s1, MemberInput{HostUserID: revoke.HostUserID, Status: string(domain.Active)}); !bizerr.Is(err, domain.CodeDenied) {
+				t.Fatal("reactivated an invisible host user", err)
+			}
+			if err = afterDeletion.SetMember(ctx, s2, revoke); !bizerr.Is(err, domain.CodeNotFound) {
+				t.Fatal("cross-shop revocation did not hide unrelated membership", err)
+			}
+			if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: "410007", Status: string(domain.Disabled)}); !bizerr.Is(err, domain.CodeNotFound) {
+				t.Fatal("created a nonexistent membership on revocation", err)
 			}
 			if err = svc.DeleteShop(ctx, s1); err != nil {
 				t.Fatal(err)

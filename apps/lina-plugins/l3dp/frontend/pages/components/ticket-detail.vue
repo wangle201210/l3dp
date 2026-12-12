@@ -338,8 +338,7 @@ async function saveState() {
     message.success("工单处理已更新");
     emit("reload");
   } catch (error) {
-    const code = (error as { response?: { data?: { errorCode?: string } } })
-      ?.response?.data?.errorCode;
+    const code = (error as { errorCode?: string })?.errorCode;
     if (current(id, generation) && code === "L3DP_CONFLICT")
       staleDraft.value = true;
     else throw error;

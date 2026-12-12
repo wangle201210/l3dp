@@ -116,6 +116,59 @@ func (r *gatewayRemote) ClosePayment(_ context.Context, number string) error {
 	return r.closeErr
 }
 
+// TestPaymentLookupsPreserveExpirySchedule interleaves customer requests and
+// waiting callbacks with both the first close and a failed close's retry.
+func TestPaymentLookupsPreserveExpirySchedule(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order, err := f.orders.Place(f.ctx, f.selection("expiry-lookups"))
+		requireNoError(t, err)
+		isolateRecoveryQueues(t, f, order.ID, 0)
+		remote := &gatewayRemote{}
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		p, err := svc.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		past := time.Now().UTC().Add(-time.Minute)
+		due := func() {
+			t.Helper()
+			_, err := dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{NextActionAt: &past}).Update()
+			requireNoError(t, err)
+		}
+		waiting := func() {
+			t.Helper()
+			_, err := svc.Get(f.ctx, p.Number)
+			requireNoError(t, err)
+			requireNoError(t, svc.ApplyPayment(f.ctx, remote.payments[p.Number]))
+		}
+		soon := time.Now().UTC().Add(30 * time.Second).Truncate(time.Second)
+		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: order.ID}).Data(do.Order{PaymentExpiresAt: &soon}).Update()
+		requireNoError(t, err)
+		due()
+		requireNoError(t, svc.ProcessPending(f.ctx, 10))
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID, AttemptCount: 1, NextActionAt: &soon}), 1)
+		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: order.ID}).Data(do.Order{PaymentExpiresAt: &past}).Update()
+		requireNoError(t, err)
+		due()
+		waiting()
+		remote.closeErr = domain.Unavailable(nil)
+		requireCode(t, svc.ProcessExpired(f.ctx, 10), domain.CodeUnavailable)
+		remote.closeErr = nil
+		waiting()
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID, AttemptCount: 2}).
+			WhereGT("next_action_at", time.Now().UTC().Add(4*time.Minute)), 1)
+		requireNoError(t, svc.ProcessExpired(f.ctx, 10))
+		if f.order(t, order.ID).Status != string(domain.PendingPayment) {
+			t.Fatal("a waiting receipt bypassed the failed-close backoff")
+		}
+		due()
+		waiting()
+		requireNoError(t, svc.ProcessExpired(f.ctx, 10))
+		if f.order(t, order.ID).Status != string(domain.Expired) || remote.payments[p.Number].State != string(domain.Closed) {
+			t.Fatal("a waiting receipt postponed the overdue order's verified closure")
+		}
+	})
+}
+
 func (r *gatewayRemote) Refund(_ context.Context, in integration.RefundRequest) (integration.RefundResult, error) {
 	r.refundCreates = append(r.refundCreates, in)
 	if r.refund.Number == "" {

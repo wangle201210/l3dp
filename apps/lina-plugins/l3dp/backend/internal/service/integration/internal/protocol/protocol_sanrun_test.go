@@ -152,7 +152,12 @@ func TestSanrunPaymentProtocol(t *testing.T) {
 					writeJSON(t, w, map[string]any{"order": orderWire("PAY0001", "success")})
 				}
 			})
-			created, err := client.CreatePayment(t.Context(), PaymentRequest{Number: "PAY0001", Channel: channel, AmountFen: 1234, Description: "模型打印"})
+			request, err := client.PreparePayment(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Number, request.Channel, request.AmountFen, request.Description = "PAY0001", channel, 1234, "模型打印"
+			created, err := client.CreatePayment(t.Context(), request)
 			if err != nil || created.Result == nil || created.Result.State != "waiting" || created.PrepayID != "P-gateway" || created.Sandbox {
 				t.Fatalf("create %+v %v", created, err)
 			}
@@ -339,7 +344,7 @@ func TestSanrun401BoundAndExactGETURI(t *testing.T) {
 				}
 				writeJSON(t, w, map[string]any{"ok": true})
 			})
-			err := c.sanrunRequest(t.Context(), http.MethodGet, "/api/pay/v1/orders/PAY0001?first=a%2Bb&next=2", nil, nil)
+			err := c.sanrunRequest(t.Context(), http.MethodGet, "/api/pay/v1/orders/PAY0001?first=a%2Bb&next=2", nil, nil, nil)
 			if reject && (err == nil || calls != 2 || tokens != 2) {
 				t.Fatalf("unbounded401: %v calls=%d tokens=%d", err, calls, tokens)
 			}

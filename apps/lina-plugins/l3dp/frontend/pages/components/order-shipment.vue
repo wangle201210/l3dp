@@ -101,7 +101,7 @@ async function act(action: "retry" | "cancel" | "handover") {
     );
   } catch (error) {
     // A rejected cancellation may have recorded a conflicting waybill or a verified pickup.
-    if (action === "cancel") await load();
+    if (action === "cancel") await saved();
     throw error;
   } finally {
     busy.value = false;

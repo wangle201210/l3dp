@@ -76,7 +76,7 @@ func sfPendingShipmentOrder(t *testing.T, f *transactionFixture, key string) ord
 
 // TestSFUnserviceable checks explicit refusals through the real SF client, scheduler and manual entry points.
 func TestSFUnserviceable(t *testing.T) {
-	for _, scenario := range []string{"create", "scheduler", "cancel", "existing-waybill", "returned-waybill", "wrong-order"} {
+	for _, scenario := range []string{"create", "scheduler", "cancel", "existing-waybill", "returned-waybill", "child-only", "wrong-order"} {
 		t.Run(scenario, func(t *testing.T) {
 			withTransaction(t, func(t *testing.T, f *transactionFixture) {
 				var calls atomic.Int32
@@ -98,8 +98,11 @@ func TestSFUnserviceable(t *testing.T) {
 					if scenario == "wrong-order" {
 						data["orderId"] = "another-request"
 					}
-					if scenario == "returned-waybill" {
-						data["waybillNoInfoList"] = []map[string]any{{"waybillType": 1, "waybillNo": "SF-concurrent"}}
+					switch scenario {
+					case "returned-waybill":
+						data["waybillNoInfoList"] = []map[string]any{{"waybillType": 2, "waybillNo": "SF-child"}, {"waybillType": "1", "waybillNo": "SF-concurrent"}}
+					case "child-only":
+						data["waybillNoInfoList"] = []map[string]any{{"waybillType": 2, "waybillNo": "SF-child"}}
 					}
 					if err := json.NewEncoder(w).Encode(map[string]any{"apiResultCode": "A1000", "apiResultData": map[string]any{"success": true, "errorCode": "S0000", "msgData": data}}); err != nil {
 						t.Error(err)
@@ -146,6 +149,40 @@ func TestSFUnserviceable(t *testing.T) {
 						t.Fatalf("a conflicting refusal must preserve the existing waybill: %+v", shipment)
 					}
 					requireCode(t, svc.Apply(f.ctx, integration.ShipmentResult{Number: shipment.RequestNo, State: string(domain.Failed)}), domain.CodeConflict)
+					return
+				}
+				if scenario == "child-only" {
+					if shipment.Status != string(domain.Unknown) || shipment.TrackingNo != "" || len(detail.Events) != 0 {
+						t.Fatalf("refusal with only a child waybill published an unverified number or released the booking: %+v", detail)
+					}
+					_, err := svc.ResolveWaybill(f.ctx, "SF-child")
+					requireCode(t, err, domain.CodeNotFound)
+					requireNoError(t, svc.Apply(f.ctx, integration.ShipmentResult{Number: shipment.RequestNo, Unserviceable: true, UnverifiedWaybill: true}))
+					assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: shipment.ID}), 1)
+					for _, view := range []ordering.View{ordering.Customer, ordering.Merchant} {
+						visible, err := svc.Get(f.ctx, orderID, view)
+						requireNoError(t, err)
+						if visible.Shipment.TrackingNo != "" || visible.Shipment.LastError != "" || len(visible.Events) != 0 {
+							t.Fatalf("child waybill evidence leaked to %s: %+v", view, visible)
+						}
+					}
+					// A new worker must retain the conflict even if SF later reports no order or no waybill.
+					past := time.Now().UTC().Add(-2 * time.Minute)
+					_, err = dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: shipment.ID}).Data(do.Shipment{LastAttemptAt: &past, NextActionAt: &past}).Update()
+					requireNoError(t, err)
+					carrier := &dispatchCarrier{}
+					restarted, err := logistics.New(f.actor, f.orders, carrier)
+					requireNoError(t, err)
+					_, err = restarted.Retry(f.ctx, shipment.ID)
+					requireCode(t, err, domain.CodeConflict)
+					requireCode(t, restarted.Cancel(f.ctx, shipment.ID), domain.CodeConflict)
+					if carrier.queries != 2 || carrier.creates != 0 {
+						t.Fatal("a contradictory SF absence permitted rebooking")
+					}
+					requireNoError(t, restarted.Apply(f.ctx, integration.ShipmentResult{Number: shipment.RequestNo, Unserviceable: true}))
+					assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: shipment.ID, Status: domain.Unknown}), 1)
+					requireNoError(t, restarted.Apply(f.ctx, integration.ShipmentResult{Number: shipment.RequestNo, State: string(domain.Ordered), TrackingNo: "SF-mother"}))
+					assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: shipment.ID, Status: domain.Ordered, TrackingNo: "SF-mother"}), 1)
 					return
 				}
 				if shipment.Status != string(domain.Cancelled) || shipment.TrackingNo != "" {

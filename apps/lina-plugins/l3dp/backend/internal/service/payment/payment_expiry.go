@@ -68,7 +68,7 @@ func (s *serviceImpl) ProcessExpired(ctx context.Context, limit int) error {
 		closed, err := s.closeAttempt(remote, attempt)
 		if closed && err == nil {
 			err = markExpired(ctx, attempt.OrderId)
-		} else if dbErr := s.recoveryAttempt(ctx, attempt, err); dbErr != nil {
+		} else if dbErr := s.recoveryAttempt(ctx, attempt, time.Time{}, err); dbErr != nil {
 			err = errors.Join(err, dbErr)
 		}
 		if err != nil {

@@ -279,8 +279,7 @@ test("admin QR upload is a draft, clear requires save and version conflicts reta
     },
     saveAccountManager: async (value) => {
       payloads.push(value);
-      if (conflict)
-        throw { response: { data: { errorCode: "L3DP_CONFLICT" } } };
+      if (conflict) throw { errorCode: "L3DP_CONFLICT" };
       return { ...value, version: value.version + 1 };
     },
   });

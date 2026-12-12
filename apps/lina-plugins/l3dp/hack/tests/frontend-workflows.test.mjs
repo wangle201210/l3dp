@@ -976,6 +976,31 @@ test("customer support bridges missing pages with interleaved IDs, retries and a
   );
 });
 
+test("a rejected shipment cancellation refreshes both shipment and parent order", async () => {
+  let delivered = false;
+  const { bindings, events, notices } = component(
+    "pages/components/order-shipment.vue",
+    ["act", "load", "detail"],
+    {
+      "../logistics-client": {
+        getShipment: async () => ({
+          shipment: { id: 51, status: delivered ? "delivered" : "ordered" },
+        }),
+        cancelShipment: async (id) => {
+          assert.equal(id, 51);
+          delivered = true;
+          throw new Error("already delivered");
+        },
+      },
+    },
+  );
+  await bindings.load();
+  await assert.rejects(bindings.act("cancel"), /already delivered/);
+  assert.equal(bindings.detail.value.shipment.status, "delivered");
+  assert.deepEqual(events, [["reload"]]);
+  assert.deepEqual(notices, []);
+});
+
 test("support polls preserve the original draft token until explicit reload", async () => {
   const updates = [];
   let editToken = "first";
@@ -995,7 +1020,8 @@ test("support polls preserve the original draft token until explicit reload", as
         updateTicket: async (_, data) => {
           updates.push(data);
           if (data.editToken !== editToken)
-            throw { response: { data: { errorCode: "L3DP_CONFLICT" } } };
+            // Vben's RequestClient rejects with response.data.
+            throw { errorCode: "L3DP_CONFLICT" };
         },
       },
     },

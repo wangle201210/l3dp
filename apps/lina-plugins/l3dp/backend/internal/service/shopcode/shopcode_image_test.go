@@ -38,7 +38,7 @@ func (s publicationStorage) Get(ctx context.Context, in storagecap.GetInput) (*s
 	return s.get(ctx, in)
 }
 
-// TestMineScopedPublication checks the returned content and enforces a bounded read before any download response.
+// TestMineScopedPublication checks the mapped actor gate and the per-object download limit without a database.
 func TestMineScopedPublication(t *testing.T) {
 	for _, scenario := range []struct {
 		name    string
@@ -56,7 +56,7 @@ func TestMineScopedPublication(t *testing.T) {
 			reads := 0
 			store := publicationStorage{get: func(_ context.Context, in storagecap.GetInput) (*storagecap.GetOutput, error) {
 				reads++
-				if in.Path != "shops/42/qrcode.png" {
+				if in.Path != "shops/42/qrcode-7.png" {
 					t.Fatalf("download escaped mapped shop: %+v", in)
 				}
 				return &storagecap.GetOutput{Found: scenario.found, Body: io.NopCloser(strings.NewReader(scenario.content))}, nil
@@ -65,7 +65,12 @@ func TestMineScopedPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := svc.Mine(t.Context())
+			var result Image
+			if scenario.denied {
+				result, err = svc.Mine(t.Context())
+			} else {
+				result, err = svc.(*serviceImpl).readCopy(t.Context(), path(42, "7"))
+			}
 			if scenario.wantOK {
 				if err != nil || string(result.Bytes) != scenario.content || result.ContentType != "image/png" {
 					t.Fatalf("own code read failed: %+v %v", result, err)

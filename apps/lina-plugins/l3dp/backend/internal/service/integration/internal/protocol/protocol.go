@@ -63,8 +63,10 @@ const (
 	ChannelAliWap   PaymentChannel = "ali_wap"
 )
 
-// PaymentRequest is populated only from a persisted local commercial order.
+// PaymentRequest includes private, request-scoped authorization. Only persisted
+// commercial facts are added by the ledger owner after preparation.
 type PaymentRequest struct {
+	auth        *paymentAuthorization
 	Number      string
 	Channel     PaymentChannel
 	ClientIP    string
@@ -126,14 +128,15 @@ type ShipmentRequest struct {
 
 // ShipmentResult expresses only facts confirmed by an authenticated provider query or create/cancel response.
 type ShipmentResult struct {
-	Number         string
-	State          string
-	CarrierOrderNo string
-	TrackingNo     string
-	Unserviceable  bool // Explicit SF screening refusal, distinct from a missing order eligible for resend.
-	PickedUpAt     time.Time
-	DeliveredAt    time.Time
-	Events         []ShipmentEvent
+	Number            string
+	State             string
+	CarrierOrderNo    string
+	TrackingNo        string
+	Unserviceable     bool // Explicit SF screening refusal, distinct from a missing order eligible for resend.
+	UnverifiedWaybill bool // A refused request returned a number without an identifiable mother waybill.
+	PickedUpAt        time.Time
+	DeliveredAt       time.Time
+	Events            []ShipmentEvent
 }
 
 // ShipmentEvent is a normalized actual SF route node for idempotent persistence by the caller.

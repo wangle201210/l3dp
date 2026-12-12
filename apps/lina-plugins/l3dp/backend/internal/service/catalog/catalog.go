@@ -35,7 +35,7 @@ type Service interface {
 	DeleteShop(context.Context, int64) error
 	// MyShop returns only the actor's mapped shop, including a stopped historical business record.
 	MyShop(context.Context) (Shop, error)
-	// SetMember manages a host-visible user without changing host roles. Deleted shops allow revocation only.
+	// SetMember requires a visible host user for grants. Deleted shops and accounts allow exact revocation only.
 	SetMember(context.Context, int64, MemberInput) error
 	// Members returns a bounded shop-member page after platform authorization.
 	Members(context.Context, int64, Query) (Page[Member], error)
@@ -215,7 +215,7 @@ type PublicCustomer struct {
 
 // MemberInput assigns one account's shop scope; host roles remain host-owned.
 type MemberInput struct {
-	HostUserID string `json:"hostUserId" dc:"已存在且对平台操作者可见的官方usercap用户域标识" eg:"1001"`
+	HostUserID string `json:"hostUserId" dc:"宿主账号标识，启用时须可见，撤销时须已关联本店" eg:"1001"`
 	Status     string `json:"status" dc:"商户账号映射状态：active允许访问本店、disabled撤销本店访问" eg:"active"`
 }
 

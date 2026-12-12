@@ -82,7 +82,9 @@ func (q *transactionQuotes) Quote(_ context.Context, input []modeling.QuoteItemI
 // readyGateway supplies a configured, already authenticated app to payment-only test doubles.
 type readyGateway struct{ integration.Service }
 
-func (readyGateway) PreparePayment(context.Context) error { return nil }
+func (readyGateway) PreparePayment(context.Context) (integration.PaymentRequest, error) {
+	return integration.PaymentRequest{}, nil
+}
 
 // transactionRemote replaces already-authenticated provider results, never the local persistence or lifecycle.
 type transactionRemote struct {

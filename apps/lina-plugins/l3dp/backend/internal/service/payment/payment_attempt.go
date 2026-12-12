@@ -41,15 +41,17 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	if _, err := ownedPayableOrder(ctx, cid, id, false); err != nil {
 		return Payment{}, err
 	}
-	if err := s.remote.PreparePayment(ctx); err != nil {
-		return Payment{}, err
-	}
 	for attempt := range 2 {
+		request, err := s.remote.PreparePayment(ctx)
+		if err != nil {
+			return Payment{}, err
+		}
+		request.ClientIP = in.ClientIP
 		row, err := s.claimAttempt(ctx, cid, id, in.Channel)
 		if err != nil {
 			return Payment{}, err
 		}
-		out, err := s.createAttempt(ctx, row, in.ClientIP)
+		out, err := s.createAttempt(ctx, row, request)
 		if err != nil {
 			return Payment{}, err
 		}
@@ -192,13 +194,15 @@ func reserveCreate(ctx context.Context, p *entity.Payment) error {
 }
 
 // createAttempt is shared by customer initiation and confirmed-missing recovery; it never invents a user context or merchant number.
-func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, clientIP string) (Payment, error) {
+func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, request integration.PaymentRequest) (Payment, error) {
 	createCtx, cancel := context.WithTimeout(ctx, recoveryBudget)
 	defer cancel()
 	if err := reserveCreate(createCtx, row); err != nil {
 		return Payment{}, err
 	}
-	created, err := s.remote.CreatePayment(createCtx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: clientIP, Number: row.PaymentNo, AmountFen: row.AmountFen, Description: "3D打印订单"})
+	request.Channel, request.Number = Channel(row.Channel), row.PaymentNo
+	request.AmountFen, request.Description = row.AmountFen, "3D打印订单"
+	created, err := s.remote.CreatePayment(createCtx, request)
 	if err != nil {
 		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id, Version: row.Version}).WhereIn("status", livePaymentStates).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute)), Version: gdb.Raw("version + 1")}).Update(); dbErr != nil {
 			return Payment{}, domain.Database(dbErr)
@@ -367,7 +371,9 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 			if result.State == string(domain.Failed) {
 				message = "支付平台已确认失败，重新付款将创建新的商户单号"
 			}
-			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: domain.Status(result.State), LastError: message, NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); err != nil {
+			// A waiting query or callback is an observation, not a new scan. Only
+			// reservation and recovery own the next poll, close or retry time.
+			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{Status: domain.Status(result.State), LastError: message}).Update(); err != nil {
 				return domain.Database(err)
 			}
 			return nil

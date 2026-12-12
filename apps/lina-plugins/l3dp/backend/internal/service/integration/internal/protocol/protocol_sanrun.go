@@ -113,13 +113,23 @@ func (s *Client) paymentConfigured() bool {
 	return s.sanrunConfigured() && safeEndpoint(c.PaymentNotifyURL) && (c.ReturnURL == "" || safeEndpoint(c.ReturnURL))
 }
 
-// PreparePayment checks the deployment and app token before reservation. No order is submitted here.
-func (s *Client) PreparePayment(ctx context.Context) error {
+// paymentAuthorization binds the preflight credential to the issuing client.
+// It stays private to the protocol and is never part of a serialized request body.
+type paymentAuthorization struct {
+	client *Client
+	token  string
+}
+
+// PreparePayment obtains the app token before reservation. No order is submitted here.
+func (s *Client) PreparePayment(ctx context.Context) (PaymentRequest, error) {
 	if !s.paymentConfigured() {
-		return domain.Unavailable(nil)
+		return PaymentRequest{}, domain.Unavailable(nil)
 	}
-	_, err := s.sanrunToken(ctx, "")
-	return err
+	token, err := s.sanrunToken(ctx, "")
+	if err != nil {
+		return PaymentRequest{}, err
+	}
+	return PaymentRequest{auth: &paymentAuthorization{client: s, token: token}}, nil
 }
 
 // CreatePayment accepts only the two agreed browser channels and signs the single serialized request body.
@@ -150,7 +160,7 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 		ReturnURL string    `json:"returnUrl,omitempty"`
 	}{in.Number, way, in.AmountFen, in.Description, in.ClientIP, c.PaymentNotifyURL, c.ReturnURL}
 	var reply sanrunOrderReply
-	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders", input, &reply); err != nil {
+	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders", input, &reply, in.auth); err != nil {
 		return PaymentCreated{}, err
 	}
 	result, err := s.paymentProjection(reply.Order, reply.Pending)
@@ -210,7 +220,7 @@ func (s *Client) QueryPayment(ctx context.Context, number string) (PaymentResult
 		return PaymentResult{}, domain.Invalid()
 	}
 	var reply sanrunOrderReply
-	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/orders/"+url.PathEscape(number), nil, &reply); err != nil {
+	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/orders/"+url.PathEscape(number), nil, &reply, nil); err != nil {
 		return PaymentResult{}, err
 	}
 	out, err := s.paymentProjection(reply.Order, reply.Pending)
@@ -226,7 +236,7 @@ func (s *Client) ClosePayment(ctx context.Context, number string) error {
 		return domain.Invalid()
 	}
 	var reply sanrunOrderReply
-	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders/"+url.PathEscape(number)+"/close", nil, &reply); err != nil {
+	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders/"+url.PathEscape(number)+"/close", nil, &reply, nil); err != nil {
 		return err
 	}
 	out, err := s.paymentProjection(reply.Order, reply.Pending)
@@ -295,7 +305,7 @@ func (s *Client) Refund(ctx context.Context, in RefundRequest) (RefundResult, er
 		NotifyURL     string `json:"notifyUrl"`
 	}{in.Number, in.PaymentNumber, in.AmountFen, reason, c.RefundNotifyURL}
 	var reply sanrunRefundReply
-	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/refunds", input, &reply); err != nil {
+	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/refunds", input, &reply, nil); err != nil {
 		return RefundResult{}, err
 	}
 	out, err := s.refundProjection(reply.Refund, reply.Pending)
@@ -312,7 +322,7 @@ func (s *Client) QueryRefund(ctx context.Context, number string) (RefundResult, 
 		return RefundResult{}, domain.Invalid()
 	}
 	var reply sanrunRefundReply
-	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/refunds/"+url.PathEscape(number), nil, &reply); err != nil {
+	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/refunds/"+url.PathEscape(number), nil, &reply, nil); err != nil {
 		return RefundResult{}, err
 	}
 	out, err := s.refundProjection(reply.Refund, reply.Pending)

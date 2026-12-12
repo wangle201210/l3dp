@@ -92,7 +92,6 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
     let customerB: APIRequestContext | undefined;
     let shopId = 0;
     let qrRoleId = 0;
-    let qrGenerated = false;
     let materialId = 0;
     let modelId = 0;
     let orderId = 0;
@@ -179,7 +178,6 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         admin.post(pluginApiPath("l3dp", `platform/shops/${shopId}/qrcode`)),
         "生成真实H5接单二维码",
       );
-      qrGenerated = true;
       const shopPage = await success<{
         items: Array<{ id: number; qrcodeFileId: string }>;
       }>(
@@ -202,13 +200,11 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
       const landing = await admin.get(`/x/l3dp/h5?shopCode=UPLOAD${stamp}`, {
         maxRedirects: 0,
       });
-      expect(landing.status()).toBe(302);
-      expect(
-        new URL(
-          landing.headers()["location"]!,
-          config.apiBaseURL,
-        ).searchParams.get("shopCode"),
-      ).toBe(`UPLOAD${stamp}`);
+      expect(landing.status()).toBe(200);
+      expect(landing.headers()["content-type"]).toContain("text/html");
+      expect(new URL(landing.url()).searchParams.get("shopCode")).toBe(
+        `UPLOAD${stamp}`,
+      );
       const menuTree = await success<{
         list: Array<{ id: number; perms: string; children?: unknown[] }>;
       }>(admin.get("menu"), "读取商户角色授权树");
@@ -727,11 +723,28 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         execPgSQL(
           `BEGIN; DELETE FROM plugin_l3dp_service_message WHERE ticket_id IN (SELECT id FROM plugin_l3dp_service_ticket WHERE customer_id IN (${cidList})); DELETE FROM plugin_l3dp_service_ticket WHERE customer_id IN (${cidList}); DELETE FROM plugin_l3dp_order_event WHERE order_id IN (SELECT id FROM plugin_l3dp_order WHERE customer_id IN (${cidList})); DELETE FROM plugin_l3dp_order_item WHERE order_id IN (SELECT id FROM plugin_l3dp_order WHERE customer_id IN (${cidList})); DELETE FROM plugin_l3dp_order WHERE customer_id IN (${cidList}); DELETE FROM plugin_l3dp_model WHERE customer_id IN (${cidList}); DELETE FROM plugin_l3dp_address WHERE customer_id IN (${cidList}); SET LOCAL session_replication_role=replica; DELETE FROM plugin_l3dp_customer WHERE id IN (${cidList}); COMMIT;`,
         );
-      if (shopId)
-        for (const id of queryPgRows(
-          `SELECT qrcode_file_id FROM plugin_l3dp_shop WHERE id=${shopId} AND qrcode_file_id IS NOT NULL`,
-        ))
-          if (id && !uploadedFileIDs.includes(id)) uploadedFileIDs.push(id);
+      const qrFileId = shopId
+        ? queryPgRows(
+            `SELECT qrcode_file_id FROM plugin_l3dp_shop WHERE id=${shopId} AND qrcode_file_id IS NOT NULL`,
+          )[0]
+        : undefined;
+      if (shopId) {
+        if (userIDs.length)
+          execPgSQL(
+            `DELETE FROM plugin_l3dp_shop_user WHERE shop_id=${shopId} AND host_user_id IN (${userIDs.map((id) => `'${id}'`).join(",")})`,
+          );
+        await success(
+          admin.delete(pluginApiPath("l3dp", `platform/shops/${shopId}`)),
+          "清理本例商户",
+        );
+        expect(
+          queryPgScalar(
+            `SELECT count(*) FROM plugin_l3dp_shop WHERE id=${shopId} AND deleted_at IS NULL`,
+          ),
+        ).toBe("0");
+      }
+      if (qrFileId && !uploadedFileIDs.includes(qrFileId))
+        uploadedFileIDs.push(qrFileId);
       for (const fileId of uploadedFileIDs) {
         expect(/^\d+$/.test(fileId)).toBe(true);
         await success(
@@ -763,19 +776,14 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         await admin.delete(
           pluginApiPath("l3dp", `platform/materials/${materialId}`),
         );
-      if (shopId)
-        await admin.delete(pluginApiPath("l3dp", `platform/shops/${shopId}`));
       for (const user of users) {
-        execPgSQL(
-          `DELETE FROM plugin_l3dp_shop_user WHERE host_user_id='${user.id}'`,
-        );
         await user.api?.dispose();
         await admin.delete(`user/${user.id}`);
       }
       if (qrRoleId) await admin.delete(`role/${qrRoleId}`);
-      if (shopId && qrGenerated) {
+      if (shopId && qrFileId) {
         const root = await realpath(path.resolve(archiveRoot!));
-        const key = `shops/${shopId}/qrcode.png`;
+        const key = `shops/${shopId}/qrcode-${qrFileId}.png`;
         const object = await realpath(path.resolve(root, ...key.split("/")));
         expect(path.relative(root, object)).toBe(key.split("/").join(path.sep));
         await rm(object);

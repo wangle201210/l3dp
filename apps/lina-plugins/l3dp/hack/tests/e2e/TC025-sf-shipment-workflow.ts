@@ -335,6 +335,13 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       expect(
         actions.filter((action) => action.method === "DELETE"),
       ).toHaveLength(0);
+      const refreshedOrder = adminPage.waitForResponse(
+        (response) =>
+          actions.some((action) => action.method === "DELETE") &&
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname ===
+            clientPath(`platform/orders/${orderId}`),
+      );
       const refused = adminPage.waitForResponse(
         (response) =>
           new URL(response.url()).pathname ===
@@ -343,6 +350,7 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       );
       await ui.cancel(true);
       expect((await (await refused).json()).code).not.toBe(0);
+      expect((await (await refreshedOrder).json()).data.order.id).toBe(orderId);
       await expect(
         adminPage
           .getByText("顺丰尚未确认取消（界面受控投影）", { exact: true })

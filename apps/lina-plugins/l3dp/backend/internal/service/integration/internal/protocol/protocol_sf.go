@@ -289,23 +289,26 @@ func sfShipment(data []byte, expectedNumber string) (ShipmentResult, error) {
 		return ShipmentResult{}, domain.Conflict()
 	}
 	out := ShipmentResult{Number: order.Number, CarrierOrderNo: order.Number, State: string(domain.Waiting)}
-	if sfScalar(order.FilterResult) == "3" {
-		out.Unserviceable = true
-		// A contradictory waybill prevents automatic release. Never treat it as acceptance.
-		for _, waybill := range order.Waybills {
-			if waybill.Number != "" {
-				out.TrackingNo = waybill.Number
-				break
-			}
+	out.Unserviceable = sfScalar(order.FilterResult) == "3"
+	hasNumber := false
+	for _, waybill := range order.Waybills {
+		if waybill.Number == "" {
+			continue
 		}
+		hasNumber = true
+		if sfScalar(waybill.Type) == "1" {
+			out.TrackingNo = waybill.Number
+			break
+		}
+	}
+	if out.Unserviceable {
+		// A contradictory number blocks rebooking even when it is not a usable tracking identity.
+		out.UnverifiedWaybill = hasNumber && out.TrackingNo == ""
 		return out, nil
 	}
-	for _, waybill := range order.Waybills {
-		if sfScalar(waybill.Type) == "1" && waybill.Number != "" {
-			out.TrackingNo = waybill.Number
-			out.State = string(domain.Ordered)
-			return out, nil
-		}
+	if out.TrackingNo != "" {
+		out.State = string(domain.Ordered)
+		return out, nil
 	}
 	if sfScalar(order.FilterResult) != "1" {
 		return ShipmentResult{}, domain.Unavailable(gerror.New("SF has not assigned an actual waybill"))

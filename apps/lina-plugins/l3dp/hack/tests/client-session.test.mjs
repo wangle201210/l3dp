@@ -1002,6 +1002,72 @@ test("a failed scan follows only its verified user across tabs, logout and re-lo
   assert.deepEqual([...first.storage.keys()], [sessionKey]);
 });
 
+test("a second scan waits for the first valid shop, including across a failed retry", async (t) => {
+  for (const first of [
+    "valid",
+    "closed",
+    "malformed code",
+    "offline",
+    "quota",
+  ]) {
+    await t.test(first, async () => {
+      const key = "l3dp.h5.shopCode.17";
+      const storage = new Map([
+        [sessionKey, JSON.stringify(originalSession)],
+        [key, first],
+      ]);
+      const attempted = [];
+      let shopId = 0;
+      if (first === "quota")
+        storage.set = () => {
+          throw new Error("Storage full");
+        };
+      const transport = async (url, options) => {
+        if (url.endsWith("user/profile")) return response({ id: 17 });
+        if (url.endsWith("customer/registration"))
+          return response({ customerId: 9, shopId, registeredAt: 1 });
+        if (url.endsWith("customer/shop")) {
+          const code = JSON.parse(options.body).shopCode;
+          attempted.push(code);
+          if (code === "offline" && attempted.length === 1)
+            throw new Error("offline");
+          if (["closed", "offline", "quota"].includes(code))
+            return response(null, 404, { errorCode: "L3DP_NOT_FOUND" });
+          shopId = code === "valid" ? 71 : 72;
+          return response({ shopId, shopName: code });
+        }
+        if (url.endsWith("customer/orders")) return response({ shopId });
+        throw new Error(url);
+      };
+      let { client, location } = createClient(transport, {
+        storage,
+        href: "https://client.example/x/l3dp/h5?shopCode=new-shop#/quote",
+      });
+      if (first === "offline") {
+        await assert.rejects(client.loadAccount());
+        await assert.rejects(client.api("customer/orders", { method: "POST" }));
+        client = createClient(transport, { storage }).client;
+      }
+      assert.equal(await client.loadAccount(), undefined);
+      assert.deepEqual(
+        attempted,
+        {
+          valid: ["valid"],
+          closed: ["closed", "new-shop"],
+          "malformed code": ["new-shop"],
+          offline: ["offline", "offline", "new-shop"],
+          quota: ["quota", "new-shop"],
+        }[first],
+      );
+      assert.equal(client.shopBindingPending(), false);
+      assert.equal(storage.has(key), false);
+      assert.equal(new URL(location.href).searchParams.has("shopCode"), false);
+      const order = await client.api("customer/orders", { method: "POST" });
+      assert.equal(order.shopId, first === "valid" ? 71 : 72);
+    });
+  }
+});
+
 test("an open checkout sees another tab's failed scan before sending an order", async () => {
   let online = false;
   let bound = false;

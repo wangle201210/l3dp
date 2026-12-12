@@ -104,19 +104,20 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		OrderAsc("p.next_action_at").OrderAsc("p.id").Limit(limit).Scan(&payments); err != nil {
 		return domain.Database(err)
 	}
-	// Resolve already-paid orders once for the whole batch, including missed post-commit wake-ups.
-	paid := make(map[int64]bool)
+	// A zero deadline means only closure is allowed (for example after a missed
+	// post-commit wake-up). Resolve all deadlines with the existing batch read.
+	deadlines := make(map[int64]time.Time, len(payments))
 	if len(payments) > 0 {
 		ids := make([]int64, 0, len(payments))
 		for _, p := range payments {
 			ids = append(ids, p.OrderId)
 		}
 		var orders []*entity.Order
-		if err := dao.Order.Ctx(ctx).Fields("id").WhereIn("id", ids).WhereNot("status", domain.PendingPayment).Scan(&orders); err != nil {
+		if err := dao.Order.Ctx(ctx).Fields("id,created_at,payment_expires_at").WhereIn("id", ids).Where(do.Order{Status: domain.PendingPayment}).Scan(&orders); err != nil {
 			return domain.Database(err)
 		}
 		for _, order := range orders {
-			paid[order.Id] = true
+			deadlines[order.Id] = domain.PaymentDeadline(order.CreatedAt, order.PaymentExpiresAt)
 		}
 	}
 	for _, p := range payments {
@@ -127,8 +128,11 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			continue
 		}
 		var err error
-		if paid[p.OrderId] {
+		deadline := deadlines[p.OrderId]
+		if deadline.IsZero() {
 			_, err = s.closeAttempt(ctx, p)
+		} else if !deadline.After(utcNow()) {
+			continue // Expired while another row was being polled. Leave it due for ProcessExpired.
 		} else {
 			var result integration.PaymentResult
 			result, err = s.remote.QueryPayment(ctx, p.PaymentNo)
@@ -140,7 +144,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 				err = s.ApplyPayment(ctx, result)
 			}
 		}
-		if dbErr := s.recoveryAttempt(ctx, p, err); dbErr != nil {
+		if dbErr := s.recoveryAttempt(ctx, p, deadline, err); dbErr != nil {
 			return dbErr
 		}
 		if err != nil {
@@ -189,7 +193,11 @@ func (s *serviceImpl) recoverMissingPayment(ctx context.Context, p *entity.Payme
 		_, err := closeMissingAttempt(ctx, p)
 		return err
 	}
-	_, err := s.createAttempt(ctx, p, "")
+	request, err := s.remote.PreparePayment(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.createAttempt(ctx, p, request)
 	return err
 }
 
@@ -248,8 +256,9 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 	return s.ApplyRefund(ctx, result)
 }
 
-// recoveryAttempt stores only safe operator diagnostics; request/response secrets never enter the database.
-func (s *serviceImpl) recoveryAttempt(ctx context.Context, p *entity.Payment, attemptErr error) error {
+// recoveryAttempt caps routine polling at the commercial deadline. Close attempts
+// have no such cutoff and retain their own backoff even if an older poll returns late.
+func (s *serviceImpl) recoveryAttempt(ctx context.Context, p *entity.Payment, pollUntil time.Time, attemptErr error) error {
 	now := utcNow()
 	next := now.Add(time.Minute)
 	var message any
@@ -257,12 +266,20 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, p *entity.Payment, at
 		message = "第三方处理未完成，请检查集成配置及查询结果"
 		next = now.Add(5 * time.Minute)
 	}
+	if !pollUntil.IsZero() {
+		if !pollUntil.After(now) {
+			return nil
+		}
+		if next.After(pollUntil) {
+			next = pollUntil
+		}
+	}
 	data := do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), NextActionAt: &next, LastError: message}
 	// A failed lookup cannot renew the creation lease of an unacknowledged attempt.
 	if p.PrepayReference != "" || p.Status != string(domain.Created) {
 		data.LastAttemptAt = &now
 	}
-	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id, Version: p.Version}).WhereIn("status", livePaymentStates).Data(data).Update(); err != nil {
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id, Version: p.Version, AttemptCount: p.AttemptCount}).WhereIn("status", livePaymentStates).Data(data).Update(); err != nil {
 		return domain.Database(err)
 	}
 	return nil

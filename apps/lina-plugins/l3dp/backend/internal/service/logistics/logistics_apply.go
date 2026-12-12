@@ -17,18 +17,36 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 )
 
-// The platform's own request is durable across workers and never represents an SF route.
+// Platform observations are durable across workers and never represent SF routes.
 type shipmentEventSource string
 type shipmentEventType string
 
 const (
-	platformSource  shipmentEventSource = "platform"
-	cancelRequested shipmentEventType   = "cancel_requested"
+	platformSource   shipmentEventSource = "platform"
+	cancelRequested  shipmentEventType   = "cancel_requested"
+	waybillException shipmentEventType   = "exception"
 )
 
 // cancellationIntent is unique per shipment attempt, including repeated operator requests.
 func cancellationIntent(id int64) do.ShipmentEvent {
 	return do.ShipmentEvent{ShipmentId: id, Source: platformSource, SourceEventKey: cancelRequested, EventType: cancelRequested}
+}
+
+// waybillConflict marks a refusal with no usable mother number. Keep child numbers out of tracking and PDF lookup.
+func waybillConflict(id int64) do.ShipmentEvent {
+	return do.ShipmentEvent{ShipmentId: id, Source: platformSource, SourceEventKey: "refusal_with_waybill", EventType: waybillException}
+}
+
+// hasWaybillEvidence also protects a conflicting refusal across restarts and later contradictory SF replies.
+func hasWaybillEvidence(ctx context.Context, row *entity.Shipment) (bool, error) {
+	if row.TrackingNo != "" || row.Status == string(domain.Ordered) {
+		return true, nil
+	}
+	found, err := dao.ShipmentEvent.Ctx(ctx).Where(waybillConflict(row.Id)).Exist()
+	if err != nil {
+		return false, domain.Database(err)
+	}
+	return found, nil
 }
 
 // Apply accepts only protocol-authenticated carrier facts and locks the commercial order first.
@@ -91,8 +109,14 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	if row.PickedUpAt != nil && (result.State == string(domain.Ordered) || result.State == string(domain.Failed) || result.State == string(domain.Unknown)) {
 		return nil
 	}
-	if (row.Status == string(domain.Ordered) || row.TrackingNo != "") && (result.State == string(domain.Failed) || result.State == string(domain.Unknown)) {
-		return domain.Conflict()
+	if result.State == string(domain.Failed) || result.State == string(domain.Unknown) {
+		assigned, err := hasWaybillEvidence(ctx, row)
+		if err != nil {
+			return err
+		}
+		if assigned {
+			return domain.Conflict()
+		}
 	}
 	// Only verified nonacceptance can resolve a screening cancellation after a lost reply.
 	// Check under the same lock that guards cancellation and dispatch claims.
@@ -139,7 +163,23 @@ func applyRefusal(ctx context.Context, row *entity.Shipment, result integration.
 	status := domain.Cancelled
 	next := time.Now().UTC().Add(5 * time.Minute)
 	data := do.Shipment{NextActionAt: &next, Version: gdb.Raw("version + 1"), LastError: "顺丰确认不可收派，本次预约已结束。请核对收寄地址和顺丰产品后重新预约。"}
-	if row.TrackingNo != "" || result.TrackingNo != "" || row.Status == string(domain.Ordered) {
+	assigned := result.TrackingNo != "" || result.UnverifiedWaybill
+	if result.UnverifiedWaybill && row.TrackingNo == "" {
+		event := waybillConflict(row.Id)
+		now := time.Now().UTC()
+		event.EventAt = &now
+		if _, err := dao.ShipmentEvent.Ctx(ctx).Data(event).InsertIgnore(); err != nil {
+			return domain.Database(err)
+		}
+	}
+	if !assigned {
+		var err error
+		assigned, err = hasWaybillEvidence(ctx, row)
+		if err != nil {
+			return err
+		}
+	}
+	if assigned {
 		status = domain.Unknown
 		if row.Status == string(domain.Ordered) {
 			status = domain.Ordered

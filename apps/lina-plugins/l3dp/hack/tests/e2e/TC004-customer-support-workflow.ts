@@ -261,6 +261,38 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         },
       );
       expect((await stale.json()).errorCode).toBe("L3DP_CONFLICT");
+      // Submit the old version through the real request client. A poll sees the current
+      // version, so only the rejected write can trigger this draft warning.
+      const staleVersion = (await resolved).request().postDataJSON().editToken;
+      const endpoint = `**/x/l3dp/api/v1/platform/tickets/${ticketId}`;
+      const submitOldVersion = async (route: Route) => {
+        const request = route.request();
+        if (request.method() !== "PUT") return route.continue();
+        await route.continue({
+          postData: JSON.stringify({
+            ...request.postDataJSON(),
+            editToken: staleVersion,
+          }),
+        });
+      };
+      await adminPage.route(endpoint, submitOldVersion);
+      try {
+        await ui.resolution("待核对草稿");
+        await ui.saveState();
+        await expect(
+          detail.getByText("工单已由其他人更新，当前草稿已保留。"),
+        ).toBeVisible();
+        await expect(detail.getByLabel("处理结果")).toHaveValue("待核对草稿");
+        await expect(
+          detail.getByRole("button", { name: "保存处理结果" }),
+        ).toBeDisabled();
+        await ui.reloadDraft();
+        await expect(detail.getByLabel("处理结果")).toHaveValue(
+          "已完成材料说明，客户确认",
+        );
+      } finally {
+        await adminPage.unroute(endpoint, submitOldVersion);
+      }
       await ui.state("已关闭");
       const closed = adminPage.waitForResponse(
         (r) =>

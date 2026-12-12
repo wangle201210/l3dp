@@ -146,6 +146,61 @@ func TestSanrunPreflightRejectsWithoutReservation(t *testing.T) {
 	})
 }
 
+// singleReadTokenCache simulates the shared cache going offline just after preflight.
+type singleReadTokenCache struct {
+	cachecap.Service
+	reads int
+}
+
+func (c *singleReadTokenCache) Get(context.Context, string, string) (*cachecap.CacheItem, bool, error) {
+	c.reads++
+	if c.reads > 1 {
+		return nil, false, domain.Unavailable(nil)
+	}
+	return &cachecap.CacheItem{Value: `{"Token":"fixture-token","ExpiresAt":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`}, true, nil
+}
+
+// TestSanrunPreflightSurvivesCacheOutage requires one authenticated POST with
+// the prepared credential and a persisted acknowledgement on the claimed number.
+func TestSanrunPreflightSurvivesCacheOutage(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			var in struct {
+				Number string `json:"mchOrderNo"`
+				Amount int64  `json:"amount"`
+			}
+			if r.Method != http.MethodPost || r.URL.Path != "/api/pay/v1/orders" || r.Header.Get("Authorization") != "Bearer fixture-token" ||
+				json.NewDecoder(r.Body).Decode(&in) != nil || in.Number == "" || in.Amount != 2700 {
+				t.Error("unexpected gateway request after payment preflight")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if err := json.NewEncoder(w).Encode(map[string]any{
+				"order":      map[string]any{"payOrderId": "fixture-id", "mchOrderNo": in.Number, "appId": "app", "mchNo": "shop", "state": "paying", "amount": in.Amount},
+				"credential": map[string]string{"codeUrl": "weixin://wxpay/bizpayurl?pr=fixture"},
+			}); err != nil {
+				t.Error(err)
+			}
+		}))
+		t.Cleanup(server.Close)
+		cache := &singleReadTokenCache{}
+		cfg := integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture", AppSecret: "fixture", AppID: "app", MerchantNo: "shop", SignSecret: "key", PaymentNotifyURL: server.URL}
+		remote, err := integration.New(integration.Config{Sanrun: cfg}, server.Client(), cache, gatewayTokenLock{})
+		requireNoError(t, err)
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		o, err := f.orders.Place(f.ctx, f.selection("preflight-cache-outage"))
+		requireNoError(t, err)
+		p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		if err != nil || cache.reads != 1 || requests.Load() != 1 || p.CodeURL == "" {
+			t.Fatalf("preflight reads=%d gateway calls=%d err=%v", cache.reads, requests.Load(), err)
+		}
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID, OrderId: o.ID, PaymentNo: p.Number, Status: domain.Waiting, PrepayReference: "fixture-id"}), 1)
+	})
+}
+
 // TestSanrunHTTPToPostgresLifecycle proves real wire signatures, cached tokens, verified callbacks, exact amounts and full refund persistence together.
 func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {

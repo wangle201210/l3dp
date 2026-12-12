@@ -86,4 +86,11 @@ export class L3dpOperationsPage {
   async saveState() {
     await this.dialog.getByRole("button", { name: "保存处理结果" }).click();
   }
+  async reloadDraft() {
+    await this.dialog.getByRole("button", { name: "重新读取" }).click();
+    await this.page
+      .locator(".ant-popconfirm:visible")
+      .getByRole("button", { name: /确\s*定/ })
+      .click();
+  }
 }

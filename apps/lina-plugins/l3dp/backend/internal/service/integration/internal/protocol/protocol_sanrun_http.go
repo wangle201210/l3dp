@@ -154,7 +154,7 @@ func (s *Client) sanrunToken(ctx context.Context, rejected string) (token string
 
 // sanrunRequest performs at most one token-refresh retry on 401; every attempt uses a new nonce and signature.
 // A verified 404 is the only absence fact; 409 close remains an error for the ledger owner to reconcile by query.
-func (s *Client) sanrunRequest(ctx context.Context, method, path string, input any, output any) error {
+func (s *Client) sanrunRequest(ctx context.Context, method, path string, input any, output any, auth *paymentAuthorization) error {
 	if !s.sanrunConfigured() {
 		return domain.Unavailable(nil)
 	}
@@ -166,9 +166,18 @@ func (s *Client) sanrunRequest(ctx context.Context, method, path string, input a
 			return domain.Invalid()
 		}
 	}
-	token, err := s.sanrunToken(ctx, "")
-	if err != nil {
-		return err
+	var token string
+	if auth != nil {
+		if auth.client != s || auth.token == "" {
+			return domain.Invalid()
+		}
+		token = auth.token
+	} else {
+		var err error
+		token, err = s.sanrunToken(ctx, "")
+		if err != nil {
+			return err
+		}
 	}
 	for attempt := range 2 {
 		target := strings.TrimRight(s.config.Sanrun.BaseURL, "/") + path

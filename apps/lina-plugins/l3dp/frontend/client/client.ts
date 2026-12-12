@@ -77,14 +77,19 @@ export const pendingShopCode = ref(
 );
 if (pendingShopCode.value)
   sessionStorage.setItem("l3dp.h5.shopCode", pendingShopCode.value);
+// Keep the remaining codes on this page if this browser refuses a storage write.
+let pendingScans: string[] = [];
 const invalidShopCodeNotice =
   "商户码无效或门店已停用，请重新扫描有效的门店码。";
 export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
   // Leave verified retries with their owner. A pre-login scan still belongs to this login flow.
   if (account.profile && pendingShopCode.value) {
-    clearScanEntry(pendingShopCode.value);
+    clearScanEntry(
+      sessionStorage.getItem("l3dp.h5.shopCode") || pendingShopCode.value,
+    );
     pendingShopCode.value = "";
+    pendingScans = [];
   }
   const previous = session.value;
   session.value = value;
@@ -395,18 +400,46 @@ function checkOrderBinding() {
     throw new ShopBindingError("尚未确认门店归属，请在扫码页面确认后重试。");
 }
 
+// A previously unconfirmed scan has priority, but a new scan must survive its rejection.
+function savedShopCodes(key: string): string[] {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const codes: unknown = JSON.parse(raw);
+      if (
+        Array.isArray(codes) &&
+        codes.length &&
+        codes.every((code) => typeof code === "string" && code)
+      )
+        return codes;
+    } catch {
+      // A damaged entry will be discarded by the normal format check.
+    }
+  }
+  return [raw];
+}
+
+function saveShopCodes(key: string, codes: string[]) {
+  if (!codes.length) localStorage.removeItem(key);
+  else localStorage.setItem(key, JSON.stringify(codes));
+}
+
 // Registration may not exist yet. Use the authenticated host ID, never a token or a shared customer ID of 0.
 function resumeShopBinding(profile: Profile) {
   if (!Number.isSafeInteger(profile.id) || profile.id <= 0) return;
   const key = `l3dp.h5.shopCode.${profile.id}`;
   const scan = pendingShopCode.value;
   try {
-    const saved = localStorage.getItem(key);
-    if (scan && !saved) localStorage.setItem(key, scan);
+    const saved = savedShopCodes(key);
+    const incoming = scan ? [scan, ...pendingScans] : [];
+    const codes = [...new Set([...saved, ...incoming])];
+    pendingShopCode.value = codes[0] || "";
+    pendingScans = codes.slice(1);
+    if (codes.length > saved.length) saveShopCodes(key, codes);
     if (scan) clearScanEntry(scan);
-    pendingShopCode.value = saved || scan;
   } catch {
-    // Storage may be unavailable. Keep the existing in-page retry and order guard.
+    // Storage may be unavailable. Do not discard the incoming URL or page entry.
   }
 }
 
@@ -423,13 +456,16 @@ export async function loadAccount() {
   ]);
   if (account.revision !== revision) return;
   account.registration = registration;
-  if (pendingShopCode.value) {
+  // Bound retries per load. Further scans stay pending and keep checkout blocked.
+  for (let attempt = 0; pendingShopCode.value && attempt < 2; attempt++) {
     if (registration.shopId) {
-      clearShopCode(pendingShopCode.value);
+      clearShopCode(pendingShopCode.value, true);
       return;
     }
-    const invalidCode = discardMalformedShopCode();
-    if (invalidCode) return invalidCode;
+    if (discardMalformedShopCode()) {
+      if (pendingShopCode.value) continue;
+      return invalidShopCodeNotice;
+    }
     const shopCode = pendingShopCode.value;
     let bound: { shopId: number; shopName: string };
     try {
@@ -444,6 +480,7 @@ export async function loadAccount() {
         ["L3DP_NOT_FOUND", "L3DP_INVALID"].includes(error.errorCode)
       ) {
         clearShopCode(shopCode);
+        if (pendingShopCode.value) continue;
         return invalidShopCodeNotice;
       }
       // Transport/authentication failures leave the original attribution intent available for retry.
@@ -457,8 +494,10 @@ export async function loadAccount() {
     if (confirmed.shopId !== bound.shopId)
       throw new Error("尚未确认门店归属，请先重新确认。");
     account.registration = confirmed;
-    clearShopCode(shopCode);
+    clearShopCode(shopCode, true);
+    return;
   }
+  if (pendingShopCode.value) return "尚未确认门店归属，请先重新确认。";
 }
 
 // Match the catalog owner's alphabet before either binding or OAuth DTO validation can reject the scan.
@@ -480,17 +519,28 @@ export function wechatAuthorizationURL() {
   return `${path("auth/wechat/authorize")}?${params}`;
 }
 
-function clearShopCode(shopCode: string) {
+function clearShopCode(shopCode: string, bound = false) {
+  let codes = bound ? [] : pendingScans;
   if (account.profile?.id) {
     const key = `l3dp.h5.shopCode.${account.profile.id}`;
     try {
-      if (localStorage.getItem(key) === shopCode) localStorage.removeItem(key);
+      if (!bound) {
+        const remaining = savedShopCodes(key).filter(
+          (code) => code !== shopCode,
+        );
+        codes = [...new Set([...remaining, ...codes])];
+      }
+      saveShopCodes(key, codes);
     } catch {
       // The server's permanent binding takes precedence on the next load.
     }
   }
-  if (pendingShopCode.value === shopCode) pendingShopCode.value = "";
-  clearScanEntry(shopCode);
+  if (pendingShopCode.value === shopCode) {
+    pendingShopCode.value = codes[0] || "";
+    pendingScans = codes.slice(1);
+  }
+  const scan = bound && sessionStorage.getItem("l3dp.h5.shopCode");
+  clearScanEntry(scan || shopCode);
 }
 
 // Remove only the handled code, retaining unrelated query parameters, history state and fragment navigation.

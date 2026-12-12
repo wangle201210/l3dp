@@ -51,6 +51,39 @@ func (r *absentCreateRemote) ClosePayment(context.Context, string) error {
 	return domain.NotFound()
 }
 
+// TestLateRoutinePollPreservesCloseBackoff lets an expiry worker finish while
+// the previous poll is still waiting for the gateway. Only one schedule can win.
+func TestLateRoutinePollPreservesCloseBackoff(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order, err := f.orders.Place(f.ctx, f.selection("poll-crossing-expiry"))
+		requireNoError(t, err)
+		isolateRecoveryQueues(t, f, order.ID, 0)
+		p, err := f.payments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		requireNoError(t, err)
+		past := time.Now().UTC().Add(-time.Minute)
+		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{NextActionAt: &past}).Update()
+		requireNoError(t, err)
+		expiry, err := payservice.New(&systemOnlyAccess{}, &recoveryProvider{queryErr: domain.Unavailable(nil)}, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		var scheduled *entity.Payment
+		remote := &absentCreateRemote{onQuery: func(ctx context.Context, number string) error {
+			// Advance the commercial deadline inside the rollback fixture instead of sleeping.
+			_, err := dao.Order.Ctx(ctx).Where(do.Order{Id: order.ID}).Data(do.Order{PaymentExpiresAt: &past}).Update()
+			requireNoError(t, err)
+			requireCode(t, expiry.ProcessExpired(ctx, 10), domain.CodeUnavailable)
+			requireNoError(t, dao.Payment.Ctx(ctx).Where(do.Payment{PaymentNo: number}).Scan(&scheduled))
+			return domain.Unavailable(nil)
+		}}
+		worker, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		requireCode(t, worker.ProcessPending(f.ctx, 10), domain.CodeUnavailable)
+		if scheduled == nil || scheduled.NextActionAt == nil || scheduled.AttemptCount != 1 {
+			t.Fatal("expiry failed to schedule its own retry while a regular poll was in flight")
+		}
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID, AttemptCount: 1, NextActionAt: scheduled.NextActionAt}), 1)
+	})
+}
+
 // TestMissingPaymentCanCancelWithoutRemoteCreate covers a timeout followed by customer cancellation or system expiry.
 func TestMissingPaymentCanCancelWithoutRemoteCreate(t *testing.T) {
 	for _, scenario := range []string{"customer", "expired", "expiry-query-transient"} {

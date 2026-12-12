@@ -18,6 +18,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"lina-plugin-l3dp/backend/internal/service/payment"
 	"lina-plugin-l3dp/backend/internal/service/shopcode"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -81,6 +82,7 @@ type qrFiles struct {
 	filecap.Service
 	data     []byte
 	filename string
+	sequence int
 }
 
 func (f *qrFiles) Upload(_ context.Context, in filecap.UploadInput) (*filecap.FileInfo, error) {
@@ -90,13 +92,15 @@ func (f *qrFiles) Upload(_ context.Context, in filecap.UploadInput) (*filecap.Fi
 	}
 	f.data = data
 	f.filename = in.Filename
-	return &filecap.FileInfo{ID: "host-file-demo-test"}, nil
+	f.sequence++
+	return &filecap.FileInfo{ID: filecap.FileID(strconv.Itoa(f.sequence))}, nil
 }
 
 type qrStorage struct {
 	storagecap.Service
-	data []byte
-	path string
+	objects map[string][]byte
+	onPut   func()
+	onGet   func()
 }
 
 func (s *qrStorage) Put(_ context.Context, in storagecap.PutInput) (*storagecap.PutOutput, error) {
@@ -104,9 +108,36 @@ func (s *qrStorage) Put(_ context.Context, in storagecap.PutInput) (*storagecap.
 	if err != nil {
 		return nil, err
 	}
-	s.data = data
-	s.path = in.Path
+	if s.objects == nil {
+		s.objects = make(map[string][]byte)
+	}
+	s.objects[in.Path] = data
+	if s.onPut != nil {
+		callback := s.onPut
+		s.onPut = nil
+		callback()
+	}
 	return &storagecap.PutOutput{}, nil
+}
+
+// Get returns only the exact committed or staged object addressed by the service.
+func (s *qrStorage) Get(_ context.Context, in storagecap.GetInput) (*storagecap.GetOutput, error) {
+	if s.onGet != nil {
+		callback := s.onGet
+		s.onGet = nil
+		callback()
+	}
+	data, found := s.objects[in.Path]
+	if !found {
+		return &storagecap.GetOutput{}, nil
+	}
+	return &storagecap.GetOutput{Found: true, Body: io.NopCloser(bytes.NewReader(data))}, nil
+}
+
+// Delete simulates cleanup of retired or rejected private copies.
+func (s *qrStorage) Delete(_ context.Context, in storagecap.DeleteInput) error {
+	delete(s.objects, in.Path)
+	return nil
 }
 
 // TestH5ShopQRCodeNeedsNoWechatCredentials proves the production service uploads a real PNG encoding the stable, authorized shop URL.
@@ -120,7 +151,9 @@ func TestH5ShopQRCodeNeedsNoWechatCredentials(t *testing.T) {
 		requireNoError(t, err)
 		expected, err := qrcode.Encode(target, qrcode.Medium, 512)
 		requireNoError(t, err)
-		if !bytes.Equal(files.data, expected) || !bytes.Equal(storage.data, expected) || files.filename != f.code+".png" || storage.path == "" {
+		published, err := svc.Mine(f.ctx)
+		requireNoError(t, err)
+		if !bytes.Equal(files.data, expected) || !bytes.Equal(published.Bytes, expected) || files.filename != f.code+".png" {
 			t.Fatal("ordinary QR target/publication mismatched")
 		}
 		image, err := png.Decode(bytes.NewReader(files.data))
@@ -130,8 +163,85 @@ func TestH5ShopQRCodeNeedsNoWechatCredentials(t *testing.T) {
 		}
 		var shop *entity.Shop
 		requireNoError(t, dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: f.actor.shop}).Scan(&shop))
-		if shop.QrcodeFileId != "host-file-demo-test" {
+		if shop.QrcodeFileId != "1" {
 			t.Fatal("official file center reference was lost")
+		}
+	})
+}
+
+// TestShopCodeLegacyCopy requires a committed reference and rejects an old bitmap from another site.
+func TestShopCodeLegacyCopy(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		store := &qrStorage{objects: make(map[string][]byte)}
+		svc, err := shopcode.New(f.actor, &qrFiles{}, store, shopcode.Config{SiteURL: "https://current.example"})
+		requireNoError(t, err)
+		legacyKey := "shops/" + strconv.FormatInt(f.actor.shop, 10) + "/qrcode.png"
+		target, err := h5url.Landing("https://current.example", f.code)
+		requireNoError(t, err)
+		store.objects[legacyKey], err = qrcode.Encode(target, qrcode.Medium, 512)
+		requireNoError(t, err)
+		_, err = svc.Mine(f.ctx)
+		requireCode(t, err, domain.CodeNotFound)
+		_, err = dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: f.actor.shop}).Data(do.Shop{QrcodeFileId: "77"}).Update()
+		requireNoError(t, err)
+		legacy, err := svc.Mine(f.ctx)
+		requireNoError(t, err)
+		if !bytes.Equal(legacy.Bytes, store.objects[legacyKey]) {
+			t.Fatal("missing legacy publication")
+		}
+		store.objects[legacyKey], err = qrcode.Encode("https://stale.example", qrcode.Medium, 512)
+		requireNoError(t, err)
+		_, err = svc.Mine(f.ctx)
+		requireCode(t, err, domain.CodeNotFound)
+	})
+}
+
+// TestShopCodePublicationRace simulates another writer updating the shop between staging and publishing a PNG.
+func TestShopCodePublicationRace(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		files, store := &qrFiles{}, &qrStorage{}
+		id := f.actor.shop
+		newPublisher := func(site string) shopcode.Service {
+			svc, err := shopcode.New(f.actor, files, store, shopcode.Config{SiteURL: site})
+			requireNoError(t, err)
+			return svc
+		}
+		current := newPublisher("https://current.example")
+		stale := newPublisher("https://stale.example")
+		requireNoError(t, current.Generate(f.ctx, id))
+		first, err := current.Mine(f.ctx)
+		requireNoError(t, err)
+		store.onPut = func() {
+			visible, err := current.Mine(f.ctx)
+			requireNoError(t, err)
+			if !bytes.Equal(visible.Bytes, first.Bytes) {
+				t.Error("uncommitted image already visible to merchant")
+			}
+			_, err = dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: id}).Data(do.Shop{Status: domain.Disabled}).Update()
+			requireNoError(t, err)
+		}
+		requireCode(t, stale.Generate(f.ctx, id), domain.CodeConflict)
+		after, err := current.Mine(f.ctx)
+		requireNoError(t, err)
+		if !bytes.Equal(after.Bytes, first.Bytes) || len(store.objects) != 1 {
+			t.Error("rejected publication damaged the previous copy or left an orphan")
+		}
+		_, err = dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: id}).Data(do.Shop{Status: domain.Active}).Update()
+		requireNoError(t, err)
+		store.onPut = func() { requireNoError(t, current.Generate(f.ctx, id)) }
+		requireCode(t, stale.Generate(f.ctx, id), domain.CodeConflict)
+		winner, err := current.Mine(f.ctx)
+		requireNoError(t, err)
+		if !bytes.Equal(winner.Bytes, first.Bytes) || len(store.objects) != 1 {
+			t.Fatal("a late writer replaced or removed the newer publication")
+		}
+		assertRows(t, dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: id, QrcodeFileId: "4"}), 1)
+		// The successful publication may retire a copy between Mine's reference lookup and storage read.
+		store.onGet = func() { requireNoError(t, stale.Generate(f.ctx, id)) }
+		renewed, err := current.Mine(f.ctx)
+		requireNoError(t, err)
+		if !bytes.Equal(renewed.Bytes, files.data) || bytes.Equal(renewed.Bytes, first.Bytes) {
+			t.Fatal("read did not follow the replacement committed during download")
 		}
 	})
 }

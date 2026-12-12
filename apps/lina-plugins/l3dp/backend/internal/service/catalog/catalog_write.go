@@ -115,7 +115,7 @@ func (s *serviceImpl) DeleteShop(ctx context.Context, id int64) error {
 	})
 }
 
-// SetMember changes only a business scope and validates the host user before persisting the relation.
+// SetMember checks host visibility for grants. Revocation affects only an exact existing plugin mapping.
 func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) error {
 	u, err := s.access.Operator(ctx, "l3dp:shops:write")
 	if err != nil {
@@ -124,14 +124,17 @@ func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) e
 	if in.HostUserID == "" || !recordStatus(in.Status) {
 		return domain.Invalid()
 	}
-	if err = s.users.EnsureVisible(ctx, []usercap.UserID{usercap.UserID(in.HostUserID)}); err != nil {
-		return err
+	revoke := in.Status == string(domain.Disabled)
+	if !revoke {
+		if err = s.users.EnsureVisible(ctx, []usercap.UserID{usercap.UserID(in.HostUserID)}); err != nil {
+			return err
+		}
 	}
 	return dao.Shop.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var shop *entity.Shop
-		target := dao.Shop.Ctx(ctx).Where(do.Shop{Id: id})
+		target := dao.Shop.Ctx(ctx).Fields(dao.Shop.Columns().Id).Where(do.Shop{Id: id})
 		// Historical soft-deleted shops may still have members. Allow only exact revocations.
-		if in.Status == string(domain.Disabled) {
+		if revoke {
 			target = target.Unscoped()
 		}
 		if err := target.LockUpdate().Scan(&shop); err != nil {
@@ -141,11 +144,15 @@ func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) e
 			return domain.NotFound()
 		}
 		var member *entity.ShopUser
-		if err := dao.ShopUser.Ctx(ctx).Where(do.ShopUser{HostUserId: in.HostUserID}).Scan(&member); err != nil {
+		scope := do.ShopUser{HostUserId: in.HostUserID}
+		if revoke {
+			scope.ShopId = id
+		}
+		if err := dao.ShopUser.Ctx(ctx).Where(scope).Scan(&member); err != nil {
 			return domain.Database(err)
 		}
 		if member == nil {
-			if shop.DeletedAt != nil {
+			if revoke {
 				return domain.NotFound()
 			}
 			_, err := dao.ShopUser.Ctx(ctx).Data(do.ShopUser{ShopId: id, HostUserId: in.HostUserID, Status: in.Status, CreatedBy: u, UpdatedBy: u}).Insert()
@@ -157,7 +164,7 @@ func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) e
 		if member.ShopId != id {
 			return domain.Conflict()
 		}
-		r, err := dao.ShopUser.Ctx(ctx).Where(do.ShopUser{Id: member.Id}).Data(do.ShopUser{Status: in.Status, UpdatedBy: u}).Update()
+		r, err := dao.ShopUser.Ctx(ctx).Where(do.ShopUser{Id: member.Id, ShopId: id}).Data(do.ShopUser{Status: in.Status, UpdatedBy: u}).Update()
 		return changed(r, err)
 	})
 }

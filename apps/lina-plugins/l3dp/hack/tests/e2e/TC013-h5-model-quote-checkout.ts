@@ -173,7 +173,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const binding = `**${clientPath("customer/shop")}`;
       try {
         await scanPage.route(binding, (route) => route.abort("failed"));
-        await scanner.goto("home", shop.code);
+        const oldCode = `Missing${fixture.stamp}`;
+        await scanner.goto("home", oldCode);
+        await expect(scanPage.getByText(/网络连接中断/)).toBeVisible();
         await ui.checkout(address.id);
         await expect(ui.item("checkout-error")).toContainText(
           "尚未确认门店归属",
@@ -182,7 +184,23 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         await expect(ui.item("quote-back")).toBeEnabled();
         await ui.capture(fixture.image("checkout-pending-shop"));
         await scanPage.unroute(binding);
-        await scanner.goto();
+        const rejected = scanPage.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === clientPath("customer/shop") &&
+            response.request().postDataJSON()?.shopCode === oldCode,
+        );
+        const retried = scanPage.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === clientPath("customer/shop") &&
+            response.request().postDataJSON()?.shopCode === shop.code,
+        );
+        await scanner.goto("home", shop.code);
+        expect((await (await rejected).json()).errorCode).toBe(
+          "L3DP_NOT_FOUND",
+        );
+        expect((await clientSuccess<{ shopId: number }>(retried)).shopId).toBe(
+          shop.id,
+        );
         const bound = await clientSuccess<{ shopId: number }>(
           actor.api.get(clientPath("customer/registration")),
         );

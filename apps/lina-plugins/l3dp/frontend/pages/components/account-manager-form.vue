@@ -274,8 +274,7 @@ async function save() {
     message.success("客户经理联系方式已保存");
   } catch (cause) {
     if (observed !== generation) return;
-    const code = (cause as { response?: { data?: { errorCode?: string } } })
-      ?.response?.data?.errorCode;
+    const code = (cause as { errorCode?: string })?.errorCode;
     error.value =
       code === "L3DP_CONFLICT"
         ? "资料已由其他人更新，当前编辑已保留；请核对后重新读取最新资料"
