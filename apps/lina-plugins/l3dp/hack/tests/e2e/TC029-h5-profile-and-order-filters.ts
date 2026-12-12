@@ -249,7 +249,7 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       // Isolated read fixtures. Payment reconciliation is covered in the PostgreSQL service tests.
       const expiredId = own.get("pending_payment")!;
       execPgSQL(
-        `UPDATE plugin_l3dp_order SET status='expired',created_at=CURRENT_TIMESTAMP-INTERVAL '169 hours',payment_expires_at=CURRENT_TIMESTAMP-INTERVAL '1 hour' WHERE id IN (${expiredId},${foreignOrder}) AND status='pending_payment'`,
+        `UPDATE plugin_l3dp_order SET status='expired',created_at=CURRENT_TIMESTAMP-INTERVAL '73 hours',payment_expires_at=CURRENT_TIMESTAMP-INTERVAL '1 hour' WHERE id IN (${expiredId},${foreignOrder}) AND status='pending_payment'`,
       );
       await ui.reloadPage("orders?status=completed");
       await expect(ui.item("order-filter")).toContainText("失效订单（1）");
@@ -262,7 +262,7 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       await expect(ui.item(`order-status-${expiredId}`)).toHaveText("已失效");
       await ui.order(expiredId);
       await expect(ui.item("detail-status")).toHaveText("已失效");
-      await expect(ui.item("page-orders")).toContainText("7 天内未付款");
+      await expect(ui.item("page-orders")).toContainText("3 天内未付款");
       await expect(ui.item("detail-payment")).toHaveCount(0);
       await expect(ui.item("page-orders")).not.toContainText("取消订单");
       await expect(ui.item("page-orders")).not.toContainText("发货后在此显示");

@@ -15,12 +15,12 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 )
 
-// expireDue also uses the status/creation index for older orders that have no stored deadline.
+// expireDue checks both indexed cutoffs so an older, longer payment window cannot delay expiry.
 func (s *serviceImpl) expireDue(ctx context.Context, limit int) error {
 	now := utcNow()
 	var rows []*entity.Order
 	if err := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Status: domain.PendingPayment}).
-		Where("(payment_expires_at <= ? OR (payment_expires_at IS NULL AND created_at <= ?))", now, now.Add(-domain.PaymentWindow)).
+		Where("(payment_expires_at <= ? OR created_at <= ?)", now, now.Add(-domain.PaymentWindow)).
 		OrderAsc("created_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}

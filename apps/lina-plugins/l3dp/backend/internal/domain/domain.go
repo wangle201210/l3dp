@@ -46,17 +46,18 @@ const (
 )
 
 // PaymentWindow is measured from order creation, independently of payment attempts.
-const PaymentWindow = 7 * 24 * time.Hour
+const PaymentWindow = 3 * 24 * time.Hour
 
-// PaymentDeadline also covers orders created before the seven-day rule had a stored deadline.
+// PaymentDeadline caps outstanding orders at the current window without extending an earlier cutoff.
 func PaymentDeadline(created, deadline *time.Time) time.Time {
-	if deadline != nil {
-		return *deadline
-	}
 	if created == nil {
 		return time.Time{}
 	}
-	return created.Add(PaymentWindow)
+	limit := created.Add(PaymentWindow)
+	if deadline != nil && deadline.Before(limit) {
+		return *deadline
+	}
+	return limit
 }
 
 // ValidSFAddress checks the same UTF-8 byte limits at data entry, checkout and carrier submission.

@@ -139,7 +139,8 @@ func creatingPayment(p *entity.Payment) bool {
 // payableOrder rechecks the deadline on both sides of the gateway call, including legacy orders.
 func payableOrder(ctx context.Context, id int64, now time.Time) *gdb.Model {
 	return dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Id: id, Status: domain.PendingPayment}).
-		Where("(payment_expires_at > ? OR (payment_expires_at IS NULL AND created_at > ?))", now, now.Add(-domain.PaymentWindow))
+		WhereGT("created_at", now.Add(-domain.PaymentWindow)).
+		Where("(payment_expires_at IS NULL OR payment_expires_at > ?)", now)
 }
 
 // reserveCreate serializes the first submission and missing-order recovery. Version and

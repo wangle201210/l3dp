@@ -538,7 +538,7 @@ onMounted(async () => {
                 {{ date(order.paymentExpiresAt) }} 前付款，付款后进入人工审图。
               </span>
               <span v-else-if="order.status === 'expired'">
-                下单后 7 天内未付款，订单已失效。如需打印，请重新下单。
+                下单后 3 天内未付款，订单已失效。如需打印，请重新下单。
               </span>
               <span v-else-if="order.status === 'pending_review'">
                 已收到付款，平台正在核对模型是否可制作。

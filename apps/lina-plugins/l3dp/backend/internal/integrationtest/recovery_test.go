@@ -228,16 +228,16 @@ func isolateRecoveryQueues(t *testing.T, f *transactionFixture, orderID, shipmen
 	requireNoError(t, err)
 }
 
-// TestSevenDayOrderExpiry covers idempotent placement and unpaid orders created without a configured deadline.
-func TestSevenDayOrderExpiry(t *testing.T) {
+// TestThreeDayOrderExpiry covers idempotent placement and legacy deadlines, both absent and longer than 72 hours.
+func TestThreeDayOrderExpiry(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		const window = 168 * time.Hour
-		o, err := f.orders.Place(f.ctx, f.selection("seven-days"))
+		const window = 72 * time.Hour
+		o, err := f.orders.Place(f.ctx, f.selection("three-days"))
 		requireNoError(t, err)
 		if delta := time.UnixMilli(o.PaymentExpiresAt).Sub(time.UnixMilli(o.CreatedAt)); (delta - window).Abs() > time.Second {
-			t.Fatalf("expected a seven-day payment window, got %s", delta)
+			t.Fatalf("expected a three-day payment window, got %s", delta)
 		}
-		replay, err := f.orders.Place(f.ctx, f.selection("seven-days"))
+		replay, err := f.orders.Place(f.ctx, f.selection("three-days"))
 		requireNoError(t, err)
 		if replay.PaymentExpiresAt != o.PaymentExpiresAt || replay.ID != o.ID {
 			t.Fatal("placement replay extended the payment window")
@@ -261,12 +261,25 @@ func TestSevenDayOrderExpiry(t *testing.T) {
 		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
 		_, err = f.payments.Create(f.ctx, o.ID, input)
 		requireCode(t, err, domain.CodeConflict)
+		// An explicit deadline from the previous policy must not extend the new cutoff.
+		original := f.order(t, o.ID)
+		oldExpiry := time.UnixMilli(original.CreatedAt).UTC().Add(7 * 24 * time.Hour)
+		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID}).Data(do.Order{PaymentExpiresAt: &oldExpiry}).Update()
+		requireNoError(t, err)
+		if f.order(t, o.ID).PaymentExpiresAt != original.PaymentExpiresAt {
+			t.Fatal("the stored seven-day deadline extended an outstanding order")
+		}
+		_, err = f.payments.Create(f.ctx, o.ID, input)
+		requireCode(t, err, domain.CodeConflict)
 		requireCode(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer), domain.CodeConflict)
 		requireNoError(t, f.payments.ProcessPending(f.ctx, 10))
 		_, err = f.payments.Create(f.ctx, o.ID, input)
 		requireCode(t, err, domain.CodeConflict)
 		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}), 0)
 		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID, Status: domain.Expired}).WhereNull("cancelled_at").WhereNotNull("payment_expires_at"), 1)
+		if f.order(t, o.ID).PaymentExpiresAt != original.PaymentExpiresAt {
+			t.Fatal("expiry did not persist the actual three-day cutoff")
+		}
 		for _, view := range []ordering.View{ordering.Customer, ordering.Merchant, ordering.Platform} {
 			page, err := f.orders.List(f.ctx, ordering.Query{Keyword: o.OrderNo, Status: string(domain.Expired)}, view)
 			requireNoError(t, err)
