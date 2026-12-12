@@ -93,9 +93,14 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", visibleDetail);
 });
 onDeactivated(closeView);
-watch(() => [access.accessToken, user.userInfo?.userId], closeView, {
-  flush: "sync",
-});
+// A token refresh can happen while the detail request is being retried by Vben.
+watch(
+  () => [access.accessToken, user.userInfo?.userId] as const,
+  ([token, id], [, previousId]) => {
+    if (!token || !id || id !== previousId) closeView();
+  },
+  { flush: "sync" },
+);
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
 const eventTypes = ref<Array<{ value: string; label: string }>>([]);

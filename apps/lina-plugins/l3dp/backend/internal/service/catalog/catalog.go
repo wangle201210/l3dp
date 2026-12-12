@@ -89,7 +89,7 @@ func New(a access.Service, u usercap.Service, f filecap.Service) (Service, error
 
 // ShopInput is the business configuration used for both a new shop and a versioned update.
 type ShopInput struct {
-	Code              string          `json:"code" dc:"商户业务编码，1至30位ASCII字母、数字、下划线或连字符；创建后不可修改或复用" eg:"SHOP001"`
+	Code              string          `json:"code" dc:"商户业务编码，1至32位ASCII字母、数字、下划线或连字符；创建后不可修改或复用" eg:"SHOP001"`
 	Name              string          `json:"name" dc:"商户名称" eg:"速立印大学城店"`
 	ContactName       string          `json:"contactName" dc:"门店联系人；未填写时为空字符串" eg:"张先生"`
 	ContactPhone      string          `json:"contactPhone" dc:"门店联系电话；未填写时为空字符串" eg:"13800000000"`

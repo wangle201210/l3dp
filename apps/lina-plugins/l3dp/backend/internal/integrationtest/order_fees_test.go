@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/service/catalog"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
@@ -180,6 +182,56 @@ func TestZeroPayableQuote(t *testing.T) {
 		requireNoError(t, err)
 		if quote.TotalAmountFen != 800 || quote.GoodsAmountFen != 0 {
 			t.Fatal("positive checkout incorrectly gained a minimum charge")
+		}
+	})
+}
+
+// TestQuoteMaximumPersistedWeight uses the actual material write path and the order item's six-decimal gram precision.
+func TestQuoteMaximumPersistedWeight(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		materials, err := catalog.New(f.actor, struct{ usercap.Service }{}, quotaReadFiles{})
+		requireNoError(t, err)
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
+		requireNoError(t, err)
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
+		requireNoError(t, err)
+		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[0]}).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","unit":"mm","watertight":true}`}).Update()
+		requireNoError(t, err)
+		for _, scenario := range []struct {
+			factor string
+			weight string
+		}{
+			{factor: "9999999999.9999994", weight: "9999999999.999999"},
+			{factor: "9999999999.9999995"},
+			{factor: "9999999999.9999999"},
+			{factor: "10000000000"},
+		} {
+			code, err := domain.Number("M")
+			requireNoError(t, err)
+			material, err := materials.SaveMaterial(f.ctx, 0, catalog.MaterialInput{
+				Code: code, Name: "克重上限", Status: string(domain.Active), Density: "1", PricePerGramFen: "1",
+				PricingParams: catalog.PricingParams{WeightFactor: scenario.factor},
+			})
+			requireNoError(t, err)
+			quote, err := models.Quote(f.ctx, []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: material, Quantity: 1}}, false)
+			if scenario.weight == "" {
+				requireCode(t, err, domain.CodeInvalid)
+				if quote.QuoteDigest != "" || len(quote.Items) != 0 {
+					t.Fatalf("unrepresentable weight %s returned checkout credentials", scenario.factor)
+				}
+				continue
+			}
+			requireNoError(t, err)
+			line := quote.Items[0]
+			order, err := orders.Place(f.ctx, ordering.PlaceInput{
+				AddressID: f.addressID, AddressDigest: f.addressDigest, QuoteDigest: quote.QuoteDigest, IdempotencyKey: code,
+				GoodsAmountFen: quote.GoodsAmountFen, TotalAmountFen: quote.TotalAmountFen,
+				Items: []ordering.ConfirmedItem{{ModelID: line.ModelID, MaterialID: material, Quantity: 1, UnitAmountFen: line.UnitAmountFen, GoodsAmountFen: line.GoodsAmountFen}},
+			})
+			requireNoError(t, err)
+			if line.EstimatedWeightG != scenario.weight || order.EstimatedWeightG != line.EstimatedWeightG {
+				t.Fatalf("maximum representable weight did not persist: quote=%s order=%s", line.EstimatedWeightG, order.EstimatedWeightG)
+			}
 		}
 	})
 }

@@ -799,6 +799,9 @@ async function place() {
       method: "POST",
       body: fixedSubmission,
     });
+    if (!Number.isSafeInteger(order?.id) || order.id <= 0)
+      throw new Error("响应未完整收到，请重试本次操作，或查询订单确认结果。");
+    if (!alive) return;
     fixedSubmission = null;
     uncertain.value = false;
     message.success("订单已创建，请继续支付");
@@ -808,13 +811,23 @@ async function place() {
     // A local block sent nothing. Only an earlier ambiguous submission stays frozen.
     if (e instanceof ShopBindingError && !uncertain.value)
       fixedSubmission = null;
-    // Known HTTP business rejections made no order; allow the customer to re-quote. Network failures keep the frozen payload.
+    // A database or integration error may come from the read after commit, even on HTTP 200.
     if (
       e &&
       typeof e === "object" &&
       "status" in e &&
       Number(e.status) > 0 &&
-      Number(e.status) < 500
+      Number(e.status) < 500 &&
+      "errorCode" in e &&
+      [
+        "L3DP_CONFLICT",
+        "L3DP_INVALID",
+        "L3DP_ADDRESS_CHANGED",
+        "L3DP_ZERO_QUOTE",
+        "L3DP_MODEL_TOO_SMALL",
+        "L3DP_NOT_FOUND",
+        "L3DP_REGISTRATION_REQUIRED",
+      ].includes(String(e.errorCode))
     )
       fixedSubmission = null;
     uncertain.value = !!fixedSubmission;

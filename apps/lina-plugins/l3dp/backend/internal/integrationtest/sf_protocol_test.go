@@ -4,6 +4,7 @@
 package integrationtest
 
 import (
+	"context"
 	"crypto/md5" // The public SF protocol requires this digest; it is not a password hash.
 	"encoding/base64"
 	"encoding/json"
@@ -193,6 +194,91 @@ func TestSFUnserviceable(t *testing.T) {
 				requireNoError(t, err)
 				if rebooked.RequestNo == shipment.RequestNo || rebooked.Product != "1" || len(f.remote.shipments) != 1 {
 					t.Fatal("the corrected booking did not get a fresh request")
+				}
+			})
+		})
+	}
+}
+
+// TestSFQueryWaybill keeps the original verified waybill across route failures and conflicting later queries.
+func TestSFQueryWaybill(t *testing.T) {
+	for _, scenario := range []string{"scheduler", "cancel", "interrupted", "invalid-route", "replaced-waybill"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				row := makeUndispatchedShipment(t, f, domain.Unknown)
+				isolateRecoveryQueues(t, f, row.OrderId, row.Id)
+				tracking := "SF-" + row.RequestNo
+				ctx, interrupt := context.WithCancel(f.ctx)
+				defer interrupt()
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var data any
+					switch r.FormValue("serviceCode") {
+					case "EXP_RECE_SEARCH_ORDER_RESP":
+						number := tracking
+						if scenario == "replaced-waybill" {
+							number = "SF-another"
+						}
+						data = map[string]any{"orderId": row.RequestNo, "filterResult": 2, "waybillNoInfoList": []map[string]any{{"waybillType": 1, "waybillNo": number}}}
+					case "EXP_RECE_SEARCH_ROUTES":
+						if scenario == "interrupted" {
+							interrupt()
+							return
+						}
+						if scenario == "scheduler" || scenario == "cancel" {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							return
+						}
+						data = map[string]any{"routeResps": []map[string]any{{"orderId": row.RequestNo, "mailNo": "SF-another", "routes": []map[string]any{{"opCode": "80", "acceptTime": "2026-12-03 12:00:00"}}}}}
+					default:
+						t.Errorf("unexpected operation on uncertain SF routes: %s", r.FormValue("serviceCode"))
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if err := json.NewEncoder(w).Encode(map[string]any{"apiResultCode": "A1000", "apiResultData": map[string]any{"success": true, "msgData": data}}); err != nil {
+						t.Error(err)
+					}
+				}))
+				t.Cleanup(server.Close)
+				remote, err := integration.New(integration.Config{SF: integration.SFConfig{BaseURL: server.URL, PartnerID: "test", Checkword: "test"}}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
+				requireNoError(t, err)
+				svc, err := logistics.New(f.actor, f.orders, remote)
+				requireNoError(t, err)
+				switch scenario {
+				case "scheduler":
+					requireCode(t, svc.ProcessPending(f.ctx, 1), domain.CodeUnavailable)
+				case "cancel":
+					requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeUnavailable)
+				case "interrupted":
+					_, err = svc.Retry(ctx, row.Id)
+					requireCode(t, err, domain.CodeUnavailable)
+				default:
+					if scenario == "replaced-waybill" {
+						requireNoError(t, svc.Apply(f.ctx, integration.ShipmentResult{Number: row.RequestNo, State: string(domain.Ordered), TrackingNo: tracking}))
+					}
+					_, err = svc.Retry(f.ctx, row.Id)
+					requireCode(t, err, domain.CodeConflict)
+				}
+				id, err := svc.ResolveWaybill(f.ctx, tracking)
+				if err != nil || id != row.Id {
+					t.Fatalf("verified waybill lost after route failure: shipment=%d error=%v", id, err)
+				}
+				// A contradictory absence after restart must never release or redispatch this request.
+				carrier := &dispatchCarrier{}
+				restarted, err := logistics.New(f.actor, f.orders, carrier)
+				requireNoError(t, err)
+				_, err = restarted.Retry(f.ctx, row.Id)
+				requireCode(t, err, domain.CodeConflict)
+				requireCode(t, restarted.Cancel(f.ctx, row.Id), domain.CodeConflict)
+				if carrier.queries != 2 || carrier.creates != 0 || f.order(t, row.OrderId).Status != string(domain.PendingShipment) {
+					t.Fatal("conflicting route results advanced or recreated the order")
+				}
+				assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Ordered, TrackingNo: tracking}), 1)
+				assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: row.Id}), 0)
+				// The next verified route for the original waybill must still advance shipping.
+				shipment := logistics.Shipment{RequestNo: row.RequestNo, TrackingNo: tracking}
+				requireNoError(t, restarted.Apply(f.ctx, routeResult(shipment, domain.PickedUp, time.Now().UTC())))
+				if f.order(t, row.OrderId).Status != string(domain.Shipped) {
+					t.Fatal("a verified pickup did not recover after the failed route query")
 				}
 			})
 		})

@@ -154,6 +154,10 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await page.route(orderEndpoint, async (route) => {
         if (route.request().method() !== "POST") return route.continue();
         submittedBodies.push(route.request().postDataJSON());
+        if (submittedBodies.length === 2)
+          return route.fulfill({
+            json: { code: 51, errorCode: "L3DP_DATABASE", data: null },
+          });
         if (submittedBodies.length !== 1) return route.continue();
         // The first order is genuinely persisted; only its response is truncated in transit.
         const response = await route.fetch();
@@ -218,6 +222,12 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         ui.item("address-select").locator('input[type="radio"]').first(),
       ).toBeDisabled();
       await ui.capture(fixture.image("checkout-truncated-response"));
+      await ui.item("order-submit").click();
+      await expect(ui.item("checkout-error")).toContainText("数据处理暂未完成");
+      await expect(ui.item("quote-back")).toBeDisabled();
+      await expect(
+        ui.item("address-select").locator('input[type="radio"]').first(),
+      ).toBeDisabled();
       const placed = page.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === clientPath("customer/orders") &&
@@ -230,11 +240,12 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         totalAmountFen: number;
       }>(placed);
       expect(order.id).toBe(firstRealOrderId);
-      expect(submittedBodies).toHaveLength(2);
+      expect(submittedBodies).toHaveLength(3);
       expect(submittedBodies[0]).toMatchObject({
         quoteDigest: quote.quoteDigest,
       });
       expect(submittedBodies[1]).toEqual(submittedBodies[0]);
+      expect(submittedBodies[2]).toEqual(submittedBodies[0]);
       await page.unroute(orderEndpoint);
       const persisted = await clientSuccess<{
         total: number;

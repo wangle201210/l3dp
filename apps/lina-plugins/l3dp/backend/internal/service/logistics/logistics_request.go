@@ -210,17 +210,36 @@ func loadShipment(ctx context.Context, id int64) (*entity.Shipment, error) {
 	return row, nil
 }
 
+// queryShipment keeps independent acceptance evidence even if the subsequent route query times out.
+// The error still stops both cancellation and redispatch. No unverified routes enter the order transaction.
+func (s *serviceImpl) queryShipment(ctx context.Context, row *entity.Shipment) (integration.ShipmentResult, error) {
+	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
+	if err != nil {
+		if row.TrackingNo == "" && result.Number == row.RequestNo && result.State == string(domain.Ordered) && result.TrackingNo != "" {
+			// Use a short write budget even when the route request consumed its deadline.
+			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			accepted := integration.ShipmentResult{Number: row.RequestNo, CarrierOrderNo: row.RequestNo, State: string(domain.Ordered), TrackingNo: result.TrackingNo}
+			if saveErr := applyObserved(saveCtx, row, accepted, false); saveErr != nil {
+				return integration.ShipmentResult{}, saveErr
+			}
+		}
+		return integration.ShipmentResult{}, err
+	}
+	if result.Number != row.RequestNo {
+		return integration.ShipmentResult{}, domain.Conflict()
+	}
+	return result, nil
+}
+
 // recoverShipment retries creation only after an authenticated query explicitly confirms the original request was not accepted.
 func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment) (Shipment, error) {
 	if dispatchPending(row) || row.Status == string(domain.Cancelled) {
 		return Shipment{}, domain.Conflict()
 	}
-	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
+	result, err := s.queryShipment(ctx, row)
 	if err != nil {
 		return Shipment{}, err
-	}
-	if result.Number != row.RequestNo {
-		return Shipment{}, domain.Conflict()
 	}
 	if err = applyObserved(ctx, row, result, false); err != nil {
 		return Shipment{}, err
@@ -269,12 +288,9 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 	if row.PickedUpAt != nil || dispatchPending(row) {
 		return domain.Conflict()
 	}
-	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
+	result, err := s.queryShipment(ctx, row)
 	if err != nil {
 		return err
-	}
-	if result.Number != row.RequestNo {
-		return domain.Conflict()
 	}
 	if result.Unserviceable {
 		if err = applyObserved(ctx, row, result, false); err != nil {

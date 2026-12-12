@@ -97,6 +97,10 @@ func applyObserved(ctx context.Context, found *entity.Shipment, result integrati
 
 // applyLocked preserves monotonic logistics facts before persisting the current projection.
 func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment, result integration.ShipmentResult, claimCancel bool) error {
+	// Shipment routes and private PDFs must stay tied to the original mother waybill.
+	if row.TrackingNo != "" && result.TrackingNo != "" && row.TrackingNo != result.TrackingNo {
+		return domain.Conflict()
+	}
 	if row.Status == string(domain.Cancelled) && result.State != string(domain.Cancelled) {
 		return domain.Conflict()
 	}

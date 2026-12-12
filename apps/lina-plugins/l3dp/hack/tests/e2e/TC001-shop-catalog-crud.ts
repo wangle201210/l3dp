@@ -27,7 +27,7 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
     const api = await createAdminApiContext();
     const ui = new L3dpCatalogPage(adminPage);
     const stamp = Date.now();
-    const code = `UI${stamp}`;
+    const code = `UI${stamp}`.padEnd(32, "X");
     const name = `界面验证商户${stamp}`;
     const renamed = `${name}已编辑`;
     const captures = path.resolve(
@@ -57,12 +57,12 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
       });
       await ui.confirm();
       await expect(
-        dialog.getByText("仅支持1至30位字母、数字、下划线或连字符", {
+        dialog.getByText("仅支持1至32位字母、数字、下划线或连字符", {
           exact: true,
         }),
       ).toBeVisible();
       const codeError = await dialog
-        .getByText("仅支持1至30位字母、数字、下划线或连字符", { exact: true })
+        .getByText("仅支持1至32位字母、数字、下划线或连字符", { exact: true })
         .boundingBox();
       const nextInput = await dialog.getByLabel("联系人").boundingBox();
       expect(codeError).not.toBeNull();

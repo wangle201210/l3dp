@@ -149,6 +149,41 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
       expect(createdChannels).toHaveLength(4);
       await expectUnpaid(own);
       await ui.capture(fixture.image("sanrun-query-terminal-unpaid"));
+      // Cancellation can discover a verified payment while the original detail still says unpaid.
+      await ui.closeModal();
+      let conflict = false;
+      await page.route(
+        (url) => url.pathname === clientPath(`customer/orders/${own.id}`),
+        async (route) => {
+          if (route.request().method() === "DELETE") {
+            conflict = true;
+            return route.fulfill({
+              json: { code: 51, errorCode: "L3DP_CONFLICT" },
+            });
+          }
+          expect(route.request().method()).toBe("GET");
+          expect(conflict).toBe(true);
+          await route.fulfill({
+            json: {
+              code: 0,
+              data: {
+                ...own.detail,
+                order: {
+                  ...own.detail.order,
+                  status: "pending_review",
+                  paidAt: Date.now(),
+                  paidAmountFen: own.payment.amountFen,
+                },
+              },
+            },
+          });
+        },
+      );
+      await ui.cancelOrder();
+      await expect(ui.item("detail-status")).toHaveText("待审核");
+      await expect(ui.item("detail-payment")).toHaveCount(0);
+      await expect(ui.item("payment-notice")).toHaveCount(0);
+      await expectUnpaid(own);
     } finally {
       await fixture.dispose();
     }
@@ -314,6 +349,8 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
       await expect(
         ui.item("payment-notice").filter({ visible: true }),
       ).toContainText("收款结果正在同步");
+      await expect(ui.item("detail-payment")).toHaveCount(0);
+      await expect(ui.item("page-orders")).not.toContainText("取消订单");
       projectedPaidOrder = true;
       await ui.queryPayment(false);
       await expect(ui.item("detail-status")).toHaveText("待审核");

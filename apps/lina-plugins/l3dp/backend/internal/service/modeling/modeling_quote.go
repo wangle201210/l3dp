@@ -285,9 +285,6 @@ func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material
 	}
 	exactWeight := new(big.Rat).Mul(volume, density)
 	exactWeight.Mul(exactWeight, factor)
-	if exactWeight.Cmp(new(big.Rat).SetInt64(10000000000)) >= 0 {
-		return QuoteItem{}, domain.Invalid()
-	}
 	weightText := exactWeight.FloatString(6)
 	if weightText == "0.000000" {
 		return QuoteItem{}, domain.ModelTooSmall()
@@ -295,6 +292,10 @@ func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material
 	weight, err := domain.PositiveDecimal(weightText)
 	if err != nil {
 		return QuoteItem{}, err
+	}
+	// NUMERIC(16,6) must fit after rounding, including a carry into the eleventh integer digit.
+	if weight.Cmp(new(big.Rat).SetInt64(10_000_000_000)) >= 0 {
+		return QuoteItem{}, domain.Invalid()
 	}
 	unit, err := domain.RoundFen(new(big.Rat).Mul(weight, price))
 	if err != nil {

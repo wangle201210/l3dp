@@ -13,6 +13,7 @@ import { createPagerConfig } from "../use-grid-layout";
 const statement = ref<Statement | null>(null);
 const merchant = ref(false);
 const id = ref(0);
+let generation = 0;
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
@@ -63,12 +64,15 @@ const [Grid, gridApi] = useVbenVxeGrid({
           page: { currentPage: number; pageSize: number };
         }) => {
           if (!id.value) return { items: [] as StatementItem[], total: 0 };
+          const current = generation;
           const result = await statementDetail(
             merchant.value,
             id.value,
             page.currentPage,
             page.pageSize,
           );
+          if (current !== generation || result.statement.id !== id.value)
+            return { items: [], total: 0 };
           statement.value = result.statement;
           return { items: result.items, total: result.total };
         },
@@ -80,8 +84,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
 const [Modal, detailApi] = useVbenModal({
   title: "结算单明细",
   showConfirmButton: false,
-  onOpenChange: async (open: boolean) => {
-    if (!open) return;
+  onOpenChange: (open: boolean) => {
+    generation++;
+    if (!open) {
+      id.value = 0;
+      statement.value = null;
+      return;
+    }
     const data = detailApi.getData<{
       statement: Statement;
       merchant: boolean;
@@ -92,7 +101,7 @@ const [Modal, detailApi] = useVbenModal({
   },
   onOpened: async () => {
     // The grid is mounted after the modal opens; reset pagination for each statement.
-    await gridApi.reload();
+    if (id.value) await gridApi.reload();
   },
 });
 </script>
@@ -154,6 +163,8 @@ const [Modal, detailApi] = useVbenModal({
         </div>
       </dl>
     </template>
-    <div class="l3dp-dialog-section"><Grid table-title="逐单佣金快照" /></div>
+    <div class="l3dp-dialog-section">
+      <Grid v-if="id" :key="id" table-title="逐单佣金快照" />
+    </div>
   </Modal>
 </template>

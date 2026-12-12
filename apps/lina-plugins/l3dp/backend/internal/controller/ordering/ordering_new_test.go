@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -19,7 +20,14 @@ import (
 // routeOrders supplies only the HTTP-facing contracts under test; authorization itself is covered by real service rollback tests.
 type routeOrders struct {
 	service.Service
-	query service.Query
+	query     service.Query
+	decisions []bool
+}
+
+// Review records every decision reaching the owner, including unintended rejections.
+func (s *routeOrders) Review(_ context.Context, _ int64, _ int, approved bool, _ string) error {
+	s.decisions = append(s.decisions, approved)
+	return nil
 }
 
 func (s *routeOrders) List(_ context.Context, q service.Query, _ service.View) (service.Page, error) {
@@ -33,8 +41,9 @@ func (s *routeOrders) Export(_ context.Context, q service.Query) (service.Export
 
 type routeStorage struct{ storagecap.Service }
 
-// TestOrderRouteBinding proves static export routing wins over numeric detail paths and native GoFrame preserves bracket arrays.
-func TestOrderRouteBinding(t *testing.T) {
+// newOrderRouteServer binds the production controller and scopes its lifetime to one test.
+func newOrderRouteServer(t *testing.T) (*ghttp.Server, *routeOrders) {
+	t.Helper()
 	owner := &routeOrders{}
 	controller, err := NewV1(owner, routeStorage{})
 	if err != nil {
@@ -63,13 +72,42 @@ func TestOrderRouteBinding(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	return server, owner
+}
+
+// TestReviewRequiresBooleanDecision rejects malformed requests before a note can trigger a refund.
+func TestReviewRequiresBooleanDecision(t *testing.T) {
+	server, owner := newOrderRouteServer(t)
+	for _, decision := range []string{"", "null", "0", "1", `"false"`, `"true"`, `"reject"`, "[]", "{}", "false", "true"} {
+		body := `{"version":1,"note":"审图意见"`
+		if decision != "" {
+			body += `,"approved":` + decision
+		}
+		req := httptest.NewRequest("PUT", "/x/platform/orders/7/review", strings.NewReader(body+"}")).WithContext(t.Context())
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		owner.decisions = nil
+		server.ServeHTTP(response, req)
+		if decision != "true" && decision != "false" {
+			if len(owner.decisions) != 0 || !strings.Contains(response.Body.String(), `"error"`) {
+				t.Errorf("invalid approved=%q reached review: decisions=%v response=%s", decision, owner.decisions, response.Body.String())
+			}
+		} else if len(owner.decisions) != 1 || owner.decisions[0] != (decision == "true") || response.Body.String() != "{}" {
+			t.Errorf("valid approved=%q lost: decisions=%v response=%s", decision, owner.decisions, response.Body.String())
+		}
+	}
+}
+
+// TestOrderRouteBinding proves static export routing wins over numeric detail paths and native GoFrame preserves bracket arrays.
+func TestOrderRouteBinding(t *testing.T) {
+	server, owner := newOrderRouteServer(t)
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/platform/orders?createdFrom=1795996800123&createdTo=1796083200124&factoryId=7&customerId=8&processCodes[]=fdm&processCodes[]=sla", nil).WithContext(t.Context()))
 	if response.Code != 200 {
 		t.Fatalf("list route: %d %s", response.Code, response.Body.String())
 	}
 	var page service.Page
-	if err = json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
 	if owner.query.CreatedFrom != 1795996800123 || owner.query.CreatedTo != 1796083200124 || owner.query.FactoryID != 7 || owner.query.CustomerID != 8 || len(owner.query.ProcessCodes) != 2 || page.FilteredTotal != 1 {

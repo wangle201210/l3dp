@@ -31,6 +31,7 @@ type gatewayRemote struct {
 	payOnClose     bool
 	refund         integration.RefundResult
 	refundQueryErr error
+	onRefundQuery  func(context.Context, string)
 	refundCreates  []integration.RefundRequest
 	refundQueries  []string
 	sandbox        bool
@@ -177,8 +178,11 @@ func (r *gatewayRemote) Refund(_ context.Context, in integration.RefundRequest) 
 	return r.refund, nil
 }
 
-func (r *gatewayRemote) QueryRefund(_ context.Context, number string) (integration.RefundResult, error) {
+func (r *gatewayRemote) QueryRefund(ctx context.Context, number string) (integration.RefundResult, error) {
 	r.refundQueries = append(r.refundQueries, number)
+	if r.onRefundQuery != nil {
+		r.onRefundQuery(ctx, number)
+	}
 	if r.refundQueryErr != nil {
 		return integration.RefundResult{}, r.refundQueryErr
 	}
@@ -595,6 +599,130 @@ func TestGatewayRefundFailureIsNotResubmitted(t *testing.T) {
 	}
 }
 
+// TestRefundRecoveryHonorsCallback delivers a verified callback while the gateway is
+// still returning an older absence response. The stale query must never issue a refund.
+func TestRefundRecoveryHonorsCallback(t *testing.T) {
+	for _, state := range []domain.Status{domain.Created, domain.Processing, domain.Success, domain.Failed} {
+		t.Run(string(state), func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				order, paid, receipt := f.placeAndPay(t, "refund-callback-"+string(state))
+				isolateRecoveryQueues(t, f, order.ID, 0)
+				requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, "lost response"))
+				row := f.refundRow(t, order.ID)
+				past := time.Now().UTC().Add(-time.Minute)
+				_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: row.Id}).Data(do.Refund{Status: domain.Unknown, NextActionAt: &past}).Update()
+				requireNoError(t, err)
+				fact := integration.RefundResult{Number: row.RefundNo, PaymentID: receipt.TransactionID, RefundID: "verified-" + row.RefundNo, AmountFen: paid.AmountFen, State: string(state)}
+				if state == domain.Success {
+					fact.RefundedAt = time.Now().UTC()
+				}
+				remote := &gatewayRemote{refundQueryErr: domain.NotFound(), onRefundQuery: func(ctx context.Context, number string) {
+					if number != row.RefundNo {
+						t.Fatal("queried the wrong original refund")
+					}
+					requireNoError(t, f.payments.ApplyRefund(ctx, fact))
+				}}
+				svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
+				requireNoError(t, err)
+				requireNoError(t, svc.ProcessRefunds(f.ctx, 10))
+				expected := state
+				if state == domain.Created {
+					expected = domain.Unknown
+				}
+				current := f.refundRow(t, order.ID)
+				if len(remote.refundQueries) != 1 || len(remote.refundCreates) != 0 || current.Status != string(expected) || current.ProviderRefundNo != fact.RefundID {
+					t.Fatalf("stale lookup overrode callback or submitted again: queries=%d creates=%d status=%s provider=%q", len(remote.refundQueries), len(remote.refundCreates), current.Status, current.ProviderRefundNo)
+				}
+				if state == domain.Created {
+					// The created state is still locally unknown but the gateway ID
+					// proves acceptance even if the next lookup also reports absence.
+					remote.onRefundQuery = nil
+					_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: row.Id}).Data(do.Refund{NextActionAt: &past}).Update()
+					requireNoError(t, err)
+					requireCode(t, svc.ProcessRefunds(f.ctx, 10), domain.CodeNotFound)
+					if len(remote.refundQueries) != 2 || len(remote.refundCreates) != 0 {
+						t.Fatal("acknowledged refund was reissued after a contradictory lookup")
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestRefundReplayPreservesSchedule proves old observations cannot regress a
+// processing refund or postpone its next query, even when the deadline has passed.
+func TestRefundReplayPreservesSchedule(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order, paid, receipt := f.placeAndPay(t, "refund-replay")
+		isolateRecoveryQueues(t, f, order.ID, 0)
+		requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, "processing refund"))
+		row := f.refundRow(t, order.ID)
+		fact := integration.RefundResult{Number: row.RefundNo, PaymentID: receipt.TransactionID, RefundID: "gateway-" + row.RefundNo, AmountFen: paid.AmountFen, State: string(domain.Processing)}
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, fact))
+		past := time.Now().UTC().Add(-time.Minute)
+		_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: row.Id}).Data(do.Refund{NextActionAt: &past}).Update()
+		requireNoError(t, err)
+		before := f.refundRow(t, order.ID)
+		for _, state := range []domain.Status{domain.Processing, domain.Created, domain.Unknown} {
+			fact.State = string(state)
+			requireNoError(t, f.payments.ApplyRefund(f.ctx, fact))
+			after := f.refundRow(t, order.ID)
+			if after.Status != before.Status || after.Version != before.Version || !after.NextActionAt.Equal(*before.NextActionAt) {
+				t.Errorf("%s observation regressed or deferred refund: %s version=%d next=%v", state, after.Status, after.Version, after.NextActionAt)
+			}
+		}
+		fact.State, fact.RefundedAt = string(domain.Success), time.Now().UTC()
+		remote := &gatewayRemote{refund: fact}
+		svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		requireNoError(t, svc.ProcessRefunds(f.ctx, 10))
+		if len(remote.refundQueries) != 1 || len(remote.refundCreates) != 0 || f.order(t, order.ID).Status != string(domain.Refunded) {
+			t.Fatal("due refund was not resolved by a single query")
+		}
+	})
+}
+
+// TestAcknowledgedPaymentRecoveryQueriesOnly keeps verified gateway references
+// during contradictory absence responses and accepts a subsequent valid receipt.
+func TestAcknowledgedPaymentRecoveryQueriesOnly(t *testing.T) {
+	for _, state := range []domain.Status{domain.Created, domain.Unknown} {
+		t.Run(string(state), func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				order, err := f.orders.Place(f.ctx, f.selection("acknowledged-"+string(state)))
+				requireNoError(t, err)
+				isolateRecoveryQueues(t, f, order.ID, 0)
+				remote := &gatewayRemote{state: state}
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+				requireNoError(t, err)
+				p, err := svc.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+				requireNoError(t, err)
+				fact := remote.payments[p.Number]
+				past := time.Now().UTC().Add(-time.Minute)
+				due := func() {
+					t.Helper()
+					_, err := dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{NextActionAt: &past}).Update()
+					requireNoError(t, err)
+				}
+				due()
+				remote.queryErr = domain.NotFound()
+				err = svc.ProcessPending(f.ctx, 10)
+				if len(remote.creates) != 1 || err == nil {
+					t.Fatalf("lookup absence caused another submission or was ignored: creates=%d err=%v", len(remote.creates), err)
+				}
+				assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID, PrepayReference: fact.TransactionID, Status: state, AttemptCount: 1}).WhereGT("next_action_at", time.Now().UTC()), 1)
+				remote.queryErr = nil
+				fact.State, fact.PaidAt = string(domain.Success), time.Now().UTC()
+				remote.payments[p.Number] = fact
+				due()
+				requireNoError(t, svc.ProcessPending(f.ctx, 10))
+				if len(remote.creates) != 1 || f.order(t, order.ID).Status != string(domain.PendingReview) {
+					t.Fatal("original payment was not recovered through query alone")
+				}
+			})
+		})
+	}
+}
+
 // TestMissingGatewayPaymentRecoversSameNumber covers a crash between the local reservation and provider dispatch without a user identity.
 func TestMissingGatewayPaymentRecoversSameNumber(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
@@ -604,7 +732,7 @@ func TestMissingGatewayPaymentRecoversSameNumber(t *testing.T) {
 		requireNoError(t, err)
 		past := time.Now().UTC().Add(-time.Minute)
 		isolateRecoveryQueues(t, f, o.ID, 0)
-		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{Status: domain.Unknown, NextActionAt: &past, Version: gdb.Raw("version + 1")}).Update()
+		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{Status: domain.Unknown, PrepayReference: "", NextActionAt: &past, Version: gdb.Raw("version + 1")}).Update()
 		requireNoError(t, err)
 		remote := &gatewayRemote{}
 		actor := &systemOnlyAccess{}

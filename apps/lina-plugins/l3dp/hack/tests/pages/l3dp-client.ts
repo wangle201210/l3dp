@@ -233,6 +233,15 @@ export class L3dpClientPage {
   async queryPayment(inModal = true) {
     await this.item(inModal ? "payment-query" : "detail-payment-query").click();
   }
+  async cancelOrder() {
+    await this.page
+      .getByRole("button", { name: "取消订单", exact: true })
+      .click();
+    await this.page
+      .locator(".ant-popconfirm:visible")
+      .getByRole("button", { name: /确\s*定/ })
+      .click();
+  }
   async review(content: string) {
     await this.openReview(content);
     await this.submitReview();

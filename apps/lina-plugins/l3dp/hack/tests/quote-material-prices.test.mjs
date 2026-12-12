@@ -780,6 +780,41 @@ test("stale recipients are blocked before checkout and equal-price conflicts per
   assert.equal(f.step.value, 1);
 });
 
+test("a failed post-commit read or incomplete order response preserves the original submission", async () => {
+  let attempts = 0;
+  const f = fixture(async (call) => {
+    if (call.url === "customer/addresses")
+      return { items: [{ ...recipient, id: 8 }] };
+    if (call.url === "customer/orders") {
+      attempts++;
+      if (attempts === 1)
+        throw Object.assign(new Error("read failed"), {
+          status: 200,
+          errorCode: "L3DP_DATABASE",
+        });
+      return attempts === 2 ? {} : { id: 300 };
+    }
+    return quotation(
+      call.inputs.map((item) =>
+        row(item.modelId, item.materialId, item.quantity, 100),
+      ),
+    );
+  });
+  f.setup();
+  await f.next();
+  for (let i = 0; i < 2; i++) {
+    await f.place();
+    assert.equal(f.uncertain.value, true);
+    f.backToStep(1);
+    assert.equal(f.step.value, 2);
+  }
+  await f.place();
+  assert.equal(f.uncertain.value, false);
+  const orders = f.calls.filter((call) => call.url === "customer/orders");
+  assert.equal(orders.length, 3);
+  assert.ok(orders.every((request) => request.body === orders[0].body));
+});
+
 test("a changed address reopens the book without discarding the quote or resending old details", async () => {
   const f = fixture(async (call) => {
     if (call.url === "customer/addresses")

@@ -92,6 +92,10 @@ test.describe("TC-3 l3dp 周结与打款登记", () => {
       const firstDetailPayload = await (await firstDetailRead).json();
       expect(firstDetailPayload.code).toBe(0);
       expect(firstDetailPayload.data.total).toBe(0);
+      expect(firstDetailPayload.data.statement.id).toBe(statementId);
+      await expect(
+        detail.getByText(statement.settlementNo, { exact: true }),
+      ).toBeVisible();
       expect(firstDetailPayload.data.items).toEqual([]);
       await expect(detail.getByText("0 笔订单", { exact: true })).toBeVisible();
       await expect(

@@ -48,12 +48,14 @@ const eventTypes = ref<Array<{ label: string; value: string }>>([]);
 const [Create, createApi] = useVbenModal({
   connectedComponent: ShipmentCreateModal,
 });
+let readSequence = 0;
 watch(
   () => [props.orderId, props.orderStatus],
   () => load(),
   { immediate: true },
 );
 async function load() {
+  const current = ++readSequence;
   loading.value = true;
   failed.value = false;
   try {
@@ -62,13 +64,14 @@ async function load() {
       useDictStore().getDictOptionsAsync("l3dp_shipment_status"),
       useDictStore().getDictOptionsAsync("l3dp_shipment_event"),
     ]);
+    if (current !== readSequence) return;
     detail.value = shipment;
     statuses.value = statusOptions;
     eventTypes.value = eventOptions;
   } catch {
-    failed.value = true;
+    if (current === readSequence) failed.value = true;
   } finally {
-    loading.value = false;
+    if (current === readSequence) loading.value = false;
   }
 }
 function create() {
@@ -80,7 +83,7 @@ async function saved() {
   emit("reload");
 }
 async function act(action: "retry" | "cancel" | "handover") {
-  if (!detail.value?.shipment.id) return;
+  if (busy.value || !detail.value?.shipment.id) return;
   busy.value = true;
   try {
     if (action === "retry") await retryShipment(detail.value.shipment.id);
@@ -100,8 +103,8 @@ async function act(action: "retry" | "cancel" | "handover") {
           : "已登记工厂交件，揽收以顺丰回执为准",
     );
   } catch (error) {
-    // A rejected cancellation may have recorded a conflicting waybill or a verified pickup.
-    if (action === "cancel") await saved();
+    // A failed route query can still persist a verified waybill. Cancellation can also discover delivery.
+    if (action === "cancel" || action === "retry") await saved();
     throw error;
   } finally {
     busy.value = false;

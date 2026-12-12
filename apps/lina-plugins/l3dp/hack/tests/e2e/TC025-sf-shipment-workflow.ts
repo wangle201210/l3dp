@@ -139,7 +139,17 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
           },
           events: [],
         };
-        await route.fulfill({ json: { code: 0, data: state.shipment } });
+        // The backend retained the mother waybill even though route lookup failed.
+        if (
+          actions.filter((action) => action.path.endsWith("/retry")).length > 1
+        ) {
+          await route.fulfill({ json: { code: 0, data: state.shipment } });
+          return;
+        }
+        await route.fulfill({
+          status: 503,
+          json: { code: 56, errorCode: "L3DP_UNAVAILABLE", data: null },
+        });
         return;
       }
       if (pathname === carrierPath && request.method() === "DELETE" && state) {
@@ -322,6 +332,14 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       expect(submitted).toHaveLength(1);
       await ui.retry();
       await expect(ui.section).toContainText(`SF_UI_ONLY_${fixture.stamp}`);
+      const recovered = adminPage.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+          clientPath(`platform/shipments/${shipmentId}/retry`),
+      );
+      await ui.retry();
+      expect((await (await recovered).json()).code).toBe(0);
+      await expect(ui.section).toContainText(`SF_UI_ONLY_${fixture.stamp}`);
       await expect(ui.section).toContainText(empty.requestNo);
       await expect(
         ui.section.getByText("已预约", { exact: true }),
@@ -378,15 +396,16 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
           exact: true,
         }),
       ).toHaveCount(0);
-      expect(
-        actions.filter((action) => action.path.endsWith("/retry")),
-      ).toEqual([
-        {
+      const retries = actions.filter((action) =>
+        action.path.endsWith("/retry"),
+      );
+      expect(retries).toHaveLength(2);
+      for (const retry of retries)
+        expect(retry).toEqual({
           method: "POST",
           path: clientPath(`platform/shipments/${shipmentId}/retry`),
           body: null,
-        },
-      ]);
+        });
       expect(
         actions.filter((action) => action.method === "DELETE"),
       ).toHaveLength(2);

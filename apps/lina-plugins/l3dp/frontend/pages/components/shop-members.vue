@@ -21,6 +21,7 @@ const statuses = ref<Array<{ label: string; value: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
 const title = computed(() => `${shop.value?.name ?? "商户"} · 关联账号`);
 let searchSequence = 0;
+let generation = 0;
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   schema: [
@@ -67,13 +68,15 @@ const [Grid, gridApi] = useVbenVxeGrid({
           page,
         }: {
           page: { currentPage: number; pageSize: number };
-        }) =>
-          shop.value
-            ? listShopMembers(shop.value.id, {
-                page: page.currentPage,
-                pageSize: page.pageSize,
-              })
-            : { items: [], total: 0 },
+        }) => {
+          const current = generation;
+          if (!shop.value) return { items: [], total: 0 };
+          const result = await listShopMembers(shop.value.id, {
+            page: page.currentPage,
+            pageSize: page.pageSize,
+          });
+          return current === generation ? result : { items: [], total: 0 };
+        },
       },
     },
     id: "l3dp-shop-members-grid",
@@ -83,13 +86,24 @@ const [Modal, modalApi] = useVbenModal({
   confirmText: "关联账号",
   showConfirmButton: hasAccessByCodes(["system:user:query"]),
   onConfirm: linkUser,
-  onOpenChange: async (open) => {
-    if (!open) return;
-    shop.value = modalApi.getData<{ shop: Shop }>()?.shop ?? null;
-    await formApi.resetForm();
-    statuses.value =
-      await useDictStore().getDictOptionsAsync("l3dp_record_status");
-    await Promise.all([searchUsers(""), gridApi.query()]);
+  onOpenChange: (open) => {
+    generation++;
+    searchSequence++;
+    shop.value = open
+      ? (modalApi.getData<{ shop: Shop }>()?.shop ?? null)
+      : null;
+  },
+  onOpened: async () => {
+    if (!shop.value) return;
+    // Operators may manage existing memberships without access to the host user directory.
+    const [options] = await Promise.all([
+      useDictStore().getDictOptionsAsync("l3dp_record_status"),
+      gridApi.reload(),
+      hasAccessByCodes(["system:user:query"])
+        ? Promise.all([formApi.resetForm(), searchUsers("")])
+        : undefined,
+    ]);
+    statuses.value = options;
   },
 });
 async function searchUsers(keyword: string) {
@@ -115,16 +129,20 @@ async function searchUsers(keyword: string) {
   ]);
 }
 async function linkUser() {
-  if (!shop.value) return;
+  if (!shop.value || !hasAccessByCodes(["system:user:query"])) return;
+  const current = generation;
+  const id = shop.value.id;
   modalApi.lock(true);
   try {
     const { valid } = await formApi.validate();
-    if (!valid) return;
+    if (!valid || current !== generation) return;
     const values = await formApi.getValues<{ hostUserId: string }>();
-    await setShopMember(shop.value.id, {
+    if (current !== generation) return;
+    await setShopMember(id, {
       hostUserId: values.hostUserId,
       status: "active",
     });
+    if (current !== generation) return;
     message.success("账号已关联本商户");
     await formApi.resetForm();
     await gridApi.query();
@@ -133,11 +151,13 @@ async function linkUser() {
   }
 }
 async function toggle(row: Member) {
-  if (!shop.value) return;
+  if (!shop.value || row.shopId !== shop.value.id) return;
+  const current = generation;
   await setShopMember(shop.value.id, {
     hostUserId: row.hostUserId,
     status: row.status === "active" ? "disabled" : "active",
   });
+  if (current !== generation) return;
   message.success("商户账号访问状态已更新");
   await gridApi.query();
 }
@@ -166,11 +186,16 @@ async function toggle(row: Member) {
       <Form />
     </section>
     <Grid
+      v-if="shop"
+      :key="shop.id"
       class="h-auto overflow-hidden rounded-[10px] border border-border"
       table-title="已关联账号"
     >
       <template #status="{ row }"
-        ><DictTag :dicts="displayStatuses" :value="row.status" :fallback="row.status"
+        ><DictTag
+          :dicts="displayStatuses"
+          :value="row.status"
+          :fallback="row.status"
       /></template>
       <template #action="{ row }"
         ><Popconfirm

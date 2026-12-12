@@ -185,7 +185,7 @@ function component(path, names, dependencies = {}) {
   const context = {
     Date: dependencies.__clock || Date,
     exports: {},
-    defineProps: () => ({ merchant: false }),
+    defineProps: () => dependencies.__props || { merchant: false },
     defineEmits:
       () =>
       (...event) =>
@@ -713,6 +713,248 @@ test("closing an order prevents a late result from recreating action targets", a
   assert.equal(mutations.length, 0);
 });
 
+test("only a known review choice can submit a decision, including with a non-empty note", async () => {
+  const decisions = [];
+  const f = component("pages/components/order-review-modal.vue", [], {
+    "../order-client": {
+      reviewOrder: async (target, approved) =>
+        decisions.push([target.id, approved]),
+    },
+  });
+  const modal = f.modals[0];
+  modal.data = { order: { id: 33 } };
+  await modal.options.onOpenChange(true);
+  for (const decision of [undefined, "pending", "approved", "rejected"]) {
+    f.setValues({ decision, note: "审图意见" });
+    await modal.options.onConfirm();
+  }
+  assert.deepEqual(decisions, [
+    [33, true],
+    [33, false],
+  ]);
+});
+
+test("late suggestions keep the selected factory and cannot follow a different order", async () => {
+  const first = deferred(),
+    second = deferred(),
+    last = deferred();
+  const f = component(
+    "pages/components/order-factory-modal.vue",
+    ["suggestions", "suggesting", "formApi"],
+    {
+      "../catalog-client": {
+        listFactories: async () => ({ items: [] }),
+        suggestFactories: (id) => [first, second, last][id - 1].promise,
+      },
+    },
+  );
+  const modal = f.modals[0];
+  const open = (id) => {
+    modal.data = { order: { id, factoryId: 10 + id } };
+    return modal.options.onOpenChange(true);
+  };
+  const a = open(1);
+  await settle();
+  f.setValues({ factoryId: 43, note: "改派" });
+  first.resolve({ candidates: [] });
+  await a;
+  assert.equal((await f.bindings.formApi.getValues()).factoryId, 43);
+  await modal.options.onOpenChange(false);
+  const b = open(2);
+  await settle();
+  await modal.options.onOpenChange(false);
+  const c = open(3);
+  await settle();
+  second.resolve({ candidates: [{ factory: { id: 22 } }] });
+  await b;
+  assert.equal(f.bindings.suggesting.value, true);
+  assert.equal(f.bindings.suggestions.value, undefined);
+  last.resolve({ candidates: [{ factory: { id: 33 } }] });
+  await c;
+  assert.equal(f.bindings.suggestions.value.candidates[0].factory.id, 33);
+  assert.equal((await f.bindings.formApi.getValues()).factoryId, 13);
+});
+
+test("member administration loads mapped accounts without a user-search form", async () => {
+  const calls = [];
+  const f = component("pages/components/shop-members.vue", ["toggle"], {
+    "@vben/access": { useAccess: () => ({ hasAccessByCodes: () => false }) },
+    "#/adapter/form": {
+      useVbenForm: () => [
+        {},
+        {
+          resetForm() {
+            throw Error("unmounted form");
+          },
+        },
+      ],
+    },
+    "../catalog-client": {
+      listShopMembers: async (id) => {
+        calls.push(id);
+        return {
+          items: [{ shopId: id, hostUserId: "42", status: "active" }],
+          total: 1,
+        };
+      },
+      setShopMember: async (id, row) =>
+        calls.push([id, row.hostUserId, row.status]),
+    },
+  });
+  const modal = f.modals[0];
+  modal.data = { shop: { id: 5 } };
+  await modal.options.onOpenChange(true);
+  await modal.options.onOpened?.();
+  assert.deepEqual(calls, [5]);
+  await f.bindings.toggle({ shopId: 9, hostUserId: "8", status: "active" });
+  await f.bindings.toggle(f.grids[0].data[0]);
+  assert.deepEqual(calls, [5, [5, "42", "disabled"], 5]);
+});
+
+test("editing an existing shop with a full 32-character scan code is valid", () => {
+  const f = component("pages/components/shop-modal.vue", []);
+  const field = f.forms[0].schema.find((field) => field.fieldName === "code");
+  assert.equal(field.rules.safeParse("A".repeat(32)).success, true);
+  assert.equal(field.rules.safeParse("A".repeat(33)).success, false);
+  assert.equal(field.componentProps.maxlength, 32);
+});
+
+test("a late settlement cannot replace the current statement or provide its rows", async () => {
+  const first = deferred();
+  const f = component("pages/components/settlement-detail.vue", ["statement"], {
+    "../finance-client": {
+      statementDetail: async (_, id) =>
+        id === 1
+          ? first.promise
+          : {
+              statement: { id, commissionAmountFen: 600 },
+              items: [{ orderId: 22 }],
+              total: 1,
+            },
+    },
+  });
+  const modal = f.modals[0];
+  const query = () =>
+    f.grids[0].options.gridOptions.proxyConfig.ajax.query({
+      page: { currentPage: 1, pageSize: 10 },
+    });
+  modal.data = { statement: { id: 1 }, merchant: true };
+  await modal.options.onOpenChange(true);
+  const old = query();
+  await modal.options.onOpenChange(false);
+  modal.data = { statement: { id: 2 }, merchant: true };
+  await modal.options.onOpenChange(true);
+  assert.equal((await query()).items[0].orderId, 22);
+  first.resolve({ statement: { id: 1 }, items: [{ orderId: 11 }], total: 1 });
+  assert.equal((await old).items.length, 0);
+  assert.equal(f.bindings.statement.value.id, 2);
+  assert.equal(f.bindings.statement.value.commissionAmountFen, 600);
+});
+
+test("H5 refreshes order facts after a rejected cancellation and retires the previous QR", async () => {
+  const calls = [];
+  const f = component(
+    "client/views/Orders.vue",
+    [
+      "detail",
+      "action",
+      "paymentCodeUrl",
+      "paymentOpen",
+      "error",
+      "paymentNotice",
+    ],
+    {
+      __props: { orderId: 42 },
+      "../client": {
+        errorText: (e) => e.message,
+        api: async (path, options) => {
+          calls.push([path, options?.method || "GET"]);
+          if (options?.method === "DELETE") throw new Error("cancel conflict");
+          return { order: { id: 42, status: "pending_review", paidAt: 1234 } };
+        },
+      },
+    },
+  );
+  const b = f.bindings;
+  b.detail.value = { order: { id: 42, status: "pending_payment" } };
+  b.paymentCodeUrl.value = "old";
+  b.paymentNotice.value = "waiting";
+  await b.action("cancel");
+  assert.equal(b.detail.value.order.status, "pending_review");
+  assert.equal(b.paymentCodeUrl.value, "");
+  assert.equal(b.paymentNotice.value, "");
+  assert.match(b.error.value, /cancel conflict/);
+  assert.deepEqual(calls, [
+    ["customer/orders/42", "DELETE"],
+    ["customer/orders/42", "GET"],
+  ]);
+  assert.equal(f.notices.length, 0);
+});
+
+test("confirmed payment blocks another creation and cancellation while the order read is unavailable", async () => {
+  const requests = [];
+  const f = component(
+    "client/views/Orders.vue",
+    [
+      "detail",
+      "payment",
+      "payWithWeChat",
+      "action",
+      "openPayment",
+      "paymentOpen",
+    ],
+    {
+      __props: { orderId: 42 },
+      "../payment": { pendingPaymentChannel: () => null },
+      "../client": {
+        RequestError: Error,
+        errorText: (e) => e.message,
+        api: async (path) => {
+          requests.push(path);
+          throw Error("offline");
+        },
+      },
+    },
+  );
+  const b = f.bindings;
+  b.detail.value = { order: { id: 42, status: "pending_payment" } };
+  b.payment.value = { orderId: 42, status: "success" };
+  b.openPayment();
+  await b.payWithWeChat();
+  await b.action("cancel");
+  assert.deepEqual(requests, []);
+  assert.equal(b.paymentOpen.value, false);
+});
+
+test("H5 order pagination ignores slow responses and retains the displayed page on failure", async () => {
+  const first = deferred();
+  const f = component(
+    "client/views/Orders.vue",
+    ["page", "load", "result", "error", "loading"],
+    {
+      "../client": {
+        query: ({ page }) => String(page),
+        errorText: (e) => e.message,
+        api: async (url) => {
+          if (url.endsWith("?2")) return first.promise;
+          if (url.endsWith("?4")) throw Error("offline");
+          return { items: [{ id: 30 }] };
+        },
+      },
+    },
+  ).bindings;
+  const old = f.load(2);
+  await f.load(3);
+  first.resolve({ items: [{ id: 20 }] });
+  await old;
+  assert.equal(f.result.value.items[0].id, 30);
+  await f.load(4);
+  assert.equal(f.error.value, "offline");
+  assert.equal(f.page.value, 3);
+  assert.equal(f.result.value.items[0].id, 30);
+  assert.equal(f.loading.value, false);
+});
+
 test("H5 and workspace keep the expired shortcut at zero and send the exact status", async () => {
   const buckets = [
     { status: "cancelled", count: 0 },
@@ -974,6 +1216,77 @@ test("customer support bridges missing pages with interleaved IDs, retries and a
     Array.from(b.selected.value.messages, (m) => m.id).sort((a, b) => a - b),
     history.map((m) => m.id),
   );
+});
+
+test("a slow notice page cannot overwrite a later page or advance the pager after failure", async () => {
+  const pending = deferred();
+  const b = component(
+    "client/views/Mine.vue",
+    ["page", "loadNotices", "notices", "error"],
+    {
+      "../client": {
+        account: {},
+        errorText: (e) => e.message,
+        request: async (url) => {
+          if (url.includes("pageNum=2&")) return pending.promise;
+          if (url.includes("pageNum=4&")) throw Error("offline");
+          return { list: [{ id: 30 }], total: 38 };
+        },
+      },
+    },
+  ).bindings;
+  const old = b.loadNotices(2);
+  await b.loadNotices(3);
+  pending.resolve({ list: [{ id: 20 }], total: 38 });
+  await old;
+  assert.equal(b.notices.value[0].id, 30);
+  await b.loadNotices(4);
+  assert.equal(b.error.value, "offline");
+  assert.equal(b.page.value, 3);
+});
+
+test("an earlier logistics refresh cannot hide verified pickup", async () => {
+  const pending = deferred();
+  let queries = 0;
+  const b = component(
+    "pages/components/order-shipment.vue",
+    ["load", "detail"],
+    {
+      "../logistics-client": {
+        getShipment: async () =>
+          ++queries === 1
+            ? pending.promise
+            : { shipment: { id: 11, status: "picked_up" } },
+      },
+    },
+  ).bindings;
+  const old = b.load();
+  await b.load();
+  pending.resolve({ shipment: { id: 11, status: "ordered" } });
+  await old;
+  assert.equal(b.detail.value.shipment.status, "picked_up");
+});
+
+test("a route lookup failure still displays the newly confirmed mother waybill", async () => {
+  let trackingNo = "";
+  const { bindings, events, notices } = component(
+    "pages/components/order-shipment.vue",
+    ["act", "load", "detail"],
+    {
+      "../logistics-client": {
+        getShipment: async () => ({ shipment: { id: 51, trackingNo } }),
+        retryShipment: async () => {
+          trackingNo = "SF-mother";
+          throw new Error("routes unavailable");
+        },
+      },
+    },
+  );
+  await bindings.load();
+  await assert.rejects(bindings.act("retry"), /routes unavailable/);
+  assert.equal(bindings.detail.value.shipment.trackingNo, "SF-mother");
+  assert.deepEqual(events, [["reload"]]);
+  assert.deepEqual(notices, []);
 });
 
 test("a rejected shipment cancellation refreshes both shipment and parent order", async () => {

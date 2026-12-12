@@ -35,10 +35,10 @@ const [Form, formApi] = useVbenForm({
       rules: z
         .string()
         .regex(
-          /^[A-Za-z0-9_-]{1,30}$/,
-          "仅支持1至30位字母、数字、下划线或连字符",
+          /^[A-Za-z0-9_-]{1,32}$/,
+          "仅支持1至32位字母、数字、下划线或连字符",
         ),
-      componentProps: { maxlength: 30, placeholder: "例如 SHOP001" },
+      componentProps: { maxlength: 32, placeholder: "例如 SHOP001" },
       help: "编码将用于正式微信接单码，建立后保持不变。",
     },
     {
@@ -130,7 +130,7 @@ const [Modal, modalApi] = useVbenModal({
         { fieldName: "status", componentProps: { options: statuses } },
         {
           fieldName: "code",
-          componentProps: { disabled: !!current.value, maxlength: 30 },
+          componentProps: { disabled: !!current.value, maxlength: 32 },
         },
       ]);
       const row = current.value;

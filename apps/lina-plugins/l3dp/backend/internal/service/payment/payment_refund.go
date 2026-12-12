@@ -69,25 +69,40 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 		case domain.Success:
 			return finishRefund(ctx, o, r, result, "", "")
 		case domain.Created, domain.ReviewPending, domain.Processing, domain.Unknown, domain.Failed:
-			state := domain.Status(result.State)
-			if state == domain.Created {
-				state = domain.Unknown
-			}
-			message := ""
-			if result.State == string(domain.Failed) {
-				message = "支付平台确认退款失败，原退款号不会重新执行，请平台人工核对"
-			}
-			if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, ProviderRefundNo: result.RefundID, LastError: message, NextActionAt: timePointer(utcNow().Add(time.Minute)), Version: gdb.Raw("version + 1")}).Update(); err != nil {
-				return domain.Database(err)
-			}
-			if state == domain.Failed {
-				return refundEvent(ctx, o, r, domain.EventRefundFailed, "refund-failed:"+r.RefundNo, message, "", result)
-			}
-			return nil
+			return recordRefundProgress(ctx, o, r, result)
 		default:
 			return domain.Conflict()
 		}
 	})
+}
+
+// recordRefundProgress applies a validated gateway observation under the caller's order and refund locks.
+func recordRefundProgress(ctx context.Context, o *entity.Order, r *entity.Refund, result integration.RefundResult) error {
+	state := domain.Status(result.State)
+	// Only an undispatched local request may be pending. Earlier gateway
+	// observations cannot demote a processing refund or defer its next poll.
+	if state == domain.Created || state == domain.ReviewPending {
+		state = domain.Unknown
+	}
+	if r.Status == string(domain.Processing) && state == domain.Unknown {
+		return nil
+	}
+	if r.Status == string(state) && r.ProviderRefundNo == result.RefundID && r.LastError == "" {
+		return nil
+	}
+	message := ""
+	if result.State == string(domain.Failed) {
+		message = "支付平台确认退款失败，原退款号不会重新执行，请平台人工核对"
+	}
+	// The worker already reserved the next poll before dispatch. A callback
+	// must not slide that deadline, even when it clears a previous error.
+	if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{Status: state, ProviderRefundNo: result.RefundID, LastError: message, Version: gdb.Raw("version + 1")}).Update(); err != nil {
+		return domain.Database(err)
+	}
+	if state == domain.Failed {
+		return refundEvent(ctx, o, r, domain.EventRefundFailed, "refund-failed:"+r.RefundNo, message, "", result)
+	}
+	return nil
 }
 
 // ProcessPending excludes overdue orders before pagination. Their attempts belong to ProcessExpired.
@@ -182,6 +197,11 @@ func (s *serviceImpl) ProcessRefunds(ctx context.Context, limit int) error {
 // recoverMissingPayment never creates a remote order for an already-expired or cancelled commercial order.
 // Query absence is scoped by the protocol owner; known provider references still require real closure.
 func (s *serviceImpl) recoverMissingPayment(ctx context.Context, p *entity.Payment) error {
+	// A contradictory lookup cannot justify recreating an acknowledged payment.
+	// Keep polling the original number without changing customer credential requests.
+	if p.PrepayReference != "" || p.ProviderTradeNo != "" {
+		return domain.Unavailable(nil)
+	}
 	var order *entity.Order
 	if err := dao.Order.Ctx(ctx).Fields("status,created_at,payment_expires_at").Where(do.Order{Id: p.OrderId}).Scan(&order); err != nil {
 		return domain.Database(err)
@@ -232,18 +252,37 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 	if changed != 1 {
 		return nil
 	}
-	var result integration.RefundResult
+	var (
+		result  integration.RefundResult
+		version = r.Version + 1
+		request = integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason}
+	)
 	if r.Status == string(domain.ReviewPending) {
-		result, err = s.remote.Refund(ctx, integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason})
+		result, err = s.remote.Refund(ctx, request)
 	} else {
 		result, err = s.remote.QueryRefund(ctx, r.RefundNo)
 	}
-	if err != nil && r.Status == string(domain.Unknown) && bizerr.Is(err, domain.CodeNotFound) {
-		// This exact refund number was reserved locally before dispatch. A confirmed missing same-app order is retried under that same idempotency key.
-		result, err = s.remote.Refund(ctx, integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason})
+	if r.Status == string(domain.Unknown) && r.ProviderRefundNo == "" && bizerr.Is(err, domain.CodeNotFound) {
+		// A callback may have arrived while the lookup was in flight. Reclaim
+		// only this unchanged, unacknowledged request before resending its number.
+		retry, dbErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Status: domain.Unknown, Version: version}).
+			Where("(provider_refund_no IS NULL OR provider_refund_no = '')").
+			Data(do.Refund{Version: gdb.Raw("version + 1")}).Update()
+		if dbErr != nil {
+			return domain.Database(dbErr)
+		}
+		changed, dbErr := retry.RowsAffected()
+		if dbErr != nil {
+			return domain.Database(dbErr)
+		}
+		if changed != 1 {
+			return nil
+		}
+		version++
+		result, err = s.remote.Refund(ctx, request)
 	}
 	if err != nil {
-		if _, dbErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Version: r.Version + 1}).Data(do.Refund{
+		if _, dbErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Version: version}).Data(do.Refund{
 			LastError: "第三方处理未完成，请检查集成配置及查询结果",
 		}).Update(); dbErr != nil {
 			return errors.Join(err, domain.Database(dbErr))

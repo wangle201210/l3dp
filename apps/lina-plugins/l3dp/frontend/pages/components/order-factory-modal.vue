@@ -12,7 +12,8 @@ import { assignFactory } from "../order-client";
 
 const emit = defineEmits<{ saved: [orderId: number] }>();
 const order = ref<Order | null>(null);
-let sequence = 0;
+let sequence = 0,
+  generation = 0;
 const suggestions = ref<FactorySuggestions>();
 const suggesting = ref(false);
 const suggestionFailed = ref(false);
@@ -50,30 +51,36 @@ const [Form, formApi] = useVbenForm({
 const [Modal, modalApi] = useVbenModal({
   title: "分配承接工厂",
   onOpenChange: async (open: boolean) => {
+    const current = ++generation;
+    sequence++;
+    options = [];
     if (!open) {
       order.value = null;
+      suggesting.value = false;
       return;
     }
     order.value = modalApi.getData<{ order: Order }>()?.order ?? null;
     suggestions.value = undefined;
     suggestionFailed.value = false;
     await formApi.resetForm();
+    if (current !== generation || !order.value) return;
+    // Hydrate once, before remote suggestions can race a manual reassignment.
+    const target = order.value;
+    if (target.factoryId)
+      await formApi.setValues({ factoryId: target.factoryId });
+    if (current !== generation) return;
     suggesting.value = true;
     try {
       const [result] = await Promise.all([
-        order.value
-          ? suggestFactories(order.value.id)
-          : Promise.resolve(undefined),
+        suggestFactories(target.id),
         search(""),
       ]);
-      suggestions.value = result;
+      if (current === generation) suggestions.value = result;
     } catch {
-      suggestionFailed.value = true;
+      if (current === generation) suggestionFailed.value = true;
     } finally {
-      suggesting.value = false;
+      if (current === generation) suggesting.value = false;
     }
-    if (order.value?.factoryId)
-      await formApi.setValues({ factoryId: order.value.factoryId });
   },
   onConfirm: async () => {
     const target = order.value;

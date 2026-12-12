@@ -83,18 +83,23 @@ async function saveProfile() {
     saving.value = false;
   }
 }
-async function loadNotices() {
+let noticeSequence = 0;
+async function loadNotices(target = page.value) {
+  const sequence = ++noticeSequence;
   loading.value = true;
+  error.value = "";
   try {
     const data = await request<{ list: Notice[]; total: number }>(
-      `/x/linapro-content-notice/api/v1/published-notices?pageNum=${page.value}&pageSize=10`,
+      `/x/linapro-content-notice/api/v1/published-notices?pageNum=${target}&pageSize=10`,
     );
+    if (sequence !== noticeSequence) return;
+    page.value = target;
     notices.value = data.list || [];
     total.value = data.total;
   } catch (e) {
-    error.value = errorText(e);
+    if (sequence === noticeSequence) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (sequence === noticeSequence) loading.value = false;
   }
 }
 onMounted(async () => {
@@ -129,10 +134,7 @@ onMounted(async () => {
                   total,
                   pageSize: 10,
                   current: page,
-                  onChange: (p: number) => {
-                    page = p;
-                    loadNotices();
-                  },
+                  onChange: loadNotices,
                 }
               : false
           "

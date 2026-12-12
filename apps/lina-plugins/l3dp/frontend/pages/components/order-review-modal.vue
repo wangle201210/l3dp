@@ -72,6 +72,8 @@ const [Modal, modalApi] = useVbenModal({
       note?: string;
     }>();
     if (order.value !== target) return;
+    if (values.decision !== "approved" && values.decision !== "rejected")
+      return;
     if (values.decision === "rejected" && !values.note?.trim()) {
       message.warning("请填写审核不通过的原因");
       return;

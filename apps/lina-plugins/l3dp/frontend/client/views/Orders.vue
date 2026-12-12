@@ -102,6 +102,7 @@ const reviewSubmitButtonProps = {
   "data-testid": "l3dp-h5-review-submit",
 };
 const order = computed(() => detail.value?.order);
+const receiptConfirmed = computed(() => payment.value?.status === "success");
 const pastDeadline = ref(false);
 // A single local timeout retires an open QR code. Only the server confirms expiry or payment.
 watch(order, (current, _, onCleanup) => {
@@ -143,28 +144,47 @@ function selectStatus(key: string | number) {
   const selected = key === "all" ? "" : String(key);
   go(selected ? `orders?status=${encodeURIComponent(selected)}` : "orders");
 }
-async function load() {
+let loadSequence = 0;
+async function load(target = page.value) {
+  const sequence = ++loadSequence;
   loading.value = true;
   error.value = "";
   try {
     if (props.orderId) {
-      detail.value = await api<OrderDetail>(`customer/orders/${props.orderId}`);
-      if (["shipped", "completed"].includes(detail.value.order.status))
-        shipment.value = await api<Shipment>(
+      const current = await api<OrderDetail>(
+        `customer/orders/${props.orderId}`,
+      );
+      if (sequence !== loadSequence) return;
+      detail.value = current;
+      if (current.order.status !== "pending_payment") {
+        paymentOpen.value = false;
+        paymentCodeUrl.value = "";
+        paymentNotice.value = "";
+      }
+      if (["shipped", "completed"].includes(current.order.status)) {
+        const latest = await api<Shipment>(
           `customer/orders/${props.orderId}/shipment`,
         );
-    } else
-      result.value = await api<OrderPage>(
-        `customer/orders?${query({ page: page.value, pageSize: 10, status: status.value || undefined })}`,
+        if (sequence === loadSequence) shipment.value = latest;
+      }
+    } else {
+      const latest = await api<OrderPage>(
+        `customer/orders?${query({ page: target, pageSize: 10, status: status.value || undefined })}`,
       );
+      if (sequence !== loadSequence) return;
+      result.value = latest;
+      page.value = target;
+    }
   } catch (e) {
-    error.value = errorText(e);
+    if (sequence === loadSequence) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 async function action(type: "refund" | "complete" | "cancel") {
-  if (!order.value) return;
+  if (!order.value || acting.value) return;
+  if (type === "cancel" && (receiptConfirmed.value || !canPay(order.value)))
+    return;
   acting.value = true;
   error.value = "";
   try {
@@ -193,13 +213,19 @@ async function action(type: "refund" | "complete" | "cancel") {
     );
     await load();
   } catch (e) {
+    // Cancellation can discover a receipt. Other actions can race review or completion.
+    if (type === "cancel") {
+      paymentCodeUrl.value = "";
+      paymentNotice.value = "";
+    }
+    await load();
     error.value = errorText(e);
   } finally {
     acting.value = false;
   }
 }
 function openPayment() {
-  if (!order.value || !canPay(order.value)) return;
+  if (!order.value || receiptConfirmed.value || !canPay(order.value)) return;
   paymentError.value = "";
   paymentOpen.value = true;
 }
@@ -287,7 +313,13 @@ async function checkPayment() {
   }
 }
 async function payWithWeChat() {
-  if (!order.value || acting.value || !canPay(order.value)) return;
+  if (
+    !order.value ||
+    acting.value ||
+    receiptConfirmed.value ||
+    !canPay(order.value)
+  )
+    return;
   const channel = "wx_native";
   if (lockedChannel.value && lockedChannel.value !== channel) {
     paymentError.value = channelNotice.value;
@@ -422,7 +454,7 @@ onMounted(async () => {
               type="text"
               size="small"
               aria-label="刷新订单"
-              @click="load"
+              @click="load()"
             >
               <template #icon><ReloadOutlined /></template>
             </Button>
@@ -504,7 +536,7 @@ onMounted(async () => {
           </Card>
           <Pagination
             v-if="result?.total"
-            v-model:current="page"
+            :current="page"
             :total="result.total"
             :page-size="10"
             :show-size-changer="false"
@@ -530,13 +562,21 @@ onMounted(async () => {
                   money(order.totalAmountFen)
                 }}</strong>
               </Flex>
-              <span v-if="pastDeadline">
-                已过付款截止时间，正在核实付款结果，请勿重复支付。
-              </span>
-              <span v-else-if="order.status === 'pending_payment'">
-                请于
-                {{ date(order.paymentExpiresAt) }} 前付款，付款后进入人工审图。
-              </span>
+              <template v-if="order.status === 'pending_payment'">
+                <span v-if="receiptConfirmed && !paymentNotice">
+                  支付成功，正在同步订单状态，请勿重复付款。
+                </span>
+                <span v-else-if="pastDeadline && !receiptConfirmed">
+                  已过付款截止时间，正在核实付款结果，请勿重复支付。
+                </span>
+                <span v-else-if="!receiptConfirmed">
+                  请于
+                  {{
+                    date(order.paymentExpiresAt)
+                  }}
+                  前付款，付款后进入人工审图。
+                </span>
+              </template>
               <span v-else-if="order.status === 'expired'">
                 下单后 3 天内未付款，订单已失效。如需打印，请重新下单。
               </span>
@@ -567,7 +607,7 @@ onMounted(async () => {
               <Flex gap="small" wrap="wrap">
                 <template v-if="order.status === 'pending_payment'"
                   ><Button
-                    v-if="!pastDeadline"
+                    v-if="!pastDeadline && !receiptConfirmed"
                     type="primary"
                     :loading="acting"
                     data-testid="l3dp-h5-detail-payment"
@@ -579,7 +619,7 @@ onMounted(async () => {
                     @click="checkPayment"
                     >查询付款结果</Button
                   ><Popconfirm
-                    v-if="!pastDeadline"
+                    v-if="!pastDeadline && !receiptConfirmed"
                     title="取消这个未付款订单？"
                     @confirm="action('cancel')"
                     ><Button :disabled="acting">取消订单</Button></Popconfirm
@@ -785,7 +825,7 @@ onMounted(async () => {
         <Button
           type="primary"
           :loading="paying"
-          :disabled="acting || lockedChannel === 'ali_wap'"
+          :disabled="acting || receiptConfirmed || lockedChannel === 'ali_wap'"
           data-testid="l3dp-h5-payment-wx-native"
           @click="payWithWeChat"
           >微信扫码支付</Button

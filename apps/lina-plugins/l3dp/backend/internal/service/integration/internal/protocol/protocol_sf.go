@@ -344,9 +344,14 @@ func (s *Client) QueryShipment(ctx context.Context, number string) (ShipmentResu
 	}{0, 2, []string{number}, 1}
 	data, err = s.sfRequest(ctx, sfRoutes, routes)
 	if err != nil {
-		return ShipmentResult{}, err
+		return out, err
 	}
-	return sfRouteResult(out, data)
+	routed, err := sfRouteResult(out, data)
+	if err != nil {
+		// The order lookup independently verified this waybill. Never return partially parsed routes.
+		return out, err
+	}
+	return routed, nil
 }
 
 // sfRouteResult correlates the actual waybill and derives terminal facts from SF's published route operation codes.

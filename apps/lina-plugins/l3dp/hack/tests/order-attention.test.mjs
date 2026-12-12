@@ -134,6 +134,19 @@ const order = (id, version = 7) => ({
   events: [],
 });
 
+test("same-account token renewal keeps the order open, logout and identity changes clear it", async () => {
+  const f = detailFixture({ getOrder: async () => order(7) });
+  await f.open(7);
+  const changed = f.watches[0];
+  changed(["renewed", 5], ["original", 5]);
+  assert.equal(f.detail.value?.order.id, 7);
+  changed(["other", 6], ["renewed", 5]);
+  assert.equal(f.detail.value, null);
+  await f.open(7);
+  changed([null, 6], ["other", 6]);
+  assert.equal(f.detail.value, null);
+});
+
 test("only a successfully displayed open detail acknowledges its exact observed version after nextTick", async () => {
   const calls = [],
     tick = deferred();

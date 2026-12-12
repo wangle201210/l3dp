@@ -130,6 +130,17 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
         `INSERT INTO plugin_l3dp_order_item(order_id,model_id,material_id,material_snapshot,quantity,print_spec,estimated_weight_g,unit_amount_fen,goods_amount_fen,pricing_snapshot) VALUES (${orderId},${modelId},${materialId},'{"name":"订单测试PLA","color":"白色"}',1,'{"metrics":{"dimensionsMm":["10","10","10"],"volumeCm3":"1"}}',1.24,10000,10000,'{}')`,
       );
       const detail = await ui.goto(orderId);
+      // A transport mapping that omitted the decision must never select a commercial branch.
+      const missingDecision = await api.put(
+        pluginApiPath("l3dp", `platform/orders/${orderId}/review`),
+        { data: { version: 0, note: "缺少结论" } },
+      );
+      expect((await missingDecision.json()).errorCode).toBe("L3DP_INVALID");
+      expect(
+        queryPgScalar(
+          `SELECT status FROM plugin_l3dp_order WHERE id=${orderId}`,
+        ),
+      ).toBe("pending_review");
       await expect(
         detail.getByText(`E2EORDER${stamp}`, { exact: true }),
       ).toBeVisible();
