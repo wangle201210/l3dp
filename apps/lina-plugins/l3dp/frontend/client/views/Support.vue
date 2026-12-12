@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, reactive, ref } from "vue";
 import {
   Alert,
+  Avatar,
   Button,
   Card,
   Flex,
@@ -13,19 +14,20 @@ import {
   Modal,
   Pagination,
   Select,
-  Space,
   Spin,
   Tag,
   message,
 } from "ant-design-vue";
 import {
   PlusOutlined,
+  CustomerServiceOutlined,
   MessageOutlined,
   SendOutlined,
   CloseOutlined,
 } from "@ant-design/icons-vue";
 import { api, date, errorText, key, label, RequestError } from "../client";
 import type { Page, Ticket, TicketDetail } from "../types";
+import { statusColors } from "../../shared/status-colors";
 const screens = Grid.useBreakpoint();
 const tickets = ref<Ticket[]>([]),
   total = ref(0),
@@ -312,15 +314,21 @@ onUnmounted(() => {
 <template>
   <Flex vertical gap="middle" data-testid="l3dp-h5-page-support">
     <Alert v-if="error" :message="error" type="error" show-icon />
-    <div class="section-heading">
-      <p class="muted">材料咨询、订单进度、售后问题，都可以在这里沟通</p>
+    <Flex :vertical="!screens.sm" gap="middle" justify="space-between">
+      <Flex align="center" gap="small">
+        <Avatar class="avatar-teal" size="large">
+          <template #icon><CustomerServiceOutlined /></template>
+        </Avatar>
+        <span>材料咨询、订单进度、售后问题，都可以在这里沟通</span>
+      </Flex>
       <Button
         type="primary"
+        :block="!screens.sm"
         data-testid="l3dp-h5-support-new"
         @click="creating = true"
         ><template #icon><PlusOutlined /></template>提交问题</Button
       >
-    </div>
+    </Flex>
     <Card size="small">
       <List
         size="small"
@@ -335,13 +343,19 @@ onUnmounted(() => {
             <ListItemMeta
               :description="`${t.ticketNo} · ${date(t.createdAt)}${t.orderId ? ` · 订单 ${t.orderNo || '—'}` : ''}`"
             >
-              <template #avatar><MessageOutlined /></template>
-              <template #title
-                ><Space wrap
-                  ><span>{{ t.title }}</span
-                  ><Tag>{{ label("ticket_status", t.status) }}</Tag></Space
-                ></template
-              >
+              <template #avatar>
+                <Avatar class="avatar-blue" shape="square">
+                  <template #icon><MessageOutlined /></template>
+                </Avatar>
+              </template>
+              <template #title>
+                <Flex gap="small" align="center" wrap="wrap">
+                  <strong>{{ t.title }}</strong>
+                  <Tag :color="statusColors[t.status]">
+                    {{ label("ticket_status", t.status) }}
+                  </Tag>
+                </Flex>
+              </template>
             </ListItemMeta>
             <template #actions
               ><Button @click="open(t.id)">查看沟通</Button></template

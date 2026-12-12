@@ -64,6 +64,7 @@ test.describe("TC-15 H5原生控件内容垂直对齐", () => {
             await ui.capture(fixture.image(`controls-${width}-${name}`));
           };
           await ui.goto();
+          await ui.checkHomeServices();
           await audit("home");
           await ui.openLogin();
           await audit("auth", "login-submit");

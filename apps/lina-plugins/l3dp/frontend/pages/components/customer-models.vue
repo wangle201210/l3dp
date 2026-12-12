@@ -7,6 +7,7 @@ import { useVbenModal } from "@vben/common-ui";
 import { Alert, Button, Flex, message, Popconfirm } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import {
@@ -21,6 +22,7 @@ import { createPagerConfig } from "../use-grid-layout";
 const { hasAccessByCodes } = useAccess();
 const customer = ref<Customer | null>(null);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const reparsing = ref<number | null>(null);
 const previewOpen = ref(false);
 const [Preview, previewApi] = useVbenModal({
@@ -209,7 +211,7 @@ function preview(row: CustomerModel) {
         }}</template>
         <template #status="{ row }"
           ><DictTag
-            :dicts="statuses"
+            :dicts="displayStatuses"
             :value="row.status"
             :fallback="row.status"
         /></template>

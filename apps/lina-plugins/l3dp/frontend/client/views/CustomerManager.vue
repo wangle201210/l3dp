@@ -4,7 +4,6 @@ import {
   Alert,
   Avatar,
   Button,
-  Card,
   Descriptions,
   DescriptionsItem,
   Empty,
@@ -16,7 +15,12 @@ import {
   Spin,
   Typography,
 } from "ant-design-vue";
-import { RightOutlined, UserOutlined } from "@ant-design/icons-vue";
+import {
+  ContactsOutlined,
+  RightOutlined,
+  UserOutlined,
+  WechatOutlined,
+} from "@ant-design/icons-vue";
 import { account, api, errorText } from "../client";
 
 interface Contact {
@@ -158,9 +162,13 @@ onBeforeUnmount(stop);
 
 <template>
   <List.Item>
-    <ListItemMeta title="专属客户经理"
-      ><template #avatar><UserOutlined /></template
-    ></ListItemMeta>
+    <ListItemMeta title="专属客户经理">
+      <template #avatar>
+        <Avatar class="avatar-teal" shape="square">
+          <template #icon><ContactsOutlined /></template>
+        </Avatar>
+      </template>
+    </ListItemMeta>
     <template #actions
       ><Button
         type="text"
@@ -193,7 +201,7 @@ onBeforeUnmount(stop);
         />
         <template v-else-if="contact?.configured">
           <Flex align="center" gap="middle">
-            <Avatar size="large"
+            <Avatar class="avatar-teal" size="large"
               ><template #icon><UserOutlined /></template
             ></Avatar>
             <Flex vertical
@@ -225,33 +233,34 @@ onBeforeUnmount(stop);
               ><span v-else>暂未填写</span></DescriptionsItem
             >
           </Descriptions>
-          <Card v-if="contact.hasQrcode" title="微信二维码" size="small">
-            <Flex vertical align="center" gap="small">
-              <Spin :spinning="imageLoading"
-                ><Image
-                  v-if="imageURL"
-                  :src="imageURL"
-                  :width="200"
-                  :preview-mask="false"
-                  alt="客户经理微信二维码"
-                  @error="imageError = '微信二维码暂时无法显示，请重试'"
-              /></Spin>
-              <Alert
-                v-if="imageError"
-                type="warning"
-                show-icon
-                :message="imageError"
-                ><template #action
-                  ><Button size="small" @click="loadImage()"
-                    >重试</Button
-                  ></template
-                ></Alert
-              >
-              <Typography.Text v-else type="secondary"
-                >点击查看大图，微信内可长按识别</Typography.Text
-              >
-            </Flex>
-          </Card>
+          <Flex v-if="contact.hasQrcode" vertical align="center" gap="small">
+            <Typography.Text strong>
+              <WechatOutlined /> 微信二维码
+            </Typography.Text>
+            <Spin :spinning="imageLoading"
+              ><Image
+                v-if="imageURL"
+                :src="imageURL"
+                :width="200"
+                :preview-mask="false"
+                alt="客户经理微信二维码"
+                @error="imageError = '微信二维码暂时无法显示，请重试'"
+            /></Spin>
+            <Alert
+              v-if="imageError"
+              type="warning"
+              show-icon
+              :message="imageError"
+              ><template #action
+                ><Button size="small" @click="loadImage()"
+                  >重试</Button
+                ></template
+              ></Alert
+            >
+            <Typography.Text v-else type="secondary"
+              >点击查看大图，微信内可长按识别</Typography.Text
+            >
+          </Flex>
         </template>
       </Flex>
     </Spin>

@@ -2,19 +2,21 @@
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import type { Material } from "../catalog-client";
 
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import { IconifyIcon } from "@vben/icons";
 import { message, Popconfirm, Space } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { deleteMaterial, fenToYuan, listMaterials } from "../catalog-client";
 import MaterialModal from "./material-modal.vue";
 
 const { hasAccessByCodes } = useAccess();
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const processes = ref<Array<{ label: string; value: string }>>([]);
 const [Editor, editorApi] = useVbenModal({ connectedComponent: MaterialModal });
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -164,7 +166,7 @@ async function remove(row: Material) {
         "—"
       }}</template>
       <template #status="{ row }"
-        ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
+        ><DictTag :dicts="displayStatuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }"
         ><Space v-if="hasAccessByCodes(['l3dp:materials:write'])" :size="8"

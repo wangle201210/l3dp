@@ -2,13 +2,14 @@
 import { onMounted, reactive, ref } from "vue";
 import {
   Alert,
+  Avatar,
   Button,
   Card,
   Col,
   List,
   ListItemMeta,
-  Space,
   Checkbox,
+  Flex,
   Form,
   Grid,
   Input,
@@ -126,15 +127,19 @@ onMounted(load);
         >
           <template #renderItem="{ item: a }"
             ><List.Item :data-testid="`l3dp-h5-address-${a.id}`">
-              <ListItemMeta
-                ><template #avatar><EnvironmentOutlined /></template>
-                <template #title
-                  ><Space wrap
-                    ><strong>{{ a.receiverName }}</strong
-                    ><span>{{ a.receiverPhone }}</span
-                    ><Tag v-if="a.isDefault" color="blue">默认</Tag></Space
-                  ></template
-                >
+              <ListItemMeta>
+                <template #avatar>
+                  <Avatar class="avatar-blue" shape="square">
+                    <template #icon><EnvironmentOutlined /></template>
+                  </Avatar>
+                </template>
+                <template #title>
+                  <Flex gap="small" align="center" wrap="wrap">
+                    <strong>{{ a.receiverName }}</strong>
+                    <span>{{ a.receiverPhone }}</span>
+                    <Tag v-if="a.isDefault" color="blue">默认</Tag>
+                  </Flex>
+                </template>
                 <template #description
                   >{{ a.province }} {{ a.city }} {{ a.district }}
                   {{ a.address }}</template

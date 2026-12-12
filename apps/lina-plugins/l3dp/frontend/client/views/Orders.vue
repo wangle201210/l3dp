@@ -25,7 +25,7 @@ import {
   message,
 } from "ant-design-vue";
 import {
-  FileOutlined,
+  CodeSandboxOutlined,
   CarOutlined,
   ArrowRightOutlined,
   ReloadOutlined,
@@ -53,6 +53,7 @@ import type {
   PaymentChannel,
   Shipment,
 } from "../types";
+import { statusColors } from "../../shared/status-colors";
 const props = defineProps<{ orderId: number }>();
 const queryStart = location.hash.indexOf("?");
 const requestedStatuses = new URLSearchParams(
@@ -369,6 +370,7 @@ onMounted(async () => {
       <template v-if="!orderId">
         <Tabs
           :active-key="status || 'all'"
+          :tab-bar-gutter="14"
           size="small"
           aria-label="订单状态"
           data-testid="l3dp-h5-order-filter"
@@ -411,21 +413,15 @@ onMounted(async () => {
             </template>
             <template #extra>
               <Tag
-                :color="
-                  o.status === 'completed'
-                    ? 'success'
-                    : o.status === 'pending_payment'
-                      ? 'orange'
-                      : 'blue'
-                "
+                :color="statusColors[o.status]"
                 :data-testid="`l3dp-h5-order-status-${o.id}`"
                 >{{ label("order_status", o.status) }}</Tag
               >
             </template>
             <Flex vertical gap="middle">
               <Flex align="start" gap="middle">
-                <Avatar shape="square" size="large"
-                  ><template #icon><FileOutlined /></template
+                <Avatar class="avatar-blue" shape="square" size="large"
+                  ><template #icon><CodeSandboxOutlined /></template
                 ></Avatar>
                 <Flex vertical gap="small" class="order-item-copy">
                   <Typography.Text strong>{{
@@ -440,9 +436,13 @@ onMounted(async () => {
                     · {{ o.quantity }} 件 ·
                     {{ Number(o.estimatedWeightG).toFixed(2) }} g
                   </span>
-                  <Typography.Text type="secondary" class="small">{{
-                    date(o.createdAt)
-                  }}</Typography.Text>
+                  <Flex align="center" gap="small" wrap="wrap">
+                    <Tag color="cyan"><CarOutlined /> 顺丰配送</Tag>
+                    <span v-if="o.shopName" class="muted small">
+                      {{ o.shopName }}
+                    </span>
+                    <span class="muted small">{{ date(o.createdAt) }}</span>
+                  </Flex>
                 </Flex>
               </Flex>
               <Flex
@@ -451,26 +451,14 @@ onMounted(async () => {
                 gap="small"
                 wrap="wrap"
               >
-                <Flex align="center" gap="small" wrap="wrap">
-                  <Tag><CarOutlined /> 顺丰配送</Tag>
-                  <Typography.Text
-                    v-if="o.shopName"
-                    type="secondary"
-                    class="small order-copy"
-                    >{{ o.shopName }}</Typography.Text
-                  >
-                </Flex>
-                <Flex align="center" gap="small" wrap="wrap">
+                <Flex align="baseline" gap="small" wrap="wrap">
                   <Typography.Text type="secondary">合计</Typography.Text>
-                  <Typography.Text strong>{{
+                  <strong class="order-total">{{
                     money(o.totalAmountFen)
-                  }}</Typography.Text>
+                  }}</strong>
                 </Flex>
-              </Flex>
-              <Flex justify="flex-end">
                 <Button
                   :type="o.status === 'pending_payment' ? 'primary' : 'default'"
-                  size="small"
                   @click="go(`orders/${o.id}`)"
                   >{{
                     o.status === "pending_payment" ? "查看并支付" : "查看详情"
@@ -503,9 +491,9 @@ onMounted(async () => {
                 >
                   {{ label("order_status", order.status) }}
                 </Typography.Title>
-                <Typography.Text strong>{{
+                <strong class="order-total">{{
                   money(order.totalAmountFen)
-                }}</Typography.Text>
+                }}</strong>
               </Flex>
               <span v-if="order.status === 'pending_payment'">
                 订单已保存，完成支付后进入人工审图。
@@ -584,7 +572,8 @@ onMounted(async () => {
               </Flex>
             </Flex>
           </Card>
-          <Card size="small" title="打印清单">
+          <Card size="small">
+            <template #title><CodeSandboxOutlined /> 打印清单</template>
             <Flex vertical gap="middle">
               <Flex
                 v-for="item in detail?.items"
@@ -615,7 +604,8 @@ onMounted(async () => {
               >
             </Flex>
           </Card>
-          <Card size="small" title="配送信息">
+          <Card size="small">
+            <template #title><CarOutlined /> 配送信息</template>
             <Flex vertical gap="small">
               <strong
                 >{{ order.receiver.name }} {{ order.receiver.phone }}</strong
@@ -669,9 +659,11 @@ onMounted(async () => {
             <Flex vertical gap="small">
               <Flex justify="space-between" gap="small">
                 <span>订单合计</span
-                ><strong data-testid="l3dp-h5-detail-total">{{
-                  money(order.totalAmountFen)
-                }}</strong>
+                ><strong
+                  class="order-total"
+                  data-testid="l3dp-h5-detail-total"
+                  >{{ money(order.totalAmountFen) }}</strong
+                >
               </Flex>
               <Flex justify="space-between" gap="small">
                 <span>已确认实付</span
@@ -724,7 +716,7 @@ onMounted(async () => {
             order.orderNo
           }}</Descriptions.Item>
           <Descriptions.Item label="应付金额"
-            ><strong data-testid="l3dp-h5-payment-amount">{{
+            ><strong class="order-total" data-testid="l3dp-h5-payment-amount">{{
               money(order.totalAmountFen)
             }}</strong></Descriptions.Item
           >
@@ -823,5 +815,10 @@ onMounted(async () => {
 }
 .order-item-copy {
   flex: 1;
+}
+.order-total {
+  color: var(--blue);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
 }
 </style>

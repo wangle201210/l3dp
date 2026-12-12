@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import { useAccess } from "@vben/access";
@@ -12,6 +13,7 @@ import { listReviews } from "../support-client";
 import ReviewModal from "./review-modal.vue";
 const { hasAccessByCodes } = useAccess();
 const visibility = ref<Array<{ value: string; label: string }>>([]);
+const displayStatuses = computed(() => statusTags(visibility.value));
 const [ReviewEditor, reviewApi] = useVbenModal({
   connectedComponent: ReviewModal,
 });
@@ -136,7 +138,7 @@ function editReview(row: Review) {
       table-title=""
       ><template #visibility="{ row }"
         ><DictTag
-          :dicts="visibility"
+          :dicts="displayStatuses"
           :value="row.visibility"
           :fallback="row.visibility" /></template
       ><template #action="{ row }"

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import {
   Alert,
   Avatar,
+  Badge,
   Button,
   Card,
   Col,
@@ -24,6 +25,7 @@ import {
   CustomerServiceOutlined,
   NotificationOutlined,
   RightOutlined,
+  ShopOutlined,
   CloudUploadOutlined,
   CloseOutlined,
 } from "@ant-design/icons-vue";
@@ -137,8 +139,10 @@ onMounted(async () => {
               ><ListItemMeta
                 :title="item.title"
                 :description="date(item.updatedAt)"
-                ><template #avatar
-                  ><NotificationOutlined /></template></ListItemMeta
+                ><template #avatar>
+                  <Avatar class="avatar-blue" shape="square">
+                    <template #icon><NotificationOutlined /></template>
+                  </Avatar> </template></ListItemMeta
               ><template #actions
                 ><Button
                   type="text"
@@ -209,35 +213,44 @@ onMounted(async () => {
   <div v-else class="mine-page" data-testid="l3dp-h5-page-mine">
     <Flex vertical gap="middle">
       <Alert v-if="error" :message="error" type="error" show-icon />
-      <Card size="small" class="mine-identity">
-        <Flex align="center" gap="middle">
-          <Avatar size="large"
-            ><template #icon><UserOutlined /></template
-          ></Avatar>
-          <Flex vertical gap="small" class="mine-identity-copy">
-            <strong>
-              {{
-                account.profile?.nickname ||
-                account.profile?.username ||
-                "打印用户"
-              }}
-            </strong>
-            <div data-testid="l3dp-h5-registration-state">
-              <Flex gap="small" wrap="wrap"
-                ><span>
-                  {{
-                    account.registration?.registeredAt
-                      ? "已开通打印服务"
-                      : "尚未确认打印业务注册"
-                  }}</span
-                ><Tag v-if="account.registration?.shopId" color="blue">{{
-                  account.shopName || "已绑定合作门店"
-                }}</Tag>
-              </Flex>
-            </div>
+      <Flex align="center" gap="middle" class="profile-banner">
+        <Avatar :size="52" :style="{ background: 'var(--blue)' }">
+          <template #icon><UserOutlined /></template>
+        </Avatar>
+        <Flex vertical class="mine-identity-copy">
+          <h2>
+            {{
+              account.profile?.nickname ||
+              account.profile?.username ||
+              "打印用户"
+            }}
+          </h2>
+          <Flex
+            gap="small"
+            align="center"
+            wrap="wrap"
+            data-testid="l3dp-h5-registration-state"
+          >
+            <Badge
+              :status="
+                account.registration?.registeredAt ? 'success' : 'warning'
+              "
+              :text="
+                account.registration?.registeredAt
+                  ? '已开通打印服务'
+                  : '尚未确认打印业务注册'
+              "
+            />
+            <Tag
+              v-if="account.registration?.shopId"
+              color="blue"
+              class="shop-label"
+            >
+              <ShopOutlined /> {{ account.shopName || "已绑定合作门店" }}
+            </Tag>
           </Flex>
         </Flex>
-      </Card>
+      </Flex>
       <Card size="small"
         ><Row :gutter="[8, 8]">
           <Col v-for="t in tiles" :key="t.status" :span="6">
@@ -249,6 +262,9 @@ onMounted(async () => {
               <Statistic
                 :title="label('order_status', t.status)"
                 :value="t.count"
+                :value-style="{
+                  color: t.count ? 'var(--blue)' : 'var(--muted)',
+                }"
               />
             </a>
           </Col> </Row
@@ -289,8 +305,15 @@ onMounted(async () => {
             ]"
             :key="item.route"
             ><ListItemMeta :title="item.label"
-              ><template #avatar
-                ><component :is="item.icon" /></template></ListItemMeta
+              ><template #avatar>
+                <Avatar
+                  :class="
+                    item.route === 'support' ? 'avatar-teal' : 'avatar-blue'
+                  "
+                  shape="square"
+                >
+                  <template #icon><component :is="item.icon" /></template>
+                </Avatar> </template></ListItemMeta
             ><template #actions
               ><Button
                 type="text"
@@ -306,12 +329,21 @@ onMounted(async () => {
   </div>
 </template>
 <style scoped>
-.mine-identity {
-  color: white;
-  background: linear-gradient(125deg, #133a66, #1d5685);
+.profile-banner {
+  padding: 16px 12px;
+}
+.profile-banner h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+.shop-label {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .mine-identity-copy {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }

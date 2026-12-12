@@ -10,6 +10,7 @@ import { useVbenForm } from "#/adapter/form";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { userList } from "#/api/system/user";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { listShopMembers, setShopMember } from "../catalog-client";
 import { createPagerConfig } from "../use-grid-layout";
@@ -17,6 +18,7 @@ import { createPagerConfig } from "../use-grid-layout";
 const { hasAccessByCodes } = useAccess();
 const shop = ref<Shop | null>(null);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const title = computed(() => `${shop.value?.name ?? "商户"} · 关联账号`);
 let searchSequence = 0;
 const [Form, formApi] = useVbenForm({
@@ -168,7 +170,7 @@ async function toggle(row: Member) {
       table-title="已关联账号"
     >
       <template #status="{ row }"
-        ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
+        ><DictTag :dicts="displayStatuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }"
         ><Popconfirm

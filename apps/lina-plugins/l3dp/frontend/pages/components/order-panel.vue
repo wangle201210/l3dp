@@ -18,6 +18,7 @@ import { downloadBlob } from "#/utils/download";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan, listFactories } from "../catalog-client";
@@ -56,6 +57,7 @@ let queuedFilters: Record<string, unknown> | undefined;
 let reloadingFilters = false;
 let queuedReadRefresh = false;
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const [Detail, detailApi] = useVbenModal({
   connectedComponent: OrderDetail,
   onOpenChange: (open: boolean) => {
@@ -525,7 +527,7 @@ async function refreshIdlePage() {
       </template>
       <template #status="{ row }"
         ><DictTag
-          :dicts="statuses"
+          :dicts="displayStatuses"
           :value="row.status"
           :fallback="row.status" /></template
       ><template #action="{ row }"

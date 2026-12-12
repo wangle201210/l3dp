@@ -2,13 +2,14 @@
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import type { Statement } from "../finance-client";
 
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import { IconifyIcon } from "@vben/icons";
 import { message, Popconfirm, Space } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan } from "../catalog-client";
@@ -20,6 +21,7 @@ import SettlementPaymentModal from "./settlement-payment-modal.vue";
 const props = defineProps<{ merchant: boolean }>();
 const { hasAccessByCodes } = useAccess();
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const [Detail, detailApi] = useVbenModal({
   connectedComponent: SettlementDetail,
 });
@@ -180,7 +182,7 @@ async function confirm(row: Statement) {
         </div></template
       >
       <template #status="{ row }"
-        ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
+        ><DictTag :dicts="displayStatuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }"
         ><Space :size="8"

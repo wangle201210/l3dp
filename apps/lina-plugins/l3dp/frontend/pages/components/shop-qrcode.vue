@@ -49,13 +49,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div data-testid="l3dp-shop-qrcode">
-    <Flex vertical align="start" gap="middle">
-      <TypographyTitle :level="5">接单码</TypographyTitle>
+  <div
+    class="rounded-lg bg-(--l3dp-blue-soft) p-4"
+    data-testid="l3dp-shop-qrcode"
+  >
+    <Flex vertical align="center" gap="middle">
+      <TypographyTitle :level="5" class="flex items-center gap-2">
+        <IconifyIcon icon="lucide:qr-code" class="text-(color:--l3dp-blue)" />
+        接单码
+      </TypographyTitle>
       <Skeleton v-if="loading" active :paragraph="{ rows: 3 }" />
       <template v-else-if="qrURL">
         <Image :src="qrURL" :width="200" alt="本店专属H5接单二维码" />
-        <Button @click="downloadQRCode"
+        <Button type="primary" @click="downloadQRCode"
           ><template #icon
             ><IconifyIcon :inline="true" icon="lucide:download" /></template
           >下载接单码</Button

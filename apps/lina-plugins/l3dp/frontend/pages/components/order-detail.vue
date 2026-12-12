@@ -29,6 +29,7 @@ import {
 } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { downloadBlob } from "#/utils/download";
 import { formatTimestamp } from "#/utils/time";
@@ -93,6 +94,7 @@ watch(() => [access.accessToken, user.userInfo?.userId], closeView, {
   flush: "sync",
 });
 const statuses = ref<Array<{ value: string; label: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const eventTypes = ref<Array<{ value: string; label: string }>>([]);
 const hasOrderActions = computed(() => {
   if (merchant.value || !detail.value) return false;
@@ -400,7 +402,7 @@ async function changed(id = activeOrderId) {
         <div class="min-w-0">
           <div class="mb-2 flex flex-wrap items-center gap-3">
             <DictTag
-              :dicts="statuses"
+              :dicts="displayStatuses"
               :value="detail.order.status"
               :fallback="detail.order.status"
             />

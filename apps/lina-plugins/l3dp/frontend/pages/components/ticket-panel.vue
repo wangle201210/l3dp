@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import type { Ticket } from "../support-client";
 import { listTickets } from "../support-client";
 import TicketDetail from "./ticket-detail.vue";
 const statuses = ref<Array<{ value: string; label: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const kinds = ref<Array<{ value: string; label: string }>>([]);
 const [Detail, detailApi] = useVbenModal({ connectedComponent: TicketDetail });
 const [Tickets, ticketsApi] = useVbenVxeGrid({
@@ -157,7 +159,7 @@ function detail(row: Ticket) {
           :fallback="row.kind" /></template
       ><template #status="{ row }"
         ><DictTag
-          :dicts="statuses"
+          :dicts="displayStatuses"
           :value="row.status"
           :fallback="row.status" /></template
       ><template #action="{ row }"

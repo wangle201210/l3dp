@@ -122,9 +122,29 @@ export class L3dpClientAlignmentPage extends L3dpClientPage {
       },
     };
   }
+  async checkHomeServices() {
+    const banner = this.page.locator(".home-hero");
+    await expect(banner).toBeVisible();
+    const ready = await banner.evaluate(async (node) => {
+      const url = getComputedStyle(node).backgroundImage.match(
+        /url\(["']?(.+?)["']?\)/,
+      )?.[1];
+      if (!url) return false;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return image.naturalWidth > 0;
+    });
+    expect(ready).toBe(true);
+    for (const route of ["quote", "orders", "address", "support"]) {
+      const link = this.item(`home-quick-${route}`);
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", `#/${route}`);
+    }
+  }
   // A native Card must contain its actual body; no fixed card height is prescribed.
   async materialCards() {
-    const cards = this.page.locator(".material-grid .ant-card");
+    const cards = this.page.locator(".home-material-card");
     await expect(cards.first()).toBeVisible();
     await cards
       .first()

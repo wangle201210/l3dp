@@ -1,10 +1,30 @@
 /* Plugin-local workspace surfaces; host navigation and theme remain owned by LinaPro. */
 .l3dp-workspace {
-  --l3dp-line: hsl(var(--border));
+  --l3dp-blue: #125ed6;
+  --l3dp-teal: #007c77;
+  --l3dp-blue-soft: #eaf3ff;
+  --l3dp-line: #dce6f4;
   --l3dp-surface: hsl(var(--card));
-  --l3dp-subtle: hsl(var(--muted) / 42%);
+  --l3dp-subtle: #f4f8ff;
+  --l3dp-heading: #244572;
 
   min-width: 0;
+}
+
+.dark .l3dp-workspace {
+  --l3dp-blue: #81b8ff;
+  --l3dp-teal: #51d8c9;
+  --l3dp-blue-soft: #1a3152;
+  --l3dp-line: hsl(var(--border));
+  --l3dp-subtle: hsl(var(--muted) / 55%);
+  --l3dp-heading: #d2e6ff;
+}
+
+.l3dp-workspace .vxe-table {
+  --vxe-ui-table-header-background-color: var(--l3dp-blue-soft);
+  --vxe-ui-table-header-font-color: var(--l3dp-heading);
+  --vxe-ui-table-row-hover-background-color: var(--l3dp-subtle);
+  --vxe-ui-table-border-color: var(--l3dp-line);
 }
 
 /* Keep a previous Page height from becoming the layout's intrinsic minimum. */
@@ -28,7 +48,7 @@
   font-size: 20px;
   font-weight: 600;
   line-height: 1.4;
-  letter-spacing: -0.035em;
+  color: var(--l3dp-heading);
   overflow-wrap: anywhere;
 }
 
@@ -90,6 +110,10 @@
   border-bottom: 1px solid var(--l3dp-line);
 }
 
+.l3dp-workspace .l3dp-status-filters .ant-badge {
+  color: inherit;
+}
+
 .l3dp-workspace .l3dp-grid {
   flex: 1;
   min-width: 0;
@@ -130,6 +154,7 @@
 }
 
 .l3dp-workspace .l3dp-money {
+  color: var(--l3dp-blue);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }

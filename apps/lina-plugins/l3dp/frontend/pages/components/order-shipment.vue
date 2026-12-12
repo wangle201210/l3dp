@@ -17,6 +17,7 @@ import {
   TypographyText,
 } from "ant-design-vue";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import {
@@ -42,6 +43,7 @@ const loading = ref(false);
 const busy = ref(false);
 const failed = ref(false);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const eventTypes = ref<Array<{ label: string; value: string }>>([]);
 const [Create, createApi] = useVbenModal({
   connectedComponent: ShipmentCreateModal,
@@ -136,7 +138,7 @@ async function act(action: "retry" | "cancel" | "handover") {
           <div class="space-y-2">
             <div class="flex items-center gap-3">
               <DictTag
-                :dicts="statuses"
+                :dicts="displayStatuses"
                 :value="detail.shipment.status"
                 :fallback="detail.shipment.status"
               /><span class="l3dp-dialog-record text-base font-semibold">{{

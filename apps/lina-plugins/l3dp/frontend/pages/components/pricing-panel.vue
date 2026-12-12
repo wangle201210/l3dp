@@ -174,8 +174,19 @@ onMounted(load);
       >
       <Spin wrapper-class-name="l3dp-pricing-content" :spinning="loading">
         <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 class="text-sm font-semibold">基础收费</h2>
-          <Button size="small" :disabled="saving" @click="load"
+          <h2 class="flex items-center gap-2 text-sm font-semibold">
+            <IconifyIcon
+              icon="lucide:calculator"
+              class="text-base text-(color:--l3dp-blue)"
+            />
+            基础收费
+          </h2>
+          <Button
+            type="primary"
+            ghost
+            size="small"
+            :disabled="saving"
+            @click="load"
             ><template #icon
               ><IconifyIcon :inline="true" icon="lucide:refresh-cw" /></template
             >重新读取</Button

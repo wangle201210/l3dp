@@ -241,12 +241,24 @@ onUnmounted(() => {
     component-size="large"
     :theme="{
       token: {
-        colorPrimary: '#1668ff',
+        colorPrimary: '#1464e8',
+        colorInfo: '#1464e8',
+        colorLink: '#125ed6',
+        colorSuccess: '#008776',
+        colorText: '#112b50',
+        colorTextSecondary: '#516987',
+        colorTextDescription: '#516987',
+        colorBorder: '#bdcee5',
+        colorBorderSecondary: '#dce7f6',
+        colorBgLayout: '#eff5fe',
         fontFamily:
           '-apple-system, BlinkMacSystemFont, PingFang SC, Microsoft YaHei, sans-serif',
       },
       components: {
-        Layout: { colorBgHeader: '#ffffff', colorBgBody: '#f5f8ff' },
+        Layout: { colorBgHeader: '#ffffff', colorBgBody: '#eff5fe' },
+        Card: { colorTextHeading: '#123b76' },
+        Upload: { colorFillAlter: '#e4f0ff', colorBorder: '#649cf1' },
+        Statistic: { colorTextHeading: '#125ed6' },
       },
     }"
   >
@@ -263,13 +275,18 @@ onUnmounted(() => {
             data-testid="l3dp-h5-brand-logo"
           />
         </a>
-        <Button v-if="!session" class="header-account" @click="authOpen = true"
+        <Button
+          v-if="!session"
+          type="primary"
+          ghost
+          class="header-account"
+          @click="authOpen = true"
           >登录 / 注册</Button
         ><Button
           v-else
           type="text"
           shape="circle"
-          class="header-account"
+          class="header-account avatar-blue"
           aria-label="我的账号"
           :title="
             account.profile?.nickname || account.profile?.username || '我的账号'
@@ -278,7 +295,11 @@ onUnmounted(() => {
           ><template #icon><UserOutlined /></template
         ></Button>
       </LayoutHeader>
-      <main ref="scrollArea" class="app-main">
+      <main
+        ref="scrollArea"
+        class="app-main"
+        :class="{ 'home-main': top === 'home' }"
+      >
         <Flex vertical gap="middle">
           <div
             v-if="

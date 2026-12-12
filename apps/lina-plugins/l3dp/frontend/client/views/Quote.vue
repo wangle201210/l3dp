@@ -41,6 +41,11 @@ import {
   ArrowRightOutlined,
   ArrowLeftOutlined,
   PlusOutlined,
+  ReloadOutlined,
+  CodeSandboxOutlined,
+  ExperimentOutlined,
+  EnvironmentOutlined,
+  ControlOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons-vue";
 import {
@@ -165,7 +170,15 @@ function removeMaterial(modelId: number, selectionId: number) {
 function materialOptions(modelId: number, selection: PrintSelection) {
   const groups = new Map<
     string,
-    { label: string; options: Array<{ value: number; label: string }> }
+    {
+      label: string;
+      options: Array<{
+        value: number;
+        label: string;
+        material: string;
+        price: string;
+      }>;
+    }
   >();
   for (const item of availableMaterials(modelId, selection.id)) {
     const group = groups.get(item.processCode) || {
@@ -182,9 +195,13 @@ function materialOptions(modelId: number, selection: PrintSelection) {
         : undefined) || livePrices.value[priceKey];
     const price =
       candidate?.quantity === selection.quantity ? candidate : undefined;
+    const material = [item.name, item.color].filter(Boolean).join(" ");
+    const amount = price ? money(price.goodsAmountFen) : "待报价";
     group.options.push({
       value: item.id,
-      label: `${item.name} ${item.color} · ${price ? money(price.goodsAmountFen) : "待报价"}`,
+      label: `${material} · ${amount}`,
+      material,
+      price: amount,
     });
     groups.set(item.processCode, group);
   }
@@ -856,30 +873,34 @@ onUnmounted(() => {
             :before-upload="upload"
             class="quote-upload"
             data-testid="l3dp-h5-model-input"
-            ><p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
-            <p class="ant-upload-text">
-              {{
-                uploading
-                  ? "模型上传中，请稍候"
-                  : "请将文件拖拽到此上传，或点击上传"
-              }}
-            </p>
-            <p class="ant-upload-hint">
-              支持 STL、STP、STEP 格式，单个文件最大100MiB，每单文件总计500MiB
-            </p>
-            <p>
-              <Typography.Text type="danger">
-                STP、STEP 文件需进行格式转换，建议优先上传 STL
-                文件并核对解析结果
+            ><Flex vertical align="center" gap="small" class="upload-copy">
+              <p class="ant-upload-drag-icon"><CloudUploadOutlined /></p>
+              <p class="ant-upload-text">
+                {{
+                  uploading
+                    ? "模型上传中，请稍候"
+                    : "请将文件拖拽到此上传，或点击上传"
+                }}
+              </p>
+              <Flex align="center" wrap="wrap" justify="center">
+                <Tag color="blue">STL</Tag><Tag color="cyan">STP</Tag
+                ><Tag color="geekblue">STEP</Tag>
+              </Flex>
+              <Typography.Text type="secondary" class="small">
+                单个文件最大100MiB，每单文件总计500MiB
               </Typography.Text>
-            </p>
-            <p class="ant-upload-hint">
-              <Space size="small">
-                <SafetyCertificateOutlined />
-                <span>所有上传文件均会安全保管与保密处理</span>
-              </Space>
-            </p>
+              <span class="small upload-safety"
+                ><SafetyCertificateOutlined />
+                所有上传文件均会安全保管与保密处理</span
+              >
+            </Flex>
           </Upload.Dragger>
+          <Alert
+            type="info"
+            show-icon
+            class="card-section"
+            message="STP、STEP 文件需进行格式转换，建议优先上传 STL 文件并核对解析结果"
+          />
           <div
             v-if="uploading"
             class="card-section"
@@ -902,10 +923,14 @@ onUnmounted(() => {
             </Flex>
           </div>
           <Card size="small" class="card-section">
-            <template #title>我的模型</template>
+            <template #title><CodeSandboxOutlined /> 我的模型</template>
             <template #extra>
-              <Button type="text" :disabled="uploading" @click="reloadModels"
-                >刷新状态</Button
+              <Button
+                type="link"
+                size="small"
+                :disabled="uploading"
+                @click="reloadModels"
+                ><template #icon><ReloadOutlined /></template>刷新状态</Button
               >
             </template>
             <p v-if="models.length" class="muted small quote-note">
@@ -919,6 +944,7 @@ onUnmounted(() => {
               v-for="m in models"
               :key="`${account.revision}:${m.id}`"
               class="model-row"
+              :class="{ 'model-selected': selected.includes(m.id) }"
               :data-testid="`l3dp-h5-model-${m.id}`"
             >
               <Checkbox
@@ -955,6 +981,8 @@ onUnmounted(() => {
                     >
                     <Button
                       size="small"
+                      type="primary"
+                      ghost
                       :disabled="m.status !== 'ready'"
                       :data-testid="`l3dp-h5-preview-${m.id}`"
                       @click="openPreview(m)"
@@ -1023,14 +1051,17 @@ onUnmounted(() => {
               <Typography.Text type="secondary">
                 同一模型可选多种材料，分别打印后合并为一张订单
               </Typography.Text>
-              <Card
+              <Flex
                 v-for="(selection, index) in selections[m.id]"
                 :key="selection.id"
-                size="small"
+                vertical
+                gap="small"
                 :data-testid="`l3dp-h5-print-item-${selection.id}`"
               >
-                <template #title>打印项 {{ index + 1 }}</template>
-                <template #extra>
+                <Flex justify="space-between" align="center">
+                  <Tag color="blue"
+                    ><ExperimentOutlined /> 打印项 {{ index + 1 }}</Tag
+                  >
                   <Button
                     v-if="selections[m.id]!.length > 1"
                     type="text"
@@ -1039,7 +1070,7 @@ onUnmounted(() => {
                     @click="removeMaterial(m.id, selection.id)"
                     >移除</Button
                   >
-                </template>
+                </Flex>
                 <Form layout="vertical">
                   <Row :gutter="12">
                     <Col :span="16">
@@ -1047,6 +1078,8 @@ onUnmounted(() => {
                         <Select
                           v-model:value="selection.materialId"
                           :options="materialOptions(m.id, selection)"
+                          option-label-prop="material"
+                          :virtual="false"
                           :loading="
                             expandedMaterialItem === selection.id &&
                             optionLoading
@@ -1060,7 +1093,19 @@ onUnmounted(() => {
                               ? `l3dp-h5-material-${m.id}`
                               : `l3dp-h5-material-item-${selection.id}`
                           "
-                        />
+                        >
+                          <template
+                            #option="{ label: optionLabel, material, price }"
+                          >
+                            <span v-if="!material">{{ optionLabel }}</span>
+                            <Flex v-else vertical class="quote-heading">
+                              <span>{{ material }}</span>
+                              <Typography.Text strong class="print-price">{{
+                                price
+                              }}</Typography.Text>
+                            </Flex>
+                          </template>
+                        </Select>
                       </Form.Item>
                     </Col>
                     <Col :span="8">
@@ -1092,6 +1137,7 @@ onUnmounted(() => {
                   </Typography.Text>
                   <Typography.Text
                     strong
+                    class="print-price"
                     :data-testid="
                       index === 0
                         ? `l3dp-h5-material-price-${m.id}`
@@ -1105,7 +1151,7 @@ onUnmounted(() => {
                     }}
                   </Typography.Text>
                 </Flex>
-              </Card>
+              </Flex>
               <Button
                 type="dashed"
                 block
@@ -1123,7 +1169,7 @@ onUnmounted(() => {
             </Flex>
           </Card>
           <Card size="small" class="card-section">
-            <template #title>服务选项</template>
+            <template #title><ControlOutlined /> 服务选项</template>
             <Typography.Paragraph strong>后处理（可选）</Typography.Paragraph>
             <Space wrap :size="[8, 8]">
               <Checkbox
@@ -1165,7 +1211,7 @@ onUnmounted(() => {
         <template v-else-if="quotation">
           <div class="checkout-grid">
             <Card size="small" class="card-section">
-              <template #title>打印清单</template>
+              <template #title><CodeSandboxOutlined /> 打印清单</template>
               <div
                 v-for="item in quotation.items"
                 :key="materialPriceKey(item.modelId, item.materialId)"
@@ -1198,7 +1244,7 @@ onUnmounted(() => {
               </div>
             </Card>
             <Card size="small" class="card-section">
-              <template #title>收货地址</template>
+              <template #title><EnvironmentOutlined /> 收货地址</template>
               <template #extra>
                 <Button
                   type="link"
@@ -1342,6 +1388,7 @@ onUnmounted(() => {
                 <template v-else-if="quotation">
                   <Statistic
                     title="应付合计"
+                    :value-style="{ color: 'var(--blue)' }"
                     :value="quotation.totalAmountFen / 100"
                     :precision="2"
                     prefix="¥"
@@ -1424,9 +1471,14 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.client-quote {
-  max-width: 100%;
-  margin: 0;
+.upload-copy {
+  padding-inline: 12px;
+}
+.upload-safety {
+  color: var(--teal);
+}
+.print-price {
+  color: var(--blue);
 }
 
 .client-quote .quote-steps {
@@ -1458,26 +1510,7 @@ onUnmounted(() => {
   margin: 8px 0 0;
 }
 
-.client-quote .parameter-grid {
-  grid-template-columns: minmax(0, 1fr) minmax(90px, 0.4fr);
-  gap: 12px;
-}
-
-.client-quote .parameter-grid label {
-  margin-bottom: 6px;
-}
-
-.quote-material-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  margin-top: 10px;
-  font-size: 13px;
-}
-
-.quote-material-summary strong {
-  margin-left: auto;
+.model-selected .model-info strong {
   color: var(--blue);
 }
 

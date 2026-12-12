@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { EchartsUIType } from "@vben/plugins/echarts";
 import type { OperatingSnapshot } from "../insight-client";
-import { nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAccess } from "@vben/access";
 import { IconifyIcon } from "@vben/icons";
@@ -17,6 +17,7 @@ import {
   Statistic,
 } from "ant-design-vue";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan } from "../catalog-client";
@@ -31,11 +32,13 @@ const snapshot = ref<OperatingSnapshot>();
 const loading = ref(true);
 const failed = ref(false);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const processes = ref<Array<{ label: string; value: string }>>([]);
 const trend = ref<EchartsUIType>();
 const share = ref<EchartsUIType>();
 const { renderEcharts: renderTrend } = useEcharts(trend);
 const { renderEcharts: renderShare } = useEcharts(share);
+const chartColors = ["#1464e8", "#0b9d90", "#46b7ec", "#334a99", "#f2a335"];
 const queues = [
   {
     key: "review",
@@ -84,7 +87,7 @@ async function load() {
     loading.value = false;
     await nextTick();
     await renderTrend({
-      color: ["#3066f6", "#16a394"],
+      color: chartColors,
       tooltip: { trigger: "axis" },
       legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 8 },
       grid: { left: 12, right: 16, bottom: 8, top: 52, containLabel: true },
@@ -115,6 +118,7 @@ async function load() {
           type: "line",
           smooth: true,
           yAxisIndex: 1,
+          lineStyle: { width: 3 },
           symbolSize: 6,
           data: result.daily.map((day) =>
             Number(fenToYuan(day.receivedAmountFen)),
@@ -133,7 +137,7 @@ async function load() {
       shares.push({ name: "其他工艺", value: result.otherProcessItems });
     if (shares.length)
       await renderShare({
-        color: ["#3066f6", "#16a394", "#e7a23b", "#9970d7"],
+        color: chartColors,
         tooltip: { trigger: "item", formatter: "{b}：{c} 条明细（{d}%）" },
         legend: { bottom: 0, type: "scroll" },
         series: [
@@ -175,62 +179,85 @@ onMounted(load);
         <span
           >北京时间 · 更新于 {{ formatTimestamp(snapshot.generatedAt) }}</span
         >
-        <Button size="small" @click="load"
+        <Button size="small" type="primary" ghost @click="load"
           ><template #icon
             ><IconifyIcon :inline="true" icon="lucide:refresh-cw" /></template
           >刷新数据</Button
         >
       </div>
-      <Row :gutter="[24, 20]" class="mb-6">
-        <Col :xs="12" :xl="6">
+      <Row :gutter="[0, 20]" class="rounded-lg bg-(--l3dp-blue-soft) py-3">
+        <Col :xs="12" :xl="6" class="px-3 sm:px-5">
           <Statistic
-            title="今日订单"
             :value="snapshot.today.orderCount"
             suffix="单"
             group-separator=""
+            :value-style="{ color: 'var(--l3dp-blue)' }"
             data-testid="l3dp-today-orders"
-          />
+            ><template #title
+              ><span class="text-(color:--l3dp-heading)"
+                >今日订单</span
+              ></template
+            ></Statistic
+          >
           <div class="mt-2 text-xs text-muted-foreground">
             近7日 {{ snapshot.last7Days.orderCount }} 单
           </div>
         </Col>
-        <Col :xs="12" :xl="6">
+        <Col :xs="12" :xl="6" class="px-3 sm:px-5">
           <Statistic
-            title="今日收款"
             :value="fenToYuan(snapshot.today.receivedAmountFen)"
             :precision="2"
             prefix="¥"
             group-separator=""
-            :value-style="{ color: 'hsl(var(--primary))' }"
+            :value-style="{ color: 'var(--l3dp-teal)' }"
             data-testid="l3dp-today-received"
-          />
+            ><template #title
+              ><span class="text-(color:--l3dp-heading)"
+                >今日收款</span
+              ></template
+            ></Statistic
+          >
           <div class="mt-2 text-xs text-muted-foreground">含运费</div>
         </Col>
-        <Col :xs="12" :xl="6">
+        <Col :xs="12" :xl="6" class="px-3 sm:px-5">
           <Statistic
-            title="今日退款"
             :value="fenToYuan(snapshot.today.refundedAmountFen)"
             :precision="2"
             prefix="¥"
             group-separator=""
-          />
+            ><template #title
+              ><span class="text-(color:--l3dp-heading)"
+                >今日退款</span
+              ></template
+            ></Statistic
+          >
           <div class="mt-2 text-xs text-muted-foreground">已成功退款</div>
         </Col>
-        <Col :xs="12" :xl="6">
+        <Col :xs="12" :xl="6" class="px-3 sm:px-5">
           <Statistic
-            title="待打款佣金"
             :value="fenToYuan(snapshot.pending.payoutAmountFen)"
             :precision="2"
             prefix="¥"
             group-separator=""
-          />
+            ><template #title
+              ><span class="text-(color:--l3dp-heading)"
+                >待打款佣金</span
+              ></template
+            ></Statistic
+          >
           <div class="mt-2 text-xs text-muted-foreground">
             {{ snapshot.pending.payout }} 张周结单
           </div>
         </Col>
       </Row>
-      <section class="mb-6 border-y border-border py-4">
-        <h2 class="mb-3 text-sm font-semibold">当前待办</h2>
+      <section class="mb-6 border-b border-border py-4">
+        <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold">
+          <IconifyIcon
+            icon="lucide:list-todo"
+            class="text-base text-orange-600 dark:text-orange-400"
+          />
+          当前待办
+        </h2>
         <Flex wrap="wrap" gap="middle" align="center">
           <template v-for="queue in queues" :key="queue.key">
             <Button
@@ -244,10 +271,11 @@ onMounted(load);
               size="small"
               @click="orders(queue.status)"
             >
-              {{ queue.label }}
-              <span class="ml-2 font-semibold tabular-nums">{{
-                snapshot.pending[queue.key]
-              }}</span>
+              <span class="text-(color:--l3dp-blue)">{{ queue.label }}</span>
+              <span
+                class="ml-2 font-semibold tabular-nums text-orange-700 dark:text-orange-400"
+                >{{ snapshot.pending[queue.key] }}</span
+              >
             </Button>
             <span v-else class="text-sm text-muted-foreground">
               {{ queue.label }}
@@ -260,11 +288,23 @@ onMounted(load);
       </section>
       <div class="mb-6 grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <section class="min-w-0">
-          <h2 class="mb-4 text-sm font-semibold">近7日订单与收款趋势</h2>
+          <h2 class="mb-4 flex items-center gap-2 text-sm font-semibold">
+            <IconifyIcon
+              icon="lucide:chart-no-axes-combined"
+              class="text-base text-(color:--l3dp-blue)"
+            />
+            近7日订单与收款趋势
+          </h2>
           <EchartsUI ref="trend" class="h-[280px]" />
         </section>
         <section class="min-w-0">
-          <h2 class="mb-4 text-sm font-semibold">成交工艺分布</h2>
+          <h2 class="mb-4 flex items-center gap-2 text-sm font-semibold">
+            <IconifyIcon
+              icon="lucide:chart-pie"
+              class="text-base text-(color:--l3dp-blue)"
+            />
+            成交工艺分布
+          </h2>
           <EchartsUI
             v-if="snapshot.processes.length"
             ref="share"
@@ -282,7 +322,13 @@ onMounted(load);
       </div>
       <section class="border-t border-border pt-5">
         <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-sm font-semibold">最近订单</h2>
+          <h2 class="flex items-center gap-2 text-sm font-semibold">
+            <IconifyIcon
+              icon="lucide:clipboard-list"
+              class="text-base text-(color:--l3dp-blue)"
+            />
+            最近订单
+          </h2>
           <Button
             v-if="
               hasAccessByCodes([
@@ -310,7 +356,7 @@ onMounted(load);
             <span class="font-semibold tabular-nums"
               >¥{{ fenToYuan(order.totalAmountFen) }}</span
             ><DictTag
-              :dicts="statuses"
+              :dicts="displayStatuses"
               :value="order.status"
               :fallback="order.status"
             />

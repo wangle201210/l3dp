@@ -2,7 +2,7 @@
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
 import type { Shop } from "../catalog-client";
 
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import { IconifyIcon } from "@vben/icons";
@@ -17,6 +17,7 @@ import {
 } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import { deleteShop, generateShopQRCode, listShops } from "../catalog-client";
@@ -26,6 +27,7 @@ import ShopMembers from "./shop-members.vue";
 const { hasAccessByCodes } = useAccess();
 const generatingQRCode = ref(0);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
+const displayStatuses = computed(() => statusTags(statuses.value));
 const [Editor, editorApi] = useVbenModal({ connectedComponent: ShopModal });
 const [Members, membersApi] = useVbenModal({ connectedComponent: ShopMembers });
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -187,7 +189,7 @@ async function remove(row: Shop) {
         </div></template
       >
       <template #status="{ row }"
-        ><DictTag :dicts="statuses" :value="row.status" :fallback="row.status"
+        ><DictTag :dicts="displayStatuses" :value="row.status" :fallback="row.status"
       /></template>
       <template #action="{ row }">
         <Space v-if="hasAccessByCodes(['l3dp:shops:write'])" :size="8">
