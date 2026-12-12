@@ -40,6 +40,7 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
         actor.api.put("user/profile", { data: { nickname } }),
       );
       const material = await fixture.material();
+      await fixture.material("B");
       const address = await fixture.address(actor);
       const ticketTitle = `LongTicketTitleWithoutBreak${fixture.stamp}`.repeat(
         3,
@@ -198,24 +199,35 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
         );
         expect(refreshed.items.map((item) => item.id)).toEqual([modelIds[1]]);
         await ui.next();
-        for (const id of modelIds)
-          await ui.selectMaterial(id, `H5真实计价材料${fixture.stamp}`);
+        await ui.selectMaterial(
+          modelIds[0]!,
+          `H5真实计价材料B${fixture.stamp}`,
+        );
+        await ui.selectMaterial(modelIds[1]!, `H5真实计价材料${fixture.stamp}`);
+        await ui.applyMaterialToAll(`H5真实计价材料${fixture.stamp}`, modelIds);
         for (const width of widths) {
           await page.setViewportSize({ width, height: 844 });
           await capture("two-model-materials", width);
         }
-        const quoted = page.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname ===
-            clientPath("customer/quotation"),
-        );
+        const quoted = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          const ids = url.searchParams.getAll("materialIds[]");
+          return (
+            url.pathname === clientPath("customer/quotation") &&
+            ids.length === modelIds.length &&
+            ids.every((id) => id === String(material.id))
+          );
+        });
         await ui.next();
         const quote = await clientSuccess<{
-          items: Array<{ modelId: number }>;
+          items: Array<{ modelId: number; materialId: number }>;
         }>(quoted);
         expect(quote.items.map((item) => item.modelId).sort()).toEqual(
           [...modelIds].sort(),
         );
+        expect(
+          quote.items.every((item) => item.materialId === material.id),
+        ).toBe(true);
         await expect(ui.item("quote-step")).toHaveText("3");
         for (const width of widths) {
           await page.setViewportSize({ width, height: 844 });

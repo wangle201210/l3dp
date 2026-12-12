@@ -356,12 +356,12 @@ test("a re-upload outside the latest 100 stays selectable, polls by ID and keeps
   assert.equal(b.models.value.length, 101);
   assert.equal(b.chosen.value[0].id, 3);
   assert.equal(b.bytes.value, 44);
-  b.selections[3][0].quantity = 2;
+  b.selections.value[3][0].quantity = 2;
   await b.pollModels();
   assert.deepEqual(requests, ["customer/models?ids[]=3"]);
   assert.equal(b.chosen.value[0].status, "ready");
   await b.reloadModels();
-  assert.equal(b.selections[3][0].quantity, 2);
+  assert.equal(b.selections.value[3][0].quantity, 2);
   assert.equal(b.chosen.value[0].id, 3);
   await b.next();
   assert.equal(b.step.value, 1);

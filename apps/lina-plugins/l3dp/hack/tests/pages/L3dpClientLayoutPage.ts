@@ -75,6 +75,20 @@ export class L3dpClientLayoutPage extends L3dpClientAlignmentPage {
     }
   }
 
+  async applyMaterialToAll(materialName: string, ids: number[]) {
+    await this.item("batch-open").click();
+    for (const id of ids)
+      await expect(this.item(`batch-model-${id}`)).toBeChecked();
+    await this.item("batch-replace").click();
+    await this.page
+      .locator(".ant-select-dropdown:visible .ant-select-item-option")
+      .filter({ hasText: materialName })
+      .click();
+    await this.item("batch-apply").click();
+    for (const id of ids)
+      await expect(this.item(`material-${id}`)).toContainText(materialName);
+  }
+
   override async selectMaterial(modelId: number, materialName: string) {
     await super.selectMaterial(modelId, materialName);
     await expect(this.page.locator(".ant-select-dropdown:visible")).toHaveCount(

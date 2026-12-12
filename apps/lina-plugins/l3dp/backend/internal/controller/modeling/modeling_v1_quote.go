@@ -11,10 +11,12 @@ import (
 
 // Quote preserves authenticated ownership and returns a stable API projection.
 func (c *ControllerV1) Quote(ctx context.Context, req *v1.QuoteReq) (*v1.QuoteRes, error) {
-	if len(req.ModelIDs) != len(req.MaterialIDs) || len(req.ModelIDs) != len(req.Quantities) {
+	// GoFrame's length rule counts characters in the serialized array, not print items.
+	count := len(req.ModelIDs)
+	if count < 1 || count > 100 || count != len(req.MaterialIDs) || count != len(req.Quantities) {
 		return nil, domain.Invalid()
 	}
-	inputs := make([]service.QuoteItemInput, len(req.ModelIDs))
+	inputs := make([]service.QuoteItemInput, count)
 	for i := range inputs {
 		inputs[i] = service.QuoteItemInput{ModelID: req.ModelIDs[i], MaterialID: req.MaterialIDs[i], Quantity: req.Quantities[i], PostProcessCodes: req.PostProcessCodes}
 	}

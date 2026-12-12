@@ -46,6 +46,9 @@ import {
   ExperimentOutlined,
   EnvironmentOutlined,
   ControlOutlined,
+  AppstoreOutlined,
+  DownOutlined,
+  UpOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons-vue";
 import {
@@ -67,6 +70,8 @@ import {
   type PreviewModel,
 } from "../../shared/model-preview-file";
 import AddressBook from "./AddressBook.vue";
+import BatchMaterialDrawer from "./BatchMaterialDrawer.vue";
+import type { PrintSelection } from "./quote-batch-materials";
 import { shippingAddressIssue } from "../../shared/shipping-address";
 import type {
   Address,
@@ -104,12 +109,9 @@ const selected = ref<number[]>([]),
   expedited = ref(false),
   addressId = ref<number>(),
   remark = ref("");
-interface PrintSelection {
-  id: number;
-  materialId: number | undefined;
-  quantity: number;
-}
-const selections = reactive<Record<number, PrintSelection[]>>({});
+const selections = ref<Record<number, PrintSelection[]>>({});
+const batchOpen = ref(false);
+const showIndividual = ref(true);
 let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
 const livePrices = ref<Record<string, QuoteItem>>({}),
@@ -142,7 +144,7 @@ function selectedPrice(modelId: number, selection: PrintSelection) {
 function availableMaterials(modelId: number, selectionId?: number) {
   return materials.value.filter(
     (material) =>
-      !selections[modelId]?.some(
+      !selections.value[modelId]?.some(
         (item) => item.id !== selectionId && item.materialId === material.id,
       ),
   );
@@ -152,16 +154,20 @@ function addMaterial(modelId: number) {
     return;
   const material = availableMaterials(modelId)[0];
   if (material)
-    selections[modelId]!.push({
+    selections.value[modelId]!.push({
       id: ++nextSelectionId,
       materialId: material.id,
       quantity: 1,
     });
 }
 function removeMaterial(modelId: number, selectionId: number) {
-  if (submitting.value || uncertain.value || selections[modelId]!.length <= 1)
+  if (
+    submitting.value ||
+    uncertain.value ||
+    selections.value[modelId]!.length <= 1
+  )
     return;
-  selections[modelId] = selections[modelId]!.filter(
+  selections.value[modelId] = selections.value[modelId]!.filter(
     (item) => item.id !== selectionId,
   );
   if (expandedMaterialItem.value === selectionId)
@@ -292,7 +298,7 @@ async function refreshOptionPrices(
   selectionId: number,
   observed = priceGeneration,
 ) {
-  const selection = selections[modelId]?.find(
+  const selection = selections.value[modelId]?.find(
     (item) => item.id === selectionId,
   );
   if (
@@ -390,7 +396,7 @@ const chosen = computed(() =>
 );
 const printItems = computed(() =>
   chosen.value.flatMap((model) =>
-    (selections[model.id] || []).map((item) => ({
+    (selections.value[model.id] || []).map((item) => ({
       ...item,
       modelId: model.id,
     })),
@@ -399,6 +405,54 @@ const printItems = computed(() =>
 const bytes = computed(() =>
   chosen.value.reduce((sum, m) => sum + m.sizeBytes, 0),
 );
+const materialSummary = computed(() => {
+  const groups = new Map<
+    number,
+    { name: string; models: number; quantity: number; amountFen: number }
+  >();
+  for (const item of printItems.value) {
+    if (!item.materialId) continue;
+    let group = groups.get(item.materialId);
+    if (!group) {
+      group = {
+        name:
+          materials.value.find((m) => m.id === item.materialId)?.name ||
+          "未选材料",
+        models: 0,
+        quantity: 0,
+        amountFen: 0,
+      };
+      groups.set(item.materialId, group);
+    }
+    group.models++;
+    group.quantity += item.quantity || 0;
+    if (printSubtotal.value !== undefined)
+      group.amountFen += selectedPrice(item.modelId, item)!.goodsAmountFen;
+  }
+  return groups;
+});
+function applyBatch(changes: Map<number, PrintSelection[]>) {
+  if (
+    step.value !== 1 ||
+    !batchOpen.value ||
+    submitting.value ||
+    uncertain.value ||
+    calculating.value
+  )
+    return;
+  // Commit once so the synchronous quote watcher only invalidates the old quote once.
+  const updated = { ...selections.value };
+  for (const [id, lines] of changes) {
+    updated[id] = lines.map((line) =>
+      line.id ? line : { ...line, id: ++nextSelectionId },
+    );
+  }
+  expandedMaterialItem.value = undefined;
+  selections.value = updated;
+  error.value = "";
+  batchOpen.value = false;
+  message.success(`已更新 ${changes.size} 个模型的材料`);
+}
 const address = computed(() =>
   addresses.value.find((a) => a.id === addressId.value),
 );
@@ -423,8 +477,8 @@ function showModels(rows: Model[]) {
   if (selected.value.some((id) => failedIds.has(id)))
     selected.value = selected.value.filter((id) => !failedIds.has(id));
   for (const m of models.value)
-    if (!selections[m.id])
-      selections[m.id] = [
+    if (!selections.value[m.id])
+      selections.value[m.id] = [
         {
           id: ++nextSelectionId,
           materialId: materials.value[0]?.id,
@@ -617,6 +671,7 @@ async function next() {
     return;
   }
   if (!step.value) {
+    showIndividual.value = chosen.value.length <= 5;
     step.value = 1;
     return;
   }
@@ -783,6 +838,7 @@ watch(
 watch(
   step,
   () => {
+    batchOpen.value = false;
     expandedMaterialItem.value = undefined;
     scheduleMaterialPrices();
   },
@@ -1022,6 +1078,74 @@ onUnmounted(() => {
           </Card>
         </template>
         <template v-else-if="step === 1">
+          <Flex
+            v-if="chosen.length > 1"
+            vertical
+            gap="small"
+            class="card-section"
+          >
+            <Flex
+              align="center"
+              justify="space-between"
+              gap="small"
+              wrap="wrap"
+            >
+              <Typography.Text strong
+                >{{ chosen.length }} 个模型 ·
+                {{ printItems.length }} 个打印项</Typography.Text
+              >
+              <Button
+                type="primary"
+                ghost
+                :disabled="calculating || !materials.length"
+                data-testid="l3dp-h5-batch-open"
+                @click="batchOpen = true"
+                ><template #icon><AppstoreOutlined /></template>批量选材</Button
+              >
+            </Flex>
+            <Flex
+              v-for="[id, group] in materialSummary"
+              :key="id"
+              align="center"
+              justify="space-between"
+              gap="small"
+              wrap="wrap"
+            >
+              <Typography.Text class="quote-heading">
+                {{ group.name }}
+                <Typography.Text type="secondary" class="small">
+                  · {{ group.models }} 个模型 · {{ group.quantity }} 件
+                </Typography.Text>
+              </Typography.Text>
+              <Typography.Text strong class="print-price">
+                {{
+                  printSubtotal === undefined
+                    ? "待报价"
+                    : money(group.amountFen)
+                }}
+              </Typography.Text>
+            </Flex>
+            <Button
+              block
+              type="text"
+              data-testid="l3dp-h5-individual-toggle"
+              @click="showIndividual = !showIndividual"
+            >
+              <template #icon
+                ><UpOutlined v-if="showIndividual" /><DownOutlined v-else
+              /></template>
+              {{ showIndividual ? "收起逐项设置" : "逐项设置材料与数量" }}
+            </Button>
+          </Flex>
+          <BatchMaterialDrawer
+            v-if="batchOpen"
+            :models="chosen"
+            :materials="materials"
+            :selections="selections"
+            :names="names"
+            @close="batchOpen = false"
+            @apply="applyBatch"
+          />
           <Alert
             v-if="priceError"
             :message="priceError"
@@ -1034,7 +1158,7 @@ onUnmounted(() => {
             ></Alert
           >
           <Card
-            v-for="m in chosen"
+            v-for="m in showIndividual || chosen.length === 1 ? chosen : []"
             :key="m.id"
             size="small"
             class="card-section"
@@ -1048,9 +1172,6 @@ onUnmounted(() => {
               </span>
             </template>
             <Flex vertical gap="middle">
-              <Typography.Text type="secondary">
-                同一模型可选多种材料，分别打印后合并为一张订单
-              </Typography.Text>
               <Flex
                 v-for="(selection, index) in selections[m.id]"
                 :key="selection.id"
@@ -1163,9 +1284,6 @@ onUnmounted(() => {
                 ><template #icon><PlusOutlined /></template
                 >添加另一种材料</Button
               >
-              <Typography.Text type="secondary">
-                打印价含开机及所选后处理，不含运费、加急；相同材料直接增加数量
-              </Typography.Text>
             </Flex>
           </Card>
           <Card size="small" class="card-section">

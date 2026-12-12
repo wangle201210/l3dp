@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -82,6 +84,30 @@ func TestQuoteRouteBinding(t *testing.T) {
 	}
 	if owner.calls != 1 || failure.Error == "" {
 		t.Fatalf("mismatched arrays reached pricing: calls=%d body=%s", owner.calls, response.Body.String())
+	}
+	// Exercise the real GET validator with encoded bracket keys and multi-digit IDs.
+	values := url.Values{}
+	for i := 1; i <= 101; i++ {
+		values.Add("modelIds[]", strconv.Itoa(1000+i))
+		values.Add("materialIds[]", "12345")
+		values.Add("quantities[]", "10000")
+		if i != 18 && i != 100 && i != 101 {
+			continue
+		}
+		response = httptest.NewRecorder()
+		calls := owner.calls
+		server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/quotation?"+values.Encode(), nil).WithContext(t.Context()))
+		if i == 101 {
+			failure.Error = ""
+			if owner.calls != calls || json.Unmarshal(response.Body.Bytes(), &failure) != nil || failure.Error == "" {
+				t.Fatalf("oversized quote reached pricing: %s", response.Body.String())
+			}
+			continue
+		}
+		if owner.calls != calls+1 || len(owner.inputs) != i || owner.inputs[i-1].ModelID != int64(1000+i) ||
+			owner.inputs[i-1].MaterialID != 12345 || owner.inputs[i-1].Quantity != 10000 {
+			t.Fatalf("%d lines failed route binding: %s", i, response.Body.String())
+		}
 	}
 	response = httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/models?ids[]=1&ids[]=5&pageSize=100", nil).WithContext(t.Context()))

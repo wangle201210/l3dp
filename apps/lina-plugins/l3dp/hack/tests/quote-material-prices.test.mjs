@@ -47,6 +47,16 @@ const helper = compile(
   ),
   {},
 );
+const { planMaterialBatch } = compile(
+  readFileSync(
+    new URL(
+      "../../frontend/client/views/quote-batch-materials.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+  {},
+);
 const shipping = compile(
   readFileSync(
     new URL("../../frontend/shared/shipping-address.ts", import.meta.url),
@@ -98,6 +108,10 @@ function fixture(respond) {
     "models",
     "materials",
     "selections",
+    "batchOpen",
+    "applyBatch",
+    "materialSummary",
+    "showIndividual",
     "posts",
     "expedited",
     "materialDropdown",
@@ -188,6 +202,9 @@ function fixture(respond) {
   );
   return {
     ...result,
+    get selections() {
+      return result.selections.value;
+    },
     calls,
     timers,
     watches,
@@ -206,8 +223,8 @@ function fixture(respond) {
         { id: 12, name: "树脂", color: "灰", processCode: "sla" },
         { id: 13, name: "金属", color: "银", processCode: "slm" },
       ];
-      result.selections[1] = [{ id: 101, materialId: 11, quantity: 2 }];
-      result.selections[2] = [{ id: 102, materialId: 12, quantity: 3 }];
+      result.selections.value[1] = [{ id: 101, materialId: 11, quantity: 2 }];
+      result.selections.value[2] = [{ id: 102, materialId: 12, quantity: 3 }];
     },
     async debounce() {
       const pending = [...timers.entries()].filter(
@@ -405,6 +422,103 @@ test("identity change cancels displayed prices and parameter changes cannot comm
   await confirming;
   assert.equal(final.step.value, 1);
   assert.equal(final.quotation.value, null);
+});
+
+test("50 models change together, append once and use one batch for 100 independently priced items", async () => {
+  const f = fixture(async (call) =>
+    quotation(
+      call.inputs.map((input) =>
+        row(
+          input.modelId,
+          input.materialId,
+          input.quantity,
+          100 * input.quantity,
+        ),
+      ),
+    ),
+  );
+  f.setup();
+  f.posts.value = ["polish"];
+  f.expedited.value = true;
+  const ids = Array.from({ length: 50 }, (_, i) => i + 1);
+  f.selected.value = ids;
+  f.models.value = ids.map((id) => ({ id, sizeBytes: 200, status: "ready" }));
+  for (const id of ids)
+    f.selections[id] = [{ id: id + 100, materialId: 11, quantity: id }];
+  f.step.value = 0;
+  await f.next();
+  assert.equal(f.showIndividual.value, false);
+  const replace = planMaterialBatch(f.selections, ids, {
+    mode: "replace",
+    modelIds: ids,
+    materialIds: [12],
+  });
+  assert.equal(replace.changes.size, 50);
+  assert.equal(
+    f.selections[50][0].materialId,
+    11,
+    "a draft does not edit the order",
+  );
+  f.batchOpen.value = true;
+  f.applyBatch(replace.changes);
+  assert.equal(f.batchOpen.value, false);
+  assert.equal(f.selections[50][0].quantity, 50);
+  assert.equal(f.materialSummary.value.get(12).models, 50);
+  const append = planMaterialBatch(f.selections, ids, {
+    mode: "append",
+    modelIds: ids,
+    materialIds: [12, 13],
+  });
+  assert.equal(append.skipped, 50);
+  assert.equal(append.count, 100);
+  assert.equal(append.issue, "");
+  f.batchOpen.value = true;
+  f.applyBatch(append.changes);
+  assert.equal(new Set(f.printItems.value.map((item) => item.id)).size, 100);
+  assert.equal(f.bytes.value, 10000);
+  await f.refreshSelectedPrices();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].inputs.length, 100);
+  assert.deepEqual(f.calls[0].params.getAll("postProcessCodes[]"), ["polish"]);
+  assert.equal(f.calls[0].params.get("expedited"), "true");
+  assert.equal(f.printSubtotal.value, (1275 + 50) * 100);
+  assert.equal(f.materialSummary.value.get(12).amountFen, 1275 * 100);
+  assert.equal(f.materialSummary.value.get(13).amountFen, 50 * 100);
+  const overflow = planMaterialBatch(f.selections, ids, {
+    mode: "append",
+    modelIds: [1],
+    materialIds: [11],
+  });
+  assert.match(overflow.issue, /101.*100/);
+  assert.equal(f.printItems.value.length, 100);
+});
+
+test("partial replacement preserves piece counts and untouched models, and invalid merges cannot apply", () => {
+  const f = fixture(() => {
+    throw new Error("unexpected quote");
+  });
+  f.setup();
+  f.addMaterial(1);
+  const other = f.selections[2];
+  const batch = { mode: "replace", modelIds: [1], materialIds: [13] };
+  const merge = planMaterialBatch(f.selections, [1, 2], batch);
+  assert.equal(merge.merged, 1);
+  assert.equal(merge.count, 2);
+  assert.equal(merge.changes.get(1)[0].quantity, 3);
+  f.selections[1][0].quantity = 10000;
+  assert.match(planMaterialBatch(f.selections, [1, 2], batch).issue, /10000/);
+  f.selections[1][0].quantity = 2;
+  f.batchOpen.value = true;
+  f.uncertain.value = true;
+  f.applyBatch(merge.changes);
+  assert.equal(f.selections[1].length, 2);
+  f.uncertain.value = false;
+  f.applyBatch(merge.changes);
+  assert.equal(f.selections[1].length, 1);
+  assert.equal(f.selections[1][0].materialId, 13);
+  assert.equal(f.selections[1][0].quantity, 3);
+  assert.equal(f.selections[2], other);
+  assert.equal(planMaterialBatch(f.selections, [1, 2], batch).changes.size, 0);
 });
 
 test("one model has independent material quantities and prices while counting its file only once", async () => {

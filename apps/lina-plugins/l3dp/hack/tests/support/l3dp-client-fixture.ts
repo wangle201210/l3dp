@@ -106,12 +106,12 @@ export class ClientFixture {
     this.shopIds.push(value.id);
     return { ...value, code };
   }
-  async material() {
+  async material(suffix = "") {
     const value = await clientSuccess<{ id: number }>(
       this.admin.post(clientPath("platform/materials"), {
         data: {
-          code: `H5M${this.stamp}`,
-          name: `H5真实计价材料${this.stamp}`,
+          code: `H5M${suffix}${this.stamp}`,
+          name: `H5真实计价材料${suffix}${this.stamp}`,
           status: "active",
           densityGCm3: "1.24",
           pricePerGramFen: "20",
