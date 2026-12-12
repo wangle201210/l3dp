@@ -21,6 +21,7 @@ type dispatchCarrier struct {
 	onQuery, onCreate func()
 	timeout           bool
 	onCancel          func()
+	cancelTimeout     bool
 	screening         bool
 	waitForDeadline   bool
 }
@@ -41,10 +42,10 @@ func (r *dispatchCarrier) QueryShipment(_ context.Context, number string) (integ
 
 func (r *dispatchCarrier) CancelShipment(_ context.Context, number string) (integration.ShipmentResult, error) {
 	r.onCancel()
-	if r.screening {
-		return integration.ShipmentResult{Number: number, State: string(domain.Cancelled)}, nil
+	if r.cancelTimeout {
+		return integration.ShipmentResult{}, domain.Unavailable(context.DeadlineExceeded)
 	}
-	return integration.ShipmentResult{}, domain.Unavailable(context.DeadlineExceeded)
+	return integration.ShipmentResult{Number: number, State: string(domain.Cancelled)}, nil
 }
 
 func (r *dispatchCarrier) CreateShipment(ctx context.Context, in integration.ShipmentRequest) (integration.ShipmentResult, error) {
@@ -64,7 +65,7 @@ func (r *dispatchCarrier) CreateShipment(ctx context.Context, in integration.Shi
 
 // TestSFDispatchGuard protects against a concurrent cancellation and a stale absence query arriving after acceptance.
 func TestSFDispatchGuard(t *testing.T) {
-	for _, scenario := range []string{"cancel-during-dispatch", "stale-absence", "timeout", "cancel-timeout"} {
+	for _, scenario := range []string{"cancel-during-dispatch", "stale-absence", "timeout", "cancel-timeout", "handover-during-cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			withTransaction(t, func(t *testing.T, f *transactionFixture) {
 				row := makeUndispatchedShipment(t, f, domain.Unknown)
@@ -92,6 +93,7 @@ func TestSFDispatchGuard(t *testing.T) {
 					}
 					requireCode(t, first.Cancel(f.ctx, row.Id), domain.CodeConflict)
 				case "cancel-timeout":
+					remote.cancelTimeout = true
 					remote.onCancel = func() {
 						_, err := second.Retry(f.ctx, row.Id)
 						requireCode(t, err, domain.CodeConflict)
@@ -101,6 +103,23 @@ func TestSFDispatchGuard(t *testing.T) {
 						t.Fatal("a second shipment was dispatched while cancellation was still uncertain")
 					}
 					assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Ordered, TrackingNo: "SF-" + row.RequestNo}), 1)
+					return
+				case "handover-during-cancel":
+					row.RequestNo = "DEMO_" + row.RequestNo
+					_, err = dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id}).Data(do.Shipment{RequestNo: row.RequestNo}).Update()
+					requireNoError(t, err)
+					remote.onCancel = func() {
+						requireCode(t, second.Handover(f.ctx, row.Id), domain.CodeConflict)
+					}
+					requireNoError(t, first.Cancel(f.ctx, row.Id))
+					requireNoError(t, second.Cancel(f.ctx, row.Id))
+					assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Cancelled}).WhereNull("handed_over_at"), 1)
+					next, err := second.Create(f.ctx, row.OrderId, request)
+					requireNoError(t, err)
+					if remote.queries != 1 || remote.creates != 1 || next.RequestNo == row.RequestNo || next.Status != string(domain.Ordered) {
+						t.Fatalf("confirmed cancellation did not release the original reservation: %+v", next)
+					}
+					requireNoError(t, second.Handover(f.ctx, next.ID))
 					return
 				case "timeout":
 					remote.timeout = true
@@ -207,28 +226,35 @@ func TestSFRecoveryDispatchFailure(t *testing.T) {
 	})
 }
 
-// TestSFLocalFixtures never submits or looks up demo requests, including from the recovery queue.
-func TestSFLocalFixtures(t *testing.T) {
+// TestSFNumberPrefixes verifies that commercial and carrier identifiers never select a special processing path.
+func TestSFNumberPrefixes(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		row := makeUndispatchedShipment(t, f, domain.Unknown)
 		isolateRecoveryQueues(t, f, row.OrderId, row.Id)
-		_, err := dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id}).Data(do.Shipment{RequestNo: "DEMO_SHIPMENT_" + row.RequestNo}).Update()
+		number := "DEMO_SHIPMENT_" + row.RequestNo
+		_, err := dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id}).Data(do.Shipment{RequestNo: number}).Update()
 		requireNoError(t, err)
-		remote := &dispatchCarrier{}
+		remote := &recoveryProvider{shipment: integration.ShipmentResult{Number: number, State: string(domain.Failed)}}
 		svc, err := logistics.New(f.actor, f.orders, remote)
 		requireNoError(t, err)
-		_, err = svc.Retry(f.ctx, row.Id)
-		requireCode(t, err, domain.CodeConflict)
-		requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeConflict)
 		requireNoError(t, svc.ProcessPending(f.ctx, 10))
-		other := sfPendingShipmentOrder(t, f, "local-only")
-		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: other.ID}).Data(do.Order{OrderNo: "L3DP_DEMO_ORDER_120"}).Update()
+		if len(remote.shipmentQueries) != 1 || remote.shipmentQueries[0] != number || len(remote.created) != 1 || remote.created[0].Number != number {
+			t.Fatal("recovery must query and resend the original request number")
+		}
+		retried, err := svc.Retry(f.ctx, row.Id)
 		requireNoError(t, err)
-		_, err = svc.Create(f.ctx, other.ID, logistics.Request{Product: row.CarrierProduct, Package: []byte(row.PackageSnapshot), PickupStart: row.PickupStartAt.UnixMilli()})
-		requireCode(t, err, domain.CodeConflict)
-		assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{OrderId: other.ID}), 0)
-		if remote.queries != 0 || remote.creates != 0 {
-			t.Fatal("demo shipment reached SF")
+		if retried.Status != string(domain.Ordered) || retried.RequestNo != number || len(remote.shipmentQueries) != 2 || len(remote.created) != 1 {
+			t.Fatalf("manual retry did not reuse the accepted request: %+v", retried)
+		}
+		other := sfPendingShipmentOrder(t, f, "prefixed-order")
+		orderNo, err := domain.Number("L3DP_DEMO_")
+		requireNoError(t, err)
+		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: other.ID}).Data(do.Order{OrderNo: orderNo}).Update()
+		requireNoError(t, err)
+		created, err := f.logistics.Create(f.ctx, other.ID, logistics.Request{Product: row.CarrierProduct, Package: []byte(row.PackageSnapshot), PickupStart: row.PickupStartAt.UnixMilli()})
+		requireNoError(t, err)
+		if created.Status != string(domain.Ordered) || len(f.remote.shipments) != 1 || f.remote.shipments[0].Number != created.RequestNo {
+			t.Fatalf("commercial order number changed dispatch behavior: %+v", created)
 		}
 	})
 }

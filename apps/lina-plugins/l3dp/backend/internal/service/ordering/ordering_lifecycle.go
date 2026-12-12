@@ -69,7 +69,7 @@ func refund(ctx context.Context, r *entity.Order, reasonType domain.RefundReason
 	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: r.Id, PaymentNo: number, Status: domain.Success}).LockUpdate().Scan(&p); err != nil {
 		return domain.Database(err)
 	}
-	if p == nil || p.AmountFen != r.TotalAmountFen || domain.IsDemoNumber(r.OrderNo) || domain.IsDemoNumber(p.PaymentNo) || domain.IsDemoNumber(p.PrepayReference) {
+	if p == nil || p.AmountFen != r.TotalAmountFen {
 		return domain.Conflict()
 	}
 	no, err := domain.Number("R")

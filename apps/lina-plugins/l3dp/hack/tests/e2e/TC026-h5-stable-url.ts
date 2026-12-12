@@ -76,11 +76,29 @@ test.describe("TC-26 H5稳定页面URL", () => {
       navigation.push(await ui.stableURL("home"));
       await ui.bounds();
       await ui.capture(artifact("home-390.png"));
+      const bind = (url: URL) => url.pathname === clientPath("customer/shop");
+      await page.route(bind, (route) => route.abort("failed"), { times: 1 });
       await ui.login(actor.username, actor.password);
       await expect(
         page.getByRole("button", { name: "我的账号", exact: true }),
       ).toBeVisible();
       navigation.push(await ui.stableURL("home"));
+      await expect(page.getByText(/网络连接中断/)).toBeVisible();
+      await ui.item("nav-quote").click();
+      await expect(page.getByText("门店归属待确认")).toBeVisible();
+      await ui.capture(artifact("pending-shop-390.png"));
+      const reopened = await page.context().newPage();
+      try {
+        const retry = reopened.waitForResponse((response) =>
+          bind(new URL(response.url())),
+        );
+        await new L3dpClientPage(reopened, config.baseURL).goto();
+        const attribution = await clientSuccess<{ shopId: number }>(retry);
+        expect(attribution.shopId).toBe(shop.id);
+      } finally {
+        await reopened.close();
+      }
+      await ui.goto();
       const registration = await clientSuccess<{
         registeredAt: number;
         shopId: number;
@@ -96,7 +114,9 @@ test.describe("TC-26 H5稳定页面URL", () => {
         ).toBeVisible();
         navigation.push(await ui.stableURL(section));
       }
-      await expect(ui.item("bound-shop")).toContainText("H5归属门店Stable");
+      await expect(ui.item("registration-state")).toContainText(
+        "已绑定合作门店",
+      );
       await ui.capture(artifact("mine-bound-390.png"));
       await ui.nav("address");
       navigation.push(await ui.stableURL("address"));

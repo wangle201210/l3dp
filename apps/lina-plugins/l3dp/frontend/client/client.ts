@@ -81,6 +81,11 @@ const invalidShopCodeNotice =
   "商户码无效或门店已停用，请重新扫描有效的门店码。";
 export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
+  // Leave verified retries with their owner. A pre-login scan still belongs to this login flow.
+  if (account.profile && pendingShopCode.value) {
+    clearScanEntry(pendingShopCode.value);
+    pendingShopCode.value = "";
+  }
   const previous = session.value;
   session.value = value;
   persistSession(value, value ? undefined : previous);
@@ -370,14 +375,34 @@ export function query(values: Record<string, unknown>) {
 export function shopBindingPending() {
   return !!pendingShopCode.value && !account.registration?.shopId;
 }
+
+// Registration may not exist yet. Use the authenticated host ID, never a token or a shared customer ID of 0.
+function resumeShopBinding(profile: Profile) {
+  if (!Number.isSafeInteger(profile.id) || profile.id <= 0) return;
+  const key = `l3dp.h5.shopCode.${profile.id}`;
+  const scan = pendingShopCode.value;
+  try {
+    const saved = localStorage.getItem(key);
+    if (scan && !saved) localStorage.setItem(key, scan);
+    if (scan) clearScanEntry(scan);
+    pendingShopCode.value = saved || scan;
+  } catch {
+    // Storage may be unavailable. Keep the existing in-page retry and order guard.
+  }
+}
+
 export async function loadAccount() {
   const revision = account.revision;
-  const [profile, registration] = await Promise.all([
-    request<Profile>("/api/v1/user/profile"),
+  const [, registration] = await Promise.all([
+    request<Profile>("/api/v1/user/profile").then((profile) => {
+      if (account.revision !== revision) return;
+      account.profile = profile;
+      // Retain the retry even if the parallel registration read fails.
+      resumeShopBinding(profile);
+    }),
     api<Registration>("customer/registration"),
   ]);
   if (account.revision !== revision) return;
-  account.profile = profile;
   account.registration = registration;
   if (pendingShopCode.value) {
     if (registration.shopId) {
@@ -436,9 +461,21 @@ export function wechatAuthorizationURL() {
   return `${path("auth/wechat/authorize")}?${params}`;
 }
 
-// Remove only the handled code, retaining unrelated query parameters, history state and fragment navigation.
 function clearShopCode(shopCode: string) {
+  if (account.profile?.id) {
+    const key = `l3dp.h5.shopCode.${account.profile.id}`;
+    try {
+      if (localStorage.getItem(key) === shopCode) localStorage.removeItem(key);
+    } catch {
+      // The server's permanent binding takes precedence on the next load.
+    }
+  }
   if (pendingShopCode.value === shopCode) pendingShopCode.value = "";
+  clearScanEntry(shopCode);
+}
+
+// Remove only the handled code, retaining unrelated query parameters, history state and fragment navigation.
+function clearScanEntry(shopCode: string) {
   if (sessionStorage.getItem("l3dp.h5.shopCode") === shopCode)
     sessionStorage.removeItem("l3dp.h5.shopCode");
   const url = new URL(location.href);

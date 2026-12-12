@@ -118,23 +118,6 @@ func TestClosedWeekRecovery(t *testing.T) {
 					t.Fatalf("reserved item lost atomic order marker: %+v order=%+v err=%v", item, order, err)
 				}
 			}
-			// Direct mock item insertion runs after schema installation; its follow-up must repair markers idempotently.
-			if _, err := dao.Order.Ctx(ctx).Where(do.Order{Id: history}).Data(do.Order{SettlementId: gdb.Raw("NULL")}).Update(); err != nil {
-				t.Fatal(err)
-			}
-			mockBackfill, err := os.ReadFile("../../../../manifest/sql/mock-data/02_l3dp_financial_markers.sql")
-			if err != nil {
-				t.Fatal(err)
-			}
-			for range 2 {
-				if _, err := dao.Order.DB().Exec(ctx, string(mockBackfill)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var repaired *entity.Order
-			if err := dao.Order.Ctx(ctx).Where(do.Order{Id: history}).Scan(&repaired); err != nil || repaired == nil || repaired.SettlementId != recovered.Id {
-				t.Fatalf("post-mock backfill failed: %+v %v", repaired, err)
-			}
 			if remaining, err := unsettledOrders(ctx, pendingShop, cutoff.UTC()).Count(); err != nil || remaining != 0 {
 				t.Fatalf("settled history re-entered the candidate set: count=%d err=%v", remaining, err)
 			}

@@ -75,7 +75,7 @@ func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel C
 		if o == nil {
 			return domain.NotFound()
 		}
-		if o.Status != string(domain.PendingPayment) || domain.IsDemoNumber(o.OrderNo) {
+		if o.Status != string(domain.PendingPayment) {
 			return domain.Conflict()
 		}
 		if o.PaymentExpiresAt != nil && !o.PaymentExpiresAt.After(utcNow()) {
@@ -168,9 +168,6 @@ func reserveCreate(ctx context.Context, p *entity.Payment) error {
 
 // createAttempt is shared by customer initiation and confirmed-missing recovery; it never invents a user context or merchant number.
 func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, clientIP string) (Payment, error) {
-	if isDemoPayment(row) {
-		return Payment{}, domain.Conflict()
-	}
 	createCtx, cancel := context.WithTimeout(ctx, recoveryBudget)
 	defer cancel()
 	if err := reserveCreate(createCtx, row); err != nil {
@@ -186,16 +183,10 @@ func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, cl
 	if created.Result == nil || created.Result.Number != row.PaymentNo || created.Result.AmountFen != row.AmountFen || created.PrepayID == "" || created.Result.TransactionID != created.PrepayID {
 		return Payment{}, domain.Conflict()
 	}
-	if created.Sandbox || created.Result.Sandbox {
-		if _, err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).Data(do.Payment{IsSandbox: true}).Update(); err != nil {
-			return Payment{}, domain.Database(err)
-		}
-	}
-	if err = s.ApplyPayment(ctx, *created.Result); err != nil {
+	result := *created.Result
+	result.Sandbox = result.Sandbox || created.Sandbox
+	if err = s.ApplyPayment(ctx, result); err != nil {
 		return Payment{}, err
-	}
-	if _, err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).Data(do.Payment{PrepayReference: created.PrepayID}).Update(); err != nil {
-		return Payment{}, domain.Database(err)
 	}
 	if err = dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).Scan(&row); err != nil {
 		return Payment{}, domain.Database(err)
@@ -238,12 +229,12 @@ func (s *serviceImpl) Get(ctx context.Context, number string) (Payment, error) {
 		return Payment{}, domain.NotFound()
 	}
 	if row.Status != string(domain.Success) {
-		if isDemoPayment(row) {
-			return Payment{}, domain.Conflict()
-		}
 		result, err := s.remote.QueryPayment(ctx, number)
 		if err != nil {
 			return Payment{}, err
+		}
+		if result.Number != row.PaymentNo {
+			return Payment{}, domain.Conflict()
 		}
 		if err = s.ApplyPayment(ctx, result); err != nil {
 			return Payment{}, err
@@ -253,6 +244,31 @@ func (s *serviceImpl) Get(ctx context.Context, number string) (Payment, error) {
 		}
 	}
 	return project(row), nil
+}
+
+// acknowledge binds the first verified gateway ID, including a query after a lost
+// create response. The caller holds the commercial order and payment locks.
+func acknowledge(ctx context.Context, p *entity.Payment, result integration.PaymentResult) error {
+	var ack do.Payment
+	if result.Sandbox && !p.IsSandbox {
+		ack.IsSandbox = true
+	}
+	if result.TransactionID != "" {
+		if (p.PrepayReference != "" && p.PrepayReference != result.TransactionID) ||
+			(p.ProviderTradeNo != "" && p.ProviderTradeNo != result.TransactionID) {
+			return domain.Conflict()
+		}
+		if p.PrepayReference == "" {
+			ack.PrepayReference = result.TransactionID
+		}
+	}
+	if ack.PrepayReference == nil && ack.IsSandbox == nil {
+		return nil
+	}
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(ack).Update(); err != nil {
+		return domain.Database(err)
+	}
+	return nil
 }
 
 // ApplyPayment locks the commercial order before its attempt to match all review/refund lock ordering.
@@ -277,13 +293,11 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 		if o == nil || p == nil {
 			return domain.NotFound()
 		}
-		if result.AmountFen != p.AmountFen || p.AmountFen != o.TotalAmountFen || (p.PrepayReference != "" && result.TransactionID != "" && p.PrepayReference != result.TransactionID) {
+		if result.AmountFen != p.AmountFen || p.AmountFen != o.TotalAmountFen {
 			return domain.Conflict()
 		}
-		if result.Sandbox && !p.IsSandbox {
-			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{IsSandbox: true}).Update(); err != nil {
-				return domain.Database(err)
-			}
+		if err := acknowledge(ctx, p, result); err != nil {
+			return err
 		}
 		if p.Status == string(domain.Success) {
 			if result.State == string(domain.Success) && p.ProviderTradeNo != result.TransactionID {
@@ -414,9 +428,6 @@ func (s *serviceImpl) Close(ctx context.Context, id int64) error {
 // closeAttempt is shared by an authorized customer close and the system expiry worker; it never derives a customer identity.
 // A late successful query is applied before returning false, so callers cannot cancel a paid commercial order.
 func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool, error) {
-	if isDemoPayment(p) {
-		return false, domain.Conflict()
-	}
 	if p.Status == string(domain.Success) || creatingPayment(p) {
 		return false, nil
 	}

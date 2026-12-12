@@ -22,11 +22,6 @@ const recoveryBudget = 45 * time.Second
 // livePaymentStates matches the unique open attempt per order.
 var livePaymentStates = []domain.Status{domain.Created, domain.Waiting, domain.Unknown}
 
-// isDemoPayment prevents manually triggered operations on placeholder references as well as fixture numbers.
-func isDemoPayment(p *entity.Payment) bool {
-	return domain.IsDemoNumber(p.PaymentNo) || domain.IsDemoNumber(p.PrepayReference) || domain.IsDemoNumber(p.ProviderTradeNo)
-}
-
 // enqueue never inherits HTTP cancellation, credentials or a parent transaction. A caller-owned
 // transaction may still roll back, so its work is left to the durable scanner after commit.
 func (s *serviceImpl) enqueue(ctx context.Context, orderID int64, run func(context.Context, int64) error) {

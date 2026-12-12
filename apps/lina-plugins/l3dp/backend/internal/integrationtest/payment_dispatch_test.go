@@ -1,4 +1,4 @@
-// This file exercises committed refund dispatch with a blocked provider and isolated, explicitly removed test rows.
+// This file exercises post-commit payment closure and refund dispatch using isolated, explicitly removed test rows.
 
 package integrationtest
 
@@ -53,65 +53,149 @@ func (r *heldRefund) QueryRefund(context.Context, string) (integration.RefundRes
 	return integration.RefundResult{}, domain.NotFound()
 }
 
+// committedPayment creates the minimum commercial rows visible to a separate worker connection.
+func committedPayment(t *testing.T, paid bool) (transactionAccess, int64, string) {
+	t.Helper()
+	link := cmp.Or(os.Getenv("L3DP_TEST_DATABASE"), "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable")
+	original := slices.Clone(gdb.GetConfig("default"))
+	requireNoError(t, gdb.SetConfigGroup("default", gdb.ConfigGroup{{Link: link}}))
+	t.Cleanup(func() {
+		if err := gdb.SetConfigGroup("default", original); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx := t.Context()
+	db, err := dao.Order.DB().GetValue(ctx, "SELECT current_database()")
+	requireNoError(t, err)
+	if name := db.String(); name != "l3dp_test" && !strings.HasPrefix(name, "l3dp_test_") {
+		t.Fatal("requires an isolated l3dp test database")
+	}
+	code, err := domain.Number("T")
+	requireNoError(t, err)
+	var (
+		actor = transactionAccess{user: "10001"}
+		id    int64
+		now   = time.Now().UTC()
+	)
+	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var e error
+		actor.customer, e = dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: code}).InsertAndGetId()
+		if e != nil {
+			return e
+		}
+		order := do.Order{OrderNo: code, CustomerId: actor.customer, Status: domain.PendingPayment, ReceiverSnapshot: "{}", IdempotencyKey: code, RequestHash: strings.Repeat("a", 64), GoodsAmountFen: 300, TotalAmountFen: 300}
+		if paid {
+			order.Status, order.PaidAmountFen, order.PaidGoodsAmountFen, order.PaidAt = domain.PendingReview, 300, 300, &now
+		}
+		id, e = dao.Order.Ctx(ctx).Data(order).InsertAndGetId()
+		if e != nil {
+			return e
+		}
+		if !paid {
+			_, e = dao.Payment.Ctx(ctx).Data(do.Payment{PaymentNo: code, PrepayReference: code, Status: domain.Closed, OrderId: id, ClosedAt: &now, AmountFen: 300}).Insert()
+			return e
+		}
+		if _, e = dao.Payment.Ctx(ctx).Data(do.Payment{PaymentNo: code, ProviderTradeNo: code, Status: domain.Success, OrderId: id, PaidAt: &now, AmountFen: 300}).Insert(); e != nil {
+			return e
+		}
+		_, e = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventType: domain.EventPaid, EventKey: "paid:" + code, ActorType: domain.ActorSystem, ToStatus: domain.PendingReview}).Insert()
+		return e
+	})
+	requireNoError(t, err)
+	t.Cleanup(func() {
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		for _, m := range []*gdb.Model{
+			dao.OrderEvent.Ctx(clean).Where(do.OrderEvent{OrderId: id}),
+			dao.Refund.Ctx(clean).Where(do.Refund{OrderId: id}),
+			dao.Payment.Ctx(clean).Where(do.Payment{OrderId: id}),
+			dao.Order.Ctx(clean).Where(do.Order{Id: id}),
+			dao.Customer.Ctx(clean).Where(do.Customer{Id: actor.customer}),
+		} {
+			if _, err := m.Delete(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	return actor, id, code
+}
+
+// committedClose observes the commercial receipt from the worker connection before closing.
+type committedClose struct {
+	gatewayRemote
+	orderID int64
+	closed  chan string
+}
+
+func (r *committedClose) ClosePayment(ctx context.Context, number string) error {
+	committed, err := dao.Order.Ctx(ctx).Where(do.Order{Id: r.orderID, Status: domain.PendingReview, PaidAmountFen: 300}).Exist()
+	if err != nil {
+		return err
+	}
+	if !committed || gdb.TXFromCtx(ctx, dao.Order.Group()) != nil {
+		return gerror.New("close ran before the receipt commit or inherited a transaction")
+	}
+	if err := r.gatewayRemote.ClosePayment(ctx, number); err != nil {
+		return err
+	}
+	select {
+	case r.closed <- number:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// TestCloseAfterCommit does not run the minute scanner. The receipt itself must wake the close.
+func TestCloseAfterCommit(t *testing.T) {
+	actor, id, first := committedPayment(t, false)
+	var (
+		ctx       = t.Context()
+		second    = first + "-2"
+		gatewayID = "gateway-" + second
+		remote    = &committedClose{orderID: id, closed: make(chan string, 1)}
+	)
+	remote.payments = map[string]integration.PaymentResult{
+		second: {Number: second, State: string(domain.Waiting), TransactionID: gatewayID, AmountFen: 300},
+	}
+	_, err := dao.Payment.Ctx(ctx).Data(do.Payment{PaymentNo: second, OrderId: id, PrepayReference: gatewayID, AmountFen: 300, Status: domain.Waiting}).Insert()
+	requireNoError(t, err)
+	svc, err := payment.New(actor, remote, orderactivity.New(), payment.Config{})
+	requireNoError(t, err)
+	request, cancel := context.WithTimeout(ctx, 3*time.Second)
+	err = svc.ApplyPayment(request, integration.PaymentResult{Number: first, TransactionID: first, AmountFen: 300, State: string(domain.Success), PaidAt: time.Now().UTC()})
+	cancel()
+	requireNoError(t, err)
+	deadline := time.After(3 * time.Second)
+	select {
+	case number := <-remote.closed:
+		if number != second {
+			t.Fatalf("closed %q instead of replacement %q", number, second)
+		}
+	case <-deadline:
+		t.Fatal("receipt did not trigger a post-commit close")
+	}
+	for {
+		closed, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id, PaymentNo: second, Status: domain.Closed}).Exist()
+		requireNoError(t, err)
+		if closed {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("verified close was not committed")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	assertRows(t, dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id, PaymentNo: first, Status: domain.Success}), 1)
+}
+
 // TestRefundAfterCommit covers both entry points using a real commit instead of the rollback-only suite.
 func TestRefundAfterCommit(t *testing.T) {
 	for _, source := range []string{"customer", "rejected"} {
 		t.Run(source, func(t *testing.T) {
-			link := cmp.Or(os.Getenv("L3DP_TEST_DATABASE"), "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable")
-			original := slices.Clone(gdb.GetConfig("default"))
-			requireNoError(t, gdb.SetConfigGroup("default", gdb.ConfigGroup{{Link: link}}))
-			t.Cleanup(func() {
-				if err := gdb.SetConfigGroup("default", original); err != nil {
-					t.Error(err)
-				}
-			})
+			actor, id, code := committedPayment(t, true)
 			ctx := t.Context()
-			db, err := dao.Order.DB().GetValue(ctx, "SELECT current_database()")
-			requireNoError(t, err)
-			if name := db.String(); name != "l3dp_test" && !strings.HasPrefix(name, "l3dp_test_") {
-				t.Fatal("requires an isolated l3dp test database")
-			}
-			code, err := domain.Number("T")
-			requireNoError(t, err)
-			var actor transactionAccess
-			var id int64
-			now := time.Now().UTC()
-			actor.user = "10001"
-			err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
-				var e error
-				actor.customer, e = dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: code}).InsertAndGetId()
-				if e != nil {
-					return e
-				}
-				id, e = dao.Order.Ctx(ctx).Data(do.Order{
-					OrderNo: code, CustomerId: actor.customer, Status: domain.PendingReview, ReceiverSnapshot: "{}", IdempotencyKey: code, RequestHash: strings.Repeat("a", 64),
-					GoodsAmountFen: 300, TotalAmountFen: 300, PaidAmountFen: 300, PaidGoodsAmountFen: 300, PaidAt: &now,
-				}).InsertAndGetId()
-				if e != nil {
-					return e
-				}
-				if _, e = dao.Payment.Ctx(ctx).Data(do.Payment{PaymentNo: code, ProviderTradeNo: code, Status: domain.Success, OrderId: id, PaidAt: &now, AmountFen: 300}).Insert(); e != nil {
-					return e
-				}
-				_, e = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventType: domain.EventPaid, EventKey: "paid:" + code, ActorType: domain.ActorSystem, ToStatus: domain.PendingReview}).Insert()
-				return e
-			})
-			requireNoError(t, err)
-			t.Cleanup(func() {
-				clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer cancel()
-				for _, m := range []*gdb.Model{
-					dao.OrderEvent.Ctx(clean).Where(do.OrderEvent{OrderId: id}),
-					dao.Refund.Ctx(clean).Where(do.Refund{OrderId: id}),
-					dao.Payment.Ctx(clean).Where(do.Payment{OrderId: id}),
-					dao.Order.Ctx(clean).Where(do.Order{Id: id}),
-					dao.Customer.Ctx(clean).Where(do.Customer{Id: actor.customer}),
-				} {
-					if _, err := m.Delete(); err != nil {
-						t.Error(err)
-					}
-				}
-			})
 			remote := &heldRefund{started: make(chan integration.RefundRequest, 2), release: make(chan struct{})}
 			unblock := sync.OnceFunc(func() { close(remote.release) })
 			t.Cleanup(unblock)

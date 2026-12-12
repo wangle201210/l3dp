@@ -489,6 +489,14 @@ async function reloadModels() {
     schedulePoll();
   }
 }
+// A duplicate upload can resolve to an existing row that the user changed while uploading.
+const deselectedDuringUpload = new Set<number>();
+function selectModel(id: number, checked: boolean) {
+  if (uploading.value && !checked) deselectedDuringUpload.add(id);
+  selected.value = checked
+    ? [...selected.value, id]
+    : selected.value.filter((value) => value !== id);
+}
 async function upload(file: File) {
   if (uploading.value) {
     message.info("请等待当前文件上传完成");
@@ -503,6 +511,7 @@ async function upload(file: File) {
     error.value = "单个模型文件不得超过 100MiB";
     return false;
   }
+  deselectedDuringUpload.clear();
   uploading.value = true;
   clearTimeout(timer);
   uploadPercent.value = 0;
@@ -530,13 +539,15 @@ async function upload(file: File) {
     if (!alive || controller.signal.aborted) return false;
     names[model.id] = file.name;
     latestUpload = model.id;
-    // Keep the registered original reachable even if refreshing the recent page fails.
-    if (!models.value.some((m) => m.id === model.id))
-      showModels([model, ...models.value]);
-    await loadModels(model);
-    if (!alive || controller.signal.aborted) return false;
-    const latest = models.value.find((item) => item.id === model.id) || model;
-    if (latest.status !== "failed" && !selected.value.includes(model.id)) {
+    // Apply the default once, before a customer can change the newly displayed row.
+    const existing = models.value.findIndex((m) => m.id === model.id);
+    if (existing < 0) showModels([model, ...models.value]);
+    else models.value[existing] = model;
+    if (
+      model.status !== "failed" &&
+      !selected.value.includes(model.id) &&
+      !deselectedDuringUpload.has(model.id)
+    ) {
       if (selected.value.length >= 100)
         error.value = "模型已上传；每单最多选择100个模型，请调整选择。";
       else if (bytes.value + model.sizeBytes > orderSourceLimit)
@@ -544,6 +555,9 @@ async function upload(file: File) {
       else selected.value.push(model.id);
     }
     polls = 0;
+    await loadModels(model);
+    if (!alive || controller.signal.aborted) return false;
+    const latest = models.value.find((item) => item.id === model.id) || model;
     if (latest.status === "failed")
       message.warning("模型解析失败，请查看原因后重新上传");
     else
@@ -914,13 +928,7 @@ onUnmounted(() => {
                   submitting ||
                   (selected.length >= 100 && !selected.includes(m.id))
                 "
-                @change="
-                  (e) => {
-                    selected = e.target.checked
-                      ? [...selected, m.id]
-                      : selected.filter((id) => id !== m.id);
-                  }
-                "
+                @change="(e) => selectModel(m.id, e.target.checked)"
               />
               <ModelThumbnail
                 :model="m"

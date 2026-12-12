@@ -625,8 +625,6 @@ def build_sql(db):
         )
         assert match, "Expected existing host role is absent"
         role_map[source["id"]] = match["id"]
-        if source["key"] == "l3dp_demo_merchant":
-            update("sys_role", match["id"], {"name": source["name"]})
     existing_roles = {
         (r["tenant_id"], r["user_id"], r["role_id"]) for r in rows(db, "sys_user_role")
     }
@@ -696,26 +694,8 @@ def build_sql(db):
     replace = ORDER + ["sys_file", "plugin_linapro_content_notice"]
     sql.append("TRUNCATE " + ",".join(map(ident, replace)) + ";")
     insert("sys_file", [remap(r) for r in DATA["sys_file"]])
-    deferred = {}
     for table in ORDER:
         rs = [remap(r) for r in DATA[table]]
-        if SETTINGS.get("deferRecovery", False) and table in [
-            "plugin_l3dp_payment",
-            "plugin_l3dp_refund",
-            "plugin_l3dp_shipment",
-        ]:
-            n = 0
-            for r in rs:
-                if r["status"] not in [
-                    "success",
-                    "closed",
-                    "failed",
-                    "cancelled",
-                    "delivered",
-                ]:
-                    r["next_action_at"] = "2099-01-01T00:00:00Z"
-                    n += 1
-            deferred[table] = n
         insert(table, rs)
         sql.append(
             "DO $verify$ BEGIN IF (SELECT count(*) FROM "
@@ -758,7 +738,6 @@ def build_sql(db):
         "userIdMap": user_map,
         "usersAdded": len(added_users),
         "membershipsAdded": len(memberships),
-        "deferredRecovery": deferred,
         "financialDrift": drift,
     }
 

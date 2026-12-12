@@ -8,11 +8,6 @@ if not __debug__:
     )
 
 
-def requires_gateway_lookup(payment):
-    """Local sample numbers have no corresponding Sanrun transaction."""
-    return not str(payment["payment_no"]).startswith(("DEMO_", "L3DP_DEMO_"))
-
-
 def main():
     if sys.argv[1:] != ["--apply"]:
         raise SystemExit(
@@ -84,7 +79,6 @@ def main():
         assert not any(
             p["status"] == "success" or p["paid_at"] for p in removed
         ), "New removed payment has received funds; cutover requires review"
-        removed = [p for p in removed if requires_gateway_lookup(p)]
         if not removed:
             return []
         cfg = yaml.safe_load((BASE / "config/plugins/l3dp/config.yaml").read_text())[
@@ -323,7 +317,6 @@ def main():
             "imageUnchanged": True,
             "relatedServicesUnchanged": True,
             "sourceUserRemap": plan["userIdMap"],
-            "deferredRecovery": plan["deferredRecovery"],
         }
         M.save("result.json", result)
         print(json.dumps(result), flush=True)

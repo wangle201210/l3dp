@@ -161,6 +161,71 @@ func TestMissingPaymentClosePreservesUncertainty(t *testing.T) {
 	}
 }
 
+// TestFirstPaymentLookupAfterLostCreate proves a verified lookup binds the gateway ID
+// without renewing the local create lease or attributing a different receipt to this order.
+func TestFirstPaymentLookupAfterLostCreate(t *testing.T) {
+	for _, scenario := range []string{"scheduled", "customer", "lost-worker", "failed-query"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("first-lookup-"+scenario))
+				requireNoError(t, err)
+				isolateRecoveryQueues(t, f, o.ID, 0)
+				remote := &gatewayRemote{state: domain.Created}
+				lost := &absentCreateRemote{onCreate: func(ctx context.Context, in integration.PaymentRequest) (integration.PaymentCreated, error) {
+					_, err := remote.CreatePayment(ctx, in)
+					requireNoError(t, err)
+					return integration.PaymentCreated{}, domain.Unavailable(nil)
+				}}
+				svc, err := payservice.New(f.actor, lost, orderactivity.New(), payservice.Config{})
+				requireNoError(t, err)
+				input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+				_, err = svc.Create(f.ctx, o.ID, input)
+				requireCode(t, err, domain.CodeUnavailable)
+				number := remote.creates[0].Number
+				verified := remote.payments[number]
+				past := time.Now().UTC().Add(-2 * time.Minute)
+				data := do.Payment{NextActionAt: &past}
+				if scenario == "lost-worker" || scenario == "failed-query" {
+					data.Status, data.LastAttemptAt = domain.Created, &past
+				}
+				_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}).Data(data).Update()
+				requireNoError(t, err)
+				svc, err = payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+				requireNoError(t, err)
+				switch scenario {
+				case "customer":
+					_, err = svc.Get(f.ctx, number)
+					requireNoError(t, err)
+				case "failed-query":
+					remote.queryErr = domain.Unavailable(nil)
+					requireCode(t, svc.ProcessPending(f.ctx, 10), domain.CodeUnavailable)
+					remote.queryErr = nil
+					requireNoError(t, svc.Close(f.ctx, o.ID))
+					return
+				default:
+					requireNoError(t, svc.ProcessPending(f.ctx, 10))
+				}
+				assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{
+					PaymentNo: number, Status: domain.Created, PrepayReference: verified.TransactionID,
+				}), 1)
+				wrong := verified
+				wrong.TransactionID, wrong.State, wrong.PaidAt = "unrelated", string(domain.Success), time.Now().UTC()
+				requireCode(t, svc.ApplyPayment(f.ctx, wrong), domain.CodeConflict)
+				if f.order(t, o.ID).Status != string(domain.PendingPayment) {
+					t.Fatal("lookup or mismatched receipt advanced the order")
+				}
+				retry, err := svc.Create(f.ctx, o.ID, input)
+				requireNoError(t, err)
+				if retry.Number != number || len(remote.creates) != 2 {
+					t.Fatal("customer retry did not reuse the acknowledged payment")
+				}
+				requireNoError(t, svc.Close(f.ctx, o.ID))
+				assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: number, Status: domain.Closed}), 1)
+			})
+		})
+	}
+}
+
 // creatingPaymentRemote interleaves a competing operation before the gateway sees the new number.
 type creatingPaymentRemote struct {
 	gatewayRemote

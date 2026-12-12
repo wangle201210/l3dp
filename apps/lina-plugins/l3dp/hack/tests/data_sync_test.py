@@ -388,10 +388,14 @@ class DataSyncChecks(unittest.TestCase):
                 with self.subTest(field=field), self.assertRaises(AssertionError):
                     check("isolated", root / "staged")
 
-    def test_only_gateway_numbers_are_sent_for_cutover_cleanup(self):
-        lookup = load_function("server_cutover.py", "requires_gateway_lookup")
-        self.assertFalse(lookup({"payment_no": "DEMO_PAY_L3DP_DEMO_ORDER_001"}))
-        self.assertTrue(lookup({"payment_no": "P1234", "status": "waiting"}))
+    def test_prefixed_numbers_require_the_same_financial_checks(self):
+        for number in ("P1234", "DEMO_PAY_1", "L3DP_DEMO_2"):
+            with self.subTest(number=number):
+                payment = {"id": 2, "payment_no": number, "status": "waiting"}
+                result = self.check(self.source, [payment], [], [])
+                self.assertEqual(result["pendingPaymentsNotInSnapshot"], 1)
+                with self.assertRaises(AssertionError):
+                    self.check(self.source, [{**payment, "status": "success"}], [], [])
 
     def test_importing_cutover_does_not_run_an_operation(self):
         result = subprocess.run(

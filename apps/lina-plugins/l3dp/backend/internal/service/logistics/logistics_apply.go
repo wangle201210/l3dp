@@ -225,14 +225,6 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		if recoveryCtx.Err() != nil {
 			return errors.Join(append(failures, domain.Unavailable(recoveryCtx.Err()))...)
 		}
-		if demoShipment(r) {
-			// Imported fixtures may be due. Defer them without consuming every subsequent batch.
-			deferred := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
-			if _, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: r.Id, Version: r.Version}).Data(do.Shipment{NextActionAt: &deferred}).Update(); err != nil {
-				return domain.Database(err)
-			}
-			continue
-		}
 		observed := r.Version
 		_, err := s.recoverShipment(recoveryCtx, r)
 		now := time.Now().UTC()

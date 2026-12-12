@@ -322,50 +322,72 @@ func TestLateWinnerRetiresReplacement(t *testing.T) {
 	}
 }
 
-// TestDemoPaymentsStayLocal uses an empty gateway stub so any outbound call fails the test.
-func TestDemoPaymentsStayLocal(t *testing.T) {
-	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		o, err := f.orders.Place(f.ctx, f.selection("no-demo"))
-		requireNoError(t, err)
-		svc, err := payservice.New(f.actor, struct{ integration.Service }{}, orderactivity.New(), payservice.Config{})
-		requireNoError(t, err)
-		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
-		_, err = dao.Payment.Ctx(f.ctx).Data(do.Payment{OrderId: o.ID, PaymentNo: "DEMO_PAY_" + f.code, Channel: input.Channel, AmountFen: o.TotalAmountFen, Status: domain.Waiting, PrepayReference: "DEMO_PREPAY_NOT_VALID"}).Insert()
-		requireNoError(t, err)
-		_, err = svc.Create(f.ctx, o.ID, input)
-		requireCode(t, err, domain.CodeConflict)
-		_, err = svc.Get(f.ctx, "DEMO_PAY_"+f.code)
-		requireCode(t, err, domain.CodeConflict)
-		requireCode(t, svc.Close(f.ctx, o.ID), domain.CodeConflict)
-		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID}).Data(do.Order{OrderNo: "L3DP_DEMO_ORDER_001"}).Update()
-		requireNoError(t, err)
-		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}).Data(do.Payment{Status: domain.Closed}).Update()
-		requireNoError(t, err)
-		_, err = svc.Create(f.ctx, o.ID, input)
-		requireCode(t, err, domain.CodeConflict)
-	})
-}
-
-// TestDueDemoRefundDoesNotBlockRecovery keeps even accidentally due sample rows away from the gateway and subsequent batches.
-func TestDueDemoRefundDoesNotBlockRecovery(t *testing.T) {
-	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		o, _, _ := f.placeAndPay(t, "local-demo-refund")
-		isolateRecoveryQueues(t, f, o.ID, 0)
-		requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "local only"))
-		past := time.Now().UTC().Add(-time.Minute)
-		_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: o.ID}).Data(do.Refund{RefundNo: "DEMO_REFUND_" + f.code[15:], NextActionAt: &past}).Update()
-		requireNoError(t, err)
-		next, _, _ := f.placeAndPay(t, "real-after-demo")
-		requireNoError(t, f.orders.RequestRefund(f.ctx, next.ID, "regular"))
-		remote := &gatewayRemote{}
-		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
-		requireNoError(t, err)
-		requireNoError(t, svc.ProcessRefunds(f.ctx, 1))
-		requireNoError(t, svc.ProcessRefunds(f.ctx, 1))
-		if len(remote.refundCreates) != 1 || remote.refundCreates[0].Number != f.refundRow(t, next.ID).RefundNo || len(remote.refundQueries) != 0 {
-			t.Fatal("sample refund leaked to the gateway or blocked normal recovery")
-		}
-	})
+// TestPaymentReferencePrefixes checks the same amount, gateway ID and full-refund
+// boundaries for ordinary and prefixed business numbers.
+func TestPaymentReferencePrefixes(t *testing.T) {
+	for _, prefix := range []string{"P_", "DEMO_", "L3DP_DEMO_"} {
+		t.Run(prefix, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("prefix-"+prefix))
+				requireNoError(t, err)
+				isolateRecoveryQueues(t, f, o.ID, 0)
+				var (
+					number  = prefix + "PAY_" + f.code[15:]
+					refund  = prefix + "REF_" + f.code[15:]
+					tradeID = prefix + "GATEWAY_" + f.code[15:]
+					input   = payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+					result  = integration.PaymentResult{Number: number, State: string(domain.Waiting), AmountFen: o.TotalAmountFen, TransactionID: tradeID}
+					remote  = &gatewayRemote{payments: map[string]integration.PaymentResult{number: result}}
+				)
+				_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID}).Data(do.Order{OrderNo: prefix + "ORDER_" + f.code[15:]}).Update()
+				requireNoError(t, err)
+				_, err = dao.Payment.Ctx(f.ctx).Data(do.Payment{OrderId: o.ID, PaymentNo: number, AmountFen: o.TotalAmountFen, Channel: input.Channel, Status: domain.Created}).Insert()
+				requireNoError(t, err)
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+				requireNoError(t, err)
+				created, err := svc.Create(f.ctx, o.ID, input)
+				requireNoError(t, err)
+				if created.Number != number || created.Status != string(domain.Waiting) || len(remote.creates) != 1 {
+					t.Fatalf("payment number was not sent unchanged: %+v", created)
+				}
+				wrong := result
+				wrong.State, wrong.PaidAt = string(domain.Success), time.Now().UTC()
+				wrong.AmountFen++
+				remote.payments[number] = wrong
+				_, err = svc.Get(f.ctx, number)
+				requireCode(t, err, domain.CodeConflict)
+				wrong.AmountFen, wrong.TransactionID = o.TotalAmountFen, "unrelated"
+				remote.payments[number] = wrong
+				requireCode(t, svc.Close(f.ctx, o.ID), domain.CodeConflict)
+				if f.order(t, o.ID).Status != string(domain.PendingPayment) {
+					t.Fatal("accepted mismatched payment facts")
+				}
+				result.State, result.PaidAt = string(domain.Success), time.Now().UTC()
+				remote.payments[number] = result
+				past := time.Now().UTC().Add(-time.Minute)
+				_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: number}).Data(do.Payment{NextActionAt: &past}).Update()
+				requireNoError(t, err)
+				requireNoError(t, svc.ProcessPending(f.ctx, 10))
+				requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "full refund"))
+				_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: o.ID}).Data(do.Refund{RefundNo: refund, NextActionAt: &past}).Update()
+				requireNoError(t, err)
+				remote.refund = integration.RefundResult{Number: refund, PaymentNumber: number, PaymentID: tradeID, RefundID: prefix + "refund-id", AmountFen: result.AmountFen, State: string(domain.Failed)}
+				requireNoError(t, svc.ProcessRefunds(f.ctx, 10))
+				row := f.refundRow(t, o.ID)
+				if row.Status != string(domain.Failed) || len(remote.refundCreates) != 1 || remote.refundCreates[0].Number != refund || remote.refundCreates[0].PaymentNumber != number {
+					t.Fatalf("original refund was not submitted exactly once: %+v", remote.refundCreates)
+				}
+				remote.refund.State, remote.refund.RefundedAt = string(domain.Success), time.Now().UTC()
+				remote.refund.AmountFen--
+				requireCode(t, svc.ReconcileRefund(f.ctx, o.ID, row.Version, refund), domain.CodeConflict)
+				remote.refund.AmountFen++
+				requireNoError(t, svc.ReconcileRefund(f.ctx, o.ID, row.Version, refund))
+				if f.order(t, o.ID).Status != string(domain.Refunded) || len(remote.refundQueries) != 2 || len(remote.refundCreates) != 1 {
+					t.Fatal("full verified refund did not reconcile under its original number")
+				}
+			})
+		})
+	}
 }
 
 // TestRefundSelectsAcceptedAttempt uses the commercial acceptance event rather than the incidental order of successful receipt rows.

@@ -128,20 +128,20 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			continue
 		}
 		var err error
-		if isDemoPayment(p) {
-			err = domain.Conflict()
-		} else if paid[p.OrderId] {
+		if paid[p.OrderId] {
 			_, err = s.closeAttempt(ctx, p)
 		} else {
 			var result integration.PaymentResult
 			result, err = s.remote.QueryPayment(ctx, p.PaymentNo)
 			if bizerr.Is(err, domain.CodeNotFound) && (p.Status == string(domain.Created) || p.Status == string(domain.Unknown)) {
 				err = s.recoverMissingPayment(ctx, p)
+			} else if err == nil && result.Number != p.PaymentNo {
+				err = domain.Conflict()
 			} else if err == nil {
 				err = s.ApplyPayment(ctx, result)
 			}
 		}
-		if dbErr := s.recoveryAttempt(ctx, p.Id, p.Version, err); dbErr != nil {
+		if dbErr := s.recoveryAttempt(ctx, p, err); dbErr != nil {
 			return dbErr
 		}
 		if err != nil {
@@ -203,14 +203,6 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 	if p == nil {
 		return domain.Conflict()
 	}
-	if isDemoPayment(p) || domain.IsDemoNumber(r.RefundNo) {
-		// Keep due sample data from repeatedly occupying the front of a real recovery batch.
-		deferred := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
-		if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Version: r.Version}).Data(do.Refund{NextActionAt: &deferred}).Update(); err != nil {
-			return domain.Database(err)
-		}
-		return nil
-	}
 	// Advance the durable deadline and version together before any remote I/O. This
 	// also covers unknown/query claims, including overlapping jobs on another node.
 	now := utcNow()
@@ -258,7 +250,7 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 }
 
 // recoveryAttempt stores only safe operator diagnostics; request/response secrets never enter the database.
-func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, version int, attemptErr error) error {
+func (s *serviceImpl) recoveryAttempt(ctx context.Context, p *entity.Payment, attemptErr error) error {
 	now := utcNow()
 	next := now.Add(time.Minute)
 	var message any
@@ -266,7 +258,12 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, version int
 		message = "第三方处理未完成，请检查集成配置及查询结果"
 		next = now.Add(5 * time.Minute)
 	}
-	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: id, Version: version}).WhereIn("status", livePaymentStates).Data(do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
+	data := do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), NextActionAt: &next, LastError: message}
+	// A failed lookup cannot renew the creation lease of an unacknowledged attempt.
+	if p.PrepayReference != "" || p.Status != string(domain.Created) {
+		data.LastAttemptAt = &now
+	}
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id, Version: p.Version}).WhereIn("status", livePaymentStates).Data(data).Update(); err != nil {
 		return domain.Database(err)
 	}
 	return nil

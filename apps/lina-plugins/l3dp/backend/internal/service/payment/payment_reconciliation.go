@@ -50,9 +50,6 @@ func (s *serviceImpl) ReconcileRefund(ctx context.Context, orderID int64, versio
 	if original == nil {
 		return domain.NotFound()
 	}
-	if domain.IsDemoNumber(number) || domain.IsDemoNumber(original.RefundNo) {
-		return domain.Conflict()
-	}
 	if original.Status == string(domain.Success) && (original.ResolutionRefundNo == number || (original.ResolutionRefundNo == "" && original.RefundNo == number)) {
 		return nil
 	}

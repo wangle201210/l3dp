@@ -372,6 +372,47 @@ test("a re-upload outside the latest 100 stays selectable, polls by ID and keeps
   assert.equal(b.models.value[0].status, "failed");
 });
 
+test("a delayed recent page cannot reselect a manually unchecked upload", async (t) => {
+  const recent = deferred();
+  const registered = { id: 3, status: "ready", sizeBytes: 44 };
+  const fixture = component(
+    "client/views/Quote.vue",
+    ["upload", "models", "selected", "selectModel", "bytes", "printItems"],
+    {
+      "../client": {
+        key: () => "fresh-upload",
+        errorText: (error) => error.message,
+        api: async (url) => {
+          if (url === "customer/files") return { fileId: "new-file" };
+          if (url === "customer/models") return registered;
+          return recent.promise;
+        },
+      },
+    },
+  );
+  t.after(() => fixture.unmounted.forEach((callback) => callback()));
+  const b = fixture.bindings;
+  const uploading = b.upload({ name: "new.stl", size: registered.sizeBytes });
+  await settle();
+  assert.equal(b.models.value[0].id, registered.id);
+  assert.equal(b.selected.value[0], registered.id);
+  b.selectModel(registered.id, false);
+  recent.resolve({ items: [registered] });
+  await uploading;
+  assert.equal(b.selected.value.length, 0);
+  assert.equal(b.bytes.value, 0);
+  assert.equal(b.printItems.value.length, 0);
+  b.selectModel(registered.id, true);
+  const duplicate = b.upload({
+    name: "renamed.stl",
+    size: registered.sizeBytes,
+  });
+  b.selectModel(registered.id, false);
+  await duplicate;
+  assert.equal(b.selected.value.length, 0);
+  assert.equal(b.bytes.value, 0);
+});
+
 test("a delayed history refresh keeps a model reselected before entering the material step", async (t) => {
   const history = deferred();
   const recent = Array.from({ length: 100 }, (_, i) => ({

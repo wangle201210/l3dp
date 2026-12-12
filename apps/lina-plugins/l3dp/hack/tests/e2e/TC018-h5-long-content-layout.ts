@@ -132,9 +132,16 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
           await ui.closeModal();
         }
         await page.setViewportSize({ width: 390, height: 844 });
+        const modelsPath = clientPath("customer/models");
+        const initialModels = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === modelsPath,
+        );
         await ui.nav("quote");
+        await clientSuccess(initialModels);
         const modelIds: number[] = [];
         for (const suffix of ["A", "B"]) {
+          const recent =
+            suffix === "A" ? await ui.holdRequest(modelsPath, "GET") : null;
           const uploaded = page.waitForResponse(
             (response) =>
               new URL(response.url()).pathname ===
@@ -156,6 +163,22 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
           );
           const model = await clientSuccess<{ id: number }>(registered);
           modelIds.push(model.id);
+          if (recent) {
+            const selection = ui
+              .item(`model-${model.id}`)
+              .getByRole("checkbox");
+            try {
+              await recent.waitUntilHeld();
+              await expect(selection).toBeChecked();
+              await selection.uncheck();
+            } finally {
+              await recent.release();
+            }
+            await expect(ui.item("upload-progress")).toBeHidden();
+            await expect(selection).not.toBeChecked();
+            await expect(ui.item("quote-next")).toBeDisabled();
+            await selection.check();
+          }
           await expect(ui.item(`model-status-${model.id}`)).toContainText(
             "解析完成",
             { timeout: 100000 },
@@ -165,7 +188,6 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
           new Set(modelIds).size,
           "The fixture must not reuse one SHA-deduplicated model",
         ).toBe(2);
-        const modelsPath = clientPath("customer/models");
         const historical = page.waitForResponse((response) => {
           const url = new URL(response.url());
           return url.pathname === modelsPath && url.searchParams.has("ids[]");

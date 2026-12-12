@@ -42,7 +42,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if o == nil {
 			return domain.NotFound()
 		}
-		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 || domain.IsDemoNumber(o.OrderNo) {
+		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 {
 			return domain.Conflict()
 		}
 		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
@@ -103,11 +103,6 @@ type shipmentContact struct {
 	Address  string `json:"address"`
 }
 
-// demoShipment keeps fixture identifiers out of every outgoing carrier operation.
-func demoShipment(row *entity.Shipment) bool {
-	return domain.IsDemoNumber(row.RequestNo) || domain.IsDemoNumber(row.CarrierOrderNo) || domain.IsDemoNumber(row.TrackingNo)
-}
-
 // reserveAttempt protects a create or cancel while the carrier request is in flight.
 func reserveAttempt(data *do.Shipment) {
 	now := time.Now().UTC()
@@ -129,9 +124,6 @@ func dispatchPending(row *entity.Shipment) bool {
 
 // dispatch claims the persisted original request before external creation and loads its result without a user-scoped detail call.
 func (s *serviceImpl) dispatch(ctx context.Context, row *entity.Shipment) (Shipment, error) {
-	if demoShipment(row) {
-		return Shipment{}, domain.Conflict()
-	}
 	if row.Status != string(domain.Created) && row.Status != string(domain.Failed) {
 		return s.recoverShipment(ctx, row)
 	}
@@ -217,7 +209,7 @@ func loadShipment(ctx context.Context, id int64) (*entity.Shipment, error) {
 
 // recoverShipment retries creation only after an authenticated query explicitly confirms the original request was not accepted.
 func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment) (Shipment, error) {
-	if demoShipment(row) || dispatchPending(row) || row.Status == string(domain.Cancelled) {
+	if dispatchPending(row) || row.Status == string(domain.Cancelled) {
 		return Shipment{}, domain.Conflict()
 	}
 	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
@@ -272,7 +264,7 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 	if row.Status == string(domain.Cancelled) {
 		return nil
 	}
-	if row.PickedUpAt != nil || demoShipment(row) || dispatchPending(row) {
+	if row.PickedUpAt != nil || dispatchPending(row) {
 		return domain.Conflict()
 	}
 	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
@@ -351,6 +343,10 @@ func (s *serviceImpl) Handover(ctx context.Context, id int64) error {
 		}
 		if row.HandedOverAt != nil {
 			return nil
+		}
+		// A handover would advance the version reserved for an in-flight SF cancellation.
+		if dispatchPending(row) {
+			return domain.Conflict()
 		}
 		if row.Status != string(domain.Ordered) && row.Status != string(domain.PickedUp) && row.Status != string(domain.Delivered) {
 			return domain.Conflict()

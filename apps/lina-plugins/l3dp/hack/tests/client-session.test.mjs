@@ -935,6 +935,98 @@ test("transient shop failures retain attribution intent while dictionaries still
   }
 });
 
+test("a failed scan follows only its verified user across tabs, logout and re-login", async () => {
+  let user = 17;
+  let online = false;
+  let bound = false;
+  const calls = [];
+  const transport = async (url, options) => {
+    if (url === "/api/v1/user/profile") return response({ id: user });
+    if (url.endsWith("customer/registration"))
+      return response({
+        customerId: user === 17 ? 0 : 32,
+        shopId: bound ? 71 : 0,
+        registeredAt: user === 17 ? 0 : 1,
+      });
+    if (url.endsWith("customer/shop")) {
+      calls.push([user, JSON.parse(options.body).shopCode]);
+      if (!online) throw new Error("offline");
+      bound = true;
+      return response({ shopId: 71, shopName: "校园创客店" });
+    }
+    if (url.endsWith("customer/orders")) return response({ id: 10 });
+    throw new Error(url);
+  };
+  const first = createClient(transport, {
+    href: "https://client.example/x/l3dp/h5?shopCode=shop-A#/quote",
+    storage: new Map(),
+  });
+  first.client.saveSession(originalSession);
+  await assert.rejects(first.client.loadAccount());
+  const reopened = createClient(transport, { storage: first.storage });
+  await assert.rejects(reopened.client.loadAccount());
+  assert.equal(reopened.client.shopBindingPending(), true);
+  await assert.rejects(
+    reopened.client.api("customer/orders", { method: "POST" }),
+    /尚未确认门店归属/,
+  );
+
+  user = 24;
+  first.client.saveSession(null);
+  assert.equal(first.client.pendingShopCode.value, "");
+  assert.equal(first.pageStorage.has("l3dp.h5.shopCode"), false);
+  assert.equal(
+    new URL(first.location.href).searchParams.has("shopCode"),
+    false,
+  );
+  first.client.saveSession({ accessToken: "other", refreshToken: "other-rt" });
+  await first.client.loadAccount();
+  assert.equal(first.client.shopBindingPending(), false);
+  assert.equal(
+    (await first.client.api("customer/orders", { method: "POST" })).id,
+    10,
+  );
+
+  user = 17;
+  online = true;
+  first.client.saveSession({ accessToken: "again", refreshToken: "again-rt" });
+  await first.client.loadAccount();
+  assert.equal(first.client.account.registration.shopId, 71);
+  assert.equal(first.client.account.registration.registeredAt, 0);
+  assert.equal(first.client.shopBindingPending(), false);
+  assert.deepEqual(calls, [
+    [17, "shop-A"],
+    [17, "shop-A"],
+    [17, "shop-A"],
+  ]);
+  assert.deepEqual([...first.storage.keys()], [sessionKey]);
+});
+
+test("a registration outage preserves a verified scan until the server rejects the code", async () => {
+  let offline = true;
+  let bindings = 0;
+  const transport = async (url) => {
+    if (url === "/api/v1/user/profile") return response({ id: 91 });
+    if (url.endsWith("customer/registration"))
+      return offline
+        ? response(null, 503)
+        : response({ customerId: 4, registeredAt: 1, shopId: 0 });
+    if (url.endsWith("customer/shop")) {
+      bindings++;
+      return response(null, 200, { code: 51, errorCode: "L3DP_NOT_FOUND" });
+    }
+    throw new Error(url);
+  };
+  const { client, storage } = createClient(transport, { shopCode: "closed" });
+  await assert.rejects(client.loadAccount());
+  offline = false;
+  const reopened = createClient(transport, { storage });
+  assert.match(await reopened.client.loadAccount(), /商户码无效/);
+  assert.equal(reopened.client.shopBindingPending(), false);
+  await createClient(transport, { storage }).client.loadAccount();
+  assert.equal(bindings, 1);
+});
+
 test("direct orders and permanently bound accounts do not wait for another scan", async () => {
   for (const shopId of [0, 42]) {
     const { client } = createClient(

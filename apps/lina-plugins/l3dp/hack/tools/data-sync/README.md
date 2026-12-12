@@ -23,13 +23,12 @@ Copy the prepared payload, archive and manifest, plus both server scripts, into 
   "stageDatabase": "l3dp_sync_unique_operation_id",
   "relatedContainers": [],
   "healthURL": "http://127.0.0.1:19120/x/l3dp/h5",
-  "deferRecovery": true,
   "replacementAuthorized": false,
   "allowClosePending": false
 }
 ```
 
-`relatedContainers` records existing Redis/OpenResty containers so their unchanged state can be checked. `deferRecovery` moves imported nonterminal payment/refund/shipment retries to 2099, only for explicitly deferred demo/test data. Authorization flags reflect the current user instruction; preflight does not require them. Missing role keys, incompatible business identities and schema drift block preflight.
+`relatedContainers` records existing Redis/OpenResty containers so their unchanged state can be checked. All records use the same business rules. Payment, refund and shipment retries retain their snapshot timestamps. Preflight and cutover verify paid statements, payout references and order lines. Cutover checks each removed payment with the gateway using its original number. Authorization flags reflect the current user instruction. Preflight does not require them. Missing role keys, incompatible business identities and schema drift block preflight.
 
 Run in the Linux operation directory:
 

@@ -23,13 +23,12 @@ python3 apps/lina-plugins/l3dp/hack/tools/data-sync/prepare_snapshot.py --snapsh
   "stageDatabase": "l3dp_sync_unique_operation_id",
   "relatedContainers": [],
   "healthURL": "http://127.0.0.1:19120/x/l3dp/h5",
-  "deferRecovery": true,
   "replacementAuthorized": false,
   "allowClosePending": false
 }
 ```
 
-`relatedContainers`记录已有Redis、OpenResty容器，以核对其没有重启。`deferRecovery`将导入的非终态支付／退款／物流重试延后至2099年，仅用于明确暂停恢复的演示／测试数据。授权字段反映用户当前指令，预检不要求启用。缺少角色键、业务身份冲突或结构变化均阻止预检通过。
+`relatedContainers`记录已有Redis、OpenResty容器，以核对其没有重启。所有记录均按正式业务处理，支付、退款和物流保留快照中的补偿时间。预检和切换前均核对已打款周结凭证及明细，移除支付记录时按原单号核对渠道状态。授权字段反映用户当前指令，预检不要求启用。缺少角色键、业务身份冲突或结构变化均阻止预检通过。
 
 在Linux操作目录执行：
 

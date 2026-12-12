@@ -6,7 +6,7 @@ import "github.com/gogf/gf/v2/frame/g"
 // AuthorizeReq starts official-account web authorization with a fixed same-origin return location.
 type AuthorizeReq struct {
 	g.Meta   `path:"/auth/wechat/authorize" method:"get" tags:"微信" summary:"公众号网页授权" dc:"返回302至微信snsapi_base授权页，使用限时HttpOnly cookie绑定state；仅保留规范商户码，不接受任意返回地址。" mime:"text/html"`
-	ShopCode string `json:"shopCode" in:"query" v:"length:0,32" dc:"可选商户来源码；登录后首次有效扫码即可永久绑定，业务注册前也可绑定，注册不改变归属" eg:"L3DP_DEMO_SHOP_1"`
+	ShopCode string `json:"shopCode" in:"query" v:"length:0,32" dc:"可选商户来源码；登录后首次有效扫码即可永久绑定，业务注册前也可绑定，注册不改变归属" eg:"SHOP_001"`
 }
 
 // AuthorizeRes is an HTTP redirect, with no host/provider token in its URL.
