@@ -4,7 +4,7 @@ import type { Customer, CustomerModel } from "../catalog-client";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
-import { Alert, Button, Flex, message, Popconfirm } from "ant-design-vue";
+import { Flex, message, Popconfirm } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
 import { statusTags } from "../../shared/status-colors";
@@ -40,65 +40,42 @@ function closeView() {
   reparsing.value = null;
 }
 onBeforeUnmount(closeView);
-const title = computed(
-  () => `${customer.value?.nickname || "客户"} · 模型解析`,
-);
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KiB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
+}
 
 const [Grid, gridApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
-    showOverflow: "tooltip",
+    // Keep thumbnails and actions in the same variable-height table row.
+    showOverflow: false,
     columns: [
-      {
-        field: "thumbnail",
-        title: "模型",
-        width: 96,
-        align: "center",
-        showOverflow: false,
-        slots: { default: "thumbnail" },
-      },
       {
         field: "id",
         title: "模型文件",
-        minWidth: 185,
+        minWidth: 300,
         slots: { default: "model" },
       },
       {
         field: "status",
         title: "解析状态",
-        width: 110,
-        align: "center",
+        minWidth: 230,
         slots: { default: "status" },
       },
       {
-        field: "sourceFailureCount",
-        title: "文件失败",
-        width: 105,
-        align: "right",
-        formatter: ({ cellValue }: { cellValue: number }) => `${cellValue} / 3`,
-      },
-      { field: "attemptCount", title: "总尝试", width: 90, align: "right" },
-      {
-        field: "error",
-        title: "当前说明",
-        minWidth: 240,
-        formatter: ({ cellValue }: { cellValue: string }) => cellValue || "—",
-      },
-      {
-        field: "nextActionAt",
-        title: "下次可重试",
-        width: 175,
-        formatter: ({ row }: { row: CustomerModel }) =>
-          row.status === "pending" && row.nextActionAt
-            ? formatTimestamp(row.nextActionAt)
-            : "—",
+        field: "attemptCount",
+        title: "解析记录",
+        width: 140,
+        slots: { default: "attempts" },
       },
       {
         field: "action",
         title: "操作",
-        width: 200,
+        width: 180,
         align: "center",
-        fixed: "right",
         slots: { default: "action" },
       },
     ],
@@ -134,7 +111,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 });
 
 const [Modal, modalApi] = useVbenModal({
-  showConfirmButton: false,
+  footer: false,
   onOpenChange: (open) => {
     closeView();
     if (open)
@@ -181,22 +158,25 @@ function preview(row: CustomerModel) {
 
 <template>
   <Modal
-    :title="title"
-    class="w-[1080px] max-w-[calc(100vw-32px)]"
+    title="模型解析"
+    title-tooltip="解析完成后可预览。文件失败 3 次后停止，平台故障会延后重试。仅未关联订单的失败或等待重试模型可重新解析，重新解析会重置本轮文件失败次数。"
+    class="l3dp-dialog w-[1080px] max-w-[calc(100vw-32px)]"
+    content-class="min-h-0 px-5 pb-5 sm:px-6 sm:pb-6"
+    header-class="border-b border-border px-5 py-4 sm:px-6"
     data-testid="l3dp-customer-models"
   >
-    <Flex vertical gap="middle">
-      <Alert
-        type="info"
-        show-icon
-        message="解析完成后可预览真实模型。文件自身失败最多3次，平台故障继续退避；重新解析重置本轮失败次数，解析中、已完成或已有订单引用的模型不能重置。"
-      />
-      <Flex justify="space-between" align="center" gap="small" wrap="wrap">
-        <span>{{ customer?.nickname || `客户 #${customer?.id}` }}</span>
-        <Button @click="gridApi.query()">刷新状态</Button>
-      </Flex>
-      <Grid :separator="false" table-title="">
-        <template #thumbnail="{ row, isHidden }">
+    <Grid class="h-auto" grid-class="p-0" :separator="false" table-title="">
+      <template #toolbar-actions>
+        <span
+          v-if="customer"
+          class="truncate font-medium"
+          :title="customer.nickname"
+        >
+          {{ customer.nickname || `客户 #${customer.id}` }}
+        </span>
+      </template>
+      <template #model="{ row, isHidden }">
+        <Flex align="center" gap="middle">
           <ModelThumbnail
             v-if="!isHidden"
             :key="`${customer?.id}:${row.id}`"
@@ -205,43 +185,67 @@ function preview(row: CustomerModel) {
             :enabled="!!customer && !previewOpen"
             @preview="preview(row)"
           />
-        </template>
-        <template #model="{ row }">{{
-          row.filename || `模型 #${row.id}.${row.extension}`
-        }}</template>
-        <template #status="{ row }"
-          ><DictTag
-            :dicts="displayStatuses"
-            :value="row.status"
-            :fallback="row.status"
-        /></template>
-        <template #action="{ row }">
-          <Flex gap="small" justify="center" wrap="wrap">
+          <div class="min-w-0">
+            <div class="whitespace-normal break-all font-medium">
+              {{ row.filename || `模型 #${row.id}.${row.extension}` }}
+            </div>
+            <div class="mt-1 text-xs text-muted-foreground">
+              {{ row.extension.toUpperCase() }} ·
+              {{ formatFileSize(row.sizeBytes) }}
+            </div>
+          </div>
+        </Flex>
+      </template>
+      <template #status="{ row }">
+        <DictTag
+          :dicts="displayStatuses"
+          :value="row.status"
+          :fallback="row.status"
+        />
+        <div v-if="row.error" class="mt-1 whitespace-normal break-all text-xs">
+          {{ row.error }}
+        </div>
+        <div
+          v-if="row.status === 'pending' && row.nextActionAt"
+          class="mt-1 text-xs text-muted-foreground"
+        >
+          下次可重试 {{ formatTimestamp(row.nextActionAt) }}
+        </div>
+      </template>
+      <template #attempts="{ row }">
+        <div>总尝试 {{ row.attemptCount }} 次</div>
+        <div class="mt-1 text-xs text-muted-foreground">
+          文件失败 {{ row.sourceFailureCount }} / 3
+        </div>
+      </template>
+      <template #action="{ row }">
+        <Flex gap="small" justify="center" wrap="wrap">
+          <ghost-button
+            :disabled="row.status !== 'ready'"
+            :data-testid="`l3dp-platform-preview-${row.id}`"
+            @click="preview(row)"
+          >
+            预览
+          </ghost-button>
+          <Popconfirm
+            v-if="
+              hasAccessByCodes(['l3dp:orders:review']) &&
+              (row.status === 'failed' ||
+                (row.status === 'pending' && row.error))
+            "
+            title="检查原件或修复环境后，重新解析此模型？"
+            @confirm="reparse(row)"
+          >
             <ghost-button
-              :disabled="row.status !== 'ready'"
-              :data-testid="`l3dp-platform-preview-${row.id}`"
-              @click="preview(row)"
-              >预览</ghost-button
+              :loading="reparsing === row.id"
+              :disabled="reparsing !== null"
             >
-            <Popconfirm
-              v-if="
-                hasAccessByCodes(['l3dp:orders:review']) &&
-                (row.status === 'failed' ||
-                  (row.status === 'pending' && row.error))
-              "
-              title="检查原件或修复环境后，重新解析此模型？"
-              @confirm="reparse(row)"
-            >
-              <ghost-button
-                :loading="reparsing === row.id"
-                :disabled="reparsing !== null"
-                >重新解析</ghost-button
-              >
-            </Popconfirm>
-          </Flex>
-        </template>
-      </Grid>
-    </Flex>
+              重新解析
+            </ghost-button>
+          </Popconfirm>
+        </Flex>
+      </template>
+    </Grid>
     <Preview />
   </Modal>
 </template>

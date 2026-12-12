@@ -152,12 +152,14 @@ export class L3dpClientAlignmentPage extends L3dpClientPage {
     return cards.evaluateAll((nodes) =>
       nodes.map((card) => {
         const box = card.getBoundingClientRect();
+        const column = card.closest(".ant-col")!.getBoundingClientRect();
         const body = card
           .querySelector(".ant-card-body")
           ?.getBoundingClientRect();
         return {
           width: box.width,
           height: box.height,
+          fillsRow: Math.abs(box.bottom - column.bottom) <= 1,
           bodyWidth: body?.width || 0,
           bodyHeight: body?.height || 0,
           contained:

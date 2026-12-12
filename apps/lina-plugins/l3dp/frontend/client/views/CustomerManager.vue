@@ -9,18 +9,11 @@ import {
   Empty,
   Flex,
   Image,
-  List,
-  ListItemMeta,
   Modal,
   Spin,
   Typography,
 } from "ant-design-vue";
-import {
-  ContactsOutlined,
-  RightOutlined,
-  UserOutlined,
-  WechatOutlined,
-} from "@ant-design/icons-vue";
+import { UserOutlined, WechatOutlined } from "@ant-design/icons-vue";
 import { account, api, errorText } from "../client";
 
 interface Contact {
@@ -32,8 +25,8 @@ interface Contact {
   hasQrcode: boolean;
   configured: boolean;
 }
-const open = ref(false),
-  loading = ref(false),
+const open = defineModel<boolean>("open", { required: true });
+const loading = ref(false),
   imageLoading = ref(false);
 const contact = ref<Contact | null>(null);
 const error = ref(""),
@@ -161,23 +154,6 @@ onBeforeUnmount(stop);
 </script>
 
 <template>
-  <List.Item>
-    <ListItemMeta title="专属客户经理">
-      <template #avatar>
-        <Avatar class="avatar-teal" shape="square">
-          <template #icon><ContactsOutlined /></template>
-        </Avatar>
-      </template>
-    </ListItemMeta>
-    <template #actions
-      ><Button
-        type="text"
-        aria-label="专属客户经理"
-        data-testid="l3dp-h5-account-manager-open"
-        @click="open = true"
-        ><template #icon><RightOutlined /></template></Button
-    ></template>
-  </List.Item>
   <Modal
     v-model:open="open"
     title="专属客户经理"

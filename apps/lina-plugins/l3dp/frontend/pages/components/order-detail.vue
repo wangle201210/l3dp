@@ -14,11 +14,14 @@ import {
 import { useAccessStore, useUserStore } from "@vben/stores";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
+import { IconifyIcon } from "@vben/icons";
 import {
   Alert,
   Badge,
   Button,
-  Card,
+  Collapse,
+  CollapsePanel,
+  Tag,
   Descriptions,
   DescriptionsItem,
   Flex,
@@ -117,6 +120,13 @@ const [Review, reviewApi] = useVbenModal({
 const [Factory, factoryApi] = useVbenModal({
   connectedComponent: OrderFactoryModal,
 });
+// Keep full measurements in the tooltip, even when the displayed value is rounded.
+function measurement(value: string) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || (n !== 0 && Math.abs(n) < 0.001)) return value;
+  return String(Number(n.toFixed(3)));
+}
+
 const [Items, itemsApi] = useVbenVxeGrid({
   gridOptions: {
     align: "left",
@@ -125,54 +135,52 @@ const [Items, itemsApi] = useVbenVxeGrid({
       {
         field: "modelId",
         title: "模型原件",
-        width: 150,
+        width: 108,
         slots: { default: "model" },
       },
       {
         field: "material",
-        title: "成交材料",
-        minWidth: 160,
+        title: "材料与工艺",
+        minWidth: 150,
         slots: { default: "material" },
+      },
+      {
+        field: "printSpec",
+        title: "尺寸（mm）与体积",
+        minWidth: 215,
+        slots: { default: "spec" },
       },
       {
         field: "postProcesses",
         title: "后处理",
-        minWidth: 140,
-        showOverflow: false,
+        minWidth: 105,
         formatter: ({ row }: { row: OrderItem }) =>
           row.postProcesses.map((p) => p.name).join("、") || "无",
       },
       {
-        field: "printSpec",
-        title: "成交模型尺寸",
-        minWidth: 190,
-        slots: { default: "spec" },
-      },
-      { field: "quantity", title: "数量", width: 75, align: "right" },
-      {
         field: "estimatedWeightG",
         title: "单件估重（g）",
-        width: 130,
+        width: 122,
         align: "right",
       },
+      { field: "quantity", title: "数量", width: 64, align: "right" },
       {
         field: "unitAmountFen",
-        title: "单价（元）",
-        width: 120,
+        title: "单价",
+        width: 102,
         align: "right",
         formatter: ({ cellValue }: { cellValue: number }) =>
           `¥${fenToYuan(cellValue)}`,
       },
       {
         field: "goodsAmountFen",
-        title: "商品小计（元）",
-        width: 140,
+        title: "商品小计",
+        width: 116,
         align: "right",
-        formatter: ({ cellValue }: { cellValue: number }) =>
-          `¥${fenToYuan(cellValue)}`,
+        slots: { default: "amount" },
       },
     ],
-    height: 240,
+    toolbarConfig: { enabled: false },
     pagerConfig: { enabled: false },
     rowConfig: { keyField: "id" },
     showOverflow: false,
@@ -367,9 +375,9 @@ async function changed(id = activeOrderId) {
 
 <template>
   <Modal
-    class="l3dp-dialog w-[1100px] max-w-[calc(100vw-32px)]"
+    class="l3dp-dialog l3dp-order-dialog w-[1100px] max-w-[calc(100vw-32px)]"
     data-testid="l3dp-order-detail"
-    content-class="p-5 sm:p-6"
+    content-class="min-h-0 p-4 sm:px-6 sm:py-5"
     header-class="border-b border-border px-5 py-4 sm:px-6"
     footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
@@ -398,119 +406,114 @@ async function changed(id = activeOrderId) {
           ></template
         >
       </Alert>
-      <div class="flex flex-wrap items-start justify-between gap-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
-          <div class="mb-2 flex flex-wrap items-center gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <Badge :dot="detail.order.hasUnread" :offset="[6, 0]">
+              <span
+                class="l3dp-dialog-record text-lg font-semibold"
+                :aria-label="
+                  detail.order.hasUnread ? '此订单有未读客户动态' : undefined
+                "
+                >{{ detail.order.orderNo }}</span
+              >
+            </Badge>
             <DictTag
               :dicts="displayStatuses"
               :value="detail.order.status"
               :fallback="detail.order.status"
             />
-            <span class="text-xs text-muted-foreground">{{
-              formatTimestamp(detail.order.createdAt)
-            }}</span>
-          </div>
-          <h2
-            class="l3dp-dialog-record m-0 text-[24px] font-semibold leading-8"
-          >
-            <Badge :dot="detail.order.hasUnread" :offset="[8, 0]"
-              ><span
-                :aria-label="
-                  detail.order.hasUnread ? '此订单有未读客户动态' : undefined
-                "
-                >{{ detail.order.orderNo }}</span
-              ></Badge
+            <Tag v-if="detail.order.feesSnapshot?.expedited" color="orange"
+              >加急</Tag
             >
-          </h2>
+          </div>
           <div
-            class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground"
+            class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground"
           >
+            <span>{{ formatTimestamp(detail.order.createdAt) }} 下单</span>
             <span>客户 #{{ detail.order.customerId }}</span>
             <span>{{ detail.order.shopName || "平台直客" }}</span>
           </div>
         </div>
-        <Button v-if="!merchant" @click="refresh()">刷新详情</Button>
+        <Button v-if="!merchant" type="link" @click="refresh()">
+          <template #icon><IconifyIcon icon="lucide:refresh-cw" /></template>
+          刷新详情
+        </Button>
       </div>
-      <div class="l3dp-dialog-summary">
+      <div>
         <div
-          class="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
+          class="grid grid-cols-2 gap-4 rounded-lg bg-blue-50 px-4 py-3 sm:grid-cols-4 dark:bg-blue-950/40"
         >
-          <div>
-            <div class="l3dp-dialog-kicker">订单应付</div>
+          <div
+            v-for="(entry, index) in [
+              { label: '订单应付', amount: detail.order.totalAmountFen },
+              { label: '已支付', amount: detail.order.paidAmountFen },
+              { label: '商品实付', amount: detail.order.paidGoodsAmountFen },
+              {
+                label:
+                  '商户佣金（' + detail.order.commissionRateBps / 100 + '%）',
+                amount: detail.order.commissionAmountFen,
+              },
+            ]"
+            :key="entry.label"
+          >
+            <div class="text-sm text-muted-foreground">{{ entry.label }}</div>
             <div
-              class="mt-1 text-[28px] font-semibold leading-9 tabular-nums text-primary"
+              class="mt-1 text-lg font-semibold tabular-nums"
+              :class="{ 'text-primary': index === 0 }"
             >
-              ¥{{ fenToYuan(detail.order.totalAmountFen) }}
-            </div>
-            <div class="mt-1 text-xs text-muted-foreground">
-              已支付 ¥{{ fenToYuan(detail.order.paidAmountFen) }}
+              ¥{{ fenToYuan(entry.amount) }}
             </div>
           </div>
-          <div class="sm:border-l sm:border-primary/10 sm:pl-6">
-            <div class="l3dp-dialog-kicker">商品实付</div>
-            <div class="mt-2 text-lg font-semibold tabular-nums">
-              ¥{{ fenToYuan(detail.order.paidGoodsAmountFen) }}
-            </div>
-            <div class="mt-1 text-xs text-muted-foreground">
-              运费 ¥{{ fenToYuan(detail.order.shippingAmountFen) }}
-              <span class="ml-3"
-                >加急费 ¥{{ fenToYuan(detail.order.rushAmountFen) }}</span
+        </div>
+        <Collapse
+          v-if="detail.order.feesSnapshot?.policyVersion !== undefined"
+          :key="detail.order.id"
+          ghost
+          data-testid="l3dp-order-fees"
+        >
+          <CollapsePanel key="fees" header="下单费用明细">
+            <Descriptions size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
+              <DescriptionsItem label="材料费用">
+                ¥{{
+                  fenToYuan(detail.order.feesSnapshot.materialGoodsAmountFen)
+                }}
+              </DescriptionsItem>
+              <DescriptionsItem label="开机费用（按件）"
+                >¥{{
+                  fenToYuan(detail.order.feesSnapshot.startFeeFen)
+                }}</DescriptionsItem
               >
-            </div>
-          </div>
-          <div class="sm:border-l sm:border-primary/10 sm:pl-6">
-            <div class="l3dp-dialog-kicker">商户佣金</div>
-            <div class="mt-2 text-lg font-semibold tabular-nums">
-              ¥{{ fenToYuan(detail.order.commissionAmountFen) }}
-            </div>
-            <div class="mt-1 text-xs text-muted-foreground">
-              下单分成比例 {{ detail.order.commissionRateBps / 100 }}%
-            </div>
-          </div>
+              <DescriptionsItem label="后处理费用（按件）"
+                >¥{{
+                  fenToYuan(detail.order.feesSnapshot.postProcessFen)
+                }}</DescriptionsItem
+              >
+              <DescriptionsItem label="运费（每单）"
+                >¥{{
+                  fenToYuan(detail.order.shippingAmountFen)
+                }}</DescriptionsItem
+              >
+              <DescriptionsItem label="加急费（每单）">
+                ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
+                {{
+                  detail.order.feesSnapshot.expedited ? "已选加急" : "未选加急"
+                }}
+              </DescriptionsItem>
+              <DescriptionsItem label="商品费用合计"
+                >¥{{ fenToYuan(detail.order.goodsAmountFen) }}</DescriptionsItem
+              >
+            </Descriptions>
+          </CollapsePanel>
+        </Collapse>
+        <div v-else class="mt-2 flex gap-4 text-sm text-muted-foreground">
+          <span>运费 ¥{{ fenToYuan(detail.order.shippingAmountFen) }}</span>
+          <span>加急费 ¥{{ fenToYuan(detail.order.rushAmountFen) }}</span>
         </div>
       </div>
-      <section
-        v-if="detail.order.feesSnapshot?.policyVersion !== undefined"
-        class="l3dp-dialog-section"
-        data-testid="l3dp-order-fees"
-      >
-        <div class="l3dp-dialog-section-heading">
-          <h3>下单费用明细</h3>
-        </div>
-        <Descriptions
-          size="small"
-          layout="vertical"
-          :column="{ xs: 1, sm: 3 }"
-          class="py-3"
-        >
-          <DescriptionsItem label="材料费用">
-            ¥{{ fenToYuan(detail.order.feesSnapshot.materialGoodsAmountFen) }}
-          </DescriptionsItem>
-          <DescriptionsItem label="开机费用（按件）"
-            >¥{{
-              fenToYuan(detail.order.feesSnapshot.startFeeFen)
-            }}</DescriptionsItem
-          >
-          <DescriptionsItem label="后处理费用（按件）"
-            >¥{{
-              fenToYuan(detail.order.feesSnapshot.postProcessFen)
-            }}</DescriptionsItem
-          >
-          <DescriptionsItem label="运费（每单）"
-            >¥{{ fenToYuan(detail.order.shippingAmountFen) }}</DescriptionsItem
-          >
-          <DescriptionsItem label="加急费（每单）">
-            ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
-            {{ detail.order.feesSnapshot.expedited ? "已选加急" : "未选加急" }}
-          </DescriptionsItem>
-          <DescriptionsItem label="商品费用合计"
-            >¥{{ fenToYuan(detail.order.goodsAmountFen) }}</DescriptionsItem
-          >
-        </Descriptions>
-      </section>
-      <Card
+      <div
         v-if="hasOrderActions"
-        size="small"
+        class="rounded-md bg-muted/40 px-3 py-2"
         data-testid="l3dp-order-actions"
       >
         <Flex wrap="wrap" align="center" justify="space-between" gap="small">
@@ -542,7 +545,9 @@ async function changed(id = activeOrderId) {
               "
               title="确认工厂已开始生产？"
               @confirm="operation('producing')"
-              ><Button :loading="saving">记录开始生产</Button></Popconfirm
+              ><Button type="primary" :loading="saving"
+                >记录开始生产</Button
+              ></Popconfirm
             ><Popconfirm
               v-if="
                 detail.order.status === 'producing' &&
@@ -550,7 +555,9 @@ async function changed(id = activeOrderId) {
               "
               title="确认生产已完成，进入待发货？"
               @confirm="operation('pending_shipment')"
-              ><Button :loading="saving">记录生产完成</Button></Popconfirm
+              ><Button type="primary" :loading="saving"
+                >记录生产完成</Button
+              ></Popconfirm
             ><Popconfirm
               v-if="
                 detail.order.status === 'shipped' &&
@@ -565,7 +572,7 @@ async function changed(id = activeOrderId) {
             ></Flex
           >
         </Flex>
-      </Card>
+      </div>
       <Alert
         v-if="detail.order.reviewNote"
         type="info"
@@ -573,14 +580,80 @@ async function changed(id = activeOrderId) {
         :message="`审图说明：${detail.order.reviewNote}`"
       />
       <section class="l3dp-dialog-section">
-        <div class="l3dp-dialog-section-heading"><h3>履约信息</h3></div>
-        <div class="p-4 sm:p-5">
-          <Descriptions
-            size="small"
-            layout="vertical"
-            :column="{ xs: 1, sm: 3 }"
-            class="py-3"
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="l3dp-dialog-heading flex items-center gap-2">
+            <IconifyIcon icon="lucide:box" class="text-primary" />打印清单
+          </h3>
+          <span class="text-sm text-muted-foreground"
+            >共 {{ detail.items.length }} 项 ·
+            {{ detail.order.quantity }} 件</span
           >
+        </div>
+        <Items
+          class="h-auto"
+          grid-class="p-0"
+          :separator="false"
+          table-title=""
+        >
+          <template #model="{ row }">
+            <Flex vertical align="start" gap="small">
+              <span>#{{ row.modelId }}</span>
+              <ghost-button
+                v-if="!merchant && hasAccessByCodes(['l3dp:orders:read'])"
+                :loading="downloading === row.id"
+                @click="downloadModel(row)"
+                >下载原件</ghost-button
+              >
+            </Flex>
+          </template>
+          <template #spec="{ row }">
+            <div
+              v-if="row.printSpec?.metrics?.dimensionsMm"
+              :title="row.printSpec.metrics.dimensionsMm.join(' × ') + ' mm'"
+            >
+              {{
+                row.printSpec.metrics.dimensionsMm.map(measurement).join(" × ")
+              }}
+            </div>
+            <div v-else class="text-muted-foreground">未记录尺寸</div>
+            <div
+              v-if="row.printSpec?.metrics?.volumeCm3"
+              class="mt-1 text-xs text-muted-foreground"
+              :title="row.printSpec.metrics.volumeCm3 + ' cm³'"
+            >
+              体积 {{ measurement(row.printSpec.metrics.volumeCm3) }} cm³
+            </div>
+            <div
+              v-if="row.printSpec?.metrics?.unitAssumed"
+              class="mt-1 text-xs text-amber-600"
+            >
+              原文件未标明单位，按毫米解释
+            </div>
+          </template>
+          <template #material="{ row }">
+            <div class="font-medium">
+              {{ row.material.name || `材料 #${row.materialId}` }}
+            </div>
+            <div class="mt-1 text-xs text-muted-foreground">
+              {{ row.material.color || "" }}
+              {{ row.material.processCode?.toUpperCase() }}
+            </div>
+          </template>
+          <template #amount="{ row }"
+            ><span class="font-semibold text-primary"
+              >¥{{ fenToYuan(row.goodsAmountFen) }}</span
+            ></template
+          >
+        </Items>
+      </section>
+      <section class="l3dp-dialog-section">
+        <div class="l3dp-dialog-section-heading">
+          <h3 class="flex items-center gap-2">
+            <IconifyIcon icon="lucide:truck" class="text-primary" />履约信息
+          </h3>
+        </div>
+        <div class="pt-3">
+          <Descriptions size="small" :column="{ xs: 1, sm: 3 }">
             <DescriptionsItem label="当前工厂">{{
               detail.order.factoryName || "尚未分配"
             }}</DescriptionsItem>
@@ -599,17 +672,18 @@ async function changed(id = activeOrderId) {
               }}
             </DescriptionsItem>
           </Descriptions>
-          <div v-if="!merchant" class="mt-5 border-t border-border pt-4">
-            <div class="mb-2 text-xs text-muted-foreground">收件信息</div>
+          <div
+            v-if="!merchant"
+            class="flex flex-wrap items-baseline gap-x-4 gap-y-1"
+          >
+            <div class="text-sm text-muted-foreground">收件信息</div>
             <div class="text-sm font-medium">
               {{ detail.order.receiver.name }}
               <span class="ml-3 font-normal tabular-nums">{{
                 detail.order.receiver.phone
               }}</span>
             </div>
-            <div
-              class="mt-1 break-words text-sm leading-6 text-muted-foreground"
-            >
+            <div class="break-words text-sm leading-6 text-muted-foreground">
               {{
                 [
                   detail.order.receiver.province,
@@ -631,41 +705,6 @@ async function changed(id = activeOrderId) {
           </p>
         </div>
       </section>
-      <div class="l3dp-dialog-section">
-        <Items table-title="成交明细"
-          ><template #model="{ row }"
-            ><span class="mr-2">#{{ row.modelId }}</span
-            ><ghost-button
-              v-if="!merchant && hasAccessByCodes(['l3dp:orders:read'])"
-              :loading="downloading === row.id"
-              @click="downloadModel(row)"
-              >下载原件</ghost-button
-            ></template
-          ><template #spec="{ row }"
-            ><div v-if="row.printSpec?.metrics?.dimensionsMm">
-              {{ row.printSpec.metrics.dimensionsMm.join(" × ") }} mm
-            </div>
-            <div v-else class="text-muted-foreground">未记录尺寸</div>
-            <div
-              v-if="row.printSpec?.metrics?.volumeCm3"
-              class="mt-1 text-xs text-muted-foreground"
-            >
-              体积 {{ row.printSpec.metrics.volumeCm3 }} cm³
-            </div>
-            <div
-              v-if="row.printSpec?.metrics?.unitAssumed"
-              class="mt-1 text-xs text-amber-600"
-            >
-              原文件未标明单位，按毫米解释
-            </div></template
-          ><template #material="{ row }"
-            ><div>{{ row.material.name || `材料 #${row.materialId}` }}</div>
-            <div class="mt-1 text-xs text-muted-foreground">
-              {{ row.material.color || "" }} {{ row.material.processCode }}
-            </div></template
-          ></Items
-        >
-      </div>
       <OrderShipment
         :key="`${detail.order.id}-${detail.order.deliveredAt}`"
         :order-id="detail.order.id"

@@ -21,6 +21,7 @@ import {
 } from "ant-design-vue";
 import {
   UserOutlined,
+  ContactsOutlined,
   EnvironmentOutlined,
   CustomerServiceOutlined,
   NotificationOutlined,
@@ -44,6 +45,7 @@ import AddressBook from "./AddressBook.vue";
 import CustomerManager from "./CustomerManager.vue";
 const props = defineProps<{ view: string }>();
 defineEmits<{ logout: [] }>();
+const managerOpen = ref(false);
 const nickname = ref(account.profile?.nickname || ""),
   saving = ref(false),
   error = ref(""),
@@ -302,29 +304,45 @@ onMounted(async () => {
                     },
                   ]
                 : []),
+              {
+                route: 'manager',
+                label: '专属客户经理',
+                icon: ContactsOutlined,
+              },
             ]"
             :key="item.route"
-            ><ListItemMeta :title="item.label"
-              ><template #avatar>
-                <Avatar
-                  :class="
-                    item.route === 'support' ? 'avatar-teal' : 'avatar-blue'
-                  "
-                  shape="square"
-                >
-                  <template #icon><component :is="item.icon" /></template>
-                </Avatar> </template></ListItemMeta
-            ><template #actions
-              ><Button
-                type="text"
-                :aria-label="item.label"
-                :data-testid="`l3dp-h5-nav-${item.route}`"
-                @click="go(item.route)"
-                ><template #icon><RightOutlined /></template></Button></template
-          ></List.Item>
-          <CustomerManager />
+          >
+            <Button
+              type="text"
+              block
+              class="mine-service"
+              :aria-label="item.label"
+              :data-testid="
+                item.route === 'manager'
+                  ? 'l3dp-h5-account-manager-open'
+                  : `l3dp-h5-nav-${item.route}`
+              "
+              @click="
+                item.route === 'manager' ? (managerOpen = true) : go(item.route)
+              "
+            >
+              <Avatar
+                :class="
+                  item.route === 'support' || item.route === 'manager'
+                    ? 'avatar-teal'
+                    : 'avatar-blue'
+                "
+                shape="square"
+              >
+                <template #icon><component :is="item.icon" /></template>
+              </Avatar>
+              <span class="mine-service-label">{{ item.label }}</span>
+              <RightOutlined />
+            </Button>
+          </List.Item>
         </List>
       </Card>
+      <CustomerManager v-model:open="managerOpen" />
     </Flex>
   </div>
 </template>
@@ -352,5 +370,14 @@ onMounted(async () => {
   display: block;
   text-align: center;
   overflow-wrap: anywhere;
+}
+
+.mine-service {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.mine-service-label {
+  margin-inline-end: auto;
 }
 </style>

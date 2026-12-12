@@ -91,6 +91,10 @@ function fixture(file, names, dependencies, canWrite = true) {
   };
   const context = {
     exports: {},
+    defineModel: (name) => {
+      assert.equal(name, "open");
+      return mocks.vue.ref(false);
+    },
     require: (name) => mocks[name] || {},
     AbortController,
     Blob,

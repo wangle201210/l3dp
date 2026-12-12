@@ -273,6 +273,12 @@ a:focus-visible {
   text-align: center;
 }
 
+/* Each Ant grid row sets its own height from the longest material description. */
+.home-material-link,
+.home-material-card {
+  height: 100%;
+}
+
 .home-material-card h3 {
   margin: 8px 0;
   font-size: 15px;

@@ -82,6 +82,10 @@ test.describe("TC-15 H5原生控件内容垂直对齐", () => {
           await expect(ui.item("login-username")).toBeHidden();
           const cards = await ui.materialCards();
           materialCards.push({ width, cards });
+          expect(
+            cards.every((card) => card.fillsRow),
+            "Material cards should end at the same edge even when descriptions wrap",
+          ).toBe(true);
           expect
             .soft(
               cards.every((card) => card.contained),
