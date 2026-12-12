@@ -9,6 +9,7 @@ export const statusColors: Record<string, string> = {
   completed: "success",
   refunding: "orange",
   cancelled: "default",
+  expired: "default",
   refunded: "default",
   open: "orange",
   processing: "blue",

@@ -42,9 +42,21 @@ const filteredUnread = computed(() =>
 const filteredTotal = ref(0);
 const selectedStatus = ref("");
 const quickStatuses = computed(() =>
-  statusCounts.value.filter(
-    (bucket) => bucket.count > 0 || bucket.status === selectedStatus.value,
-  ),
+  statusCounts.value
+    .filter(
+      (bucket) =>
+        bucket.status === "expired" ||
+        bucket.count > 0 ||
+        bucket.status === selectedStatus.value,
+    )
+    .map((bucket) => ({
+      ...bucket,
+      label:
+        bucket.status === "expired"
+          ? "失效订单"
+          : statuses.value.find((x) => x.value === bucket.status)?.label ||
+            bucket.status,
+    })),
 );
 const exporting = ref(false);
 const loaded = ref(false);
@@ -461,15 +473,9 @@ async function refreshIdlePage() {
         ><Badge :dot="bucket.hasUnread" :offset="[6, 0]">
           <span
             :aria-label="
-              bucket.hasUnread
-                ? `${statuses.find((x) => x.value === bucket.status)?.label || bucket.status}，有未读客户动态`
-                : undefined
+              bucket.hasUnread ? `${bucket.label}，有未读客户动态` : undefined
             "
-            >{{
-              statuses.find((x) => x.value === bucket.status)?.label ||
-              bucket.status
-            }}
-            {{ bucket.count }}</span
+            >{{ bucket.label }} {{ bucket.count }}</span
           ></Badge
         ></Button
       >

@@ -187,7 +187,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 	}
 	f.payments, err = payservice.New(f.actor, f.remote, orderactivity.New(), payservice.Config{})
 	requireNoError(t, err)
-	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
+	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments)
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import {
   Alert,
   Avatar,
@@ -47,6 +47,7 @@ import {
   validatePayment,
 } from "../payment";
 import type {
+  Order,
   OrderDetail,
   OrderPage,
   Payment,
@@ -101,16 +102,41 @@ const reviewSubmitButtonProps = {
   "data-testid": "l3dp-h5-review-submit",
 };
 const order = computed(() => detail.value?.order);
+const pastDeadline = ref(false);
+// A single local timeout retires an open QR code. Only the server confirms expiry or payment.
+watch(order, (current, _, onCleanup) => {
+  pastDeadline.value = false;
+  if (current?.status !== "pending_payment" || !current.paymentExpiresAt)
+    return;
+  const remaining = current.paymentExpiresAt - Date.now();
+  const stopPayment = () => {
+    pastDeadline.value = true;
+    paymentOpen.value = false;
+    paymentCodeUrl.value = "";
+    paymentNotice.value = "";
+  };
+  if (remaining <= 0) return stopPayment();
+  const timer = setTimeout(stopPayment, remaining);
+  onCleanup(() => clearTimeout(timer));
+});
+function canPay(item: Order) {
+  return (
+    item.status === "pending_payment" &&
+    (!item.paymentExpiresAt || item.paymentExpiresAt > Date.now())
+  );
+}
 const canComplete = computed(
   () => order.value?.status === "shipped" && order.value.deliveredAt > 0,
 );
 const statuses = computed(() => [
   { value: "", label: `全部（${result.value?.filteredTotal || 0}）` },
   ...(result.value?.statusCounts || [])
-    .filter((s) => s.count > 0 || s.status === status.value)
+    .filter(
+      (s) => s.status === "expired" || s.count > 0 || s.status === status.value,
+    )
     .map((s) => ({
       value: s.status,
-      label: `${label("order_status", s.status)}（${s.count}）`,
+      label: `${s.status === "expired" ? "失效订单" : label("order_status", s.status)}（${s.count}）`,
     })),
 ]);
 function selectStatus(key: string | number) {
@@ -173,6 +199,7 @@ async function action(type: "refund" | "complete" | "cancel") {
   }
 }
 function openPayment() {
+  if (!order.value || !canPay(order.value)) return;
   paymentError.value = "";
   paymentOpen.value = true;
 }
@@ -241,6 +268,13 @@ async function checkPayment() {
       paymentNotice.value = confirmedPaymentNotice();
       paymentCodeUrl.value = "";
       paymentOpen.value = false;
+    } else if (
+      order.value?.status !== "pending_payment" ||
+      pastDeadline.value
+    ) {
+      paymentOpen.value = false;
+      paymentCodeUrl.value = "";
+      paymentNotice.value = "";
     } else
       paymentNotice.value = payment.value
         ? pendingPaymentNotice(payment.value)
@@ -253,7 +287,7 @@ async function checkPayment() {
   }
 }
 async function payWithWeChat() {
-  if (!order.value || acting.value) return;
+  if (!order.value || acting.value || !canPay(order.value)) return;
   const channel = "wx_native";
   if (lockedChannel.value && lockedChannel.value !== channel) {
     paymentError.value = channelNotice.value;
@@ -460,10 +494,9 @@ onMounted(async () => {
                   }}</strong>
                 </Flex>
                 <Button
-                  :type="o.status === 'pending_payment' ? 'primary' : 'default'"
+                  :type="canPay(o) ? 'primary' : 'default'"
                   @click="go(`orders/${o.id}`)"
-                  >{{
-                    o.status === "pending_payment" ? "查看并支付" : "查看详情"
+                  >{{ canPay(o) ? "查看并支付" : "查看详情"
                   }}<ArrowRightOutlined
                 /></Button>
               </Flex>
@@ -497,8 +530,15 @@ onMounted(async () => {
                   money(order.totalAmountFen)
                 }}</strong>
               </Flex>
-              <span v-if="order.status === 'pending_payment'">
-                订单已保存，完成支付后进入人工审图。
+              <span v-if="pastDeadline">
+                已过付款截止时间，正在核实付款结果，请勿重复支付。
+              </span>
+              <span v-else-if="order.status === 'pending_payment'">
+                请于
+                {{ date(order.paymentExpiresAt) }} 前付款，付款后进入人工审图。
+              </span>
+              <span v-else-if="order.status === 'expired'">
+                下单后 7 天内未付款，订单已失效。如需打印，请重新下单。
               </span>
               <span v-else-if="order.status === 'pending_review'">
                 已收到付款，平台正在核对模型是否可制作。
@@ -527,6 +567,7 @@ onMounted(async () => {
               <Flex gap="small" wrap="wrap">
                 <template v-if="order.status === 'pending_payment'"
                   ><Button
+                    v-if="!pastDeadline"
                     type="primary"
                     :loading="acting"
                     data-testid="l3dp-h5-detail-payment"
@@ -538,6 +579,7 @@ onMounted(async () => {
                     @click="checkPayment"
                     >查询付款结果</Button
                   ><Popconfirm
+                    v-if="!pastDeadline"
                     title="取消这个未付款订单？"
                     @confirm="action('cancel')"
                     ><Button :disabled="acting">取消订单</Button></Popconfirm
@@ -633,7 +675,7 @@ onMounted(async () => {
                   >
                 </Timeline></Flex
               >
-              <span v-else class="muted small"
+              <span v-else-if="order.status !== 'expired'" class="muted small"
                 >发货后在此显示运单与物流轨迹</span
               >
             </Flex>

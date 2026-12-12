@@ -180,13 +180,13 @@ func (s *serviceImpl) ProcessRefunds(ctx context.Context, limit int) error {
 // Query absence is scoped by the protocol owner; known provider references still require real closure.
 func (s *serviceImpl) recoverMissingPayment(ctx context.Context, p *entity.Payment) error {
 	var order *entity.Order
-	if err := dao.Order.Ctx(ctx).Fields("status,payment_expires_at").Where(do.Order{Id: p.OrderId}).Scan(&order); err != nil {
+	if err := dao.Order.Ctx(ctx).Fields("status,created_at,payment_expires_at").Where(do.Order{Id: p.OrderId}).Scan(&order); err != nil {
 		return domain.Database(err)
 	}
 	if order == nil {
 		return domain.NotFound()
 	}
-	if order.Status != string(domain.PendingPayment) || (order.PaymentExpiresAt != nil && !order.PaymentExpiresAt.After(utcNow())) {
+	if order.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(order.CreatedAt, order.PaymentExpiresAt).After(utcNow()) {
 		_, err := closeMissingAttempt(ctx, p)
 		return err
 	}

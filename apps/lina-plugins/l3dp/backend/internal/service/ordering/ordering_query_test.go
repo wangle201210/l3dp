@@ -75,7 +75,7 @@ func TestDetailReviewFact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{}, Config{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestDetailEventNotesByAudience(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{}, Config{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}

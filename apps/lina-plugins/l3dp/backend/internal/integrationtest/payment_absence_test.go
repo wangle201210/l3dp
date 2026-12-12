@@ -68,7 +68,9 @@ func TestMissingPaymentCanCancelWithoutRemoteCreate(t *testing.T) {
 				if p == nil || p.Status != string(domain.Unknown) || p.PrepayReference != "" {
 					t.Fatalf("timeout did not preserve an unacknowledged original attempt: %+v", p)
 				}
+				expected := domain.Expired
 				if scenario == "customer" {
+					expected = domain.Cancelled
 					requireNoError(t, svc.Close(f.ctx, o.ID))
 					requireNoError(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer))
 				} else {
@@ -91,14 +93,14 @@ func TestMissingPaymentCanCancelWithoutRemoteCreate(t *testing.T) {
 				}
 				var closed *entity.Payment
 				requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.Id}).Scan(&closed))
-				if closed.Status != string(domain.Closed) || closed.ClosedAt == nil || f.order(t, o.ID).Status != string(domain.Cancelled) || remote.creates != 1 || remote.closes != 0 {
+				if closed.Status != string(domain.Closed) || closed.ClosedAt == nil || f.order(t, o.ID).Status != string(expected) || remote.creates != 1 || remote.closes != 0 {
 					t.Fatalf("absence created an unnecessary remote order or failed cancellation: %+v creates=%d closes=%d", closed, remote.creates, remote.closes)
 				}
 				late := integration.PaymentResult{Number: p.PaymentNo, State: string(domain.Success), TransactionID: "late-" + p.PaymentNo, AmountFen: p.AmountFen, PaidAt: time.Now().UTC()}
 				requireNoError(t, svc.ApplyPayment(f.ctx, late))
 				requireNoError(t, svc.ApplyPayment(f.ctx, late))
 				order := f.order(t, o.ID)
-				if order.Status != string(domain.Cancelled) || order.PaidAmountFen != 0 || order.CommissionAmountFen != 0 {
+				if order.Status != string(expected) || order.PaidAmountFen != 0 || order.CommissionAmountFen != 0 {
 					t.Fatalf("late receipt reopened or commissioned cancelled order: %+v", order)
 				}
 				var paid *entity.Payment

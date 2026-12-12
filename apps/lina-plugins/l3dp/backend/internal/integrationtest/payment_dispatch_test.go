@@ -202,7 +202,7 @@ func TestRefundAfterCommit(t *testing.T) {
 			activity := orderactivity.New()
 			p, err := payment.New(actor, remote, activity, payment.Config{})
 			requireNoError(t, err)
-			o, err := ordering.New(actor, &transactionQuotes{}, activity, p, ordering.Config{})
+			o, err := ordering.New(actor, &transactionQuotes{}, activity, p)
 			requireNoError(t, err)
 			request, cancel := context.WithTimeout(ctx, 3*time.Second)
 			if source == "customer" {

@@ -41,8 +41,6 @@ model:
   maxTriangles: 2000000
   # A soft deadline around synchronous native SDK execution; an active calculation keeps its concurrency permit until completion.
   parseTimeout: "2m"
-orders:
-  paymentTTL: "0s"
 
 # Explicit public origin. HTTPS is required outside loopback development. No request Host header is trusted.
 h5:

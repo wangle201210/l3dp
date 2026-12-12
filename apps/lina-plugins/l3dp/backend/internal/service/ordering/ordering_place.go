@@ -104,10 +104,8 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 			return err
 		}
 		data := do.Order{OrderNo: number, CustomerId: cid, ShopId: shopID, Status: domain.PendingPayment, ReviewStatus: domain.ReviewPending, ReceiverSnapshot: string(receiver), GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, PricingSnapshot: string(quote.PricingSnapshot), TotalAmountFen: quote.TotalAmountFen, CommissionRateBps: rate, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Remark: strings.TrimSpace(in.Remark)}
-		if s.config.PaymentTTL > 0 {
-			expiry := time.Now().UTC().Add(s.config.PaymentTTL)
-			data.PaymentExpiresAt = &expiry
-		}
+		expiry := time.Now().UTC().Add(domain.PaymentWindow)
+		data.PaymentExpiresAt = &expiry
 		id, err = dao.Order.Ctx(ctx).Data(data).InsertAndGetId()
 		if err != nil {
 			return domain.Database(err)

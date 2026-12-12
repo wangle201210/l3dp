@@ -283,7 +283,7 @@ func (s *serviceImpl) CancelUnpaid(ctx context.Context, id int64, view View) err
 		if r.Status == string(domain.Cancelled) {
 			return nil
 		}
-		if r.Status != string(domain.PendingPayment) {
+		if r.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(r.CreatedAt, r.PaymentExpiresAt).After(time.Now()) {
 			return domain.Conflict()
 		}
 		n, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).Count()

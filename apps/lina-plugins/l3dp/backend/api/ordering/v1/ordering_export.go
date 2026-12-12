@@ -6,7 +6,7 @@ import "github.com/gogf/gf/v2/frame/g"
 
 // OrderFilters is shared by list and export; all filters intersect the server-selected customer/merchant/platform scope.
 type OrderFilters struct {
-	Status       string   `json:"status" dc:"状态筛选，省略不过滤；pending_payment待付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、refunding退款中、refunded已退款" eg:"pending_review"`
+	Status       string   `json:"status" dc:"状态筛选，省略不过滤；pending_payment待付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、expired已失效、refunding退款中、refunded已退款" eg:"pending_review"`
 	Keyword      string   `json:"keyword" v:"length:0,128" dc:"订单号关键词，省略不过滤" eg:"O"`
 	ShopID       int64    `json:"shopId" v:"min:0" dc:"归属商户主键筛选，0或省略不过滤，始终与会话范围取交集" eg:"1"`
 	CustomerID   int64    `json:"customerId" v:"min:0" dc:"客户主键筛选，0或省略不过滤，始终与会话范围取交集" eg:"1"`

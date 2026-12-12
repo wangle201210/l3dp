@@ -44,7 +44,9 @@ make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 
 模型上传适配器将单文件硬上限设为`100MiB`（`104857600`字节），每单不同模型原件合计仍为`500MiB`（`524288000`字节）；重复选择同一模型或增加打印数量不重复累加。宿主文件中心`sys.upload.maxSize`需允许所需上传大小，业务适配器仍不能超过100MiB；不改变其它插件的通用附件策略。
 
-把`manifest/config/config.example.yaml`复制为同目录忽略跟踪的`config.yaml`并配置部署凭证。禁止提交真实密钥、支付私钥与`SF`凭证。`orders.paymentTTL`仍属部署配置且默认关闭；商业费用通过版本化计价页面维护。
+把`manifest/config/config.example.yaml`复制为同目录忽略跟踪的`config.yaml`并配置部署凭证。禁止提交真实密钥、支付私钥与`SF`凭证。商业费用通过版本化计价页面维护。
+
+从`v0.14.0`起，付款期限固定为下单后168小时，原`orders.paymentTTL`配置不再生效。升级执行`013-l3dp-order-expiry.sql`后，每分钟核对到期订单，确认未付款并关闭活动支付后标记为“已失效”。旧订单缺少截止时间时按原下单时间计算。查单异常时停止接受新付款并继续核实。客户、商户和平台在“失效订单”页签查看各自权限范围内的订单。
 
 三种源格式均使用[进程内SDK适配器](backend/internal/service/modeling/internal/geometry/README.zh-CN.md)。插件直接将已核验的原件字节传给固定提交`11a0b84db49d19fc4671e2aef2b2e12e3b414aa2`的`volume3D.Calculate`。主程序构建依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，仅生成一个`lina`应用可执行程序，原生库和许可说明随镜像打包。本地`macOS`开发应准备干净的固定SDK检出目录，通过临时`modfile`将SDK依赖指向该目录，不修改模块缓存。
 

@@ -15,7 +15,7 @@ import (
 )
 
 // orderStates is the persisted dictionary vocabulary in commercial progression order, including terminal branches.
-var orderStates = []domain.Status{domain.PendingPayment, domain.PendingReview, domain.PendingProduction, domain.Producing, domain.PendingShipment, domain.Shipped, domain.Completed, domain.Cancelled, domain.Refunding, domain.Refunded}
+var orderStates = []domain.Status{domain.PendingPayment, domain.PendingReview, domain.PendingProduction, domain.Producing, domain.PendingShipment, domain.Shipped, domain.Completed, domain.Cancelled, domain.Refunding, domain.Refunded, domain.Expired}
 
 // validateQuery rejects malformed ranges before database work; concrete dates remain Unix milliseconds at the API boundary.
 func validateQuery(q Query) error {

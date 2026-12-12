@@ -77,7 +77,7 @@ func TestSFOfficialAbsenceRecovery(t *testing.T) {
 				remote, err := integration.New(integration.Config{SF: integration.SFConfig{PartnerID: "fixture-partner", Checkword: "fixture-checkword", BaseURL: server.URL}}, server.Client(), struct{ cachecap.Service }{}, struct{ lockcap.Service }{})
 				requireNoError(t, err)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
+				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), f.payments)
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)
@@ -228,7 +228,65 @@ func isolateRecoveryQueues(t *testing.T, f *transactionFixture, orderID, shipmen
 	requireNoError(t, err)
 }
 
-// TestExpiredPaymentRecovery verifies unpaid cancellation, delayed success, uncertain closure and network failure with no user context.
+// TestSevenDayOrderExpiry covers idempotent placement and unpaid orders created without a configured deadline.
+func TestSevenDayOrderExpiry(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		const window = 168 * time.Hour
+		o, err := f.orders.Place(f.ctx, f.selection("seven-days"))
+		requireNoError(t, err)
+		if delta := time.UnixMilli(o.PaymentExpiresAt).Sub(time.UnixMilli(o.CreatedAt)); (delta - window).Abs() > time.Second {
+			t.Fatalf("expected a seven-day payment window, got %s", delta)
+		}
+		replay, err := f.orders.Place(f.ctx, f.selection("seven-days"))
+		requireNoError(t, err)
+		if replay.PaymentExpiresAt != o.PaymentExpiresAt || replay.ID != o.ID {
+			t.Fatal("placement replay extended the payment window")
+		}
+		isolateRecoveryQueues(t, f, o.ID, 0)
+		// Only these rollback fixtures simulate a pre-upgrade order by changing its original creation time.
+		legacy := func(age time.Duration) {
+			created := time.Now().UTC().Add(-age).Truncate(time.Second)
+			_, err := dao.Order.DB().Exec(f.ctx, "UPDATE plugin_l3dp_order SET created_at = ?, payment_expires_at = NULL WHERE id = ?", created, o.ID)
+			requireNoError(t, err)
+			if got := f.order(t, o.ID).PaymentExpiresAt; got != created.Add(window).UnixMilli() {
+				t.Fatalf("incorrect legacy deadline: %d", got)
+			}
+		}
+		legacy(window - time.Minute)
+		requireNoError(t, f.payments.ProcessPending(f.ctx, 10))
+		if f.order(t, o.ID).Status != string(domain.PendingPayment) {
+			t.Fatal("order expired before the deadline")
+		}
+		legacy(window)
+		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+		_, err = f.payments.Create(f.ctx, o.ID, input)
+		requireCode(t, err, domain.CodeConflict)
+		requireCode(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer), domain.CodeConflict)
+		requireNoError(t, f.payments.ProcessPending(f.ctx, 10))
+		_, err = f.payments.Create(f.ctx, o.ID, input)
+		requireCode(t, err, domain.CodeConflict)
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}), 0)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID, Status: domain.Expired}).WhereNull("cancelled_at").WhereNotNull("payment_expires_at"), 1)
+		for _, view := range []ordering.View{ordering.Customer, ordering.Merchant, ordering.Platform} {
+			page, err := f.orders.List(f.ctx, ordering.Query{Keyword: o.OrderNo, Status: string(domain.Expired)}, view)
+			requireNoError(t, err)
+			if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != o.ID {
+				t.Fatalf("%s expired filter did not return order", view)
+			}
+			var expired int64
+			for _, bucket := range page.StatusCounts {
+				if bucket.Status == string(domain.Expired) {
+					expired = bucket.Count
+				}
+			}
+			if expired != 1 {
+				t.Fatalf("%s missing expired status count", view)
+			}
+		}
+	})
+}
+
+// TestExpiredPaymentRecovery verifies unpaid expiry, delayed success, uncertain closure and network failure with no user context.
 func TestExpiredPaymentRecovery(t *testing.T) {
 	for _, scenario := range []string{"no-attempt", "confirmed-closed", "already-paid", "paid-during-close", "query-unavailable", "close-unavailable", "close-still-uncertain", "provider-failed-close", "provider-failed-close-unavailable"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -283,22 +341,23 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				o = f.order(t, o.ID)
 				switch scenario {
 				case "no-attempt", "confirmed-closed", "provider-failed-close", "provider-failed-close-unavailable":
-					if o.Status != string(domain.Cancelled) || o.PaidAt != 0 {
-						t.Fatalf("confirmed unpaid expiry not cancelled: %+v", o)
+					if o.Status != string(domain.Expired) || o.PaidAt != 0 {
+						t.Fatalf("confirmed unpaid order did not expire: %+v", o)
 					}
-					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired", EventType: domain.EventCancelled}), 1)
+					event := do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired", EventType: domain.EventPaymentExpired, ToStatus: domain.Expired, ActorType: domain.ActorSystem}
+					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(event), 1)
 					requireNoError(t, worker.ProcessPending(f.ctx, 10))
-					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired", EventType: domain.EventCancelled}), 1)
+					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(event), 1)
 				case "already-paid", "paid-during-close":
 					if o.Status != string(domain.PendingReview) || o.PaidAmountFen != 2700 || o.PaidAt == 0 {
 						t.Fatalf("late successful payment was cancelled: %+v", o)
 					}
-					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired", EventType: domain.EventCancelled}), 0)
+					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired"}), 0)
 				default:
 					if o.Status != string(domain.PendingPayment) || o.PaidAt != 0 {
 						t.Fatalf("uncertain remote outcome fabricated cancellation/payment: %+v", o)
 					}
-					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired", EventType: domain.EventCancelled}), 0)
+					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired"}), 0)
 				}
 				if scenario == "no-attempt" && (len(remote.queries) != 0 || len(remote.closes) != 0) {
 					t.Fatal("expiry without a payment attempt fabricated a provider operation")
@@ -392,7 +451,7 @@ func TestShipmentCrashRecovery(t *testing.T) {
 				}
 				isolateRecoveryQueues(t, f, original.OrderId, original.Id)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
+				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), f.payments)
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)

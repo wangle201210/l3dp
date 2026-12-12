@@ -78,7 +78,7 @@ func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel C
 		if o.Status != string(domain.PendingPayment) {
 			return domain.Conflict()
 		}
-		if o.PaymentExpiresAt != nil && !o.PaymentExpiresAt.After(utcNow()) {
+		if !domain.PaymentDeadline(o.CreatedAt, o.PaymentExpiresAt).After(utcNow()) {
 			return domain.Conflict()
 		}
 		if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).Scan(&row); err != nil {
@@ -136,6 +136,12 @@ func creatingPayment(p *entity.Payment) bool {
 		p.LastAttemptAt != nil && time.Since(*p.LastAttemptAt) < time.Minute
 }
 
+// payableOrder rechecks the deadline on both sides of the gateway call, including legacy orders.
+func payableOrder(ctx context.Context, id int64, now time.Time) *gdb.Model {
+	return dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Id: id, Status: domain.PendingPayment}).
+		Where("(payment_expires_at > ? OR (payment_expires_at IS NULL AND created_at > ?))", now, now.Add(-domain.PaymentWindow))
+}
+
 // reserveCreate serializes the first submission and missing-order recovery. Version and
 // order status reject a stale lookup that raced with another submission or a receipt.
 func reserveCreate(ctx context.Context, p *entity.Payment) error {
@@ -147,7 +153,7 @@ func reserveCreate(ctx context.Context, p *entity.Payment) error {
 		return nil
 	}
 	now := utcNow()
-	payable := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Id: p.OrderId, Status: domain.PendingPayment})
+	payable := payableOrder(ctx, p.OrderId, now)
 	res, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id, Version: p.Version, Status: p.Status, PrepayReference: ""}).
 		WhereIn("order_id", payable).WhereIn("status", livePaymentStates).Data(do.Payment{
 		Status: domain.Created, LastAttemptAt: &now, NextActionAt: timePointer(now.Add(time.Minute)), Version: gdb.Raw("version + 1"),
@@ -194,7 +200,7 @@ func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, cl
 	out := project(row)
 	if row.Status == string(domain.Created) || row.Status == string(domain.Waiting) || row.Status == string(domain.Unknown) {
 		// A different number may have won while the gateway was creating this credential.
-		payable, err := dao.Order.Ctx(ctx).Where(do.Order{Id: row.OrderId, Status: domain.PendingPayment}).Exist()
+		payable, err := payableOrder(ctx, row.OrderId, utcNow()).Exist()
 		if err != nil {
 			return Payment{}, domain.Database(err)
 		}

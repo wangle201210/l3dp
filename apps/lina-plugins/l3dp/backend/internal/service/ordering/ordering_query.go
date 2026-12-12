@@ -52,7 +52,11 @@ func project(r *entity.Order, view View) Order {
 	if view == Merchant {
 		receiver = json.RawMessage(`{}`)
 	}
-	return Order{ID: r.Id, OrderNo: r.OrderNo, CustomerID: r.CustomerId, ShopID: r.ShopId, FactoryID: r.FactoryId, Status: r.Status, ReviewStatus: r.ReviewStatus, ReviewNote: r.ReviewNote, GoodsAmountFen: r.GoodsAmountFen, PaidGoodsAmountFen: r.PaidGoodsAmountFen, ShippingAmountFen: r.ShippingAmountFen, RushAmountFen: r.RushAmountFen, FeesSnapshot: json.RawMessage(r.PricingSnapshot), TotalAmountFen: r.TotalAmountFen, PaidAmountFen: r.PaidAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen, Receiver: receiver, Version: r.Version, CreatedAt: domain.Milli(r.CreatedAt), PaidAt: domain.Milli(r.PaidAt), ReviewedAt: domain.Milli(r.ReviewedAt), AssignedAt: domain.Milli(r.AssignedAt), ProductionStartedAt: domain.Milli(r.ProductionStartedAt), ProductionFinishedAt: domain.Milli(r.ProductionFinishedAt), DeliveredAt: domain.Milli(r.DeliveredAt), CompletedAt: domain.Milli(r.CompletedAt), Remark: r.Remark}
+	out := Order{ID: r.Id, OrderNo: r.OrderNo, CustomerID: r.CustomerId, ShopID: r.ShopId, FactoryID: r.FactoryId, Status: r.Status, ReviewStatus: r.ReviewStatus, ReviewNote: r.ReviewNote, GoodsAmountFen: r.GoodsAmountFen, PaidGoodsAmountFen: r.PaidGoodsAmountFen, ShippingAmountFen: r.ShippingAmountFen, RushAmountFen: r.RushAmountFen, FeesSnapshot: json.RawMessage(r.PricingSnapshot), TotalAmountFen: r.TotalAmountFen, PaidAmountFen: r.PaidAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen, Receiver: receiver, Version: r.Version, CreatedAt: domain.Milli(r.CreatedAt), PaidAt: domain.Milli(r.PaidAt), ReviewedAt: domain.Milli(r.ReviewedAt), AssignedAt: domain.Milli(r.AssignedAt), ProductionStartedAt: domain.Milli(r.ProductionStartedAt), ProductionFinishedAt: domain.Milli(r.ProductionFinishedAt), DeliveredAt: domain.Milli(r.DeliveredAt), CompletedAt: domain.Milli(r.CompletedAt), Remark: r.Remark}
+	if r.Status == string(domain.PendingPayment) || r.Status == string(domain.Expired) {
+		out.PaymentExpiresAt = domain.PaymentDeadline(r.CreatedAt, r.PaymentExpiresAt).UnixMilli()
+	}
+	return out
 }
 
 // names uses two bounded queries for the whole page, including stopped historical business subjects.

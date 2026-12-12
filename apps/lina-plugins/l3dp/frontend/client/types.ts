@@ -94,6 +94,7 @@ export interface Order {
   rushAmountFen: number;
   paidAmountFen: number;
   createdAt: number;
+  paymentExpiresAt: number;
   paidAt: number;
   deliveredAt: number;
   completedAt: number;

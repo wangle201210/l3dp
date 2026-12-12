@@ -712,6 +712,58 @@ test("closing an order prevents a late result from recreating action targets", a
   assert.equal(mutations.length, 0);
 });
 
+test("H5 and workspace keep the expired shortcut at zero and send the exact status", async () => {
+  const buckets = [
+    { status: "cancelled", count: 0 },
+    { status: "expired", count: 0 },
+  ];
+  let route;
+  const client = component(
+    "client/views/Orders.vue",
+    ["result", "statuses", "selectStatus", "canPay"],
+    { "../client": { go: (value) => (route = value) } },
+  ).bindings;
+  client.result.value = { statusCounts: buckets };
+  assert.equal(client.statuses.value.length, 2);
+  assert.equal(client.statuses.value[1].label, "失效订单（0）");
+  client.selectStatus(client.statuses.value[1].value);
+  assert.equal(route, "orders?status=expired");
+  assert.equal(client.canPay({ status: "expired" }), false);
+  assert.equal(
+    client.canPay({
+      status: "pending_payment",
+      paymentExpiresAt: Date.now() - 1,
+    }),
+    false,
+  );
+  assert.equal(
+    client.canPay({
+      status: "pending_payment",
+      paymentExpiresAt: Date.now() + 60000,
+    }),
+    true,
+  );
+
+  let query;
+  const panel = component(
+    "pages/components/order-panel.vue",
+    ["statusCounts", "quickStatuses", "shortcut"],
+    {
+      "../order-client": {
+        listOrders: async (_merchant, params) => {
+          query = params;
+          return { items: [], statusCounts: buckets, filteredTotal: 0 };
+        },
+      },
+    },
+  ).bindings;
+  panel.statusCounts.value = buckets;
+  assert.equal(panel.quickStatuses.value.length, 1);
+  assert.equal(panel.quickStatuses.value[0].label, "失效订单");
+  await panel.shortcut(panel.quickStatuses.value[0].status);
+  assert.equal(query.status, "expired");
+});
+
 test("rapid order filters retain the last submission and export exactly the displayed result scope", async () => {
   const first = deferred(),
     requests = [],

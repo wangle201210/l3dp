@@ -4,7 +4,6 @@ package ordering
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-plugin-l3dp/backend/internal/service/access"
@@ -22,11 +21,6 @@ const (
 	Customer View = "customer"
 	Merchant View = "merchant"
 )
-
-// Config contains only order timeout policy; every commercial fee is recomputed by the injected quotation owner.
-type Config struct {
-	PaymentTTL time.Duration
-}
 
 // ConfirmedItem contains the exact commodity selection and amounts displayed to the customer.
 type ConfirmedItem struct {
@@ -77,7 +71,7 @@ type Order struct {
 	ShopName                string          `json:"shopName" dc:"历史归属商户名称，无归属时为空" eg:"示例打印店"`
 	FactoryID               int64           `json:"factoryId" dc:"当前工厂主键，0表示未分配" eg:"1"`
 	FactoryName             string          `json:"factoryName" dc:"当前工厂名称，未分配时为空" eg:"示例工厂"`
-	Status                  string          `json:"status" dc:"订单状态：pending_payment待支付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、refunding退款中、refunded已退款" eg:"pending_review"`
+	Status                  string          `json:"status" dc:"订单状态：pending_payment待支付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、expired已失效、refunding退款中、refunded已退款" eg:"pending_review"`
 	ReviewStatus            string          `json:"reviewStatus" dc:"审图状态：pending待审核、approved通过、rejected不通过" eg:"pending"`
 	ReviewNote              string          `json:"reviewNote" dc:"平台人工审图意见，未审核时为空" eg:"可制作"`
 	GoodsAmountFen          int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
@@ -92,6 +86,7 @@ type Order struct {
 	Receiver                json.RawMessage `json:"receiver" dc:"订单收件人快照；商户视角固定为空对象" eg:"{}"`
 	Version                 int             `json:"version" dc:"乐观锁版本；更新时须原样回传" eg:"0"`
 	CreatedAt               int64           `json:"createdAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
+	PaymentExpiresAt        int64           `json:"paymentExpiresAt" dc:"待支付或已失效订单的付款截止时间，Unix timestamp in milliseconds；其他状态为0" eg:"1796601600000"`
 	PaidAt                  int64           `json:"paidAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
 	ReviewedAt              int64           `json:"reviewedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
 	AssignedAt              int64           `json:"assignedAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
@@ -204,18 +199,14 @@ type serviceImpl struct {
 	models   modeling.Service
 	activity orderactivity.Service
 	payments payment.Service
-	config   Config
 }
 
 var _ Service = (*serviceImpl)(nil)
 
-// New validates monetary configuration and requires the already-constructed model/access services.
-func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service, c Config) (Service, error) {
+// New requires the shared business services constructed at plugin startup.
+func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service) (Service, error) {
 	if a == nil || m == nil || activity == nil || payments == nil {
 		return nil, gerror.New("ordering requires shared access, modeling, activity and payment services")
 	}
-	if c.PaymentTTL < 0 {
-		return nil, gerror.New("invalid order charges or timeout")
-	}
-	return &serviceImpl{access: a, models: m, activity: activity, payments: payments, config: c}, nil
+	return &serviceImpl{access: a, models: m, activity: activity, payments: payments}, nil
 }

@@ -134,6 +134,8 @@ async function login() {
     );
     if (!result.accessToken)
       throw new Error("当前账号需要选择租户，请使用本平台账号登录。");
+    // Direct links validate their status against the dictionaries loaded by ready().
+    starting.value = true;
     saveSession(result);
     credentials.password = "";
     authOpen.value = false;
@@ -145,6 +147,7 @@ async function login() {
   } catch (error) {
     authError.value = errorText(error);
   } finally {
+    starting.value = false;
     busy.value = false;
   }
 }

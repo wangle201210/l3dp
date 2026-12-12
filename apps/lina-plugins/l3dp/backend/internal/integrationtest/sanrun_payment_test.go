@@ -191,7 +191,7 @@ func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
 					requireNoError(t, err)
 					isolateRecoveryQueues(t, f, o.ID, 0)
 					requireNoError(t, svc.ProcessPending(f.ctx, 10))
-					if f.order(t, o.ID).Status != string(domain.Cancelled) {
+					if f.order(t, o.ID).Status != string(domain.Expired) {
 						t.Fatal("terminal failed payment prevented automatic expiry")
 					}
 					if got := activityOrder(t, f, o.ID).CustomerActivityVersion; got != beforeExpiry {

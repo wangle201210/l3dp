@@ -15,10 +15,13 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 )
 
-// expireDue uses the pending-payment expiry partial index and a fixed batch instead of scanning every order.
+// expireDue also uses the status/creation index for older orders that have no stored deadline.
 func (s *serviceImpl) expireDue(ctx context.Context, limit int) error {
+	now := utcNow()
 	var rows []*entity.Order
-	if err := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Status: domain.PendingPayment}).WhereLTE("payment_expires_at", utcNow()).OrderAsc("payment_expires_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
+	if err := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Status: domain.PendingPayment}).
+		Where("(payment_expires_at <= ? OR (payment_expires_at IS NULL AND created_at <= ?))", now, now.Add(-domain.PaymentWindow)).
+		OrderAsc("created_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}
 	var failures []error
@@ -49,11 +52,11 @@ func (s *serviceImpl) expireOrder(ctx context.Context, id int64) error {
 			return nil
 		}
 	}
-	return cancelExpired(ctx, id)
+	return markExpired(ctx, id)
 }
 
-// cancelExpired rechecks the deadline, unpaid state and all attempts under the commercial lock before writing one system event.
-func cancelExpired(ctx context.Context, id int64) error {
+// markExpired rechecks the deadline, unpaid state and all attempts under the commercial lock before writing one system event.
+func markExpired(ctx context.Context, id int64) error {
 	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var order *entity.Order
 		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: id}).LockUpdate().Scan(&order); err != nil {
@@ -62,7 +65,8 @@ func cancelExpired(ctx context.Context, id int64) error {
 		if order == nil {
 			return domain.NotFound()
 		}
-		if order.Status != string(domain.PendingPayment) || order.PaymentExpiresAt == nil || order.PaymentExpiresAt.After(utcNow()) {
+		deadline := domain.PaymentDeadline(order.CreatedAt, order.PaymentExpiresAt)
+		if order.Status != string(domain.PendingPayment) || order.PaidAt != nil || order.PaidAmountFen != 0 || deadline.After(utcNow()) {
 			return nil
 		}
 		open, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).Count()
@@ -72,11 +76,10 @@ func cancelExpired(ctx context.Context, id int64) error {
 		if open != 0 {
 			return domain.Conflict()
 		}
-		now := utcNow()
-		if _, err = dao.Order.Ctx(ctx).Where(do.Order{Id: id, Version: order.Version}).Data(do.Order{Status: domain.Cancelled, CancelledAt: &now, Version: gdb.Raw("version + 1")}).Update(); err != nil {
+		if _, err = dao.Order.Ctx(ctx).Where(do.Order{Id: id, Version: order.Version}).Data(do.Order{Status: domain.Expired, PaymentExpiresAt: &deadline, Version: gdb.Raw("version + 1")}).Update(); err != nil {
 			return domain.Database(err)
 		}
-		if _, err = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventKey: "payment_expired", EventType: domain.EventCancelled, FromStatus: domain.PendingPayment, ToStatus: domain.Cancelled, ActorType: domain.ActorSystem}).Insert(); err != nil {
+		if _, err = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventKey: string(domain.EventPaymentExpired), EventType: domain.EventPaymentExpired, FromStatus: domain.PendingPayment, ToStatus: domain.Expired, ActorType: domain.ActorSystem}).Insert(); err != nil {
 			return domain.Database(err)
 		}
 		return nil

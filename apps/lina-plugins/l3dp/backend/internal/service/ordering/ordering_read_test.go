@@ -78,7 +78,7 @@ func withUnreadFixture(t *testing.T, run func(*testing.T, unreadFixture)) {
 				t.Fatal(err)
 			}
 			activity := orderactivity.New()
-			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, Config{})
+			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -343,7 +343,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := orderactivity.New()
-	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, Config{})
+	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 			return gerror.New("list did not establish a repeatable read-only snapshot")
 		}
 		return svc.MarkRead(operator, orderID, 2, Platform)
-	}}, queryModels{}, activity, struct{ payment.Service }{}, Config{})
+	}}, queryModels{}, activity, struct{ payment.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}

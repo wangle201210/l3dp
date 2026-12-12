@@ -100,10 +100,6 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	orderConfig, err := readOrder(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
 	activity := orderactivity.New()
 	f, err := finance.New(a)
 	if err != nil {
@@ -121,7 +117,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := ordering.New(a, m, activity, p, orderConfig)
+	o, err := ordering.New(a, m, activity, p)
 	if err != nil {
 		return nil, err
 	}
@@ -185,10 +181,4 @@ func readModel(ctx context.Context, cfg plugincap.ConfigService) (modeling.Confi
 	timeout, err := cfg.Duration(ctx, "model.parseTimeout", 2*time.Minute)
 	c.ParseTimeout = timeout
 	return c, err
-}
-
-// readOrder preserves deployment-owned charges rather than accepting client fee overrides.
-func readOrder(ctx context.Context, cfg plugincap.ConfigService) (ordering.Config, error) {
-	ttl, err := cfg.Duration(ctx, "orders.paymentTTL", 0)
-	return ordering.Config{PaymentTTL: ttl}, err
 }

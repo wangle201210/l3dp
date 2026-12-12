@@ -35,7 +35,7 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, ordering.Config{})
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
 		requireNoError(t, err)
 		quoteInputs := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}}}
 		quote, err := models.Quote(f.ctx, quoteInputs, true)
@@ -158,7 +158,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		requireNoError(t, err)
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, ordering.Config{})
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
 		requireNoError(t, err)
 		quote, err := models.Quote(f.ctx, inputs, true)
 		requireNoError(t, err)
@@ -201,7 +201,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		}
 		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
 		requireNoError(t, err)
-		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments, ordering.Config{})
+		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments)
 		requireNoError(t, err)
 		_, err = otherModels.Quote(f.ctx, inputs, true)
 		requireCode(t, err, domain.CodeNotFound)

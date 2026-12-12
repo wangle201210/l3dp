@@ -12,6 +12,7 @@ const (
 	EventReviewApproved   EventType = "review_approved"
 	EventReviewRejected   EventType = "review_rejected"
 	EventCancelled        EventType = "cancelled"
+	EventPaymentExpired   EventType = "payment_expired"
 	EventRefundRequested  EventType = "refund_requested"
 	EventRefunded         EventType = "refunded"
 	EventRefundFailed     EventType = "refund_failed"

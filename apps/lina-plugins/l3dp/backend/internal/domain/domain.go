@@ -23,6 +23,7 @@ const (
 	Shipped           Status = "shipped"
 	Completed         Status = "completed"
 	Cancelled         Status = "cancelled"
+	Expired           Status = "expired"
 	Refunding         Status = "refunding"
 	Refunded          Status = "refunded"
 	ReviewPending     Status = "pending"
@@ -43,6 +44,20 @@ const (
 	Confirmed         Status = "confirmed"
 	Paid              Status = "paid"
 )
+
+// PaymentWindow is measured from order creation, independently of payment attempts.
+const PaymentWindow = 7 * 24 * time.Hour
+
+// PaymentDeadline also covers orders created before the seven-day rule had a stored deadline.
+func PaymentDeadline(created, deadline *time.Time) time.Time {
+	if deadline != nil {
+		return *deadline
+	}
+	if created == nil {
+		return time.Time{}
+	}
+	return created.Add(PaymentWindow)
+}
 
 // ValidSFAddress checks the same UTF-8 byte limits at data entry, checkout and carrier submission.
 // District is optional. Names and administrative divisions must also fit their database columns.
