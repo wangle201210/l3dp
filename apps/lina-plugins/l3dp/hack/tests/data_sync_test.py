@@ -2,6 +2,7 @@
 
 import ast
 import copy
+import datetime
 import hashlib
 import io
 import json
@@ -134,6 +135,81 @@ class DataSyncChecks(unittest.TestCase):
                 self.check(
                     source, source["plugin_l3dp_payment"], [], [{**shipment, **change}]
                 )
+
+    def test_paid_statement_requires_identical_proof_and_order_lines(self):
+        statement = {
+            "id": 2,
+            "shop_id": 1,
+            "settlement_no": "S1",
+            "status": "paid",
+            "paid_by": "9",
+            "payment_reference": "银行流水1",
+            "paid_at": "2026-12-07T01:00:00+00:00",
+            "cutoff_at": "2026-12-06T16:00:00+00:00",
+            "period_start": "2026-11-30",
+            "period_end": "2026-12-07",
+            "order_count": 1,
+            "goods_amount_fen": 100,
+            "commission_amount_fen": 10,
+            "payee_snapshot": {"account": "test"},
+        }
+        item = {
+            "order_id": 3,
+            "settlement_id": 2,
+            "paid_goods_amount_fen": 100,
+            "commission_rate_bps": 1000,
+            "commission_amount_fen": 10,
+            "order_completed_at": "2026-12-06T15:55:00+00:00",
+        }
+        source = {
+            "plugin_l3dp_settlement": [statement],
+            "plugin_l3dp_settlement_item": [item],
+            "plugin_l3dp_order": [{"id": 3, "order_no": "O1", "settlement_id": 2}],
+            "plugin_l3dp_shop": [{"id": 1, "code": "shop"}],
+            "sys_user": [{"id": 9, "username": "admin", "tenant_id": 0}],
+        }
+        # The same transfer may have different internal IDs and session time zones.
+        target = {
+            **statement,
+            "id": 12,
+            "shop_id": 11,
+            "shop_code": "shop",
+            "paid_by": "19",
+            "operator_name": "admin",
+            "operator_tenant": 0,
+            "paid_at": "2026-12-07T09:00:00+08:00",
+        }
+        line = {**item, "settlement_no": "S1", "order_no": "O1"}
+        check = load_function(
+            "server_restore.py",
+            "check_paid_settlements",
+            datetime=datetime,
+            query=lambda db, sql: [line] if "settlement_item" in sql else [target],
+        )
+        check("test", source)
+        for table, change in [
+            ("plugin_l3dp_settlement", {"status": "generated", "paid_at": None}),
+            ("plugin_l3dp_settlement", {"payment_reference": "other"}),
+            ("plugin_l3dp_settlement", {"commission_amount_fen": 11}),
+            ("plugin_l3dp_settlement", {"payee_snapshot": {}}),
+            ("plugin_l3dp_settlement", {"paid_at": "2026-12-07T02:00:00+00:00"}),
+            ("plugin_l3dp_shop", {"code": "other"}),
+            ("sys_user", {"username": "other"}),
+            ("plugin_l3dp_order", {"order_no": "O2"}),
+            ("plugin_l3dp_order", {"settlement_id": None}),
+            ("plugin_l3dp_settlement_item", {"commission_rate_bps": 500}),
+            ("plugin_l3dp_settlement_item", None),
+            ("plugin_l3dp_settlement", None),
+        ]:
+            snapshot = copy.deepcopy(source)
+            if change is None:
+                snapshot[table] = []
+            else:
+                snapshot[table][0].update(change)
+            with self.subTest(table=table, change=change), self.assertRaises(
+                AssertionError
+            ):
+                check("test", snapshot)
 
     def test_reply_only_account_is_retained_without_sessions_or_unrelated_secrets(self):
         choose = load_function("prepare_snapshot.py", "select_payload")
@@ -311,6 +387,11 @@ class DataSyncChecks(unittest.TestCase):
                 )
                 with self.subTest(field=field), self.assertRaises(AssertionError):
                     check("isolated", root / "staged")
+
+    def test_only_gateway_numbers_are_sent_for_cutover_cleanup(self):
+        lookup = load_function("server_cutover.py", "requires_gateway_lookup")
+        self.assertFalse(lookup({"payment_no": "DEMO_PAY_L3DP_DEMO_ORDER_001"}))
+        self.assertTrue(lookup({"payment_no": "P1234", "status": "waiting"}))
 
     def test_importing_cutover_does_not_run_an_operation(self):
         result = subprocess.run(

@@ -398,7 +398,98 @@ def check_financial_drift(source, payments, refunds, shipments):
     }
 
 
+def check_paid_settlements(db, source):
+    """Never roll back an actual payout, even when replacement is authorized."""
+    paid = query(
+        db,
+        """
+        SELECT coalesce(json_agg(p),'[]') FROM (
+            SELECT s.*, shop.code AS shop_code, u.username AS operator_name,
+                   u.tenant_id AS operator_tenant
+            FROM plugin_l3dp_settlement s
+            JOIN plugin_l3dp_shop shop ON shop.id = s.shop_id
+            LEFT JOIN sys_user u ON u.id::text = s.paid_by
+            WHERE s.status = 'paid' OR s.paid_at IS NOT NULL OR s.payment_reference <> ''
+        ) p
+    """,
+    )
+    if not paid:
+        return
+    statements = {r["settlement_no"]: r for r in source["plugin_l3dp_settlement"]}
+    shops = {r["id"]: r["code"] for r in source["plugin_l3dp_shop"]}
+    users = {str(r["id"]): (r["tenant_id"], r["username"]) for r in source["sys_user"]}
+    orders = {r["id"]: r for r in source["plugin_l3dp_order"]}
+    by_id = {}
+    for row in paid:
+        prior = statements.get(row["settlement_no"])
+        assert (
+            prior and prior["status"] == row["status"] == "paid"
+        ), "A paid settlement would be removed or reopened"
+        assert shops[prior["shop_id"]] == row["shop_code"] and users.get(
+            str(prior["paid_by"])
+        ) == (
+            row["operator_tenant"],
+            row["operator_name"],
+        ), "Settlement merchant or payout operator differs from snapshot"
+        for key in (
+            "period_start",
+            "period_end",
+            "order_count",
+            "goods_amount_fen",
+            "commission_amount_fen",
+            "payee_snapshot",
+            "payment_reference",
+        ):
+            assert (
+                prior[key] == row[key]
+            ), "Settlement payout facts differ from snapshot"
+        for key in ("cutoff_at", "paid_at"):
+            assert datetime.datetime.fromisoformat(
+                prior[key]
+            ) == datetime.datetime.fromisoformat(
+                row[key]
+            ), "Settlement timestamp differs from snapshot"
+        by_id[prior["id"]] = prior["settlement_no"]
+
+    # Internal IDs may differ across installations. Compare the actual paid orders
+    # and their frozen commission basis, not just the statement's aggregate amount.
+    def line(item):
+        return (
+            datetime.datetime.fromisoformat(item["order_completed_at"]),
+            item["paid_goods_amount_fen"],
+            item["commission_rate_bps"],
+            item["commission_amount_fen"],
+        )
+
+    expected = {}
+    for item in source["plugin_l3dp_settlement_item"]:
+        number = by_id.get(item["settlement_id"])
+        if number is not None:
+            order = orders[item["order_id"]]
+            assert (
+                order["settlement_id"] == item["settlement_id"]
+            ), "Snapshot lost a paid order reservation"
+            expected[number, order["order_no"]] = line(item)
+    actual = query(
+        db,
+        """
+        SELECT coalesce(json_agg(i),'[]') FROM (
+            SELECT s.settlement_no, o.order_no, si.order_completed_at,
+                   si.paid_goods_amount_fen, si.commission_rate_bps, si.commission_amount_fen
+            FROM plugin_l3dp_settlement_item si
+            JOIN plugin_l3dp_settlement s ON s.id = si.settlement_id
+            JOIN plugin_l3dp_order o ON o.id = si.order_id
+            WHERE s.status = 'paid'
+        ) i
+    """,
+    )
+    assert expected == {
+        (r["settlement_no"], r["order_no"]): line(r) for r in actual
+    }, "Paid settlement orders differ from snapshot"
+
+
 def build_sql(db):
+    check_paid_settlements(db, DATA)
     drift = check_financial_drift(
         DATA,
         rows(db, "plugin_l3dp_payment"),
