@@ -271,9 +271,19 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
       await clientDenied(
         other.api.get(clientPath(`customer/tickets/${ticket.id}`)),
       );
+      const currentToken = async () =>
+        (
+          await clientSuccess<{ editToken: string }>(
+            fixture.admin.get(clientPath(`platform/tickets/${ticket.id}`)),
+          )
+        ).editToken;
       await clientSuccess(
         fixture.admin.put(clientPath(`platform/tickets/${ticket.id}`), {
-          data: { status: "resolved", resolution: "H5测试材料说明已完成" },
+          data: {
+            editToken: await currentToken(),
+            status: "resolved",
+            resolution: "H5测试材料说明已完成",
+          },
         }),
       );
       await ui.closeModal();
@@ -298,7 +308,11 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
       await ui.capture(fixture.image("support-messages"));
       await clientSuccess(
         fixture.admin.put(clientPath(`platform/tickets/${ticket.id}`), {
-          data: { status: "closed", resolution: "H5测试问题已关闭" },
+          data: {
+            editToken: await currentToken(),
+            status: "closed",
+            resolution: "H5测试问题已关闭",
+          },
         }),
       );
       await ui.closeModal();

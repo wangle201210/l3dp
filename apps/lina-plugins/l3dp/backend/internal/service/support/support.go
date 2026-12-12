@@ -116,6 +116,7 @@ type MessageInput struct {
 
 // UpdateInput edits ticket workflow and assignment; zero-value pointers preserve existing fields.
 type UpdateInput struct {
+	EditToken  string        `json:"editToken" v:"required|length:64,64" dc:"平台工单详情读取的编辑令牌；版本冲突时须重新读取并核对草稿" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
 	Status     *TicketStatus `json:"status" dc:"open待处理、processing处理中、resolved已解决、closed已关闭；省略不变" eg:"processing"`
 	AssignedTo *string       `json:"assignedTo" dc:"宿主可见的客服用户域标识，空字符串解除指派，省略不变" eg:"1"`
 	Resolution *string       `json:"resolution" dc:"处理结果，最多10000字符；解决或关闭时不能为空；不执行退款或退货" eg:"已说明材料差异"`
@@ -158,7 +159,8 @@ type MessagePage struct {
 
 // Detail provides a ticket and its first 50-message page in a fixed number of queries.
 type Detail struct {
-	Ticket Ticket `json:"ticket" dc:"工单业务详情" eg:"{}"`
+	Ticket    Ticket `json:"ticket" dc:"工单业务详情" eg:"{}"`
+	EditToken string `json:"editToken,omitempty" dc:"仅平台详情返回；提交处理结果时原样传回" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
 	MessagePage
 }
 

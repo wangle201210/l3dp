@@ -130,6 +130,7 @@ type ShipmentResult struct {
 	State          string
 	CarrierOrderNo string
 	TrackingNo     string
+	Unserviceable  bool // Explicit SF screening refusal, distinct from a missing order eligible for resend.
 	PickedUpAt     time.Time
 	DeliveredAt    time.Time
 	Events         []ShipmentEvent

@@ -20,6 +20,7 @@ export interface Page<T> {
 }
 export interface Address {
   id: number;
+  digest: string;
   receiverName: string;
   receiverPhone: string;
   province: string;
@@ -120,6 +121,7 @@ export interface OrderDetail {
   items: Array<{
     id: number;
     modelId: number;
+    modelFilename?: string;
     quantity: number;
     estimatedWeightG: string;
     unitAmountFen: number;

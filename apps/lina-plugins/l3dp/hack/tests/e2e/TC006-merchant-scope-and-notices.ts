@@ -144,6 +144,10 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
         { data: { hostUserId: String(userId), status: "active" } },
       );
       expect((await mapping.json()).code).toBe(0);
+      const blocked = await api.delete(
+        pluginApiPath("l3dp", `platform/shops/${shopId}`),
+      );
+      expect((await blocked.json()).errorCode).toBe("L3DP_SHOP_ACTIVE_MEMBERS");
       const factory = await (
         await api.post(pluginApiPath("l3dp", "platform/factories"), {
           data: {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -52,9 +53,6 @@ func (s *serviceImpl) SaveShop(ctx context.Context, id int64, in ShopInput) (int
 	if strings.TrimSpace(in.Name) == "" || !shopCode(in.Code) || !recordStatus(in.Status) || in.CommissionRateBps < 0 || in.CommissionRateBps > 10000 {
 		return 0, domain.Invalid()
 	}
-	if err = s.ownedFile(ctx, in.QrcodeFileID); err != nil {
-		return 0, err
-	}
 	if len(in.Payee) == 0 {
 		in.Payee = json.RawMessage(`{}`)
 	}
@@ -62,7 +60,7 @@ func (s *serviceImpl) SaveShop(ctx context.Context, id int64, in ShopInput) (int
 	if err = json.Unmarshal(in.Payee, &payee); err != nil || payee == nil {
 		return 0, domain.Invalid()
 	}
-	data := do.Shop{Name: strings.TrimSpace(in.Name), ContactName: in.ContactName, ContactPhone: in.ContactPhone, Address: in.Address, QrcodeFileId: in.QrcodeFileID, CommissionRateBps: in.CommissionRateBps, PayeeSnapshot: string(in.Payee), Status: in.Status, UpdatedBy: u}
+	data := do.Shop{Name: strings.TrimSpace(in.Name), ContactName: in.ContactName, ContactPhone: in.ContactPhone, Address: in.Address, CommissionRateBps: in.CommissionRateBps, PayeeSnapshot: string(in.Payee), Status: in.Status, UpdatedBy: u}
 	if id == 0 {
 		data.Code = in.Code
 		data.CreatedBy = u
@@ -93,13 +91,28 @@ func shopCode(value string) bool {
 	return true
 }
 
-// DeleteShop uses GoFrame soft deletion and preserves all permanent foreign references.
+// DeleteShop serializes with SetMember before checking that all memberships have been revoked.
 func (s *serviceImpl) DeleteShop(ctx context.Context, id int64) error {
 	if _, err := s.access.Operator(ctx, "l3dp:shops:write"); err != nil {
 		return err
 	}
-	r, err := dao.Shop.Ctx(ctx).Where(do.Shop{Id: id}).Delete()
-	return changed(r, err)
+	return dao.Shop.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var shop *entity.Shop
+		if err := dao.Shop.Ctx(ctx).Fields(dao.Shop.Columns().Id).Where(do.Shop{Id: id}).LockUpdate().Scan(&shop); err != nil {
+			return domain.Database(err)
+		}
+		if shop == nil {
+			return domain.NotFound()
+		}
+		active, err := dao.ShopUser.Ctx(ctx).Where(do.ShopUser{ShopId: id, Status: domain.Active}).Exist()
+		if err != nil {
+			return domain.Database(err)
+		}
+		if active {
+			return bizerr.NewCode(codeShopActiveMembers)
+		}
+		return changed(dao.Shop.Ctx(ctx).Where(do.Shop{Id: id}).Delete())
+	})
 }
 
 // SetMember changes only a business scope and validates the host user before persisting the relation.
@@ -116,7 +129,12 @@ func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) e
 	}
 	return dao.Shop.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var shop *entity.Shop
-		if err := dao.Shop.Ctx(ctx).Where(do.Shop{Id: id}).LockUpdate().Scan(&shop); err != nil {
+		target := dao.Shop.Ctx(ctx).Where(do.Shop{Id: id})
+		// Historical soft-deleted shops may still have members. Allow only exact revocations.
+		if in.Status == string(domain.Disabled) {
+			target = target.Unscoped()
+		}
+		if err := target.LockUpdate().Scan(&shop); err != nil {
 			return domain.Database(err)
 		}
 		if shop == nil {
@@ -127,6 +145,9 @@ func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) e
 			return domain.Database(err)
 		}
 		if member == nil {
+			if shop.DeletedAt != nil {
+				return domain.NotFound()
+			}
 			_, err := dao.ShopUser.Ctx(ctx).Data(do.ShopUser{ShopId: id, HostUserId: in.HostUserID, Status: in.Status, CreatedBy: u, UpdatedBy: u}).Insert()
 			if err != nil {
 				return domain.Database(err)

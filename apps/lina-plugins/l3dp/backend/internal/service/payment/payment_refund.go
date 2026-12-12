@@ -6,8 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -275,22 +276,86 @@ func refundPaymentMatches(result integration.RefundResult, p *entity.Payment) bo
 	return (result.PaymentNumber == "" || result.PaymentNumber == p.PaymentNo) && (result.PaymentID == "" || result.PaymentID == p.ProviderTradeNo)
 }
 
-// observeExternalRefund acknowledges a verified platform-assisted refund only for a known successful payment.
-// Its commercial meaning is not defined by this product; retain an operator warning without inventing a local refund or changing settlement facts.
+// externalRefund contains only the authenticated correlation facts required for platform reconciliation.
+type externalRefund struct {
+	PaymentNo       string `json:"paymentNo"`
+	ProviderPayment string `json:"providerPaymentId"`
+	RefundNo        string `json:"refundNo"`
+	ProviderRefund  string `json:"providerRefundId"`
+	State           string `json:"state"`
+	AmountFen       int64  `json:"amountFen"`
+}
+
+// observeExternalRefund records each verified state once, including partial external refunds.
+// Neither a number prefix nor receipt of this notification authorizes a commercial transition.
 func (s *serviceImpl) observeExternalRefund(ctx context.Context, result integration.RefundResult) error {
-	if !strings.HasPrefix(result.Number, "ADM") || result.PaymentID == "" || result.RefundID == "" || result.AmountFen <= 0 {
+	if result.Number == "" || result.PaymentID == "" || result.RefundID == "" || result.AmountFen <= 0 {
 		return domain.NotFound()
+	}
+	var state string
+	switch domain.Status(result.State) {
+	case domain.Created:
+		state = "已创建"
+	case domain.Processing:
+		state = "处理中"
+	case domain.Success:
+		state = "成功"
+	case domain.Failed:
+		state = "失败"
+	default:
+		return domain.Invalid()
 	}
 	var p *entity.Payment
-	if err := dao.Payment.Ctx(ctx).Where(do.Payment{ProviderTradeNo: result.PaymentID, Status: domain.Success}).Scan(&p); err != nil {
+	if err := dao.Payment.Ctx(ctx).Fields("order_id,payment_no,provider_trade_no,amount_fen").Where(do.Payment{ProviderTradeNo: result.PaymentID, Status: domain.Success}).Scan(&p); err != nil {
 		return domain.Database(err)
 	}
-	if p == nil || result.AmountFen > p.AmountFen {
+	if p == nil || !refundPaymentMatches(result, p) || result.AmountFen > p.AmountFen {
 		return domain.NotFound()
 	}
-	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{LastError: "收到支付平台协助退款通知，请人工核对；本系统订单、退款及周结事实未自动修改"}).Update(); err != nil {
+	facts := externalRefund{
+		PaymentNo: p.PaymentNo, ProviderPayment: p.ProviderTradeNo,
+		RefundNo: result.Number, ProviderRefund: result.RefundID,
+		State: result.State, AmountFen: result.AmountFen,
+	}
+	payload, err := json.Marshal(facts)
+	if err != nil {
 		return domain.Database(err)
 	}
-	logger.Warningf(ctx, "l3dp external assisted refund needs reconciliation payment=%s refund=%s", p.PaymentNo, result.Number)
-	return nil
+	// The verified receipt is immutable. Serialize observations with the commercial
+	// order so concurrent callbacks cannot duplicate records or regress its status.
+	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var order *entity.Order
+		if err := dao.Order.Ctx(ctx).Fields("id,status").Where(do.Order{Id: p.OrderId}).LockUpdate().Scan(&order); err != nil {
+			return domain.Database(err)
+		}
+		if order == nil {
+			return domain.NotFound()
+		}
+		fingerprint := sha256.Sum256([]byte(result.RefundID + "\x00" + result.State))
+		key := domain.ExternalRefundEventPrefix + hex.EncodeToString(fingerprint[:])
+		var existing *entity.OrderEvent
+		if err := dao.OrderEvent.Ctx(ctx).Fields("detail").Where(do.OrderEvent{OrderId: p.OrderId, EventKey: key}).Scan(&existing); err != nil {
+			return domain.Database(err)
+		}
+		if existing != nil {
+			var previous externalRefund
+			if err := json.Unmarshal([]byte(existing.Detail), &previous); err != nil {
+				return domain.Database(err)
+			}
+			if previous != facts {
+				return domain.Conflict()
+			}
+			return nil
+		}
+		note := fmt.Sprintf("三润后台代退%s，金额 ¥%d.%02d，请人工核对。\n退款商户单号 %s\n三润退款号 %s\n原支付商户单号 %s\n三润支付号 %s",
+			state, facts.AmountFen/100, facts.AmountFen%100, facts.RefundNo, facts.ProviderRefund, facts.PaymentNo, facts.ProviderPayment)
+		if _, err := dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{
+			OrderId: p.OrderId, EventKey: key, EventType: domain.EventRefundAttention,
+			FromStatus: order.Status, ToStatus: order.Status, ActorType: domain.ActorSystem,
+			Note: note, Detail: string(payload),
+		}).Insert(); err != nil {
+			return domain.Database(err)
+		}
+		return nil
+	})
 }

@@ -32,7 +32,7 @@ const items = ref<Address[]>([]),
   open = ref(false),
   error = ref(""),
   formError = ref("");
-const form = reactive<Address>({
+const form = reactive<Omit<Address, "digest">>({
   id: 0,
   receiverName: "",
   receiverPhone: "",
@@ -57,16 +57,27 @@ async function load() {
 function edit(item?: Address) {
   Object.assign(
     form,
-    item || {
-      id: 0,
-      receiverName: "",
-      receiverPhone: "",
-      province: "",
-      city: "",
-      district: "",
-      address: "",
-      isDefault: !items.value.length,
-    },
+    item
+      ? {
+          id: item.id,
+          receiverName: item.receiverName,
+          receiverPhone: item.receiverPhone,
+          province: item.province,
+          city: item.city,
+          district: item.district,
+          address: item.address,
+          isDefault: item.isDefault,
+        }
+      : {
+          id: 0,
+          receiverName: "",
+          receiverPhone: "",
+          province: "",
+          city: "",
+          district: "",
+          address: "",
+          isDefault: !items.value.length,
+        },
   );
   formError.value = "";
   open.value = true;

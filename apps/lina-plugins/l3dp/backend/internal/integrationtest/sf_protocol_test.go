@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,6 +72,94 @@ func sfPendingShipmentOrder(t *testing.T, f *transactionFixture, key string) ord
 	o = f.order(t, o.ID)
 	requireNoError(t, f.orders.Progress(f.ctx, o.ID, o.Version, string(domain.PendingShipment)))
 	return f.order(t, o.ID)
+}
+
+// TestSFUnserviceable checks explicit refusals through the real SF client, scheduler and manual entry points.
+func TestSFUnserviceable(t *testing.T) {
+	for _, scenario := range []string{"create", "scheduler", "cancel", "existing-waybill", "returned-waybill", "wrong-order"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					var in sfLifecycleRequest
+					if err := json.Unmarshal([]byte(r.FormValue("msgData")), &in); err != nil {
+						t.Error(err)
+						return
+					}
+					code := "EXP_RECE_SEARCH_ORDER_RESP"
+					if scenario == "create" || scenario == "returned-waybill" {
+						code = "EXP_RECE_CREATE_ORDER"
+					}
+					if r.FormValue("serviceCode") != code {
+						t.Errorf("unexpected SF operation %s", r.FormValue("serviceCode"))
+					}
+					data := map[string]any{"orderId": in.Number, "filterResult": 3}
+					if scenario == "wrong-order" {
+						data["orderId"] = "another-request"
+					}
+					if scenario == "returned-waybill" {
+						data["waybillNoInfoList"] = []map[string]any{{"waybillType": 1, "waybillNo": "SF-concurrent"}}
+					}
+					if err := json.NewEncoder(w).Encode(map[string]any{"apiResultCode": "A1000", "apiResultData": map[string]any{"success": true, "errorCode": "S0000", "msgData": data}}); err != nil {
+						t.Error(err)
+					}
+				}))
+				defer server.Close()
+				remote, err := integration.New(integration.Config{SF: integration.SFConfig{BaseURL: server.URL, PartnerID: "test", Checkword: "test", PayMethod: 1}}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
+				requireNoError(t, err)
+				svc, err := logistics.New(f.actor, f.orders, remote)
+				requireNoError(t, err)
+				request := logistics.Request{Product: "2", Package: json.RawMessage(`{"weightKg":"0.125","parcelQty":1,"cargoName":"模型"}`), PickupStart: time.Now().Add(time.Hour).UnixMilli()}
+				var orderID int64
+				if scenario == "create" || scenario == "returned-waybill" {
+					orderID = sfPendingShipmentOrder(t, f, "sf-refusal").ID
+					_, err = svc.Create(f.ctx, orderID, request)
+				} else {
+					row := makeUndispatchedShipment(t, f, domain.Unknown)
+					orderID = row.OrderId
+					isolateRecoveryQueues(t, f, orderID, row.Id)
+					switch scenario {
+					case "cancel":
+						err = svc.Cancel(f.ctx, row.Id)
+					case "existing-waybill":
+						requireNoError(t, svc.Apply(f.ctx, integration.ShipmentResult{Number: row.RequestNo, State: string(domain.Ordered), TrackingNo: "SF-concurrent"}))
+						_, err = svc.Retry(f.ctx, row.Id)
+					case "wrong-order":
+						_, err = svc.Retry(f.ctx, row.Id)
+						requireCode(t, err, domain.CodeConflict)
+						assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Unknown}), 1)
+						return
+					default:
+						err = svc.ProcessPending(f.ctx, 1)
+					}
+				}
+				requireNoError(t, err)
+				detail, err := svc.Get(f.ctx, orderID, ordering.Platform)
+				requireNoError(t, err)
+				shipment := detail.Shipment
+				if calls.Load() != 1 || !strings.Contains(shipment.LastError, "不可收派") || f.order(t, orderID).Status != string(domain.PendingShipment) {
+					t.Fatalf("refusal triggered another operation or lost its diagnostic: calls=%d shipment=%+v", calls.Load(), shipment)
+				}
+				if scenario == "existing-waybill" || scenario == "returned-waybill" {
+					if shipment.Status == string(domain.Cancelled) || shipment.TrackingNo != "SF-concurrent" {
+						t.Fatalf("a conflicting refusal must preserve the existing waybill: %+v", shipment)
+					}
+					requireCode(t, svc.Apply(f.ctx, integration.ShipmentResult{Number: shipment.RequestNo, State: string(domain.Failed)}), domain.CodeConflict)
+					return
+				}
+				if shipment.Status != string(domain.Cancelled) || shipment.TrackingNo != "" {
+					t.Fatalf("confirmed refusal did not release the booking: %+v", shipment)
+				}
+				request.Product = "1"
+				rebooked, err := f.logistics.Create(f.ctx, orderID, request)
+				requireNoError(t, err)
+				if rebooked.RequestNo == shipment.RequestNo || rebooked.Product != "1" || len(f.remote.shipments) != 1 {
+					t.Fatal("the corrected booking did not get a fresh request")
+				}
+			})
+		})
+	}
 }
 
 // TestSFHTTPToPostgresLifecycle proves signed SF forms, sandbox order-only routes, deduplication and explicit completion together.

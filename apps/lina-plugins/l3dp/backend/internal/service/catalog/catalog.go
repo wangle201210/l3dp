@@ -31,11 +31,11 @@ type Service interface {
 	Shops(context.Context, Query) (Page[Shop], error)
 	// SaveShop creates or updates one visible shop, checking version and preserving its stable code.
 	SaveShop(context.Context, int64, ShopInput) (int64, error)
-	// DeleteShop soft-deletes master data without releasing customer attribution.
+	// DeleteShop requires all memberships to be disabled and preserves customer attribution.
 	DeleteShop(context.Context, int64) error
 	// MyShop returns only the actor's mapped shop, including a stopped historical business record.
 	MyShop(context.Context) (Shop, error)
-	// SetMember links one host-visible user to a shop without creating or changing host roles.
+	// SetMember manages a host-visible user without changing host roles. Deleted shops allow revocation only.
 	SetMember(context.Context, int64, MemberInput) error
 	// Members returns a bounded shop-member page after platform authorization.
 	Members(context.Context, int64, Query) (Page[Member], error)
@@ -94,7 +94,6 @@ type ShopInput struct {
 	ContactName       string          `json:"contactName" dc:"门店联系人；未填写时为空字符串" eg:"张先生"`
 	ContactPhone      string          `json:"contactPhone" dc:"门店联系电话；未填写时为空字符串" eg:"13800000000"`
 	Address           string          `json:"address" dc:"门店地址；未填写时为空字符串" eg:"成都市武侯区学府路1号"`
-	QrcodeFileID      string          `json:"qrcodeFileId" dc:"官方文件中心的商户接单码标识；空字符串表示未配置" eg:""`
 	CommissionRateBps int             `json:"commissionRateBps" dc:"新订单分佣比例，单位万分比；0到10000，1000表示10%" eg:"1000"`
 	Payee             json.RawMessage `json:"payee" dc:"商户收款信息JSON对象，供平台打款使用；未配置时为空对象" eg:"{}"`
 	Status            string          `json:"status" dc:"商户状态：active启用、disabled停用；停用不解除客户永久归属" eg:"active"`
@@ -105,8 +104,9 @@ type ShopInput struct {
 type Shop struct {
 	ID int64 `json:"id" dc:"商户业务主键" eg:"1"`
 	ShopInput
-	CreatedAt int64 `json:"createdAt" dc:"创建时间，Unix timestamp in milliseconds" eg:"1796006400000"`
-	UpdatedAt int64 `json:"updatedAt" dc:"更新时间，Unix timestamp in milliseconds" eg:"1796006400000"`
+	QrcodeFileID string `json:"qrcodeFileId" dc:"接单码生成接口维护的文件标识；空字符串表示尚未生成" eg:"123"`
+	CreatedAt    int64  `json:"createdAt" dc:"创建时间，Unix timestamp in milliseconds" eg:"1796006400000"`
+	UpdatedAt    int64  `json:"updatedAt" dc:"更新时间，Unix timestamp in milliseconds" eg:"1796006400000"`
 }
 
 // FactoryInput stores contact and pickup address details, without introducing a factory login subsystem.
@@ -239,6 +239,7 @@ type AddressInput struct {
 
 // Address returns only the caller's address-book entries.
 type Address struct {
-	ID int64 `json:"id" dc:"当前客户拥有的地址簿记录主键" eg:"1"`
+	ID     int64  `json:"id" dc:"当前客户拥有的地址簿记录主键" eg:"1"`
+	Digest string `json:"digest" dc:"下单时原样提交的收件信息摘要，不含默认地址标记" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
 	AddressInput
 }

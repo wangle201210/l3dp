@@ -113,7 +113,8 @@ func (s *serviceImpl) Addresses(ctx context.Context) ([]Address, error) {
 	}
 	items := make([]Address, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, Address{ID: r.Id, AddressInput: AddressInput{ReceiverName: r.ReceiverName, ReceiverPhone: r.ReceiverPhone, Province: r.Province, City: r.City, District: r.District, Address: r.Address, IsDefault: r.IsDefault}})
+		digest := domain.AddressDigest(r.ReceiverName, r.ReceiverPhone, r.Province, r.City, r.District, r.Address)
+		items = append(items, Address{ID: r.Id, Digest: digest, AddressInput: AddressInput{ReceiverName: r.ReceiverName, ReceiverPhone: r.ReceiverPhone, Province: r.Province, City: r.City, District: r.District, Address: r.Address, IsDefault: r.IsDefault}})
 	}
 	return items, nil
 }

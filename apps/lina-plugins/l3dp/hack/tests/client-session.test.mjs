@@ -1002,6 +1002,86 @@ test("a failed scan follows only its verified user across tabs, logout and re-lo
   assert.deepEqual([...first.storage.keys()], [sessionKey]);
 });
 
+test("an open checkout sees another tab's failed scan before sending an order", async () => {
+  let online = false;
+  let bound = false;
+  let orders = 0;
+  const transport = async (url) => {
+    if (url === "/api/v1/user/profile") return response({ id: 17 });
+    if (url.endsWith("customer/registration"))
+      return response({
+        customerId: 4,
+        registeredAt: 1,
+        shopId: bound ? 71 : 0,
+      });
+    if (url.endsWith("customer/shop")) {
+      if (!online) throw new Error("offline");
+      bound = true;
+      return response({ shopId: 71, shopName: "校园创客店" });
+    }
+    if (url.endsWith("customer/orders")) return response({ id: ++orders });
+    throw new Error(url);
+  };
+  const checkout = createClient(transport);
+  await checkout.client.loadAccount();
+  const scan = createClient(transport, {
+    storage: checkout.storage,
+    shopCode: "shop-A",
+  });
+  await assert.rejects(scan.client.loadAccount());
+  const submit = () =>
+    checkout.client.api("customer/orders", { method: "POST" });
+  await assert.rejects(submit(), /尚未确认门店归属/);
+  assert.equal(orders, 0);
+  online = true;
+  await scan.client.loadAccount();
+  assert.equal((await submit()).id, 1);
+});
+
+test("a scan during token refresh blocks automatic order retransmission", async () => {
+  let attempts = 0;
+  const { client, storage } = createClient(async (url) => {
+    if (url === "/api/v1/user/profile") return response({ id: 17 });
+    if (url.endsWith("customer/registration"))
+      return response({ customerId: 4, registeredAt: 1, shopId: 0 });
+    if (url === "/api/v1/auth/refresh") {
+      storage.set("l3dp.h5.shopCode.17", "shop-A");
+      return response({ ...originalSession, accessToken: "renewed" });
+    }
+    if (url.endsWith("customer/orders") && ++attempts === 1)
+      return response(null, 401);
+    throw new Error(url);
+  });
+  await client.loadAccount();
+  await assert.rejects(
+    client.api("customer/orders", { method: "POST" }),
+    client.ShopBindingError,
+  );
+  assert.equal(attempts, 1);
+});
+
+test("a failed profile or registration read cannot silently fall back to a direct order", async () => {
+  for (const failed of ["/api/v1/user/profile", "/customer/registration"]) {
+    let online = false;
+    let orders = 0;
+    const { client } = createClient(async (url) => {
+      if (!online && url.endsWith(failed)) return response(null, 503);
+      if (url === "/api/v1/user/profile") return response({ id: 17 });
+      if (url.endsWith("customer/registration"))
+        return response({ customerId: 4, shopId: 0, registeredAt: 1 });
+      if (url.endsWith("customer/orders")) return response({ id: ++orders });
+      throw new Error(url);
+    });
+    await assert.rejects(client.loadAccount());
+    const submit = () => client.api("customer/orders", { method: "POST" });
+    await assert.rejects(submit(), /尚未确认门店归属/);
+    assert.equal(orders, 0);
+    online = true;
+    await client.loadAccount();
+    assert.equal((await submit()).id, 1);
+  }
+});
+
 test("a registration outage preserves a verified scan until the server rejects the code", async () => {
   let offline = true;
   let bindings = 0;
@@ -1031,6 +1111,7 @@ test("direct orders and permanently bound accounts do not wait for another scan"
   for (const shopId of [0, 42]) {
     const { client } = createClient(
       async (url) => {
+        if (url === "/api/v1/user/profile") return response({ id: 17 });
         if (url.endsWith("customer/shop"))
           throw new Error("an existing binding should not need another write");
         if (url.endsWith("customer/registration"))

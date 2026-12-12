@@ -193,6 +193,7 @@ function component(path, names, dependencies = {}) {
     withDefaults: (props) => props,
     require: (name) => mocks[name] ?? {},
     location: { hash: "" },
+    window: { setTimeout: () => 1, clearTimeout() {} },
     URLSearchParams,
     AbortController,
     FormData: class {
@@ -909,6 +910,111 @@ test("navigation refresh preserves submitted filters and busy-page edits; toolba
     3,
     "refreshing dots must not query the table twice",
   );
+});
+
+function conversationPages() {
+  const source = readFileSync(
+    new URL("../../frontend/shared/conversation-pages.ts", import.meta.url),
+    "utf8",
+  );
+  const exports = {};
+  vm.runInNewContext(
+    ts.transpileModule(source, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    }).outputText,
+    { exports },
+  );
+  return exports;
+}
+
+test("customer support bridges missing pages with interleaved IDs, retries and a bounded read count", async () => {
+  const history = Array.from({ length: 243 }, (_, i) => ({ id: 1 + 3 * i }));
+  const pages = [];
+  let failed = false;
+  const { bindings: b } = component(
+    "client/views/Support.vue",
+    ["readConversation", "activeTicket", "selected"],
+    {
+      "../../shared/conversation-pages": conversationPages(),
+      "../client": {
+        RequestError: Error,
+        errorText: (error) => error.message,
+        api: async (url) => {
+          const before = Number(url.match(/beforeId=(\d+)/)?.[1] || Infinity);
+          if (Number.isFinite(before)) {
+            pages.push(before);
+            if (!failed && pages.length === 2) {
+              failed = true;
+              throw new Error("offline");
+            }
+          }
+          const all = history.filter((m) => m.id < before).reverse();
+          return {
+            messages: all.slice(0, 50),
+            nextBeforeId: all.length > 50 ? all[49].id : 0,
+          };
+        },
+      },
+    },
+  );
+  b.activeTicket.value = 7;
+  b.selected.value = { messages: history.slice(0, 2), nextBeforeId: 0 };
+  await b.readConversation(7, 0);
+  assert.equal(b.selected.value.messages.length, 2);
+  await b.readConversation(7, 0);
+  assert.equal(pages.length, 4);
+  assert.equal(b.selected.value.messages.length, 152);
+  await b.readConversation(7, 0);
+  assert.equal(pages.length, 6);
+  assert.equal(b.selected.value.nextBeforeId, 0);
+  assert.deepEqual(
+    Array.from(b.selected.value.messages, (m) => m.id).sort((a, b) => a - b),
+    history.map((m) => m.id),
+  );
+});
+
+test("support polls preserve the original draft token until explicit reload", async () => {
+  const updates = [];
+  let editToken = "first";
+  const fixture = component(
+    "pages/components/ticket-detail.vue",
+    ["refresh", "staleDraft", "saveState", "reloadState", "stateApi"],
+    {
+      "../../shared/conversation-pages": conversationPages(),
+      "#/api/system/user": { userList: async () => ({ items: [] }) },
+      "../support-client": {
+        getTicket: async () => ({
+          ticket: { id: 7, status: "processing", resolution: editToken },
+          messages: [{ id: 9 }],
+          nextBeforeId: 0,
+          editToken,
+        }),
+        updateTicket: async (_, data) => {
+          updates.push(data);
+          if (data.editToken !== editToken)
+            throw { response: { data: { errorCode: "L3DP_CONFLICT" } } };
+        },
+      },
+    },
+  );
+  const b = fixture.bindings;
+  fixture.modals[0].data = { id: 7 };
+  await fixture.modals[0].options.onOpenChange(true);
+  fixture.setValues({ status: "processing", resolution: "草稿" });
+  editToken = "another";
+  await b.saveState();
+  assert.equal(updates[0].editToken, "first");
+  assert.equal(b.staleDraft.value, true);
+  await b.refresh(7, 1);
+  assert.equal((await b.stateApi.getValues()).resolution, "草稿");
+  await b.reloadState();
+  assert.equal((await b.stateApi.getValues()).resolution, "another");
+  assert.equal(b.staleDraft.value, false);
+  await b.saveState();
+  assert.equal(updates[1].editToken, "another");
 });
 
 test("customer support preserves identical retries but issues fresh keys for edited messages and tickets", async (t) => {

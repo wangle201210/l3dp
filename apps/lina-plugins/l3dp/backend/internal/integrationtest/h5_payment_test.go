@@ -23,7 +23,7 @@ import (
 )
 
 type webPaymentRemote struct {
-	integration.Service
+	readyGateway
 	inputs []integration.PaymentRequest
 }
 

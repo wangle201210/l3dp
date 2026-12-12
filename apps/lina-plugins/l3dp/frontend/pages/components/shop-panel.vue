@@ -189,7 +189,10 @@ async function remove(row: Shop) {
         </div></template
       >
       <template #status="{ row }"
-        ><DictTag :dicts="displayStatuses" :value="row.status" :fallback="row.status"
+        ><DictTag
+          :dicts="displayStatuses"
+          :value="row.status"
+          :fallback="row.status"
       /></template>
       <template #action="{ row }">
         <Space v-if="hasAccessByCodes(['l3dp:shops:write'])" :size="8">
@@ -199,7 +202,7 @@ async function remove(row: Shop) {
             >编辑</ghost-button
           >
           <Popconfirm
-            title="删除后该商户停止展示，已有客户归属和历史订单保留，是否继续？"
+            title="请先停用全部成员。删除后已有客户归属和历史订单保留，是否继续？"
             @confirm="remove(row)"
             ><ghost-button :data-testid="`l3dp-shop-delete-${row.id}`" danger
               >删除</ghost-button

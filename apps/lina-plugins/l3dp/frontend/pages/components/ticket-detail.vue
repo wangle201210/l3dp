@@ -13,11 +13,13 @@ import {
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
 import {
+  Alert,
   Button,
   List,
   ListItem,
   ListItemMeta,
   message,
+  Popconfirm,
   Tag,
 } from "ant-design-vue";
 import { useVbenForm } from "#/adapter/form";
@@ -30,6 +32,10 @@ import {
   sendMessage,
   updateTicket,
 } from "../support-client";
+import {
+  catchUpMessages,
+  type MessageGap,
+} from "../../shared/conversation-pages";
 
 const emit = defineEmits<{ reload: [] }>();
 const { hasAccessByCodes } = useAccess();
@@ -39,6 +45,9 @@ const nextBeforeId = ref(0);
 const loadingOlder = ref(false);
 const saving = ref(false);
 const sending = ref(false);
+const staleDraft = ref(false);
+let editToken = "";
+let missingPages: MessageGap[] = [];
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const chronological = computed(() =>
   [...messages.value].sort((a, b) => a.id - b.id),
@@ -167,6 +176,9 @@ const [Modal, modalApi] = useVbenModal({
     ticket.value = null;
     messages.value = [];
     nextBeforeId.value = 0;
+    missingPages = [];
+    editToken = "";
+    staleDraft.value = false;
     loadingOlder.value = false;
     saving.value = false;
     sending.value = false;
@@ -214,11 +226,29 @@ async function refresh(id: number, generation: number, hydrateForm = false) {
       if (!current(id, generation)) return;
       const result = await getTicket(id);
       if (!current(id, generation)) return;
+      const updates = await catchUpMessages(
+        messages.value,
+        result,
+        missingPages,
+        (before) => olderMessages(id, before),
+        () => current(id, generation),
+      );
+      if (!current(id, generation)) return;
+      missingPages = updates.gaps;
       const hadMessages = messages.value.length > 0;
       ticket.value = result.ticket;
-      mergeMessages(result.messages);
+      mergeMessages(updates.messages);
       if (!hadMessages) nextBeforeId.value = result.nextBeforeId;
-      if (!hydrateForm || !canWrite.value) return;
+      // Polls never silently replace the draft or advance its optimistic edit token.
+      if (!hydrateForm && editToken) {
+        if (editToken !== result.editToken) staleDraft.value = true;
+        return;
+      }
+      staleDraft.value = false;
+      if (!canWrite.value) {
+        editToken = "";
+        return;
+      }
       await nextTick();
       if (!current(id, generation)) return;
       await stateApi.setValues({
@@ -230,6 +260,7 @@ async function refresh(id: number, generation: number, hydrateForm = false) {
           "assignedTo",
           result.ticket.assignedTo || null,
         );
+      if (current(id, generation)) editToken = result.editToken;
     });
   latestRequest = { generation, promise: pending };
   try {
@@ -262,8 +293,19 @@ async function searchUsers(keyword: string) {
     },
   ]);
 }
+async function reloadState() {
+  if (!ticket.value || saving.value) return;
+  const id = ticket.value.id,
+    generation = viewGeneration;
+  saving.value = true;
+  try {
+    await refresh(id, generation, true);
+  } finally {
+    if (current(id, generation)) saving.value = false;
+  }
+}
 async function saveState() {
-  if (!ticket.value || !canWrite.value) return;
+  if (!ticket.value || !canWrite.value || saving.value || !editToken) return;
   const id = ticket.value.id,
     generation = viewGeneration;
   const { valid } = await stateApi.validate();
@@ -284,6 +326,7 @@ async function saveState() {
   saving.value = true;
   try {
     await updateTicket(id, {
+      editToken,
       status: values.status,
       ...(hasAccessByCodes(["system:user:query"])
         ? { assignedTo: values.assignedTo || "" }
@@ -294,6 +337,12 @@ async function saveState() {
     if (!current(id, generation)) return;
     message.success("工单处理已更新");
     emit("reload");
+  } catch (error) {
+    const code = (error as { response?: { data?: { errorCode?: string } } })
+      ?.response?.data?.errorCode;
+    if (current(id, generation) && code === "L3DP_CONFLICT")
+      staleDraft.value = true;
+    else throw error;
   } finally {
     if (current(id, generation)) saving.value = false;
   }
@@ -439,12 +488,29 @@ async function more() {
         <section class="l3dp-dialog-section">
           <div class="l3dp-dialog-section-heading"><h3>工单处理</h3></div>
           <div class="p-4 sm:p-5">
-            <template v-if="canWrite">
+            <template v-if="canWrite || staleDraft">
+              <Alert
+                v-if="staleDraft"
+                class="mb-3"
+                type="warning"
+                show-icon
+                message="工单已由其他人更新，当前草稿已保留。"
+              >
+                <template #action>
+                  <Popconfirm
+                    title="重新读取会替换处理草稿，继续？"
+                    @confirm="reloadState"
+                  >
+                    <Button size="small" :loading="saving">重新读取</Button>
+                  </Popconfirm>
+                </template>
+              </Alert>
               <StateForm />
               <div class="mt-2 border-t border-border pt-4">
                 <Button
                   type="primary"
                   block
+                  :disabled="staleDraft"
                   :loading="saving"
                   @click="saveState"
                   >保存处理结果</Button

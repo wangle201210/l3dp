@@ -36,6 +36,14 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	if _, err = netip.ParseAddr(in.ClientIP); err != nil {
 		return Payment{}, domain.Invalid()
 	}
+	// Authorize before token acquisition, outside the transaction. The claim rechecks
+	// ownership, deadline and status under lock after any wait for the app token.
+	if _, err := ownedPayableOrder(ctx, cid, id, false); err != nil {
+		return Payment{}, err
+	}
+	if err := s.remote.PreparePayment(ctx); err != nil {
+		return Payment{}, err
+	}
 	for attempt := range 2 {
 		row, err := s.claimAttempt(ctx, cid, id, in.Channel)
 		if err != nil {
@@ -64,22 +72,32 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	return Payment{}, domain.Unavailable(nil)
 }
 
+// ownedPayableOrder uses the same commercial checks for the preflight and the locked reservation.
+func ownedPayableOrder(ctx context.Context, cid, id int64, lock bool) (*entity.Order, error) {
+	q := dao.Order.Ctx(ctx).Fields("id,status,created_at,payment_expires_at,total_amount_fen").Where(do.Order{Id: id, CustomerId: cid})
+	if lock {
+		q = q.LockUpdate()
+	}
+	var o *entity.Order
+	if err := q.Scan(&o); err != nil {
+		return nil, domain.Database(err)
+	}
+	if o == nil {
+		return nil, domain.NotFound()
+	}
+	if o.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(o.CreatedAt, o.PaymentExpiresAt).After(utcNow()) {
+		return nil, domain.Conflict()
+	}
+	return o, nil
+}
+
 // claimAttempt checks the current customer's commercial order under its lock before reusing or inserting an attempt.
 func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel Channel) (*entity.Payment, error) {
 	var row *entity.Payment
 	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
-		var o *entity.Order
-		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: id, CustomerId: cid}).LockUpdate().Scan(&o); err != nil {
-			return domain.Database(err)
-		}
-		if o == nil {
-			return domain.NotFound()
-		}
-		if o.Status != string(domain.PendingPayment) {
-			return domain.Conflict()
-		}
-		if !domain.PaymentDeadline(o.CreatedAt, o.PaymentExpiresAt).After(utcNow()) {
-			return domain.Conflict()
+		o, err := ownedPayableOrder(ctx, cid, id, true)
+		if err != nil {
+			return err
 		}
 		if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).Scan(&row); err != nil {
 			return domain.Database(err)

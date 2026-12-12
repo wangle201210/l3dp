@@ -2,6 +2,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"math/big"
 	"strings"
 	"time"
@@ -58,6 +60,12 @@ func PaymentDeadline(created, deadline *time.Time) time.Time {
 		return *deadline
 	}
 	return limit
+}
+
+// AddressDigest identifies exactly the recipient shown at checkout. PostgreSQL text fields exclude NUL.
+func AddressDigest(name, phone, province, city, district, address string) string {
+	digest := sha256.Sum256([]byte(strings.Join([]string{name, phone, province, city, district, address}, "\x00")))
+	return hex.EncodeToString(digest[:])
 }
 
 // ValidSFAddress checks the same UTF-8 byte limits at data entry, checkout and carrier submission.

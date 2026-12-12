@@ -89,6 +89,19 @@ func TestClosedWeekRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Reproduce a settled order imported without its settlement_id. Its original
+			// statement and item must survive and must not block a later order for this shop.
+			legacy := makeOrder(pendingShop, cutoff.AddDate(0, 0, -28))
+			originalStatement, err := svc.Generate(ctx, pendingShop, start.AddDate(0, 0, -14).Format(time.DateOnly))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := dao.Order.Ctx(ctx).Where(do.Order{Id: legacy}).Data(do.Order{SettlementId: gdb.Raw("NULL")}).Update(); err != nil {
+				t.Fatal(err)
+			}
+			if eligible, err := settlementCandidates(ctx, cutoff.UTC()).Where(do.Order{Id: legacy}).Exist(); err != nil || eligible {
+				t.Fatalf("legacy settlement was selected again: %v %v", eligible, err)
+			}
 			history := makeOrder(pendingShop, cutoff.AddDate(0, 0, -15))
 			last := makeOrder(pendingShop, cutoff.Add(-time.Millisecond))
 			boundary := makeOrder(pendingShop, cutoff)
@@ -97,6 +110,9 @@ func TestClosedWeekRecovery(t *testing.T) {
 			}
 			if err := svc.GenerateClosedWeek(ctx); err != nil {
 				t.Fatal(err)
+			}
+			if kept, err := dao.SettlementItem.Ctx(ctx).Where(do.SettlementItem{OrderId: legacy, SettlementId: originalStatement.ID}).Count(); err != nil || kept != 1 {
+				t.Fatalf("lost original settlement item: %d %v", kept, err)
 			}
 			var recovered *entity.Settlement
 			if err := dao.Settlement.Ctx(ctx).Where(do.Settlement{ShopId: pendingShop, PeriodStart: start.Format(time.DateOnly)}).Scan(&recovered); err != nil || recovered == nil {
@@ -140,8 +156,8 @@ SELECT 'PH'||n.i||o.order_no,o.customer_id,o.shop_id,o.factory_id,o.assigned_at,
 				t.Fatal(err)
 			}
 			for _, planSQL := range []string{
-				"EXPLAIN (ANALYZE, BUFFERS) SELECT shop_id FROM plugin_l3dp_order WHERE status='completed' AND settlement_id IS NULL AND shop_id IS NOT NULL AND completed_at < '" + cutoff.Format(time.RFC3339) + "'",
-				"EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM plugin_l3dp_order WHERE status='completed' AND settlement_id IS NULL AND shop_id=" + strconv.FormatInt(pendingShop, 10) + " AND completed_at < '" + cutoff.Format(time.RFC3339) + "' ORDER BY completed_at,id LIMIT 200",
+				"EXPLAIN (ANALYZE, BUFFERS) SELECT shop_id FROM plugin_l3dp_order WHERE status='completed' AND settlement_id IS NULL AND shop_id IS NOT NULL AND completed_at < '" + cutoff.Format(time.RFC3339) + "' AND NOT EXISTS (SELECT order_id FROM plugin_l3dp_settlement_item WHERE order_id=plugin_l3dp_order.id)",
+				"EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM plugin_l3dp_order WHERE status='completed' AND settlement_id IS NULL AND shop_id=" + strconv.FormatInt(pendingShop, 10) + " AND completed_at < '" + cutoff.Format(time.RFC3339) + "' AND NOT EXISTS (SELECT order_id FROM plugin_l3dp_settlement_item WHERE order_id=plugin_l3dp_order.id) ORDER BY completed_at,id LIMIT 200",
 			} {
 				plan, err := dao.Order.DB().GetAll(ctx, planSQL)
 				if err != nil {

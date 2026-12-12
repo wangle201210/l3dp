@@ -431,6 +431,9 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
           }),
         )
       ).id;
+      const addressBook = await success<{
+        items: Array<{ id: number; digest: string }>;
+      }>(customerAPI.get(pluginApiPath("l3dp", "customer/addresses")));
       const place = {
         quoteDigest: quote.quoteDigest,
         items: quote.items.map((item) => ({
@@ -438,6 +441,8 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
           postProcessCodes: [postCode],
         })),
         addressId: address,
+        addressDigest: addressBook.items.find((item) => item.id === address)!
+          .digest,
         goodsAmountFen: quote.goodsAmountFen,
         shippingAmountFen: quote.shippingAmountFen,
         rushAmountFen: quote.rushAmountFen,

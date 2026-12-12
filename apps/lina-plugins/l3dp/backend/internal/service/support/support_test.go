@@ -15,6 +15,7 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/usercap"
@@ -285,7 +286,11 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.PlatformTickets(merchant, Query{Page: 1, PageSize: 20}); err == nil {
 				t.Fatal("shop role read customer service conversations")
 			}
-			if err = svc.Update(readOnly, ticket, UpdateInput{Resolution: pointer("no write scope")}); err == nil {
+			initialTicket, err := svc.PlatformTicket(operator, ticket)
+			if err != nil || len(initialTicket.EditToken) != 64 {
+				t.Fatal("missing initial edit token", err)
+			}
+			if err = svc.Update(readOnly, ticket, UpdateInput{EditToken: initialTicket.EditToken, Resolution: pointer("no write scope")}); err == nil {
 				t.Fatal("read-only operator updated ticket")
 			}
 			message := MessageInput{Content: "补充问题", ClientMessageKey: "same-key"}
@@ -345,15 +350,21 @@ func TestSupportLifecycle(t *testing.T) {
 			if err != nil || len(next.Messages) != 2 || next.NextBeforeID != 0 {
 				t.Fatalf("older page %+v %v", next, err)
 			}
-			if err = svc.Update(operator, ticket, UpdateInput{AssignedTo: pointer("not-visible")}); err == nil {
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: initialTicket.EditToken, AssignedTo: pointer("not-visible")}); err == nil {
 				t.Fatal("assignment to invisible host user allowed")
 			}
 			processing := Processing
-			if err = svc.Update(operator, ticket, UpdateInput{Status: &processing, AssignedTo: pointer("520004")}); err != nil {
+			if err = svc.Update(operator, ticket, UpdateInput{Status: &processing}); !bizerr.Is(err, domain.CodeInvalid) {
+				t.Fatal("missing edit token accepted", err)
+			}
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: initialTicket.EditToken, Status: &processing, AssignedTo: pointer("520004")}); err != nil {
 				t.Fatal(err)
 			}
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: initialTicket.EditToken, AssignedTo: pointer(""), Resolution: pointer("旧稿")}); !bizerr.Is(err, domain.CodeConflict) {
+				t.Fatal("stale draft overwrote an assignment", err)
+			}
 			detail, err := svc.PlatformTicket(operator, ticket)
-			if err != nil || detail.Ticket.AssignedTo != "520004" || detail.Ticket.Status != Processing {
+			if err != nil || detail.EditToken == initialTicket.EditToken || detail.Ticket.Resolution != "" || detail.Ticket.AssignedTo != "520004" || detail.Ticket.Status != Processing {
 				t.Fatalf("assignment %+v %v", detail, err)
 			}
 			customerDetail, err := svc.CustomerTicket(customer, ticket)
@@ -366,7 +377,7 @@ func TestSupportLifecycle(t *testing.T) {
 			}
 			for _, response := range []any{customerDetail, customerCases} {
 				encoded, err := json.Marshal(response)
-				if err != nil || strings.Contains(string(encoded), "assignedTo") || strings.Contains(string(encoded), "operatorId") || strings.Contains(string(encoded), "520004") || strings.Contains(string(encoded), "520003") {
+				if err != nil || strings.Contains(string(encoded), "editToken") || strings.Contains(string(encoded), "assignedTo") || strings.Contains(string(encoded), "operatorId") || strings.Contains(string(encoded), "520004") || strings.Contains(string(encoded), "520003") {
 					t.Fatalf("customer support response leaked staff identity: %s err=%v", encoded, err)
 				}
 			}
@@ -375,14 +386,18 @@ func TestSupportLifecycle(t *testing.T) {
 				t.Fatalf("customer projection removed platform staff audit metadata: %+v %+v err=%v", platformPage, detail, err)
 			}
 			resolved := Resolved
-			if err = svc.Update(operator, ticket, UpdateInput{Status: &resolved}); err == nil {
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: detail.EditToken, Status: &resolved}); err == nil {
 				t.Fatal("resolved without resolution accepted")
 			}
-			if err = svc.Update(operator, ticket, UpdateInput{Status: &resolved, Resolution: pointer("已说明材料区别")}); err != nil {
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: detail.EditToken, Status: &resolved, Resolution: pointer("已说明材料区别")}); err != nil {
 				t.Fatal(err)
 			}
 			closed := Closed
-			if err = svc.Update(operator, ticket, UpdateInput{Status: &closed}); err != nil {
+			detail, err = svc.PlatformTicket(operator, ticket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: detail.EditToken, Status: &closed}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err = svc.PlatformSend(operator, ticket, MessageInput{Content: "新的消息", ClientMessageKey: "after-close"}); err == nil {
@@ -391,7 +406,11 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err = svc.CustomerSend(customer, ticket, MessageInput{Content: "补充问题", ClientMessageKey: "same-key"}); err != nil {
 				t.Fatal("valid historical message retry rejected after closure", err)
 			}
-			if err = svc.Update(operator, ticket, UpdateInput{Status: &processing}); err == nil {
+			detail, err = svc.PlatformTicket(operator, ticket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = svc.Update(operator, ticket, UpdateInput{EditToken: detail.EditToken, Status: &processing}); !bizerr.Is(err, domain.CodeConflict) {
 				t.Fatal("closed ticket reopened")
 			}
 			list, err := svc.CustomerTickets(customer, Query{Page: 1, PageSize: 1})

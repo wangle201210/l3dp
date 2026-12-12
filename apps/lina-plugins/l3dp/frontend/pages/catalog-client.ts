@@ -25,7 +25,6 @@ export interface ShopInput {
   contactName: string;
   contactPhone: string;
   address: string;
-  qrcodeFileId: string;
   commissionRateBps: number;
   payee: Payee;
   status: RecordStatus;
@@ -33,6 +32,7 @@ export interface ShopInput {
 }
 export interface Shop extends ShopInput {
   id: number;
+  qrcodeFileId: string;
   createdAt: number;
   updatedAt: number;
 }

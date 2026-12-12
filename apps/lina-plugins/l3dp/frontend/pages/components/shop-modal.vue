@@ -168,7 +168,6 @@ async function save() {
       address: values.address ?? "",
       commissionRateBps: values.commissionRateBps,
       status: values.status,
-      qrcodeFileId: current.value?.qrcodeFileId ?? "",
       payee: {
         name: values.payeeName ?? "",
         account: values.payeeAccount ?? "",

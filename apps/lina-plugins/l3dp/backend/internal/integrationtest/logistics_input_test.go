@@ -4,6 +4,7 @@ package integrationtest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,37 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 )
+
+// TestSFParcelBeforePersistence checks invalid input cannot reserve an order or block a corrected request.
+func TestSFParcelBeforePersistence(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order := sfPendingShipmentOrder(t, f, "invalid-parcel")
+		in := logistics.Request{Product: "2", PickupStart: time.Now().Add(time.Hour).UnixMilli()}
+		for _, invalid := range []string{
+			`{"weightKg":"0.125","parcelQty":1,"cargoName":"` + strings.Repeat("件", 43) + `"}`,
+			`{"weightKg":"1","parcelQty":1,"cargoName":" "}`,
+			`{"weightKg":"0.0012","parcelQty":1,"cargoName":"件"}`,
+			`{"weightKg":"01.2","parcelQty":1,"cargoName":"件"}`,
+			`{"weightKg":"0","parcelQty":1,"cargoName":"件"}`,
+			`{"weightKg":"1","parcelQty":2,"cargoName":"件"}`,
+			`{}`, `null`, `[]`, `{`,
+		} {
+			in.Package = json.RawMessage(invalid)
+			_, err := f.logistics.Create(f.ctx, order.ID, in)
+			requireCode(t, err, domain.CodeInvalid)
+			assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{OrderId: order.ID}), 0)
+			if len(f.remote.shipments) != 0 {
+				t.Fatal("invalid parcel reached the carrier")
+			}
+		}
+		in.Package = json.RawMessage(`{"weightKg":"0.001","parcelQty":1,"cargoName":"` + strings.Repeat("件", 42) + `AB"}`)
+		created, err := f.logistics.Create(f.ctx, order.ID, in)
+		requireNoError(t, err)
+		if created.Status != string(domain.Ordered) || len(f.remote.shipments) != 1 || string(f.remote.shipments[0].Package) != string(in.Package) {
+			t.Fatal("the corrected 128-byte parcel did not reach the carrier intact")
+		}
+	})
+}
 
 // TestPickupStartRequiredBeforePersistence covers typed API validation and direct service calls on a real shippable order.
 func TestPickupStartRequiredBeforePersistence(t *testing.T) {

@@ -360,7 +360,7 @@ onUnmounted(() => {
             v-else-if="top === 'quote' && shopBindingPending()"
             status="warning"
             title="门店归属待确认"
-            sub-title="本次扫码尚未完成门店绑定，请重新确认后继续打印。"
+            sub-title="暂未确认账号或门店信息，请重新确认后继续打印。"
           >
             <template #extra>
               <Button type="primary" :loading="busy" @click="retryShopBinding">

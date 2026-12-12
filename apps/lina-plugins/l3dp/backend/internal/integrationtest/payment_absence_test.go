@@ -20,7 +20,7 @@ import (
 
 // absentCreateRemote models a create timeout before any provider acknowledgement, followed by scoped lookup absence.
 type absentCreateRemote struct {
-	integration.Service
+	readyGateway
 	creates  int
 	closes   int
 	queries  int

@@ -145,6 +145,10 @@ func settleCompletedOrder(t *testing.T, f *transactionFixture, orderID int64) {
 func TestQuoteAndIdempotencyGuards(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		input := f.selection("confirmed-quote")
+		for i, id := range f.models {
+			_, err := dao.Model.Ctx(f.ctx).Where(do.Model{Id: id}).Data(do.Model{SourceFilename: []string{"左侧板.stl", "右侧板.stl"}[i]}).Update()
+			requireNoError(t, err)
+		}
 		f.quotes.prices[f.models[0]] = 1100
 		f.quotes.prices[f.models[1]] = 300
 		_, err := f.orders.Place(f.ctx, input)
@@ -176,6 +180,14 @@ func TestQuoteAndIdempotencyGuards(t *testing.T) {
 		requireNoError(t, err)
 		if len(detail.Items) != 2 || detail.Items[0].UnitAmountFen != 1000 || !json.Valid(detail.Items[0].Material) || !json.Valid(detail.Items[0].PrintSpec) {
 			t.Fatalf("commercial snapshots not preserved: %+v", detail.Items)
+		}
+		if detail.Items[0].ModelFilename != "左侧板.stl" || detail.Items[1].ModelFilename != "右侧板.stl" {
+			t.Fatal("same-material lines lost the original filenames")
+		}
+		merchant, err := f.orders.Get(f.ctx, order.ID, ordering.Merchant)
+		requireNoError(t, err)
+		if merchant.Items[0].ModelFilename != "" || merchant.Items[1].ModelFilename != "" {
+			t.Fatal("customer filename exposed to merchant")
 		}
 	})
 }

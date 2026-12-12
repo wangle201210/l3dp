@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"lina-core/pkg/plugin/capability/cachecap"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"net/http"
@@ -52,6 +53,11 @@ type RefundResult = protocol.RefundResult
 // ShipmentRequest defines platform-owned contacts and actual parcel declaration.
 type ShipmentRequest = protocol.ShipmentRequest
 
+// ValidateSFParcel checks the same package constraints used by the SF wire encoder before reservation.
+func ValidateSFParcel(data json.RawMessage) error {
+	return protocol.ValidateSFParcel(data)
+}
+
 // ShipmentResult defines confirmed provider shipment facts.
 type ShipmentResult = protocol.ShipmentResult
 
@@ -72,6 +78,8 @@ const (
 type Service interface {
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
+	// PreparePayment validates local payment configuration and obtains the shared app token without creating any gateway order.
+	PreparePayment(context.Context) error
 	// CreatePayment signs an ordinary-merchant WX_NATIVE or ALI_WAP transaction and verifies the response before returning invocation data.
 	CreatePayment(context.Context, PaymentRequest) (PaymentCreated, error)
 	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state; NotFound is reserved for the canonical scoped provider absence response.

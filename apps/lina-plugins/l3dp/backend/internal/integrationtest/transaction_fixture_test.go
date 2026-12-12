@@ -79,9 +79,14 @@ func (q *transactionQuotes) Quote(_ context.Context, input []modeling.QuoteItemI
 	return result, nil
 }
 
+// readyGateway supplies a configured, already authenticated app to payment-only test doubles.
+type readyGateway struct{ integration.Service }
+
+func (readyGateway) PreparePayment(context.Context) error { return nil }
+
 // transactionRemote replaces already-authenticated provider results, never the local persistence or lifecycle.
 type transactionRemote struct {
-	integration.Service
+	readyGateway
 	payments  []integration.PaymentRequest
 	shipments []integration.ShipmentRequest
 }
@@ -98,21 +103,23 @@ func (r *transactionRemote) CreateShipment(_ context.Context, input integration.
 
 // transactionFixture retains only current-test identities and shared service instances.
 type transactionFixture struct {
-	ctx            context.Context
-	code           string
-	actor          transactionAccess
-	other          transactionAccess
-	quotes         *transactionQuotes
-	remote         *transactionRemote
-	orders         ordering.Service
-	payments       payservice.Service
-	logistics      logistics.Service
-	finance        finance.Service
-	addressID      int64
-	otherAddressID int64
-	factoryID      int64
-	models         []int64
-	materials      []int64
+	ctx                context.Context
+	code               string
+	actor              transactionAccess
+	other              transactionAccess
+	quotes             *transactionQuotes
+	remote             *transactionRemote
+	orders             ordering.Service
+	payments           payservice.Service
+	logistics          logistics.Service
+	finance            finance.Service
+	addressID          int64
+	otherAddressID     int64
+	addressDigest      string
+	otherAddressDigest string
+	factoryID          int64
+	models             []int64
+	materials          []int64
 }
 
 // withTransaction isolates configuration and guarantees rollback even when a nested test uses t.Fatal/Goexit.
@@ -168,6 +175,8 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 	f.other.user = strconv.FormatInt(1000000001+userAnchor, 10)
 	f.other.customer, err = dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: f.other.user}).InsertAndGetId()
 	requireNoError(t, err)
+	f.addressDigest = domain.AddressDigest("owner", "13800000001", "广东省", "深圳市", "南山区", "客户地址1号")
+	f.otherAddressDigest = domain.AddressDigest("other", "13800000002", "广东省", "深圳市", "福田区", "其他客户地址")
 	f.addressID, err = dao.Address.Ctx(ctx).Data(do.Address{CustomerId: f.actor.customer, ReceiverName: "owner", ReceiverPhone: "13800000001", Province: "广东省", City: "深圳市", District: "南山区", Address: "客户地址1号"}).InsertAndGetId()
 	requireNoError(t, err)
 	f.otherAddressID, err = dao.Address.Ctx(ctx).Data(do.Address{CustomerId: f.other.customer, ReceiverName: "other", ReceiverPhone: "13800000002", Province: "广东省", City: "深圳市", District: "福田区", Address: "其他客户地址"}).InsertAndGetId()
@@ -198,7 +207,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 
 // selection is a customer-confirmed two-line quotation; the fee is deployment-owned and excluded from commission.
 func (f *transactionFixture) selection(key string) ordering.PlaceInput {
-	return ordering.PlaceInput{QuoteDigest: strings.Repeat("a", 64), Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, UnitAmountFen: 1000, GoodsAmountFen: 2000}, {ModelID: f.models[1], MaterialID: f.materials[1], Quantity: 1, UnitAmountFen: 500, GoodsAmountFen: 500}}, AddressID: f.addressID, GoodsAmountFen: 2500, ShippingAmountFen: 200, TotalAmountFen: 2700, IdempotencyKey: key, Remark: "original customer terms"}
+	return ordering.PlaceInput{QuoteDigest: strings.Repeat("a", 64), Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, UnitAmountFen: 1000, GoodsAmountFen: 2000}, {ModelID: f.models[1], MaterialID: f.materials[1], Quantity: 1, UnitAmountFen: 500, GoodsAmountFen: 500}}, AddressID: f.addressID, AddressDigest: f.addressDigest, GoodsAmountFen: 2500, ShippingAmountFen: 200, TotalAmountFen: 2700, IdempotencyKey: key, Remark: "original customer terms"}
 }
 
 // order reads through the real customer contract after each transition instead of trusting earlier projections.

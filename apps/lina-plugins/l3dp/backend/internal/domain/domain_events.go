@@ -26,6 +26,9 @@ const (
 	EventCompleted        EventType = "completed"
 )
 
+// ExternalRefundEventPrefix identifies only platform-side refund observations in the order timeline.
+const ExternalRefundEventPrefix = "external-refund:"
+
 // ActorType separates a customer's identity from an operator or verified system action.
 type ActorType string
 

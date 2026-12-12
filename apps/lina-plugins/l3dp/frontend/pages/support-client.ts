@@ -56,6 +56,7 @@ export const listTickets = (params: TicketQuery) =>
 export const getTicket = (id: number) =>
   requestClient.get<{
     ticket: Ticket;
+    editToken: string;
     messages: ServiceMessage[];
     nextBeforeId: number;
   }>(printingApi(`platform/tickets/${id}`));
@@ -66,7 +67,12 @@ export const olderMessages = (id: number, beforeId: number) =>
   );
 export const updateTicket = (
   id: number,
-  data: { status?: string; assignedTo?: string; resolution?: string },
+  data: {
+    editToken: string;
+    status?: string;
+    assignedTo?: string;
+    resolution?: string;
+  },
 ) => requestClient.put(printingApi(`platform/tickets/${id}`), data);
 export const sendMessage = (
   id: number,

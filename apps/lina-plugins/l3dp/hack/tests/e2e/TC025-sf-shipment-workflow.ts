@@ -39,7 +39,7 @@ interface ShipmentInput {
 // UI protocol projection only: the browser never forwards shipment reads or actions to SF.
 // Real provider signing, acceptance and cancellation have separate protocol/sandbox evidence.
 test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运商）", () => {
-  test("TC-25a~e: 表单拒绝非法输入、固定预约请求、同号核对与确认取消后才可重约", async ({
+  test("TC-25a~f: 包裹校验、固定预约请求、同号核对、确认取消与不可收派后重约", async ({
     adminPage,
   }) => {
     test.setTimeout(120000);
@@ -73,6 +73,8 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       queryCount = 0,
       bodyCompleted = false;
     const shipmentId = 9_000_000 + (fixture.stamp % 1_000_000);
+    const refusal =
+      "顺丰确认不可收派，本次预约已结束。请核对收寄地址和顺丰产品后重新预约。";
     const routeMatch = (url: URL) =>
       url.pathname.startsWith(clientPath("platform/")) &&
       (/\/orders\/\d+\/shipment(?:\/|$)/.test(url.pathname) ||
@@ -94,6 +96,21 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       });
       if (pathname === orderPath && request.method() === "POST" && state) {
         submitted.push(request.postDataJSON());
+        if (cancellationConfirmed) {
+          state = {
+            shipment: {
+              ...state.shipment,
+              id: shipmentId + 1,
+              requestNo: `UI_REFUSED_${fixture.stamp}`,
+              trackingNo: "",
+              status: "cancelled",
+              lastError: refusal,
+            },
+            events: [],
+          };
+          await route.fulfill({ json: { code: 0, data: state.shipment } });
+          return;
+        }
         state = {
           shipment: {
             ...state.shipment,
@@ -252,8 +269,13 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
         ui.form.getByText("顺丰特快", { exact: true }),
       ).toBeVisible();
       await ui.field("包裹重量（kg）", "0.125");
-      await ui.field("托寄物名称", "  3D打印模型  ");
       await ui.pickup(pickupText);
+      await ui.field("托寄物名称", "件".repeat(43));
+      await ui.submit();
+      await expect(ui.form).toContainText("托寄物名称不能超过128字节");
+      expect(submitted).toHaveLength(0);
+      await capture("invalid-cargo-bytes", true);
+      await ui.field("托寄物名称", "  3D打印模型  ");
       await capture("valid-appointment", true);
       const created = adminPage.waitForResponse(
         (response) =>
@@ -372,6 +394,25 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
         ),
       ).toBe("pending_shipment");
       await capture("cancelled-rebook-enabled");
+      await ui.openAppointment();
+      await ui.product("顺丰标快");
+      await ui.field("包裹重量（kg）", "0.25");
+      await ui.field("托寄物名称", "件".repeat(42) + "AB");
+      await ui.pickup(pickupText);
+      await ui.submit();
+      await expect(ui.form).toHaveCount(0);
+      await expect(ui.section).toContainText(refusal);
+      await expect(ui.section).not.toContainText("等待顺丰返回运单号");
+      await expect(
+        ui.section.getByRole("button", { name: "预约取件", exact: true }),
+      ).toBeVisible();
+      await expect(
+        ui.section.getByRole("button", { name: "核对受理 / 重试" }),
+      ).toHaveCount(0);
+      expect(submitted).toHaveLength(2);
+      expect(submitted[1]?.package.cargoName).toBe("件".repeat(42) + "AB");
+      expect(unexpected).toEqual([]);
+      await capture("unserviceable-rebook-enabled");
       bodyCompleted = true;
     } finally {
       // Keep interception installed through cleanup so a late UI request can never reach SF.

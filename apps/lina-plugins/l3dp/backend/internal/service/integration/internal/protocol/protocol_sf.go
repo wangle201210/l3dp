@@ -196,6 +196,12 @@ func sfAddress(data json.RawMessage, contactType int) (sfContact, error) {
 	return out, nil
 }
 
+// ValidateSFParcel checks the immutable declaration before an order can be reserved for dispatch.
+func ValidateSFParcel(data json.RawMessage) error {
+	_, err := sfParcel(data)
+	return err
+}
+
 // sfParcel validates the actual declared gross weight to the official three-decimal kilogram precision.
 func sfParcel(data json.RawMessage) (sfPackage, error) {
 	var parcel sfPackage
@@ -206,7 +212,8 @@ func sfParcel(data json.RawMessage) (sfPackage, error) {
 		return sfPackage{}, err
 	}
 	_, decimals, _ := strings.Cut(parcel.WeightKg, ".")
-	if len(decimals) > 3 || parcel.ParcelQty != 1 || parcel.CargoName == "" || len(parcel.CargoName) > 128 {
+	// Weight is serialized as json.Number. Leading zeroes and incomplete decimals would fail after reservation.
+	if !json.Valid([]byte(parcel.WeightKg)) || len(decimals) > 3 || parcel.ParcelQty != 1 || strings.TrimSpace(parcel.CargoName) == "" || len(parcel.CargoName) > 128 {
 		// The current local shipment model persists one actual waybill, so multi-parcel orders must not lose child waybills.
 		return sfPackage{}, domain.Invalid()
 	}
@@ -281,10 +288,18 @@ func sfShipment(data []byte, expectedNumber string) (ShipmentResult, error) {
 	if json.Unmarshal(data, &order) != nil || order.Number != expectedNumber {
 		return ShipmentResult{}, domain.Conflict()
 	}
-	if sfScalar(order.FilterResult) == "3" {
-		return ShipmentResult{}, domain.Unavailable(gerror.New("SF cannot collect or deliver this order"))
-	}
 	out := ShipmentResult{Number: order.Number, CarrierOrderNo: order.Number, State: string(domain.Waiting)}
+	if sfScalar(order.FilterResult) == "3" {
+		out.Unserviceable = true
+		// A contradictory waybill prevents automatic release. Never treat it as acceptance.
+		for _, waybill := range order.Waybills {
+			if waybill.Number != "" {
+				out.TrackingNo = waybill.Number
+				break
+			}
+		}
+		return out, nil
+	}
 	for _, waybill := range order.Waybills {
 		if sfScalar(waybill.Type) == "1" && waybill.Number != "" {
 			out.TrackingNo = waybill.Number
@@ -315,7 +330,7 @@ func (s *Client) QueryShipment(ctx context.Context, number string) (ShipmentResu
 		return ShipmentResult{}, err
 	}
 	out, err := sfShipment(data, number)
-	if err != nil || out.TrackingNo == "" {
+	if err != nil || out.Unserviceable || out.TrackingNo == "" {
 		return out, err
 	}
 	routes := struct {

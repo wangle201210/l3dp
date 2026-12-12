@@ -31,7 +31,9 @@ const [Form, formApi] = useVbenForm({
       component: "Input",
       rules: z
         .string()
+        .max(40, "重量不能超过40个字符")
         .regex(/^\d+(?:\.\d{1,3})?$/, "请输入最多3位小数的重量")
+        .refine((value) => !/^0\d/.test(value), "请去掉重量开头多余的0")
         .refine((value) => /[1-9]/.test(value), "重量必须大于0"),
       help: "填写包装后的实际总重；首期每次寄件为1个包裹。",
     },
@@ -39,8 +41,14 @@ const [Form, formApi] = useVbenForm({
       fieldName: "cargoName",
       label: "托寄物名称",
       component: "Input",
-      rules: "required",
-      componentProps: { maxlength: 64 },
+      rules: z
+        .string()
+        .trim()
+        .min(1, "请输入托寄物名称")
+        .refine(
+          (value) => new TextEncoder().encode(value).length <= 128,
+          "托寄物名称不能超过128字节（约42个汉字）",
+        ),
     },
     {
       fieldName: "pickupStart",
@@ -80,7 +88,7 @@ const [Modal, modalApi] = useVbenModal({
     }>();
     modalApi.lock(true);
     try {
-      await createShipment(orderId.value, {
+      const shipment = await createShipment(orderId.value, {
         product: values.product,
         package: {
           weightKg: values.weightKg,
@@ -90,7 +98,13 @@ const [Modal, modalApi] = useVbenModal({
         pickupStart: Number(values.pickupStart),
         pickupEnd: 0,
       });
-      message.success("寄件预约已提交，请核对顺丰受理状态");
+      if (shipment.lastError) {
+        message.warning(shipment.lastError);
+      } else if (shipment.status === "cancelled") {
+        message.warning("原预约已结束，请重新预约。");
+      } else {
+        message.success("寄件预约已提交，请核对顺丰受理状态");
+      }
       emit("saved");
       modalApi.close();
     } finally {

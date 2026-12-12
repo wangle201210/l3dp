@@ -168,7 +168,14 @@ test.describe("TC-1 l3dp 商户资料闭环", () => {
       const editDialog = await ui.editShop(createdID);
       await expect(editDialog.getByLabel("商户编码")).toBeDisabled();
       await ui.fill({ 商户名称: renamed });
+      const saved = adminPage.waitForRequest(
+        (request) =>
+          request.method() === "PUT" &&
+          new URL(request.url()).pathname ===
+            pluginApiPath("l3dp", `platform/shops/${createdID}`),
+      );
       await ui.confirm();
+      expect((await saved).postDataJSON()).not.toHaveProperty("qrcodeFileId");
       await expect(editDialog).toBeHidden();
       await expect(
         panel.getByText(renamed, { exact: true }).first(),

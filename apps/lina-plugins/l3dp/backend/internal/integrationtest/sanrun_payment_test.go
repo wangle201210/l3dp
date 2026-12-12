@@ -6,6 +6,7 @@ package integrationtest
 import (
 	"context"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 
 // gatewayRemote preserves original gateway numbers and controls each verified operation outcome independently.
 type gatewayRemote struct {
-	integration.Service
+	readyGateway
 	state          domain.Status
 	payments       map[string]integration.PaymentResult
 	creates        []integration.PaymentRequest
@@ -453,9 +454,44 @@ func TestGatewayRefundCorrelationAndAssistedWarning(t *testing.T) {
 		}
 		var stored *entity.Payment
 		requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Scan(&stored))
-		if stored.LastError == "" {
-			t.Fatal("external assisted refund has no operator warning")
+		if stored.LastError != "" {
+			t.Fatal("external assisted refund overwrote the original payment diagnostics")
 		}
+		other := assisted
+		other.Number, other.RefundID, other.AmountFen = "external-2", "admin-refund-2", 105
+		processing := other
+		processing.State, processing.RefundedAt = string(domain.Processing), time.Time{}
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, processing))
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, other))
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, processing))
+		other.AmountFen++
+		requireCode(t, f.payments.ApplyRefund(f.ctx, other), domain.CodeConflict)
+		assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventType: domain.EventRefundAttention}), 3)
+		for _, view := range []ordering.View{ordering.Customer, ordering.Merchant, ordering.Platform} {
+			detail, err := f.orders.Get(f.ctx, o.ID, view)
+			requireNoError(t, err)
+			var notes []string
+			for _, event := range detail.Events {
+				if event.Type == string(domain.EventRefundAttention) {
+					notes = append(notes, event.Note)
+				}
+			}
+			if view != ordering.Platform {
+				if len(notes) != 0 {
+					t.Fatalf("%s could see external refund observations", view)
+				}
+				continue
+			}
+			if len(notes) != 3 || !strings.Contains(notes[0], "external-2") || !strings.Contains(notes[0], "¥1.05") ||
+				!strings.Contains(notes[0], "成功") || !strings.Contains(notes[1], "处理中") ||
+				!strings.Contains(notes[2], assisted.PaymentID) || !strings.Contains(notes[2], assisted.Number) ||
+				!strings.Contains(notes[2], assisted.RefundID) || !strings.Contains(notes[2], "成功") || !strings.Contains(notes[2], "¥1.00") {
+				t.Fatalf("missing or conflicting platform reconciliation records: %v", notes)
+			}
+		}
+		assisted.PaymentNumber = "wrong-payment"
+		requireCode(t, f.payments.ApplyRefund(f.ctx, assisted), domain.CodeNotFound)
+		assisted.PaymentNumber = ""
 		assisted.PaymentID = "unknown-gateway-payment"
 		requireCode(t, f.payments.ApplyRefund(f.ctx, assisted), domain.CodeNotFound)
 		requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "full before review"))

@@ -107,13 +107,28 @@ func (s *Client) paymentProjection(row sanrunOrder, pending bool) (PaymentResult
 	return result, nil
 }
 
+// paymentConfigured also guards direct recovery calls that bypass customer initiation.
+func (s *Client) paymentConfigured() bool {
+	c := s.config.Sanrun
+	return s.sanrunConfigured() && safeEndpoint(c.PaymentNotifyURL) && (c.ReturnURL == "" || safeEndpoint(c.ReturnURL))
+}
+
+// PreparePayment checks the deployment and app token before reservation. No order is submitted here.
+func (s *Client) PreparePayment(ctx context.Context) error {
+	if !s.paymentConfigured() {
+		return domain.Unavailable(nil)
+	}
+	_, err := s.sanrunToken(ctx, "")
+	return err
+}
+
 // CreatePayment accepts only the two agreed browser channels and signs the single serialized request body.
 func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentCreated, error) {
 	if !cleanNumber(in.Number, 64) || in.AmountFen <= 0 || in.Description == "" || len(in.Description) > 512 || (in.ClientIP != "" && net.ParseIP(in.ClientIP) == nil) {
 		return PaymentCreated{}, domain.Invalid()
 	}
 	c := s.config.Sanrun
-	if c.PaymentNotifyURL == "" || !safeEndpoint(c.PaymentNotifyURL) || (c.ReturnURL != "" && !safeEndpoint(c.ReturnURL)) {
+	if !s.paymentConfigured() {
 		return PaymentCreated{}, domain.Unavailable(nil)
 	}
 	var way sanrunWay

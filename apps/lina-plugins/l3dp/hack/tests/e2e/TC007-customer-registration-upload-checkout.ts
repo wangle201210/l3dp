@@ -545,6 +545,12 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         }),
         "客户B本人地址",
       );
+      const addressBook = await success<{
+        items: Array<{ id: number; digest: string }>;
+      }>(
+        customerA.get(pluginApiPath("l3dp", "customer/addresses")),
+        "读取收货地址确认摘要",
+      );
       const orderInput = {
         quoteDigest: quotation.quoteDigest,
         items: quotation.items.map((item) => ({
@@ -555,6 +561,8 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
           goodsAmountFen: item.goodsAmountFen,
         })),
         addressId: address.id,
+        addressDigest: addressBook.items.find((item) => item.id === address.id)!
+          .digest,
         goodsAmountFen: quotation.goodsAmountFen,
         shippingAmountFen: quotation.shippingAmountFen,
         rushAmountFen: quotation.rushAmountFen,
@@ -569,6 +577,11 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
             addressId: addressB.id,
             idempotencyKey: `cross-owner-${stamp}`,
           },
+        }),
+      );
+      await denied(
+        customerA.post(pluginApiPath("l3dp", "customer/orders"), {
+          data: { ...orderInput, addressDigest: "0".repeat(64) },
         }),
       );
       const order = await success<{

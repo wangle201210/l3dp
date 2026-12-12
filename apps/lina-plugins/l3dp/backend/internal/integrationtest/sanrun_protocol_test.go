@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
 	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 )
 
@@ -89,6 +91,59 @@ func gatewayNotification(t *testing.T, fields map[string]string) []byte {
 	body, err := json.Marshal(fields)
 	requireNoError(t, err)
 	return body
+}
+
+// TestSanrunPreflightRejectsWithoutReservation exercises local configuration and app authentication
+// before any gateway order can exist. Existing attempts remain subject to provider verification.
+func TestSanrunPreflightRejectsWithoutReservation(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		var tokenCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/oauth/token" {
+				t.Errorf("unexpected order request %s", r.URL.Path)
+			}
+			tokenCalls.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		t.Cleanup(server.Close)
+		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+		live, err := f.orders.Place(f.ctx, f.selection("preflight-live"))
+		requireNoError(t, err)
+		existing, err := f.payments.Create(f.ctx, live.ID, input)
+		requireNoError(t, err)
+		for _, scenario := range []string{"credentials", "callback", "return", "token"} {
+			c := integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture", AppSecret: "fixture", AppID: "app", MerchantNo: "shop", SignSecret: "key", PaymentNotifyURL: server.URL}
+			switch scenario {
+			case "credentials":
+				c.AppKey = "   "
+			case "callback":
+				c.PaymentNotifyURL = ""
+			case "return":
+				c.ReturnURL = "http://invalid.example"
+			}
+			remote, err := integration.New(integration.Config{Sanrun: c}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
+			requireNoError(t, err)
+			svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+			requireNoError(t, err)
+			order, err := f.orders.Place(f.ctx, f.selection("preflight-"+scenario))
+			requireNoError(t, err)
+			_, err = svc.Create(f.ctx, order.ID, input)
+			requireCode(t, err, domain.CodeUnavailable)
+			assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: order.ID}), 0)
+			requireNoError(t, svc.Close(f.ctx, order.ID))
+			requireNoError(t, f.orders.CancelUnpaid(f.ctx, order.ID, ordering.Customer))
+			if scenario == "credentials" {
+				_, err = svc.Create(f.ctx, live.ID, input)
+				requireCode(t, err, domain.CodeUnavailable)
+				requireCode(t, svc.Close(f.ctx, live.ID), domain.CodeUnavailable)
+				assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: existing.ID, Status: domain.Waiting, PaymentNo: existing.Number}), 1)
+				requireCode(t, f.orders.CancelUnpaid(f.ctx, live.ID, ordering.Customer), domain.CodeConflict)
+			}
+		}
+		if tokenCalls.Load() != 1 {
+			t.Fatalf("local configuration should stop before token exchange, requests=%d", tokenCalls.Load())
+		}
+	})
 }
 
 // TestSanrunHTTPToPostgresLifecycle proves real wire signatures, cached tokens, verified callbacks, exact amounts and full refund persistence together.

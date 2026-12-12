@@ -250,6 +250,17 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       data = (await saved.json()).data;
       expect(data.ticket.status).toBe("resolved");
       expect(data.ticket.resolvedAt).toBeGreaterThan(0);
+      expect(data.editToken).toHaveLength(64);
+      const stale = await api.put(
+        pluginApiPath("l3dp", `platform/tickets/${ticketId}`),
+        {
+          data: {
+            editToken: (await resolved).request().postDataJSON().editToken,
+            resolution: "旧稿",
+          },
+        },
+      );
+      expect((await stale.json()).errorCode).toBe("L3DP_CONFLICT");
       await ui.state("已关闭");
       const closed = adminPage.waitForResponse(
         (r) =>
@@ -273,6 +284,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       );
       data = (await saved.json()).data;
       expect(data.ticket.status).toBe("closed");
+      expect(data.ticket.resolution).toBe("已完成材料说明，客户确认");
       expect(data.messages).toHaveLength(50);
       expect(
         Number(

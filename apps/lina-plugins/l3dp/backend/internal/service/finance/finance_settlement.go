@@ -131,9 +131,17 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 	return out, err
 }
 
+// settlementCandidates first narrows by the partial order indexes. A pre-marker settlement
+// item is still authoritative, even when an imported order lacks its reservation pointer.
+func settlementCandidates(ctx context.Context, cutoff time.Time) *gdb.Model {
+	reserved := dao.SettlementItem.Ctx(ctx).Fields("order_id").Where("order_id = " + dao.Order.Table() + ".id")
+	return dao.Order.Ctx(ctx).Where(do.Order{Status: domain.Completed}).WhereNull("settlement_id").
+		WhereNotNull("shop_id").WhereLT("completed_at", cutoff).WhereNotExists(reserved)
+}
+
 // unsettledOrders keeps the locked eligibility check and reservation batches on the same cutoff and unique-reservation predicate.
 func unsettledOrders(ctx context.Context, shopID int64, cutoff time.Time) *gdb.Model {
-	return dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereLT("completed_at", cutoff)
+	return settlementCandidates(ctx, cutoff).Where(do.Order{ShopId: shopID})
 }
 
 // GenerateClosedWeek recovers eligible merchants without this closed week's statement; existing statements remain immutable.
@@ -147,7 +155,7 @@ func (s *serviceImpl) GenerateClosedWeek(ctx context.Context) error {
 	for {
 		var shops []*entity.Shop
 		// The partial index contains only unreserved completed orders, independent of settled history size.
-		eligible := dao.Order.Ctx(ctx).Fields("shop_id").Where(do.Order{Status: domain.Completed}).WhereNull("settlement_id").WhereNotNull("shop_id").WhereLT("completed_at", end.UTC())
+		eligible := settlementCandidates(ctx, end.UTC()).Fields("shop_id")
 		existing := dao.Settlement.Ctx(ctx).Fields("shop_id").Where(do.Settlement{PeriodStart: periodStart, PeriodEnd: periodEnd})
 		if err := dao.Shop.Ctx(ctx).Unscoped().Fields("id").WhereGT("id", cursor).WhereIn("id", eligible).WhereNotIn("id", existing).OrderAsc("id").Limit(100).Scan(&shops); err != nil {
 			return domain.Database(err)

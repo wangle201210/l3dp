@@ -628,11 +628,12 @@ onMounted(async () => {
               >
                 <Flex vertical gap="small" class="order-item-copy">
                   <Typography.Text strong>
-                    {{ item.material.name || `模型 #${item.modelId}` }}
+                    {{ item.modelFilename || "模型" }} #{{ item.modelId }}
                     <small>× {{ item.quantity }}</small>
                   </Typography.Text>
                   <span class="muted small">
-                    {{ item.material.color }} {{ item.material.processCode }} ·
+                    {{ item.material.name }} {{ item.material.color }}
+                    {{ item.material.processCode }} ·
                     {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
                   </span>
                   <span v-if="item.postProcesses.length" class="muted small">

@@ -28,6 +28,10 @@ import {
 import { api, date, errorText, key, label, RequestError } from "../client";
 import type { Page, Ticket, TicketDetail } from "../types";
 import { statusColors } from "../../shared/status-colors";
+import {
+  catchUpMessages,
+  type MessageGap,
+} from "../../shared/conversation-pages";
 const screens = Grid.useBreakpoint();
 const tickets = ref<Ticket[]>([]),
   total = ref(0),
@@ -92,6 +96,7 @@ let dialogEpoch = 0;
 let disposed = false;
 let readController: AbortController | undefined;
 let pendingRead: Promise<void> | undefined;
+let missingPages: MessageGap[] = [];
 function current(id: number, epoch: number) {
   return !disposed && activeTicket.value === id && dialogEpoch === epoch;
 }
@@ -118,9 +123,22 @@ async function readConversation(id: number, epoch: number) {
     });
     if (!current(id, epoch)) return;
     const previous = selected.value;
+    const updates = await catchUpMessages(
+      previous?.messages || [],
+      result,
+      missingPages,
+      (before) =>
+        api<Pick<TicketDetail, "messages" | "nextBeforeId">>(
+          `customer/tickets/${id}/messages?beforeId=${before}&limit=50`,
+          { signal: controller.signal },
+        ),
+      () => current(id, epoch) && !controller.signal.aborted,
+    );
+    if (!current(id, epoch) || controller.signal.aborted) return;
+    missingPages = updates.gaps;
     selected.value = {
       ...result,
-      messages: mergeMessages(previous?.messages || [], result.messages),
+      messages: mergeMessages(previous?.messages || [], updates.messages),
       nextBeforeId: previous ? previous.nextBeforeId : result.nextBeforeId,
     };
     conversationError.value = "";
@@ -160,6 +178,7 @@ function schedulePolling(epoch: number) {
 function closeConversation() {
   dialogEpoch++;
   activeTicket.value = 0;
+  missingPages = [];
   selected.value = null;
   reading.value = false;
   loadingOlder.value = false;

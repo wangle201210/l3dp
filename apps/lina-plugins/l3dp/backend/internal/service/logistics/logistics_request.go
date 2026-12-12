@@ -30,7 +30,10 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 	if product, err := strconv.Atoi(in.Product); err != nil || product < 1 || product > 99999 {
 		return Shipment{}, domain.Invalid()
 	}
-	if !json.Valid(in.Package) || in.PickupStart <= 0 || in.PickupEnd < 0 || (in.PickupEnd > 0 && in.PickupEnd <= in.PickupStart) {
+	if err := integration.ValidateSFParcel(in.Package); err != nil {
+		return Shipment{}, err
+	}
+	if in.PickupStart <= 0 || in.PickupEnd < 0 || (in.PickupEnd > 0 && in.PickupEnd <= in.PickupStart) {
 		return Shipment{}, domain.Invalid()
 	}
 	var row *entity.Shipment
@@ -272,6 +275,15 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 	}
 	if result.Number != row.RequestNo {
 		return domain.Conflict()
+	}
+	if result.Unserviceable {
+		if err = applyObserved(ctx, row, result, false); err != nil {
+			return err
+		}
+		if row.Status != string(domain.Cancelled) {
+			return domain.Conflict()
+		}
+		return nil
 	}
 	if result.State == string(domain.Failed) {
 		if row.TrackingNo != "" || row.Status == string(domain.Ordered) {

@@ -21,6 +21,7 @@ import (
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
 
@@ -140,12 +141,20 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err != nil || mine.ID != s1 {
 				t.Fatalf("my shop %+v %v", mine, err)
 			}
+			// Simulate a completed QR publication while the original edit form remains open.
+			if _, err = dao.Shop.Ctx(ctx).Where(do.Shop{Id: s1}).Data(do.Shop{QrcodeFileId: "456"}).Update(); err != nil {
+				t.Fatal(err)
+			}
 			shop.Name = "修改后店名"
 			if _, err = svc.SaveShop(ctx, s1, shop); err != nil {
 				t.Fatal(err)
 			}
 			if _, err = svc.SaveShop(ctx, s1, shop); err == nil {
 				t.Fatal("stale shop version accepted")
+			}
+			mine, err = svc.MyShop(merchantCtx)
+			if err != nil || mine.QrcodeFileID != "456" || mine.Name != shop.Name {
+				t.Fatalf("edit lost concurrent QR publication: %+v %v", mine, err)
 			}
 			addr := AddressInput{ReceiverName: "测试收件人", ReceiverPhone: "13800000000", Province: "四川", City: "成都", Address: "测试地址", IsDefault: true}
 			invalid := addr
@@ -195,6 +204,12 @@ func TestCatalogLifecycle(t *testing.T) {
 			if _, err = svc.SaveMaterial(ctx, 0, material); err != nil {
 				t.Fatal(err)
 			}
+			if err = svc.DeleteShop(ctx, s1); !bizerr.Is(err, codeShopActiveMembers) {
+				t.Fatalf("deleted a shop with an active member: %v", err)
+			}
+			if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: "410002", Status: string(domain.Disabled)}); err != nil {
+				t.Fatal(err)
+			}
 			if err = svc.DeleteShop(ctx, s1); err != nil {
 				t.Fatal(err)
 			}
@@ -202,9 +217,34 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err != nil || bound.ShopID != s1 {
 				t.Fatalf("soft deletion released attribution %+v %v", bound, err)
 			}
-			mine, err = svc.MyShop(merchantCtx)
-			if err != nil || mine.ID != s1 {
+			if _, err = svc.MyShop(merchantCtx); !bizerr.Is(err, domain.CodeNotFound) {
+				t.Fatalf("revoked member still has access: %v", err)
+			}
+
+			// Existing deleted shops retain historical access until explicitly revoked.
+			legacyMember := MemberInput{HostUserID: "410005", Status: string(domain.Active)}
+			legacyCtx := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 410005, DataScope: 2, Permissions: []string{"l3dp:shop:view"}})
+			if err = svc.SetMember(ctx, s2, legacyMember); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = dao.Shop.Ctx(ctx).Where(do.Shop{Id: s2}).Delete(); err != nil {
+				t.Fatal(err)
+			}
+			mine, err = svc.MyShop(legacyCtx)
+			if err != nil || mine.ID != s2 {
 				t.Fatal("stopped shop historical access lost", err)
+			}
+			if err = svc.SetMember(ctx, s2, MemberInput{HostUserID: "410005", Status: string(domain.Disabled)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.MyShop(legacyCtx); !bizerr.Is(err, domain.CodeNotFound) {
+				t.Fatalf("revoked historical member still has access: %v", err)
+			}
+			if err = svc.SetMember(ctx, s2, legacyMember); !bizerr.Is(err, domain.CodeNotFound) {
+				t.Fatalf("reactivated deleted shop member: %v", err)
+			}
+			if err = svc.SetMember(ctx, s2, MemberInput{HostUserID: "410006", Status: string(domain.Disabled)}); !bizerr.Is(err, domain.CodeNotFound) {
+				t.Fatalf("created a new disabled mapping for a deleted shop: %v", err)
 			}
 		})
 		return rollback

@@ -55,7 +55,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		for _, id := range modelIDs {
 			lines = append(lines, ordering.ConfirmedItem{ModelID: id, MaterialID: f.materials[0], Quantity: 1, UnitAmountFen: 1000, GoodsAmountFen: 1000})
 		}
-		input := ordering.PlaceInput{Items: lines, AddressID: f.addressID, GoodsAmountFen: 6000, TotalAmountFen: 6000, IdempotencyKey: "source-quota-over"}
+		input := ordering.PlaceInput{Items: lines, AddressID: f.addressID, AddressDigest: f.addressDigest, GoodsAmountFen: 6000, TotalAmountFen: 6000, IdempotencyKey: "source-quota-over"}
 		_, err = orders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeInvalid)
 		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 0)
@@ -86,7 +86,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: modelIDs[0]}).Data(do.Model{SizeBytes: modeling.MaxUploadBytes}).Update()
 		requireNoError(t, err)
 		// A duplicated pair cannot bypass the line quantity limit. A distinct material may reuse the original.
-		repeated := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}, {ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}}, AddressID: f.addressID, GoodsAmountFen: 20000000, TotalAmountFen: 20000000, IdempotencyKey: "repeated-source"}
+		repeated := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}, {ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}}, AddressID: f.addressID, AddressDigest: f.addressDigest, GoodsAmountFen: 20000000, TotalAmountFen: 20000000, IdempotencyKey: "repeated-source"}
 		_, err = orders.Place(f.ctx, repeated)
 		requireCode(t, err, domain.CodeInvalid)
 		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 1)
@@ -104,6 +104,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments)
 		requireNoError(t, err)
 		repeated.AddressID = f.otherAddressID
+		repeated.AddressDigest = f.otherAddressDigest
 		repeated.IdempotencyKey = "foreign-source"
 		_, err = otherOrders.Place(f.ctx, repeated)
 		requireCode(t, err, domain.CodeNotFound)

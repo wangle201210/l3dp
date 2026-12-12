@@ -4,6 +4,9 @@ package support
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -219,11 +222,22 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 		return Detail{}, err
 	}
 	ticket.OrderNo = numbers[orderLink{orderID: row.OrderId, customerID: row.CustomerId}]
-	if !platform {
-		ticket.AssignedTo = ""
-		hideOperators(&page)
+	out := Detail{Ticket: ticket, MessagePage: page}
+	if platform {
+		out.EditToken = ticketEditToken(row)
+	} else {
+		out.Ticket.AssignedTo = ""
+		hideOperators(&out.MessagePage)
 	}
-	return Detail{Ticket: ticket, MessagePage: page}, nil
+	return out, nil
+}
+
+// ticketEditToken includes every editable field even when writes share a timestamp.
+// Messages are append-only and do not invalidate a workflow draft.
+func ticketEditToken(row *entity.ServiceTicket) string {
+	data := fmt.Sprintf("%d:%q:%q:%q:%d", row.Id, row.Status, row.AssignedTo, row.Resolution, row.UpdatedAt.UnixNano())
+	hash := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(hash[:])
 }
 
 // Update applies workflow and visible-user assignment changes without touching any financial record.
@@ -233,6 +247,9 @@ func (s *serviceImpl) Update(ctx context.Context, id int64, in UpdateInput) erro
 	}
 	if _, err := s.access.Operator(ctx, WritePermission); err != nil {
 		return err
+	}
+	if len(in.EditToken) != sha256.Size*2 {
+		return domain.Invalid()
 	}
 	if in.Status != nil && !validStatus(*in.Status) {
 		return domain.Invalid()
@@ -252,6 +269,9 @@ func (s *serviceImpl) Update(ctx context.Context, id int64, in UpdateInput) erro
 		row, err := s.ticket(ctx, id, true, true, true)
 		if err != nil {
 			return err
+		}
+		if in.EditToken != ticketEditToken(row) {
+			return domain.Conflict()
 		}
 		status := TicketStatus(row.Status)
 		if in.Status != nil {

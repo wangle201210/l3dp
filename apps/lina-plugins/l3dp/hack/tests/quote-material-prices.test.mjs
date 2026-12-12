@@ -66,6 +66,7 @@ const shipping = compile(
   { TextEncoder },
 );
 const recipient = {
+  digest: "d".repeat(64),
   receiverName: "王女士",
   receiverPhone: "13800000000",
   province: "广东省",
@@ -133,6 +134,7 @@ function fixture(respond) {
     "submitting",
     "uncertain",
     "addressId",
+    "addressOpen",
     "remark",
     "place",
     "bytes",
@@ -158,6 +160,7 @@ function fixture(respond) {
       "../../shared/shipping-address": shipping,
       "ant-design-vue": { message: { success() {}, error() {} } },
       "../client": {
+        ShopBindingError: class extends Error {},
         account: { revision: 1 },
         key: () => "checkout-key",
         label: (_type, code) => code,
@@ -702,6 +705,7 @@ test("multiple materials create one order; step return preserves all choices, ad
     ],
   );
   assert.equal(orders[0].body.addressId, 9);
+  assert.equal(orders[0].body.addressDigest, recipient.digest);
   assert.equal(orders[0].body.quoteDigest, f.quotation.value.quoteDigest);
   assert.equal(orders[0].body.items[0].postProcessCodes[0], "polish");
   assert.equal(orders[0].body.shippingAmountFen, 800);
@@ -774,6 +778,38 @@ test("stale recipients are blocked before checkout and equal-price conflicts per
   assert.equal(f.uncertain.value, false);
   f.backToStep(1);
   assert.equal(f.step.value, 1);
+});
+
+test("a changed address reopens the book without discarding the quote or resending old details", async () => {
+  const f = fixture(async (call) => {
+    if (call.url === "customer/addresses")
+      return { items: [{ ...recipient, id: 11 }] };
+    if (call.url === "customer/orders")
+      throw Object.assign(new Error("收货信息已变更"), {
+        status: 200,
+        errorCode: "L3DP_ADDRESS_CHANGED",
+      });
+    return quotation(
+      call.inputs.map((item) =>
+        row(item.modelId, item.materialId, item.quantity, 100),
+      ),
+    );
+  });
+  f.setup();
+  f.remark.value = "保留备注";
+  await f.next();
+  const quote = f.quotation.value;
+  await f.place();
+  assert.equal(f.addressOpen.value, true);
+  assert.equal(f.addressId.value, undefined);
+  assert.equal(f.uncertain.value, false);
+  assert.equal(f.quotation.value, quote);
+  assert.equal(f.remark.value, "保留备注");
+  await f.place();
+  assert.equal(
+    f.calls.filter((call) => call.url === "customer/orders").length,
+    1,
+  );
 });
 
 test("invalid quantities and more than 100 print items cannot reach final quotation", async () => {

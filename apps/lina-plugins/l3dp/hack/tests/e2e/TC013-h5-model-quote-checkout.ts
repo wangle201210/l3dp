@@ -166,7 +166,31 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           body: "{",
         });
       });
-      await ui.checkout(address.id);
+      // The quote tab is already open when another page scans and cannot reach the shop API.
+      const shop = await fixture.shop("Cross");
+      const scanPage = await page.context().newPage();
+      const scanner = new L3dpClientPage(scanPage);
+      const binding = `**${clientPath("customer/shop")}`;
+      try {
+        await scanPage.route(binding, (route) => route.abort("failed"));
+        await scanner.goto("home", shop.code);
+        await ui.checkout(address.id);
+        await expect(ui.item("checkout-error")).toContainText(
+          "尚未确认门店归属",
+        );
+        expect(submittedBodies).toHaveLength(0);
+        await expect(ui.item("quote-back")).toBeEnabled();
+        await ui.capture(fixture.image("checkout-pending-shop"));
+        await scanPage.unroute(binding);
+        await scanner.goto();
+        const bound = await clientSuccess<{ shopId: number }>(
+          actor.api.get(clientPath("customer/registration")),
+        );
+        expect(bound.shopId).toBe(shop.id);
+      } finally {
+        await scanPage.close();
+      }
+      await ui.item("order-submit").click();
       await expect(ui.item("checkout-error")).toContainText(/响应.*完整/);
       await expect(
         page.locator(".ant-message-notice").filter({ hasText: /响应.*完整/ }),
@@ -203,6 +227,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       expect(order.status).toBe("pending_payment");
       expect(order.totalAmountFen).toBe(quote.totalAmountFen);
       await expect(ui.item("detail-status")).toHaveText("待支付");
+      await expect(ui.item("page-orders")).toContainText(
+        `h5-cube-${fixture.stamp}.stl`,
+      );
       await expect(ui.item("detail-total")).toHaveText(
         `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
       );

@@ -27,7 +27,12 @@ const sanrunTokenNamespace = "sanrun-token"
 // sanrunConfigured requires both gateway authentication layers and the configured business owner.
 func (s *Client) sanrunConfigured() bool {
 	c := s.config.Sanrun
-	return c.AppKey != "" && c.AppSecret != "" && c.AppID != "" && c.MerchantNo != "" && c.SignSecret != ""
+	for _, value := range []string{c.AppKey, c.AppSecret, c.AppID, c.MerchantNo, c.SignSecret} {
+		if value == "" || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\r\n\t\x00") {
+			return false
+		}
+	}
+	return true
 }
 
 // sanrunMAC signs original bytes and returns the provider's lowercase hexadecimal HMAC.

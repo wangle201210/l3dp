@@ -11,6 +11,7 @@ const printingErrors = {
       not: { found: "打印业务记录不存在或无权访问" },
       conflict: "记录已更新或当前状态不允许此操作，请刷新后重试",
       database: "数据操作未完成，请稍后重试",
+      shop: { active: { members: "请先停用该商户的全部成员，再删除商户" } },
       unavailable: "服务未配置或暂时不可用，请联系平台",
       registration: { required: "请先确认开通打印服务" },
       model: { too: { small: "模型重量低于计价精度，请检查文件单位及尺寸" } },

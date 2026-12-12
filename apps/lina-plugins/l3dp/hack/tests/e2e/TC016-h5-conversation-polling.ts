@@ -107,6 +107,18 @@ test.describe("TC-16 H5文字客服对话自动更新", () => {
 
       await ui.setVisible(false);
       const hiddenReads = reads;
+      for (let i = 0; i < 51; i++)
+        await clientSuccess(
+          fixture.admin.post(
+            clientPath(`platform/tickets/${ticket.id}/messages`),
+            {
+              data: {
+                content: `离线期间回复${i}-${fixture.stamp}`,
+                clientMessageKey: `hidden-${fixture.stamp}-${i}`,
+              },
+            },
+          ),
+        );
       await page.waitForTimeout(5500);
       expect(reads, "隐藏页面不能轮询当前对话").toBe(hiddenReads);
       const resumed = page.waitForRequest(
@@ -117,12 +129,14 @@ test.describe("TC-16 H5文字客服对话自动更新", () => {
       );
       await ui.setVisible(true);
       await resumed;
+      await ui.expectMessage(`离线期间回复0-${fixture.stamp}`);
+      await ui.expectUniqueMessages(103);
       await ui.expectMessage(oldest);
       const customerReply = `继续文字沟通${fixture.stamp}`;
       await ui.message(customerReply);
       await ui.expectMessage(customerReply);
       await ui.expectMessage(oldest);
-      await ui.expectUniqueMessages(53);
+      await ui.expectUniqueMessages(104);
       await ui.capture(fixture.image("poll-resumed"));
 
       await ui.closeModal();

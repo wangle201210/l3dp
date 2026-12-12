@@ -199,6 +199,21 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 		return Detail{}, domain.Database(err)
 	}
 	items := make([]Item, 0, len(rows))
+	// Resolve filenames once, scoped by the authorized customer, including for historical line snapshots.
+	filenames := make(map[int64]string)
+	if view == Customer && len(rows) != 0 {
+		ids := make([]int64, 0, len(rows))
+		for _, line := range rows {
+			ids = append(ids, line.ModelId)
+		}
+		var models []entity.Model
+		if err := dao.Model.Ctx(ctx).Fields("id,source_filename").Where(do.Model{CustomerId: row.CustomerId}).WhereIn("id", ids).Scan(&models); err != nil {
+			return Detail{}, domain.Database(err)
+		}
+		for _, model := range models {
+			filenames[model.Id] = model.SourceFilename
+		}
+	}
 	for _, r := range rows {
 		var fees struct {
 			PostProcesses []pricing.SelectedProcess `json:"postProcesses"`
@@ -209,10 +224,15 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 		if fees.PostProcesses == nil {
 			fees.PostProcesses = []pricing.SelectedProcess{}
 		}
-		items = append(items, Item{ID: r.Id, ModelID: r.ModelId, MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec), PostProcesses: fees.PostProcesses})
+		items = append(items, Item{ID: r.Id, ModelID: r.ModelId, ModelFilename: filenames[r.ModelId], MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec), PostProcesses: fees.PostProcesses})
 	}
 	var log []*entity.OrderEvent
-	if err = dao.OrderEvent.Ctx(ctx).Where(do.OrderEvent{OrderId: id}).OrderDesc("id").Limit(100).Scan(&log); err != nil {
+	timeline := dao.OrderEvent.Ctx(ctx).Fields("event_type,from_status,to_status,actor_type,note,created_at").Where(do.OrderEvent{OrderId: id})
+	if view != Platform {
+		// Hide even the presence of platform-assisted refunds before limiting the timeline.
+		timeline = timeline.Where("event_key NOT LIKE ?", domain.ExternalRefundEventPrefix+"%")
+	}
+	if err = timeline.OrderDesc("id").Limit(100).Scan(&log); err != nil {
 		return Detail{}, domain.Database(err)
 	}
 	events := make([]Event, 0, len(log))

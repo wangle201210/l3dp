@@ -62,6 +62,7 @@ import {
   request,
   path,
   account,
+  ShopBindingError,
 } from "../client";
 import ModelPreview from "../../shared/ModelPreview.vue";
 import ModelThumbnail from "../../shared/ModelThumbnail.vue";
@@ -784,6 +785,7 @@ async function place() {
         postProcessCodes: item.pricingSnapshot.postProcesses.map((p) => p.code),
       })),
       addressId: address.value.id,
+      addressDigest: address.value.digest,
       goodsAmountFen: quotation.value.goodsAmountFen,
       shippingAmountFen: quotation.value.shippingAmountFen,
       rushAmountFen: quotation.value.rushAmountFen,
@@ -803,6 +805,9 @@ async function place() {
     go(`orders/${order.id}`);
   } catch (e) {
     error.value = errorText(e);
+    // A local block sent nothing. Only an earlier ambiguous submission stays frozen.
+    if (e instanceof ShopBindingError && !uncertain.value)
+      fixedSubmission = null;
     // Known HTTP business rejections made no order; allow the customer to re-quote. Network failures keep the frozen payload.
     if (
       e &&
@@ -813,6 +818,17 @@ async function place() {
     )
       fixedSubmission = null;
     uncertain.value = !!fixedSubmission;
+    if (
+      !uncertain.value &&
+      e &&
+      typeof e === "object" &&
+      "errorCode" in e &&
+      e.errorCode === "L3DP_ADDRESS_CHANGED"
+    ) {
+      addresses.value = [];
+      addressId.value = undefined;
+      addressOpen.value = true;
+    }
     if (
       !uncertain.value &&
       e &&

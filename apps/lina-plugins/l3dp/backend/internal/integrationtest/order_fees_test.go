@@ -40,7 +40,7 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		quoteInputs := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}}}
 		quote, err := models.Quote(f.ctx, quoteInputs, true)
 		requireNoError(t, err)
-		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}, UnitAmountFen: quote.Items[0].UnitAmountFen, GoodsAmountFen: quote.Items[0].GoodsAmountFen}}, AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "fee-confirmation"}
+		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}, UnitAmountFen: quote.Items[0].UnitAmountFen, GoodsAmountFen: quote.Items[0].GoodsAmountFen}}, AddressID: f.addressID, AddressDigest: f.addressDigest, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "fee-confirmation"}
 		policy.policy.ShippingFeeFen = 51
 		_, err = orders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeConflict)
@@ -128,6 +128,10 @@ func TestPlaceValidatesAddressAndRemark(t *testing.T) {
 		requireCode(t, err, domain.CodeInvalid)
 		_, err = dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{Address: strings.Repeat("院", 66) + "12"}).Update()
 		requireNoError(t, err)
+		_, err = f.orders.Place(f.ctx, in)
+		requireCode(t, err, ordering.CodeAddressChanged)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 0)
+		in.AddressDigest = domain.AddressDigest("owner", "13800000001", "广东省", "深圳市", "南山区", strings.Repeat("院", 66)+"12")
 		tooLong := in
 		tooLong.Remark += "字"
 		_, err = f.orders.Place(f.ctx, tooLong)
@@ -136,6 +140,46 @@ func TestPlaceValidatesAddressAndRemark(t *testing.T) {
 		requireNoError(t, err)
 		if placed.Remark != in.Remark {
 			t.Fatal("Chinese remark truncated")
+		}
+		_, err = dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{ReceiverName: "新的收货人"}).Update()
+		requireNoError(t, err)
+		replayed, err := f.orders.Place(f.ctx, in)
+		requireNoError(t, err)
+		if replayed.ID != placed.ID || string(replayed.Receiver) != string(placed.Receiver) {
+			t.Fatal("another address edit changed the confirmed order on retry")
+		}
+		in.IdempotencyKey = "new-address-check"
+		_, err = f.orders.Place(f.ctx, in)
+		requireCode(t, err, ordering.CodeAddressChanged)
+		_, err = dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Delete()
+		requireNoError(t, err)
+		_, err = f.orders.Place(f.ctx, in)
+		requireCode(t, err, ordering.CodeAddressChanged)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 1)
+	})
+}
+
+// TestZeroPayableQuote rejects only the final zero total without inflating rounded material charges.
+func TestZeroPayableQuote(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		policy := &feePolicy{}
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
+		requireNoError(t, err)
+		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[0]}).Data(do.Model{BaseMetrics: `{"volumeCm3":"0.01","unit":"mm","watertight":true}`}).Update()
+		requireNoError(t, err)
+		_, err = dao.Material.Ctx(f.ctx).Where(do.Material{Id: f.materials[0]}).Data(do.Material{PricePerGramFen: "20", DensityGCm3: "1"}).Update()
+		requireNoError(t, err)
+		input := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 100}}
+		quote, err := models.Quote(f.ctx, input, false)
+		requireCode(t, err, domain.CodeZeroQuote)
+		if quote.QuoteDigest != "" || len(quote.Items) > 0 {
+			t.Fatal("zero quote returned checkout credentials")
+		}
+		policy.policy.ShippingFeeFen = 800
+		quote, err = models.Quote(f.ctx, input, false)
+		requireNoError(t, err)
+		if quote.TotalAmountFen != 800 || quote.GoodsAmountFen != 0 {
+			t.Fatal("positive checkout incorrectly gained a minimum charge")
 		}
 	})
 }
@@ -165,7 +209,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		if quote.SourceSizeBytes != modeling.MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 14150 || quote.ShippingAmountFen != 50 || quote.RushAmountFen != 100 || quote.TotalAmountFen != 14300 {
 			t.Fatalf("one model's materials multiplied source bytes or whole-order fees: %+v", quote)
 		}
-		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "one-model-multiple-materials"}
+		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, AddressID: f.addressID, AddressDigest: f.addressDigest, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "one-model-multiple-materials"}
 		for i, line := range quote.Items {
 			input.Items = append(input.Items, ordering.ConfirmedItem{ModelID: line.ModelID, MaterialID: line.MaterialID, Quantity: line.Quantity, UnitAmountFen: line.UnitAmountFen, GoodsAmountFen: line.GoodsAmountFen, PostProcessCodes: inputs[i].PostProcessCodes})
 		}
@@ -208,6 +252,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		_, err = otherOrders.Get(f.ctx, placed.ID, ordering.Customer)
 		requireCode(t, err, domain.CodeNotFound)
 		input.AddressID = f.otherAddressID
+		input.AddressDigest = f.otherAddressDigest
 		input.IdempotencyKey = "foreign-multi-material-model"
 		_, err = otherOrders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeNotFound)

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"lina-core/pkg/bizerr"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -214,6 +215,9 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 	out.ShippingAmountFen = fees.ShippingFeeFen
 	out.RushAmountFen = fees.ExpeditedFeeFen
 	out.TotalAmountFen = total.Int64()
+	if out.TotalAmountFen == 0 {
+		return Quotation{}, bizerr.NewCode(domain.CodeZeroQuote)
+	}
 	snapshot, err := json.Marshal(orderPricingSnapshot{PolicyVersion: fees.PolicyVersion, Expedited: expedited, MaterialGoodsAmountFen: materialGoods, StartFeeFen: fees.StartFeeFen, PostProcessFen: fees.PostProcessFen, ShippingAmountFen: fees.ShippingFeeFen, RushAmountFen: fees.ExpeditedFeeFen, GoodsAmountFen: out.GoodsAmountFen, TotalAmountFen: out.TotalAmountFen})
 	if err != nil {
 		return Quotation{}, domain.Invalid()

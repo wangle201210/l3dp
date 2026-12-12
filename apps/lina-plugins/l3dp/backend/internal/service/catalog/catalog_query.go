@@ -48,7 +48,7 @@ func (s *serviceImpl) Shops(ctx context.Context, q Query) (Page[Shop], error) {
 
 // shopProjection converts private persistence fields to the stable catalog response.
 func shopProjection(r *entity.Shop) Shop {
-	return Shop{ID: r.Id, ShopInput: ShopInput{Code: r.Code, Name: r.Name, ContactName: r.ContactName, ContactPhone: r.ContactPhone, Address: r.Address, QrcodeFileID: r.QrcodeFileId, CommissionRateBps: r.CommissionRateBps, Payee: json.RawMessage(r.PayeeSnapshot), Status: r.Status, Version: r.Version}, CreatedAt: domain.Milli(r.CreatedAt), UpdatedAt: domain.Milli(r.UpdatedAt)}
+	return Shop{ID: r.Id, QrcodeFileID: r.QrcodeFileId, ShopInput: ShopInput{Code: r.Code, Name: r.Name, ContactName: r.ContactName, ContactPhone: r.ContactPhone, Address: r.Address, CommissionRateBps: r.CommissionRateBps, Payee: json.RawMessage(r.PayeeSnapshot), Status: r.Status, Version: r.Version}, CreatedAt: domain.Milli(r.CreatedAt), UpdatedAt: domain.Milli(r.UpdatedAt)}
 }
 
 // MyShop resolves by the actor mapping; an exact historical unscoped read preserves stopped-shop visibility.

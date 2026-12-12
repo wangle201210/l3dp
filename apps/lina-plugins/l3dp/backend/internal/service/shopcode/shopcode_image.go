@@ -49,8 +49,17 @@ func (s *serviceImpl) Generate(ctx context.Context, id int64) error {
 	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: path(id), Body: bytes.NewReader(png), Size: int64(len(png)), ContentType: "image/png", Overwrite: true}); err != nil {
 		return err
 	}
-	if _, err = dao.Shop.Ctx(ctx).Where(do.Shop{Id: id}).Data(do.Shop{QrcodeFileId: string(file.ID), UpdatedBy: u}).Update(); err != nil {
+	// The shop may have been disabled or removed while the file was being published.
+	result, err := dao.Shop.Ctx(ctx).Where(do.Shop{Id: id, Status: domain.Active}).Data(do.Shop{QrcodeFileId: string(file.ID), UpdatedBy: u}).Update()
+	if err != nil {
 		return domain.Database(err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return domain.Database(err)
+	}
+	if n != 1 {
+		return domain.Conflict()
 	}
 	return nil
 }

@@ -85,6 +85,9 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	if row.DeliveredAt != nil && result.State != string(domain.Delivered) {
 		return nil
 	}
+	if result.Unserviceable {
+		return applyRefusal(ctx, row, result)
+	}
 	if row.PickedUpAt != nil && (result.State == string(domain.Ordered) || result.State == string(domain.Failed) || result.State == string(domain.Unknown)) {
 		return nil
 	}
@@ -125,6 +128,34 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	row.Version++
 	row.Status = result.State
 	return persistRoutes(ctx, row.Id, result.Events)
+}
+
+// applyRefusal releases only a matched request without an assigned waybill. Conflicting evidence
+// keeps the booking active for reconciliation, without erasing a previously verified tracking number.
+func applyRefusal(ctx context.Context, row *entity.Shipment, result integration.ShipmentResult) error {
+	if row.PickedUpAt != nil {
+		return nil
+	}
+	status := domain.Cancelled
+	next := time.Now().UTC().Add(5 * time.Minute)
+	data := do.Shipment{NextActionAt: &next, Version: gdb.Raw("version + 1"), LastError: "顺丰确认不可收派，本次预约已结束。请核对收寄地址和顺丰产品后重新预约。"}
+	if row.TrackingNo != "" || result.TrackingNo != "" || row.Status == string(domain.Ordered) {
+		status = domain.Unknown
+		if row.Status == string(domain.Ordered) {
+			status = domain.Ordered
+		}
+		if row.TrackingNo == "" && result.TrackingNo != "" {
+			data.TrackingNo = result.TrackingNo
+		}
+		data.LastError = "顺丰返回不可收派，但已有运单记录。请联系顺丰核对原单，暂勿重新预约。"
+	}
+	data.Status = status
+	if _, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(data).Update(); err != nil {
+		return domain.Database(err)
+	}
+	row.Status = string(status)
+	row.Version++
+	return nil
 }
 
 // carrierData validates the immutable pickup/delivery prerequisites without touching commercial state.
@@ -262,7 +293,8 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		_, err := s.recoverShipment(recoveryCtx, r)
 		now := time.Now().UTC()
 		next := now.Add(5 * time.Minute)
-		data := do.Shipment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: ""}
+		// Successful observations already updated the diagnostic under lock, including explicit refusals.
+		data := do.Shipment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next}
 		if err != nil {
 			data.LastError = "顺丰请求待查询，请检查集成配置及原单结果"
 			if r.Version != observed {

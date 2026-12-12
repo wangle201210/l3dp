@@ -117,6 +117,8 @@ const printingErrors: Record<string, string> = {
   L3DP_UNAVAILABLE: "服务暂未配置或暂时不可用，请稍后重试或联系客服。",
   L3DP_REGISTRATION_REQUIRED: "请先确认打印业务注册，再上传模型或下单。",
   L3DP_MODEL_TOO_SMALL: "模型过小，请核对文件单位和尺寸后重新上传。",
+  L3DP_ZERO_QUOTE: "订单应付金额为零，请核对模型、材料或联系平台确认计价。",
+  L3DP_ADDRESS_CHANGED: "收货信息已变更，请重新确认地址后再下单。",
   L3DP_PREVIEW_TOO_LARGE: previewTooLargeMessage,
   L3DP_PREVIEW_BUSY: "模型预览正在准备中，请稍后重试。",
 };
@@ -259,6 +261,9 @@ export async function request<T>(
   auth = true,
   retry = true,
 ): Promise<T> {
+  // Check again on a 401 retry: another tab may have scanned while the token was refreshing.
+  if (options.method === "POST" && url === path("customer/orders"))
+    checkOrderBinding();
   const original = session.value;
   const { responseReturn, onUploadProgress, ...fetchOptions } = options;
   const headers = new Headers(options.headers);
@@ -353,12 +358,6 @@ export async function request<T>(
   return data.data as T;
 }
 export function api<T>(part: string, options?: Options) {
-  if (
-    part === "customer/orders" &&
-    options?.method === "POST" &&
-    shopBindingPending()
-  )
-    return Promise.reject<T>(new Error("尚未确认门店归属，请先重新确认。"));
   return request<T>(path(part), options);
 }
 export function query(values: Record<string, unknown>) {
@@ -371,9 +370,29 @@ export function query(values: Record<string, unknown>) {
   }
   return params.toString();
 }
-// Only an unresolved scan can prevent a direct order. A permanent binding always wins.
+// A failed account read cannot distinguish a direct customer from a saved scan.
 export function shopBindingPending() {
-  return !!pendingShopCode.value && !account.registration?.shopId;
+  if (account.registration?.shopId) return false;
+  return !account.profile || !account.registration || !!pendingShopCode.value;
+}
+
+export class ShopBindingError extends Error {}
+
+function checkOrderBinding() {
+  if (account.registration?.shopId) return;
+  const id = account.profile?.id;
+  if (shopBindingPending() || !id || !Number.isSafeInteger(id))
+    throw new ShopBindingError("尚未确认门店归属，请先重新确认。");
+  // Keep an open quote intact. Only the tab handling the scan owns its retry.
+  let saved: string | null;
+  try {
+    saved = localStorage.getItem(`l3dp.h5.shopCode.${id}`);
+  } catch {
+    // Browsers without persistent storage retain the current page's scan guard.
+    return;
+  }
+  if (saved)
+    throw new ShopBindingError("尚未确认门店归属，请在扫码页面确认后重试。");
 }
 
 // Registration may not exist yet. Use the authenticated host ID, never a token or a shared customer ID of 0.

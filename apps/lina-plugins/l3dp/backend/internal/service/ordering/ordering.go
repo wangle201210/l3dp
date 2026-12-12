@@ -37,6 +37,7 @@ type PlaceInput struct {
 	QuoteDigest       string          `json:"quoteDigest" v:"required|length:64,64" dc:"按原顺序提交服务端报价摘要，规格、服务或金额变化须重新报价" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
 	Items             []ConfirmedItem `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
 	AddressID         int64           `json:"addressId" dc:"本人收货地址簿主键" eg:"1"`
+	AddressDigest     string          `json:"addressDigest" dc:"必填，客户确认的收货地址所返回的digest，信息变化须重新确认" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
 	GoodsAmountFen    int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
 	ShippingAmountFen int64           `json:"shippingAmountFen" dc:"已确认运费，整数分；下单时与服务端重新报价一致" eg:"0"`
 	RushAmountFen     int64           `json:"rushAmountFen" dc:"已确认加急费，整数分；下单时与服务端重新报价一致" eg:"0"`
@@ -104,6 +105,7 @@ type Order struct {
 
 // Item is an immutable commercial line; it contains no private storage paths.
 type Item struct {
+	ModelFilename    string                    `json:"modelFilename,omitempty" dc:"仅本人订单明细返回关联模型的原文件名，旧模型没有文件名时省略" eg:"支架.stl"`
 	PostProcesses    []pricing.SelectedProcess `json:"postProcesses" dc:"成交时该打印项所选的后处理及其费用，未选时为空数组" eg:"[]"`
 	ID               int64                     `json:"id" dc:"业务记录主键" eg:"1"`
 	ModelID          int64                     `json:"modelId" dc:"本人模型主键" eg:"1"`

@@ -88,6 +88,10 @@ async function act(action: "retry" | "cancel" | "handover") {
       await cancelShipment(detail.value.shipment.id);
     else await recordFactoryHandover(detail.value.shipment.id);
     await saved();
+    if (action !== "handover" && detail.value?.shipment.lastError) {
+      message.warning(detail.value.shipment.lastError);
+      return;
+    }
     message.success(
       action === "retry"
         ? "顺丰受理状态已核对"
@@ -95,6 +99,10 @@ async function act(action: "retry" | "cancel" | "handover") {
           ? "顺丰已确认取消寄件"
           : "已登记工厂交件，揽收以顺丰回执为准",
     );
+  } catch (error) {
+    // A rejected cancellation may have recorded a conflicting waybill or a verified pickup.
+    if (action === "cancel") await load();
+    throw error;
   } finally {
     busy.value = false;
   }
@@ -142,7 +150,10 @@ async function act(action: "retry" | "cancel" | "handover") {
                 :value="detail.shipment.status"
                 :fallback="detail.shipment.status"
               /><span class="l3dp-dialog-record text-base font-semibold">{{
-                detail.shipment.trackingNo || "等待顺丰返回运单号"
+                detail.shipment.trackingNo ||
+                (detail.shipment.status === "cancelled"
+                  ? "本次预约已结束"
+                  : "等待顺丰返回运单号")
               }}</span>
             </div>
             <div class="l3dp-dialog-record text-xs text-muted-foreground">
