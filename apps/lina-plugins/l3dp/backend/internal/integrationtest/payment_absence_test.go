@@ -161,32 +161,107 @@ func TestMissingPaymentClosePreservesUncertainty(t *testing.T) {
 	}
 }
 
-// TestPaymentCreateReturningAfterCancellation exposes no launch credentials and retains a later successful receipt for reconciliation.
-func TestPaymentCreateReturningAfterCancellation(t *testing.T) {
+// creatingPaymentRemote interleaves a competing operation before the gateway sees the new number.
+type creatingPaymentRemote struct {
+	gatewayRemote
+	beforeCreate func(context.Context, integration.PaymentRequest)
+}
+
+func (r *creatingPaymentRemote) CreatePayment(ctx context.Context, input integration.PaymentRequest) (integration.PaymentCreated, error) {
+	if r.beforeCreate != nil {
+		r.beforeCreate(ctx, input)
+	}
+	return r.gatewayRemote.CreatePayment(ctx, input)
+}
+
+// TestLateReceiptDuringReplacement covers a missing lookup racing with an actual in-flight create.
+func TestLateReceiptDuringReplacement(t *testing.T) {
+	for _, scenario := range []string{"close", "close-timeout", "lost-worker"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				o, err := f.orders.Place(f.ctx, f.selection("payment-in-flight"))
+				requireNoError(t, err)
+				isolateRecoveryQueues(t, f, o.ID, 0)
+				remote := &creatingPaymentRemote{}
+				svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+				requireNoError(t, err)
+				input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+				first, err := svc.Create(f.ctx, o.ID, input)
+				requireNoError(t, err)
+				requireNoError(t, svc.Close(f.ctx, o.ID))
+				var replacement string
+				remote.beforeCreate = func(ctx context.Context, in integration.PaymentRequest) {
+					replacement = in.Number
+					late := remote.payments[first.Number]
+					late.State = string(domain.Success)
+					late.PaidAt = time.Now().UTC()
+					remote.payments[first.Number] = late
+					requireNoError(t, svc.ApplyPayment(ctx, late))
+					requireNoError(t, svc.ProcessPending(ctx, 50))
+					assertRows(t, dao.Payment.Ctx(ctx).Where(do.Payment{PaymentNo: replacement, Status: domain.Closed}), 0)
+				}
+				input.Channel = integration.ChannelAliWap
+				second, err := svc.Create(f.ctx, o.ID, input)
+				requireCode(t, err, domain.CodeConflict)
+				if second.CodeURL != "" || second.PayURL != "" || replacement == "" || replacement == first.Number {
+					t.Fatalf("unexpected replacement credential or number: %+v", second)
+				}
+				if scenario == "lost-worker" {
+					// Recreate the committed state if the original process died before recording the remote response.
+					past := time.Now().UTC().Add(-2 * time.Minute)
+					_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: replacement}).Data(do.Payment{
+						Status: domain.Created, LastAttemptAt: &past, NextActionAt: &past, PrepayReference: "",
+					}).Update()
+					requireNoError(t, err)
+					svc, err = payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
+					requireNoError(t, err)
+				}
+				if scenario == "close-timeout" {
+					remote.closeErr = domain.Unavailable(context.DeadlineExceeded)
+					requireCode(t, svc.ProcessPending(f.ctx, 50), domain.CodeUnavailable)
+					assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: replacement, Status: domain.Waiting}), 1)
+					remote.closeErr = nil
+					past := time.Now().UTC().Add(-time.Minute)
+					_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: replacement}).Data(do.Payment{NextActionAt: &past}).Update()
+					requireNoError(t, err)
+				}
+				requireNoError(t, svc.ProcessPending(f.ctx, 50))
+				assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: replacement, Status: domain.Closed}), 1)
+				if remote.payments[replacement].State != string(domain.Closed) || len(remote.creates) != 2 || f.order(t, o.ID).Status != string(domain.PendingReview) {
+					t.Fatal("replacement remained payable, was recreated or changed the accepted order")
+				}
+			})
+		})
+	}
+}
+
+// TestCancelDuringPaymentCreate refuses premature local closure and preserves a later receipt after verified cancellation.
+func TestCancelDuringPaymentCreate(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		o, err := f.orders.Place(f.ctx, f.selection("create-returning-after-cancel"))
 		requireNoError(t, err)
-		remote := &absentCreateRemote{}
+		remote := &creatingPaymentRemote{}
 		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
-		// The local claim already exists when external creation starts. Simulate the other
-		// request cancelling after scoped absence, before this provider response arrives.
-		remote.onCreate = func(ctx context.Context, in integration.PaymentRequest) (integration.PaymentCreated, error) {
-			if err := svc.Close(ctx, o.ID); err != nil {
-				return integration.PaymentCreated{}, err
-			}
-			if err := f.orders.CancelUnpaid(ctx, o.ID, ordering.Customer); err != nil {
-				return integration.PaymentCreated{}, err
-			}
-			result := integration.PaymentResult{Number: in.Number, State: string(domain.Waiting), AmountFen: in.AmountFen, TransactionID: "late-create-" + in.Number}
-			return integration.PaymentCreated{PrepayID: result.TransactionID, Result: &result, CodeURL: "weixin://wxpay/bizpayurl?pr=late"}, nil
+		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+		remote.beforeCreate = func(ctx context.Context, _ integration.PaymentRequest) {
+			remote.beforeCreate = nil
+			requireCode(t, svc.Close(ctx, o.ID), domain.CodeConflict)
+			requireCode(t, f.orders.CancelUnpaid(ctx, o.ID, ordering.Customer), domain.CodeConflict)
+			_, err := svc.Create(ctx, o.ID, input)
+			requireCode(t, err, domain.CodeConflict)
 		}
-		out, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		out, err := svc.Create(f.ctx, o.ID, input)
 		requireNoError(t, err)
-		if out.Status != string(domain.Closed) || out.CodeURL != "" || out.PayURL != "" || remote.creates != 1 {
-			t.Fatalf("late create reopened attempt or exposed launch credentials: %+v", out)
+		if out.Status != string(domain.Waiting) || len(remote.creates) != 1 {
+			t.Fatalf("concurrent request retired or duplicated a pending payment: %+v", out)
 		}
-		requireNoError(t, svc.ApplyPayment(f.ctx, integration.PaymentResult{Number: out.Number, State: string(domain.Success), AmountFen: out.AmountFen, TransactionID: "late-create-" + out.Number, PaidAt: time.Now().UTC()}))
+		requireNoError(t, svc.Close(f.ctx, o.ID))
+		requireNoError(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer))
+		if remote.payments[out.Number].State != string(domain.Closed) {
+			t.Fatal("customer cancellation left the remote order active")
+		}
+		requireNoError(t, svc.ApplyPayment(f.ctx, integration.PaymentResult{Number: out.Number, State: string(domain.Success), AmountFen: out.AmountFen, TransactionID: "gateway-" + out.Number, PaidAt: time.Now().UTC()}))
 		if order := f.order(t, o.ID); order.Status != string(domain.Cancelled) || order.PaidAmountFen != 0 || order.CommissionAmountFen != 0 {
 			t.Fatalf("late paid cancelled order was accepted commercially: %+v", order)
 		}

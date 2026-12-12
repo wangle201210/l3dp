@@ -26,15 +26,17 @@ func (s *serviceImpl) Apply(ctx context.Context, result integration.ShipmentResu
 	if found == nil {
 		return domain.NotFound()
 	}
-	return applyObserved(ctx, found, result)
+	return applyObserved(ctx, found, result, false)
 }
 
-// applyObserved rejects stale reads, especially an absence query begun before another instance claimed a dispatch.
-func applyObserved(ctx context.Context, found *entity.Shipment, result integration.ShipmentResult) error {
+// applyObserved advances the caller's version only for its own committed writes. A cancellation
+// reserves the request in the same transaction as its preflight query, even without a waybill.
+func applyObserved(ctx context.Context, found *entity.Shipment, result integration.ShipmentResult, claimCancel bool) error {
 	if result.State == string(domain.Waiting) {
 		result.State = string(domain.Unknown)
 	}
-	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	version := found.Version
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var order *entity.Order
 		var row *entity.Shipment
 		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: found.OrderId}).LockUpdate().Scan(&order); err != nil {
@@ -49,12 +51,20 @@ func applyObserved(ctx context.Context, found *entity.Shipment, result integrati
 		if row.Version != found.Version || row.RequestNo != result.Number {
 			return domain.Conflict()
 		}
-		return applyLocked(ctx, order, row, result)
+		if err := applyLocked(ctx, order, row, result, claimCancel); err != nil {
+			return err
+		}
+		version = row.Version
+		return nil
 	})
+	if err == nil {
+		found.Version = version
+	}
+	return err
 }
 
 // applyLocked preserves monotonic logistics facts before persisting the current projection.
-func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment, result integration.ShipmentResult) error {
+func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment, result integration.ShipmentResult, claimCancel bool) error {
 	if row.Status == string(domain.Cancelled) && result.State != string(domain.Cancelled) {
 		return domain.Conflict()
 	}
@@ -74,9 +84,13 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	if err = orderCarrierFacts(ctx, order, row, result); err != nil {
 		return err
 	}
+	if claimCancel {
+		reserveAttempt(&data)
+	}
 	if _, err = dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(data).Update(); err != nil {
 		return domain.Database(err)
 	}
+	row.Version++
 	return persistRoutes(ctx, row.Id, result.Events)
 }
 
@@ -198,14 +212,18 @@ func persistRoutes(ctx context.Context, id int64, events []integration.ShipmentE
 func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	// Leave time within the batch deadline to persist diagnostics after a carrier timeout.
+	deadline, _ := ctx.Deadline()
+	recoveryCtx, cancelRecovery := context.WithDeadline(ctx, deadline.Add(-time.Second))
+	defer cancelRecovery()
 	var rows []*entity.Shipment
 	if err := dao.Shipment.Ctx(ctx).WhereIn("status", []domain.Status{domain.Created, domain.Unknown, domain.Ordered, domain.PickedUp, domain.Failed}).WhereLTE("next_action_at", time.Now().UTC()).OrderAsc("next_action_at").OrderAsc("id").Limit(min(max(limit, 1), 100)).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}
 	var failures []error
 	for _, r := range rows {
-		if ctx.Err() != nil {
-			return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
+		if recoveryCtx.Err() != nil {
+			return errors.Join(append(failures, domain.Unavailable(recoveryCtx.Err()))...)
 		}
 		if demoShipment(r) {
 			// Imported fixtures may be due. Defer them without consuming every subsequent batch.
@@ -215,20 +233,22 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			}
 			continue
 		}
-		current, err := s.recoverShipment(ctx, r)
-		version := r.Version
+		observed := r.Version
+		_, err := s.recoverShipment(recoveryCtx, r)
 		now := time.Now().UTC()
 		next := now.Add(5 * time.Minute)
-		message := ""
+		data := do.Shipment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: ""}
 		if err != nil {
-			message = "顺丰请求待查询，请检查集成配置及原单结果"
+			data.LastError = "顺丰请求待查询，请检查集成配置及原单结果"
+			if r.Version != observed {
+				// A resend already recorded its start time. Backoff must not restart the one-minute lease.
+				data.LastAttemptAt = nil
+			}
 			failures = append(failures, err)
 			logger.Warningf(ctx, "l3dp shipment recovery failed request=%s", r.RequestNo)
-		} else {
-			version = current.Version
 		}
-		// A concurrent dispatch owns its own reservation and timer, even if this query failed.
-		if _, dbErr := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: r.Id, Version: version}).Data(do.Shipment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); dbErr != nil {
+		// Only the worker's own version may receive its timer. A newer claim must remain untouched.
+		if _, dbErr := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: r.Id, Version: r.Version}).Data(data).Update(); dbErr != nil {
 			return domain.Database(dbErr)
 		}
 	}

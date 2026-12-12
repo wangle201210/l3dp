@@ -108,10 +108,23 @@ func demoShipment(row *entity.Shipment) bool {
 	return domain.IsDemoNumber(row.RequestNo) || domain.IsDemoNumber(row.CarrierOrderNo) || domain.IsDemoNumber(row.TrackingNo)
 }
 
-// dispatchPending keeps a timed-out create reserved until its original claim is due for reconciliation.
+// reserveAttempt protects a create or cancel while the carrier request is in flight.
+func reserveAttempt(data *do.Shipment) {
+	now := time.Now().UTC()
+	next := now.Add(time.Minute)
+	data.LastAttemptAt = &now
+	data.NextActionAt = &next
+	data.AttemptCount = gdb.Raw("attempt_count + 1")
+}
+
+// dispatchPending caps a reservation at one minute even when the next automatic query is deferred longer.
 func dispatchPending(row *entity.Shipment) bool {
-	return row.Status == string(domain.Unknown) && row.LastAttemptAt != nil &&
-		time.Since(*row.LastAttemptAt) < time.Minute && row.NextActionAt != nil && row.NextActionAt.After(time.Now())
+	if row.LastAttemptAt == nil || row.NextActionAt == nil || !row.NextActionAt.After(time.Now()) || time.Since(*row.LastAttemptAt) >= time.Minute {
+		return false
+	}
+	// An accepted waybill normally waits five minutes for polling. Only cancellation claims a minute.
+	return row.Status == string(domain.Unknown) ||
+		(row.Status == string(domain.Ordered) && row.NextActionAt.Sub(*row.LastAttemptAt) == time.Minute)
 }
 
 // dispatch claims the persisted original request before external creation and loads its result without a user-scoped detail call.
@@ -136,6 +149,7 @@ func (s *serviceImpl) dispatch(ctx context.Context, row *entity.Shipment) (Shipm
 		}
 		return projection(current), nil
 	}
+	row.Version++ // Keep the claim version for failure diagnostics even if SF times out.
 	req := integration.ShipmentRequest{Number: row.RequestNo, Product: row.CarrierProduct, Sender: json.RawMessage(row.SenderSnapshot), Receiver: json.RawMessage(row.ReceiverSnapshot), Package: json.RawMessage(row.PackageSnapshot)}
 	if row.PickupStartAt != nil {
 		req.PickupStart = *row.PickupStartAt
@@ -150,8 +164,7 @@ func (s *serviceImpl) dispatch(ctx context.Context, row *entity.Shipment) (Shipm
 	if result.Number != row.RequestNo {
 		return Shipment{}, domain.Conflict()
 	}
-	row.Version++ // claimDispatch incremented the persisted version before the network call.
-	if err = applyObserved(ctx, row, result); err != nil {
+	if err = applyObserved(ctx, row, result, false); err != nil {
 		return Shipment{}, err
 	}
 	current, err := loadShipment(ctx, row.Id)
@@ -179,9 +192,9 @@ func claimDispatch(ctx context.Context, expected *entity.Shipment) (bool, error)
 		if row.Version != expected.Version || order.Status != string(domain.PendingShipment) || row.PickedUpAt != nil || row.TrackingNo != "" || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
 			return nil
 		}
-		now := time.Now().UTC()
-		next := now.Add(time.Minute)
-		if _, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(do.Shipment{Status: domain.Unknown, LastAttemptAt: &now, NextActionAt: &next, AttemptCount: gdb.Raw("attempt_count + 1"), Version: gdb.Raw("version + 1")}).Update(); err != nil {
+		data := do.Shipment{Status: domain.Unknown, Version: gdb.Raw("version + 1")}
+		reserveAttempt(&data)
+		if _, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(data).Update(); err != nil {
 			return domain.Database(err)
 		}
 		claimed = true
@@ -214,15 +227,17 @@ func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment)
 	if result.Number != row.RequestNo {
 		return Shipment{}, domain.Conflict()
 	}
-	if err = applyObserved(ctx, row, result); err != nil {
+	if err = applyObserved(ctx, row, result, false); err != nil {
 		return Shipment{}, err
+	}
+	// Continue with this observation's version and immutable request, never a newer worker's claim.
+	if result.State == string(domain.Failed) && row.PickedUpAt == nil {
+		row.Status = result.State
+		return s.dispatch(ctx, row)
 	}
 	current, err := loadShipment(ctx, row.Id)
 	if err != nil {
 		return Shipment{}, err
-	}
-	if result.State == string(domain.Failed) && current.Status == string(domain.Failed) {
-		return s.dispatch(ctx, current)
 	}
 	return projection(current), nil
 }
@@ -272,24 +287,26 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 			return domain.Conflict()
 		}
 		result.State = string(domain.Cancelled)
-		return applyObserved(ctx, row, result)
+		return applyObserved(ctx, row, result, false)
 	}
-	// Fence earlier absence queries before the remote cancellation. Even if cancellation
-	// times out, a waybill observed here must never become eligible for re-dispatch.
-	if err = applyObserved(ctx, row, result); err != nil {
+	// Reserve even an order still in manual screening. Limit the remote call to less than its lease.
+	cancelCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	pickedUp := result.State == string(domain.PickedUp) || result.State == string(domain.Delivered)
+	if err = applyObserved(cancelCtx, row, result, !pickedUp); err != nil {
 		return err
 	}
-	if result.State == string(domain.PickedUp) || result.State == string(domain.Delivered) {
+	if pickedUp {
 		return domain.Conflict()
 	}
-	result, err = s.remote.CancelShipment(ctx, row.RequestNo)
+	result, err = s.remote.CancelShipment(cancelCtx, row.RequestNo)
 	if err != nil {
 		return err
 	}
 	if result.Number != row.RequestNo || result.State != string(domain.Cancelled) {
 		return domain.Conflict()
 	}
-	return s.Apply(ctx, result)
+	return applyObserved(ctx, row, result, false)
 }
 
 // Get validates commercial visibility before returning shipment history; no recipient details are exposed to merchants.

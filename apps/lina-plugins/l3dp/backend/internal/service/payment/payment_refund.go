@@ -124,6 +124,9 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
 		}
+		if creatingPayment(p) {
+			continue
+		}
 		var err error
 		if isDemoPayment(p) {
 			err = domain.Conflict()
@@ -138,7 +141,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 				err = s.ApplyPayment(ctx, result)
 			}
 		}
-		if dbErr := s.recoveryAttempt(ctx, p.Id, err); dbErr != nil {
+		if dbErr := s.recoveryAttempt(ctx, p.Id, p.Version, err); dbErr != nil {
 			return dbErr
 		}
 		if err != nil {
@@ -255,7 +258,7 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 }
 
 // recoveryAttempt stores only safe operator diagnostics; request/response secrets never enter the database.
-func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, attemptErr error) error {
+func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, version int, attemptErr error) error {
 	now := utcNow()
 	next := now.Add(time.Minute)
 	var message any
@@ -263,7 +266,7 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, attemptErr 
 		message = "第三方处理未完成，请检查集成配置及查询结果"
 		next = now.Add(5 * time.Minute)
 	}
-	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: id}).WhereIn("status", livePaymentStates).Data(do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: id, Version: version}).WhereIn("status", livePaymentStates).Data(do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
 		return domain.Database(err)
 	}
 	return nil

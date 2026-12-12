@@ -49,6 +49,32 @@ export class L3dpClientLayoutPage extends L3dpClientAlignmentPage {
     return { sandbox: "", parentExecuted: false, frameExecuted: false };
   }
 
+  async reselectDuringHistoryRefresh(pathname: string, modelId: number) {
+    const selection = this.item(`model-${modelId}`).getByRole("checkbox");
+    await selection.uncheck();
+    const history = await this.holdRequest(pathname, "GET");
+    const recent = (url: URL) =>
+      url.pathname === pathname && !url.searchParams.has("ids[]");
+    try {
+      // Use the empty second page to put both real uploads outside the recent list.
+      await this.page.route(
+        recent,
+        (route) => {
+          const url = new URL(route.request().url());
+          url.searchParams.set("page", "2");
+          return route.continue({ url: url.href });
+        },
+        { times: 1 },
+      );
+      await this.page.getByRole("button", { name: "刷新状态" }).click();
+      await history.waitUntilHeld();
+      await selection.check();
+    } finally {
+      await history.release();
+      await this.page.unroute(recent);
+    }
+  }
+
   override async selectMaterial(modelId: number, materialName: string) {
     await super.selectMaterial(modelId, materialName);
     await expect(this.page.locator(".ant-select-dropdown:visible")).toHaveCount(

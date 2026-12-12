@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -135,8 +137,27 @@ func TestRefundAfterCommit(t *testing.T) {
 				t.Fatal("no refund before the first scheduled scan")
 			}
 			requireNoError(t, o.RequestRefund(ctx, id, "重试"))
-			// Force duplicate scans to hit the same order while dispatch is still pending.
-			requireNoError(t, p.ProcessRefunds(ctx, 50))
+			// Scope the global scan to the real in-flight row on this connection.
+			// The view disappears on rollback, or explicitly before returning the connection.
+			err = dao.Refund.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+				db := dao.Refund.DB()
+				if _, err := db.Exec(ctx, "CREATE TEMP VIEW plugin_l3dp_refund AS SELECT * FROM plugin_l3dp_refund WHERE order_id = "+strconv.FormatInt(id, 10)); err != nil {
+					return err
+				}
+				orders, err := dao.Refund.Ctx(ctx).Fields("order_id").Limit(2).Array()
+				if err != nil {
+					return err
+				}
+				if len(orders) != 1 || orders[0].Int64() != id {
+					return gerror.New("refund recovery scan must see only the in-flight order")
+				}
+				if err := p.ProcessRefunds(ctx, 50); err != nil {
+					return err
+				}
+				_, err = db.Exec(ctx, "DROP VIEW pg_temp.plugin_l3dp_refund")
+				return err
+			})
+			requireNoError(t, err)
 			unblock()
 			deadline := time.After(3 * time.Second)
 			for {

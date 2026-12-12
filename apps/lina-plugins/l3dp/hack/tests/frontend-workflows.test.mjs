@@ -372,6 +372,64 @@ test("a re-upload outside the latest 100 stays selectable, polls by ID and keeps
   assert.equal(b.models.value[0].status, "failed");
 });
 
+test("a delayed history refresh keeps a model reselected before entering the material step", async (t) => {
+  const history = deferred();
+  const recent = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 10,
+    status: "ready",
+    sizeBytes: 1024,
+  }));
+  const old = [1, 2].map((id) => ({ id, status: "ready", sizeBytes: 30 }));
+  const requests = [];
+  let uploadIndex = 0;
+  const fixture = component(
+    "client/views/Quote.vue",
+    [
+      "upload",
+      "reloadModels",
+      "selected",
+      "printItems",
+      "bytes",
+      "next",
+      "step",
+      "loading",
+    ],
+    {
+      "../client": {
+        key: () => "history-refresh",
+        errorText: (error) => error.message,
+        query: ({ ids }) => ids.map((id) => `ids[]=${id}`).join("&"),
+        api: async (url) => {
+          if (url === "customer/files") return { fileId: "upload" };
+          if (url === "customer/models") return old[uploadIndex++];
+          if (url.endsWith("pageSize=100")) return { items: recent };
+          requests.push(url);
+          return history.promise;
+        },
+      },
+    },
+  );
+  t.after(() => fixture.unmounted.forEach((callback) => callback()));
+  const b = fixture.bindings;
+  b.loading.value = false;
+  await b.upload({ name: "first.stl", size: 30 });
+  await b.upload({ name: "second.stl", size: 30 });
+  b.selected.value = [2];
+  const refreshing = b.reloadModels();
+  await settle();
+  assert.deepEqual(requests, ["customer/models?ids[]=2"]);
+  b.selected.value = [2, 1];
+  await b.next();
+  assert.equal(b.step.value, 1);
+  history.resolve({ items: [old[1]] });
+  await refreshing;
+  assert.deepEqual(
+    Array.from(b.printItems.value, (item) => item.modelId),
+    [2, 1],
+  );
+  assert.equal(b.bytes.value, 60);
+});
+
 test("upload progress follows transport bytes then shows registration until the model is recorded", async (t) => {
   const fileRequest = deferred(),
     modelRequest = deferred(),

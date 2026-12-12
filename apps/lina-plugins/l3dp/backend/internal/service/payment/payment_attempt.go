@@ -129,14 +129,56 @@ func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel C
 	return row, nil
 }
 
+// creatingPayment protects an unacknowledged remote create, including when a late receipt
+// moves the next scan forward. A lost worker cannot hold the payment indefinitely.
+func creatingPayment(p *entity.Payment) bool {
+	return p.Status == string(domain.Created) && p.PrepayReference == "" &&
+		p.LastAttemptAt != nil && time.Since(*p.LastAttemptAt) < time.Minute
+}
+
+// reserveCreate serializes the first submission and missing-order recovery. Version and
+// order status reject a stale lookup that raced with another submission or a receipt.
+func reserveCreate(ctx context.Context, p *entity.Payment) error {
+	if creatingPayment(p) {
+		return domain.Conflict()
+	}
+	if p.PrepayReference != "" {
+		// A repeated credential request uses an already acknowledged number.
+		return nil
+	}
+	now := utcNow()
+	payable := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Id: p.OrderId, Status: domain.PendingPayment})
+	res, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: p.Id, Version: p.Version, Status: p.Status, PrepayReference: ""}).
+		WhereIn("order_id", payable).WhereIn("status", livePaymentStates).Data(do.Payment{
+		Status: domain.Created, LastAttemptAt: &now, NextActionAt: timePointer(now.Add(time.Minute)), Version: gdb.Raw("version + 1"),
+	}).Update()
+	if err != nil {
+		return domain.Database(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return domain.Database(err)
+	}
+	if n != 1 {
+		return domain.Conflict()
+	}
+	p.Version++
+	return nil
+}
+
 // createAttempt is shared by customer initiation and confirmed-missing recovery; it never invents a user context or merchant number.
 func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, clientIP string) (Payment, error) {
 	if isDemoPayment(row) {
 		return Payment{}, domain.Conflict()
 	}
-	created, err := s.remote.CreatePayment(ctx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: clientIP, Number: row.PaymentNo, AmountFen: row.AmountFen, Description: "3D打印订单"})
+	createCtx, cancel := context.WithTimeout(ctx, recoveryBudget)
+	defer cancel()
+	if err := reserveCreate(createCtx, row); err != nil {
+		return Payment{}, err
+	}
+	created, err := s.remote.CreatePayment(createCtx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: clientIP, Number: row.PaymentNo, AmountFen: row.AmountFen, Description: "3D打印订单"})
 	if err != nil {
-		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown}).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); dbErr != nil {
+		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id, Version: row.Version}).WhereIn("status", livePaymentStates).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute)), Version: gdb.Raw("version + 1")}).Update(); dbErr != nil {
 			return Payment{}, domain.Database(dbErr)
 		}
 		return Payment{}, err
@@ -166,6 +208,11 @@ func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, cl
 			return Payment{}, domain.Database(err)
 		}
 		if !payable {
+			// Persist a due close even if the earlier wake-up ran during creation or the pool is full.
+			if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).WhereIn("status", livePaymentStates).
+				Data(do.Payment{NextActionAt: timePointer(utcNow())}).Update(); err != nil {
+				return Payment{}, domain.Database(err)
+			}
 			s.enqueue(ctx, row.OrderId, s.closeOutstanding)
 			return Payment{}, domain.Conflict()
 		}
@@ -370,7 +417,7 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 	if isDemoPayment(p) {
 		return false, domain.Conflict()
 	}
-	if p.Status == string(domain.Success) {
+	if p.Status == string(domain.Success) || creatingPayment(p) {
 		return false, nil
 	}
 	if p.Status == string(domain.Closed) {
@@ -440,6 +487,9 @@ func closeMissingAttempt(ctx context.Context, expected *entity.Payment) (bool, e
 		}
 		if row.Status == string(domain.Closed) || row.Status == string(domain.Failed) {
 			closed = true
+			return nil
+		}
+		if row.Version != expected.Version || creatingPayment(row) {
 			return nil
 		}
 		if (row.Status != string(domain.Created) && row.Status != string(domain.Unknown)) || row.PrepayReference != "" || row.ProviderTradeNo != "" {

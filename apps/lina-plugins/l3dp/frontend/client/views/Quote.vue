@@ -422,24 +422,24 @@ async function loadModels(registered?: Model) {
   if (!alive || sequence !== modelRequest) return;
   const recent = result.items || [];
   const seen = new Set(recent.map((m) => m.id));
-  const pinned = new Map<number, Model>();
-  if (registered && !seen.has(registered.id))
-    pinned.set(registered.id, registered);
-  for (const model of models.value) {
-    if (
-      !seen.has(model.id) &&
-      !pinned.has(model.id) &&
-      (selected.value.includes(model.id) || latestUpload === model.id)
-    )
-      pinned.set(model.id, model);
+  const pinned = () =>
+    models.value.filter(
+      (model) =>
+        !seen.has(model.id) &&
+        (selected.value.includes(model.id) || latestUpload === model.id),
+    );
+  if (registered) {
+    if (!seen.has(registered.id)) {
+      seen.add(registered.id);
+      showModels([registered, ...pinned(), ...recent]);
+    } else showModels([...pinned(), ...recent]);
+    return;
   }
-  const historical = [...pinned.values()];
-  if (historical.length && !registered) {
-    // A manual refresh also picks up staff-initiated retries of previously failed models.
-    const updated = await readModelStatuses(historical, sequence);
-    if (!alive || sequence !== modelRequest) return;
-    showModels([...historical.map((m) => updated.get(m.id) || m), ...recent]);
-  } else showModels([...historical, ...recent]);
+  // A manual refresh also picks up staff-initiated retries of previously failed models.
+  const updated = await readModelStatuses(pinned(), sequence);
+  if (!alive || sequence !== modelRequest) return;
+  // Selections can change while the historical status request is in flight.
+  showModels([...pinned().map((m) => updated.get(m.id) || m), ...recent]);
 }
 async function readModelStatuses(rows: Model[], sequence: number) {
   const updates = new Map<number, Model>();

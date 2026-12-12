@@ -165,6 +165,16 @@ test.describe("TC-18 H5长内容及窄容器布局", () => {
           new Set(modelIds).size,
           "The fixture must not reuse one SHA-deduplicated model",
         ).toBe(2);
+        const modelsPath = clientPath("customer/models");
+        const historical = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname === modelsPath && url.searchParams.has("ids[]");
+        });
+        await ui.reselectDuringHistoryRefresh(modelsPath, modelIds[0]!);
+        const refreshed = await clientSuccess<{ items: Array<{ id: number }> }>(
+          historical,
+        );
+        expect(refreshed.items.map((item) => item.id)).toEqual([modelIds[1]]);
         await ui.next();
         for (const id of modelIds)
           await ui.selectMaterial(id, `H5真实计价材料${fixture.stamp}`);

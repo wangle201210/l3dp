@@ -152,6 +152,8 @@ test.describe("TC-6 l3dp 商户工作台权限与公告", () => {
             status: "active",
             contactName: "工厂",
             contactPhone: "13800000002",
+            province: "广东省",
+            city: "深圳市",
             address: "工厂测试地址",
           },
         })
