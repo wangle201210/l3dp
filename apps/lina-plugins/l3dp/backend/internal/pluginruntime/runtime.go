@@ -105,10 +105,6 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 		return nil, err
 	}
 	activity := orderactivity.New()
-	o, err := ordering.New(a, m, activity, orderConfig)
-	if err != nil {
-		return nil, err
-	}
 	f, err := finance.New(a)
 	if err != nil {
 		return nil, err
@@ -122,6 +118,10 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 		return nil, err
 	}
 	p, err := payment.New(a, remote, activity, paymentConfig)
+	if err != nil {
+		return nil, err
+	}
+	o, err := ordering.New(a, m, activity, p, orderConfig)
 	if err != nil {
 		return nil, err
 	}

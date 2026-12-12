@@ -124,14 +124,16 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 	}
 }
 
-// TestDuplicateSelectionsDoNotMultiplySourceSize proves unique ModelID accounting despite two lines and large print quantities.
-func TestDuplicateSelectionsDoNotMultiplySourceSize(t *testing.T) {
+// TestDuplicateSelectionsRequireQuantity preserves the per-line cap and counts a source once regardless of quantity.
+func TestDuplicateSelectionsRequireQuantity(t *testing.T) {
 	withQuotaModels(t, []int64{MaxUploadBytes}, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
 		inputs[0].Quantity = 10000
-		inputs = append(inputs, inputs[0])
 		quote, err := svc.Quote(ctx, inputs, false)
-		if err != nil || quote.SourceSizeBytes != MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 20000 {
-			t.Fatalf("printing quantity or duplicate model multiplied source bytes: %+v %v", quote, err)
+		if err != nil || quote.SourceSizeBytes != MaxUploadBytes || len(quote.Items) != 1 || quote.GoodsAmountFen != 10000 {
+			t.Fatalf("printing quantity multiplied source bytes: %+v %v", quote, err)
+		}
+		if _, err := svc.Quote(ctx, append(inputs, inputs[0]), false); !bizerr.Is(err, domain.CodeInvalid) {
+			t.Fatalf("duplicate model and material bypassed the quantity limit: %v", err)
 		}
 	})
 }

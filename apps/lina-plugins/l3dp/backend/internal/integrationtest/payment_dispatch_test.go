@@ -1,0 +1,159 @@
+// This file exercises committed refund dispatch with a blocked provider and isolated, explicitly removed test rows.
+
+package integrationtest
+
+import (
+	"cmp"
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gogf/gf/v2/database/gdb"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/model/do"
+	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
+	"lina-plugin-l3dp/backend/internal/service/payment"
+)
+
+// heldRefund pauses the first submission until the independent recovery job has had a chance to run.
+type heldRefund struct {
+	integration.Service
+	started chan integration.RefundRequest
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (r *heldRefund) Refund(ctx context.Context, in integration.RefundRequest) (integration.RefundResult, error) {
+	r.calls.Add(1)
+	select {
+	case r.started <- in:
+	case <-ctx.Done():
+		return integration.RefundResult{}, ctx.Err()
+	}
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return integration.RefundResult{}, ctx.Err()
+	}
+	return integration.RefundResult{Number: in.Number, PaymentNumber: in.PaymentNumber, AmountFen: in.AmountFen, State: string(domain.Success), RefundID: "verified-" + in.Number, RefundedAt: time.Now().UTC()}, nil
+}
+
+func (r *heldRefund) QueryRefund(context.Context, string) (integration.RefundResult, error) {
+	r.calls.Add(1)
+	return integration.RefundResult{}, domain.NotFound()
+}
+
+// TestRefundAfterCommit covers both entry points using a real commit instead of the rollback-only suite.
+func TestRefundAfterCommit(t *testing.T) {
+	for _, source := range []string{"customer", "rejected"} {
+		t.Run(source, func(t *testing.T) {
+			link := cmp.Or(os.Getenv("L3DP_TEST_DATABASE"), "pgsql:postgres:postgres@tcp(127.0.0.1:55494)/l3dp_test?sslmode=disable")
+			original := slices.Clone(gdb.GetConfig("default"))
+			requireNoError(t, gdb.SetConfigGroup("default", gdb.ConfigGroup{{Link: link}}))
+			t.Cleanup(func() {
+				if err := gdb.SetConfigGroup("default", original); err != nil {
+					t.Error(err)
+				}
+			})
+			ctx := t.Context()
+			db, err := dao.Order.DB().GetValue(ctx, "SELECT current_database()")
+			requireNoError(t, err)
+			if name := db.String(); name != "l3dp_test" && !strings.HasPrefix(name, "l3dp_test_") {
+				t.Fatal("requires an isolated l3dp test database")
+			}
+			code, err := domain.Number("T")
+			requireNoError(t, err)
+			var actor transactionAccess
+			var id int64
+			now := time.Now().UTC()
+			actor.user = "10001"
+			err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+				var e error
+				actor.customer, e = dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: code}).InsertAndGetId()
+				if e != nil {
+					return e
+				}
+				id, e = dao.Order.Ctx(ctx).Data(do.Order{
+					OrderNo: code, CustomerId: actor.customer, Status: domain.PendingReview, ReceiverSnapshot: "{}", IdempotencyKey: code, RequestHash: strings.Repeat("a", 64),
+					GoodsAmountFen: 300, TotalAmountFen: 300, PaidAmountFen: 300, PaidGoodsAmountFen: 300, PaidAt: &now,
+				}).InsertAndGetId()
+				if e != nil {
+					return e
+				}
+				if _, e = dao.Payment.Ctx(ctx).Data(do.Payment{PaymentNo: code, ProviderTradeNo: code, Status: domain.Success, OrderId: id, PaidAt: &now, AmountFen: 300}).Insert(); e != nil {
+					return e
+				}
+				_, e = dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventType: domain.EventPaid, EventKey: "paid:" + code, ActorType: domain.ActorSystem, ToStatus: domain.PendingReview}).Insert()
+				return e
+			})
+			requireNoError(t, err)
+			t.Cleanup(func() {
+				clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				for _, m := range []*gdb.Model{
+					dao.OrderEvent.Ctx(clean).Where(do.OrderEvent{OrderId: id}),
+					dao.Refund.Ctx(clean).Where(do.Refund{OrderId: id}),
+					dao.Payment.Ctx(clean).Where(do.Payment{OrderId: id}),
+					dao.Order.Ctx(clean).Where(do.Order{Id: id}),
+					dao.Customer.Ctx(clean).Where(do.Customer{Id: actor.customer}),
+				} {
+					if _, err := m.Delete(); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			remote := &heldRefund{started: make(chan integration.RefundRequest, 2), release: make(chan struct{})}
+			unblock := sync.OnceFunc(func() { close(remote.release) })
+			t.Cleanup(unblock)
+			activity := orderactivity.New()
+			p, err := payment.New(actor, remote, activity, payment.Config{})
+			requireNoError(t, err)
+			o, err := ordering.New(actor, &transactionQuotes{}, activity, p, ordering.Config{})
+			requireNoError(t, err)
+			request, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if source == "customer" {
+				err = o.RequestRefund(request, id, "取消")
+			} else {
+				err = o.Review(request, id, 0, false, "驳回")
+			}
+			cancel()
+			requireNoError(t, err)
+			select {
+			case sent := <-remote.started:
+				if sent.AmountFen != 300 || sent.PaymentNumber != code {
+					t.Fatalf("wrong refund: %+v", sent)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no refund before the first scheduled scan")
+			}
+			requireNoError(t, o.RequestRefund(ctx, id, "重试"))
+			// Force duplicate scans to hit the same order while dispatch is still pending.
+			requireNoError(t, p.ProcessRefunds(ctx, 50))
+			unblock()
+			deadline := time.After(3 * time.Second)
+			for {
+				out, err := p.PlatformRefund(ctx, id)
+				requireNoError(t, err)
+				if out.Status == string(domain.Success) {
+					break
+				}
+				select {
+				case <-deadline:
+					t.Fatal("accepted refund did not finish")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if remote.calls.Load() != 1 {
+				t.Fatalf("provider called %d times", remote.calls.Load())
+			}
+		})
+	}
+}

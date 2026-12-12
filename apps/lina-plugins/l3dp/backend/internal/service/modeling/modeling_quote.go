@@ -4,6 +4,8 @@ package modeling
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -85,10 +87,16 @@ func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput, expedi
 	}
 	models := make(map[int64]struct{}, len(inputs))
 	materials := make(map[int64]struct{}, len(inputs))
+	pairs := make(map[[2]int64]struct{}, len(inputs))
 	for _, in := range inputs {
 		if in.ModelID <= 0 || in.MaterialID <= 0 || in.Quantity < 1 || in.Quantity > 10000 {
 			return Quotation{}, domain.Invalid()
 		}
+		pair := [2]int64{in.ModelID, in.MaterialID}
+		if _, duplicate := pairs[pair]; duplicate {
+			return Quotation{}, domain.Invalid()
+		}
+		pairs[pair] = struct{}{}
 		models[in.ModelID] = struct{}{}
 		materials[in.MaterialID] = struct{}{}
 	}
@@ -211,6 +219,14 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 		return Quotation{}, domain.Invalid()
 	}
 	out.PricingSnapshot = snapshot
+	// Bind the exact ordered line snapshots and policy. Equal totals alone cannot detect
+	// a material color, process or post-processing change. Checkout recomputes all values.
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return Quotation{}, domain.Invalid()
+	}
+	digest := sha256.Sum256(encoded)
+	out.QuoteDigest = hex.EncodeToString(digest[:])
 	return out, nil
 }
 

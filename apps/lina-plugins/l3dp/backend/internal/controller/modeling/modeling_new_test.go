@@ -17,9 +17,15 @@ import (
 // routeModels captures only the delegated server selection; real ownership and pricing use rollback database tests.
 type routeModels struct {
 	service.Service
+	modelIDs  []int64
 	inputs    []service.QuoteItemInput
 	expedited bool
 	calls     int
+}
+
+func (s *routeModels) List(_ context.Context, _, _ int, ids ...int64) (service.Page, error) {
+	s.modelIDs = ids
+	return service.Page{}, nil
 }
 
 func (s *routeModels) Quote(_ context.Context, inputs []service.QuoteItemInput, expedited bool) (service.Quotation, error) {
@@ -76,5 +82,10 @@ func TestQuoteRouteBinding(t *testing.T) {
 	}
 	if owner.calls != 1 || failure.Error == "" {
 		t.Fatalf("mismatched arrays reached pricing: calls=%d body=%s", owner.calls, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/models?ids[]=1&ids[]=5&pageSize=100", nil).WithContext(t.Context()))
+	if response.Code != 200 || !reflect.DeepEqual(owner.modelIDs, []int64{1, 5}) {
+		t.Fatalf("model batch lost its ID filter: %+v %s", owner.modelIDs, response.Body.String())
 	}
 }

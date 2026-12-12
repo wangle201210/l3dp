@@ -128,10 +128,15 @@ func (s *serviceImpl) PlatformSend(ctx context.Context, id int64, in MessageInpu
 	return result, err
 }
 
+// messageKey scopes each retry to its authenticated sender, including the first message of a new ticket.
+func messageKey(sender senderType, customer int64, operator, clientKey string) string {
+	key := sha256.Sum256([]byte(string(sender) + "\x00" + strconv.FormatInt(customer, 10) + "\x00" + operator + "\x00" + clientKey))
+	return hex.EncodeToString(key[:])
+}
+
 // appendMessage runs under a ticket lock and stores a hash of sender identity plus client key.
 func (s *serviceImpl) appendMessage(ctx context.Context, ticket *entity.ServiceTicket, sender senderType, customer int64, operator string, in MessageInput) (int64, error) {
-	key := sha256.Sum256([]byte(string(sender) + "\x00" + strconv.FormatInt(customer, 10) + "\x00" + operator + "\x00" + in.ClientMessageKey))
-	encoded := hex.EncodeToString(key[:])
+	encoded := messageKey(sender, customer, operator, in.ClientMessageKey)
 	var existing *entity.ServiceMessage
 	if err := dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{TicketId: ticket.Id, ClientMessageKey: encoded}).Scan(&existing); err != nil {
 		return 0, domain.Database(err)

@@ -918,14 +918,42 @@ test("transient shop failures retain attribution intent while dictionaries still
         "valid-code",
       );
       assert.equal(client.session.value.accessToken, "original");
+      assert.equal(client.shopBindingPending(), true);
+      await assert.rejects(
+        client.api("customer/orders", { method: "POST" }),
+        /尚未确认门店归属/,
+      );
       failing = false;
-      assert.equal(await client.ready(), "");
+      await client.loadAccount();
+      assert.equal(client.shopBindingPending(), false);
       assert.equal(client.account.registration.shopId, 71);
       assert.equal(client.account.shopName, "校园创客店");
       assert.equal(client.pendingShopCode.value, "");
       assert.equal(storage.has("l3dp.h5.shopCode"), false);
       assert.equal(new URL(location.href).searchParams.get("shopCode"), null);
     });
+  }
+});
+
+test("direct orders and permanently bound accounts do not wait for another scan", async () => {
+  for (const shopId of [0, 42]) {
+    const { client } = createClient(
+      async (url) => {
+        if (url.endsWith("customer/shop"))
+          throw new Error("an existing binding should not need another write");
+        if (url.endsWith("customer/registration"))
+          return response({ customerId: 7, shopId, registeredAt: 1 });
+        if (url.endsWith("customer/orders")) return response({ id: 10 });
+        return response({});
+      },
+      { shopCode: shopId ? "another-shop" : "" },
+    );
+    await client.loadAccount();
+    assert.equal(client.shopBindingPending(), false);
+    assert.equal(client.pendingShopCode.value, "");
+    assert.equal(client.account.registration.shopId, shopId);
+    const order = await client.api("customer/orders", { method: "POST" });
+    assert.equal(order.id, 10);
   }
 });
 

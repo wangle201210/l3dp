@@ -148,7 +148,7 @@ func TestConfirmedRefundFailureStopsPolling(t *testing.T) {
 		svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		for range 3 {
-			requireNoError(t, svc.ProcessPending(f.ctx, 10))
+			requireNoError(t, svc.ProcessRefunds(f.ctx, 10))
 		}
 		current := f.refundRow(t, o.ID)
 		if current.Status != string(domain.Failed) || current.LastError != row.LastError || current.Version != row.Version || len(remote.refundQueries) != 0 || len(remote.refundCreates) != 0 {

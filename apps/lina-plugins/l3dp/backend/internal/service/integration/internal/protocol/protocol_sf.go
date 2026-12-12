@@ -190,7 +190,7 @@ func sfAddress(data json.RawMessage, contactType int) (sfContact, error) {
 		return sfContact{}, domain.Invalid()
 	}
 	out := sfContact{Type: contactType, Contact: cmp.Or(in.Name, in.ContactName, in.ReceiverName), Mobile: cmp.Or(in.Phone, in.ContactPhone, in.ReceiverPhone), Country: "CN", Province: in.Province, City: in.City, County: in.District, Address: in.Address}
-	if out.Contact == "" || out.Mobile == "" || out.Province == "" || out.City == "" || out.Address == "" || len(out.Contact) > 100 || len(out.Mobile) > 20 || len(out.Address) > 200 {
+	if !domain.ValidSFAddress(out.Contact, out.Mobile, out.Province, out.City, out.County, out.Address) {
 		return sfContact{}, domain.Invalid()
 	}
 	return out, nil

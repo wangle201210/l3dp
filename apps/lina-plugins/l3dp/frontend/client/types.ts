@@ -63,9 +63,11 @@ export interface QuoteItem {
   estimatedWeightG: string;
   unitAmountFen: number;
   goodsAmountFen: number;
-  pricingSnapshot: { materialAmountFen?: number };
+  materialSnapshot: Pick<Material, "name" | "color" | "processCode">;
+  pricingSnapshot: { postProcesses: Array<{ code: string; name: string }> };
 }
 export interface Quotation {
+  quoteDigest: string;
   items: QuoteItem[];
   goodsAmountFen: number;
   shippingAmountFen: number;
@@ -122,6 +124,7 @@ export interface OrderDetail {
     unitAmountFen: number;
     goodsAmountFen: number;
     material: { name?: string; color?: string; processCode?: string };
+    postProcesses: QuoteItem["pricingSnapshot"]["postProcesses"];
     printSpec: { dimensionsMm?: string[]; volumeCm3?: string };
   }>;
   events: Array<{

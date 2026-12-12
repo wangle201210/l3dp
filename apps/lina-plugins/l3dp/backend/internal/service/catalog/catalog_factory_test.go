@@ -37,7 +37,12 @@ func TestFactoryEditVersionConflicts(t *testing.T) {
 	ctx := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 410020, IsSuperAdmin: true, DataScope: 1})
 	err = dao.Factory.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		t.Run("stale edit", func(t *testing.T) {
-			input := FactoryInput{Code: "versioned-factory", Name: "原工厂", ContactName: "取件人", ContactPhone: "13800000000", Address: "原地址", Status: string(domain.Active), SupportedProcessCodes: []string{"FDM"}}
+			input := FactoryInput{Code: "versioned-factory", Name: "原工厂", ContactName: "取件人", ContactPhone: "13800000000", Province: "四川省", City: "成都市", Address: "原地址", Status: string(domain.Active), SupportedProcessCodes: []string{"FDM"}}
+			invalid := input
+			invalid.City = " "
+			if _, err := svc.SaveFactory(ctx, 0, invalid); !bizerr.Is(err, domain.CodeInvalid) {
+				t.Fatalf("factory without a pickup city accepted: %v", err)
+			}
 			id, err := svc.SaveFactory(ctx, 0, input)
 			if err != nil {
 				t.Fatal(err)
@@ -174,7 +179,7 @@ func TestFactorySuggestions(t *testing.T) {
 			}
 			factories := make([]int64, 0, 8)
 			for i := range 8 {
-				input := FactoryInput{Code: fmt.Sprintf("factory-suggest-%d", i), Name: "推荐工厂", ContactName: "取件人", ContactPhone: "13800000000", City: "成都市", Address: "取件地址", Status: string(domain.Active), SupportedProcessCodes: []string{"SLA", "FDM", "FDM"}}
+				input := FactoryInput{Code: fmt.Sprintf("factory-suggest-%d", i), Name: "推荐工厂", ContactName: "取件人", ContactPhone: "13800000000", Province: "四川省", City: "成都市", Address: "取件地址", Status: string(domain.Active), SupportedProcessCodes: []string{"SLA", "FDM", "FDM"}}
 				if i == 2 {
 					input.City = "北京市"
 				}
@@ -197,7 +202,7 @@ func TestFactorySuggestions(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, limit := range []int{-1, 10001} {
-				if _, err := svc.SaveFactory(ctx, 0, FactoryInput{Code: "invalid-queue-limit", Name: "边界", ContactName: "取件人", ContactPhone: "13800000000", Address: "取件地址", Status: string(domain.Active), MaxConcurrentOrders: limit}); !bizerr.Is(err, domain.CodeInvalid) {
+				if _, err := svc.SaveFactory(ctx, 0, FactoryInput{Code: "invalid-queue-limit", Name: "边界", ContactName: "取件人", ContactPhone: "13800000000", Province: "四川省", City: "成都市", Address: "取件地址", Status: string(domain.Active), MaxConcurrentOrders: limit}); !bizerr.Is(err, domain.CodeInvalid) {
 					t.Fatal("invalid queue limit accepted", err)
 				}
 			}
@@ -268,7 +273,7 @@ func TestFactorySuggestions(t *testing.T) {
 			// One bulk write crosses the scan guard; no candidate query may silently ignore factories past the cap.
 			extra := make([]do.Factory, 501)
 			for i := range extra {
-				extra[i] = do.Factory{Code: fmt.Sprintf("suggest-overflow-%03d", i), Name: "数量边界", ContactName: "取件人", ContactPhone: "13800000000", Address: "取件地址"}
+				extra[i] = do.Factory{Code: fmt.Sprintf("suggest-overflow-%03d", i), Name: "数量边界", ContactName: "取件人", ContactPhone: "13800000000", Province: "四川省", City: "成都市", Address: "取件地址"}
 			}
 			if _, err := dao.Factory.Ctx(ctx).Data(extra).Insert(); err != nil {
 				t.Fatal(err)

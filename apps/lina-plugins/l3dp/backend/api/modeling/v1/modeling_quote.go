@@ -8,7 +8,7 @@ import (
 
 // QuoteReq accepts matching modelIds[], materialIds[] and quantities[] query arrays, never client amounts.
 type QuoteReq struct {
-	g.Meta           `path:"/customer/quotation" method:"get" tags:"打印报价" summary:"即时计算打印报价" dc:"批量读取本人模型和有效材料，计算真实体积估重与精确商品金额；不创建报价单。三个数组长度须相同，最大100项。"`
+	g.Meta           `path:"/customer/quotation" method:"get" tags:"打印报价" summary:"即时计算打印报价" dc:"批量读取本人模型和有效材料，计算真实体积估重与精确商品金额；不创建报价单。三个数组长度须相同，最大100项，不可重复提交相同模型和材料组合。"`
 	ModelIDs         []int64  `json:"modelIds" v:"required|length:1,100" dc:"模型主键数组，以modelIds[]=1编码" eg:"[1]"`
 	MaterialIDs      []int64  `json:"materialIds" v:"required|length:1,100" dc:"对应材料主键数组，以materialIds[]=1编码" eg:"[1]"`
 	Quantities       []int    `json:"quantities" v:"required|length:1,100" dc:"对应数量数组，以quantities[]=1编码，每项1至10000" eg:"[1]"`

@@ -89,9 +89,9 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 	})
 }
 
-// ProcessPending scans fixed-size business queues; every record keeps its own external idempotency key.
+// ProcessPending handles expiration and payment queries only. Refunds have an independent host job.
 func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
 	defer cancel()
 	limit = min(max(limit, 1), 100)
 	var failures []error
@@ -102,20 +102,43 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
 	}
 	var payments []*entity.Payment
-	if err := dao.Payment.Ctx(ctx).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown}).WhereLTE("next_action_at", utcNow()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&payments); err != nil {
+	if err := dao.Payment.Ctx(ctx).WhereIn("status", livePaymentStates).WhereLTE("next_action_at", utcNow()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&payments); err != nil {
 		return domain.Database(err)
+	}
+	// Resolve already-paid orders once for the whole batch, including missed post-commit wake-ups.
+	paid := make(map[int64]bool)
+	if len(payments) > 0 {
+		ids := make([]int64, 0, len(payments))
+		for _, p := range payments {
+			ids = append(ids, p.OrderId)
+		}
+		var orders []*entity.Order
+		if err := dao.Order.Ctx(ctx).Fields("id").WhereIn("id", ids).WhereNot("status", domain.PendingPayment).Scan(&orders); err != nil {
+			return domain.Database(err)
+		}
+		for _, order := range orders {
+			paid[order.Id] = true
+		}
 	}
 	for _, p := range payments {
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
 		}
-		result, err := s.remote.QueryPayment(ctx, p.PaymentNo)
-		if bizerr.Is(err, domain.CodeNotFound) && (p.Status == string(domain.Created) || p.Status == string(domain.Unknown)) {
-			err = s.recoverMissingPayment(ctx, p)
-		} else if err == nil {
-			err = s.ApplyPayment(ctx, result)
+		var err error
+		if isDemoPayment(p) {
+			err = domain.Conflict()
+		} else if paid[p.OrderId] {
+			_, err = s.closeAttempt(ctx, p)
+		} else {
+			var result integration.PaymentResult
+			result, err = s.remote.QueryPayment(ctx, p.PaymentNo)
+			if bizerr.Is(err, domain.CodeNotFound) && (p.Status == string(domain.Created) || p.Status == string(domain.Unknown)) {
+				err = s.recoverMissingPayment(ctx, p)
+			} else if err == nil {
+				err = s.ApplyPayment(ctx, result)
+			}
 		}
-		if dbErr := s.recoveryAttempt(ctx, p.Id, false, err); dbErr != nil {
+		if dbErr := s.recoveryAttempt(ctx, p.Id, err); dbErr != nil {
 			return dbErr
 		}
 		if err != nil {
@@ -123,7 +146,18 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			logger.Warningf(ctx, "l3dp payment recovery failed payment=%s", p.PaymentNo)
 		}
 	}
-	var refunds []*entity.Refund
+	return errors.Join(failures...)
+}
+
+// ProcessRefunds runs even if payment expiration or polling exhausts the entire payment deadline.
+func (s *serviceImpl) ProcessRefunds(ctx context.Context, limit int) error {
+	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
+	defer cancel()
+	limit = min(max(limit, 1), 100)
+	var (
+		refunds  []*entity.Refund
+		failures []error
+	)
 	if err := dao.Refund.Ctx(ctx).WhereIn("status", []domain.Status{domain.ReviewPending, domain.Processing, domain.Unknown}).WhereLTE("next_action_at", utcNow()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&refunds); err != nil {
 		return domain.Database(err)
 	}
@@ -131,11 +165,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
 		}
-		err := s.processRefund(ctx, r)
-		if dbErr := s.recoveryAttempt(ctx, r.Id, true, err); dbErr != nil {
-			return dbErr
-		}
-		if err != nil {
+		if err := s.processRefund(ctx, r); err != nil {
 			failures = append(failures, err)
 			logger.Warningf(ctx, "l3dp refund recovery failed refund=%s", r.RefundNo)
 		}
@@ -170,20 +200,38 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 	if p == nil {
 		return domain.Conflict()
 	}
+	if isDemoPayment(p) || domain.IsDemoNumber(r.RefundNo) {
+		// Keep due sample data from repeatedly occupying the front of a real recovery batch.
+		deferred := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+		if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Version: r.Version}).Data(do.Refund{NextActionAt: &deferred}).Update(); err != nil {
+			return domain.Database(err)
+		}
+		return nil
+	}
+	// Advance the durable deadline and version together before any remote I/O. This
+	// also covers unknown/query claims, including overlapping jobs on another node.
+	now := utcNow()
+	state := domain.Status(r.Status)
+	if state == domain.ReviewPending {
+		state = domain.Unknown
+	}
+	claimed, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Status: r.Status, Version: r.Version}).
+		WhereLTE("next_action_at", now).Data(do.Refund{
+		Status: state, NextActionAt: timePointer(now.Add(time.Minute)), Version: gdb.Raw("version + 1"),
+		LastAttemptAt: &now, AttemptCount: gdb.Raw("attempt_count + 1"),
+	}).Update()
+	if err != nil {
+		return domain.Database(err)
+	}
+	changed, err := claimed.RowsAffected()
+	if err != nil {
+		return domain.Database(err)
+	}
+	if changed != 1 {
+		return nil
+	}
 	var result integration.RefundResult
-	var err error
 	if r.Status == string(domain.ReviewPending) {
-		claimed, claimErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Status: domain.ReviewPending, Version: r.Version}).Data(do.Refund{Status: domain.Unknown, Version: gdb.Raw("version + 1")}).Update()
-		if claimErr != nil {
-			return domain.Database(claimErr)
-		}
-		changed, claimErr := claimed.RowsAffected()
-		if claimErr != nil {
-			return domain.Database(claimErr)
-		}
-		if changed != 1 {
-			return nil
-		}
 		result, err = s.remote.Refund(ctx, integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason})
 	} else {
 		result, err = s.remote.QueryRefund(ctx, r.RefundNo)
@@ -193,13 +241,21 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 		result, err = s.remote.Refund(ctx, integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason})
 	}
 	if err != nil {
+		if _, dbErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Version: r.Version + 1}).Data(do.Refund{
+			LastError: "第三方处理未完成，请检查集成配置及查询结果",
+		}).Update(); dbErr != nil {
+			return errors.Join(err, domain.Database(dbErr))
+		}
 		return err
+	}
+	if result.Number != r.RefundNo {
+		return domain.Conflict()
 	}
 	return s.ApplyRefund(ctx, result)
 }
 
 // recoveryAttempt stores only safe operator diagnostics; request/response secrets never enter the database.
-func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, isRefund bool, attemptErr error) error {
+func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, attemptErr error) error {
 	now := utcNow()
 	next := now.Add(time.Minute)
 	var message any
@@ -207,14 +263,8 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, id int64, isRefund bo
 		message = "第三方处理未完成，请检查集成配置及查询结果"
 		next = now.Add(5 * time.Minute)
 	}
-	if isRefund {
-		if _, err := dao.Refund.Ctx(ctx).Where(do.Refund{Id: id}).WhereNotIn("status", []domain.Status{domain.Success, domain.Failed}).Data(do.Refund{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
-			return domain.Database(err)
-		}
-	} else {
-		if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: id}).Data(do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
-			return domain.Database(err)
-		}
+	if _, err := dao.Payment.Ctx(ctx).Where(do.Payment{Id: id}).WhereIn("status", livePaymentStates).Data(do.Payment{AttemptCount: gdb.Raw("attempt_count + 1"), LastAttemptAt: &now, NextActionAt: &next, LastError: message}).Update(); err != nil {
+		return domain.Database(err)
 	}
 	return nil
 }

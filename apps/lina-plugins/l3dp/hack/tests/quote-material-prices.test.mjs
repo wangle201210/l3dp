@@ -47,15 +47,32 @@ const helper = compile(
   ),
   {},
 );
+const shipping = compile(
+  readFileSync(
+    new URL("../../frontend/shared/shipping-address.ts", import.meta.url),
+    "utf8",
+  ),
+  {},
+  { TextEncoder },
+);
+const recipient = {
+  receiverName: "王女士",
+  receiverPhone: "13800000000",
+  province: "广东省",
+  city: "深圳市",
+  address: "科技路1号",
+};
 const row = (modelId, materialId, quantity, goodsAmountFen) => ({
   modelId,
   materialId,
   quantity,
   goodsAmountFen,
   unitAmountFen: goodsAmountFen / quantity,
+  pricingSnapshot: { postProcesses: [{ code: "polish", name: "打磨" }] },
 });
 function quotation(items) {
   return {
+    quoteDigest: "ab".repeat(32),
     items,
     totalAmountFen: 999999999,
     goodsAmountFen: 999999000,
@@ -124,6 +141,7 @@ function fixture(respond) {
         onDeactivated: (cb) => deactivated.push(cb),
       },
       "./quote-material-prices": helper,
+      "../../shared/shipping-address": shipping,
       "ant-design-vue": { message: { success() {}, error() {} } },
       "../client": {
         account: { revision: 1 },
@@ -507,7 +525,12 @@ test("multiple materials create one order; step return preserves all choices, ad
   const f = fixture((call) =>
     Promise.resolve(
       call.url === "customer/addresses"
-        ? { items: [{ id: 8, isDefault: true }, { id: 9 }] }
+        ? {
+            items: [
+              { ...recipient, id: 8, isDefault: true },
+              { ...recipient, id: 9 },
+            ],
+          }
         : call.url === "customer/orders"
           ? { id: 300 }
           : quotation(
@@ -565,6 +588,8 @@ test("multiple materials create one order; step return preserves all choices, ad
     ],
   );
   assert.equal(orders[0].body.addressId, 9);
+  assert.equal(orders[0].body.quoteDigest, f.quotation.value.quoteDigest);
+  assert.equal(orders[0].body.items[0].postProcessCodes[0], "polish");
   assert.equal(orders[0].body.shippingAmountFen, 800);
   assert.equal(orders[0].body.rushAmountFen, 1500);
   assert.equal(orders[0].body.remark, "两种材料分别包装");
@@ -580,7 +605,7 @@ test("back navigation and print edits are blocked while submitting or awaiting c
     }
     return Promise.resolve(
       call.url === "customer/addresses"
-        ? { items: [{ id: 8 }] }
+        ? { items: [{ ...recipient, id: 8 }] }
         : quotation(
             call.inputs.map((input) =>
               row(input.modelId, input.materialId, input.quantity, 100),
@@ -604,6 +629,37 @@ test("back navigation and print edits are blocked while submitting or awaiting c
   const orders = f.calls.filter((call) => call.url === "customer/orders");
   assert.equal(orders.length, 2);
   assert.equal(orders[0].body, orders[1].body);
+});
+
+test("stale recipients are blocked before checkout and equal-price conflicts permit a new quote", async () => {
+  const address = { ...recipient, id: 8, address: "街".repeat(67) };
+  const f = fixture(async (call) => {
+    if (call.url === "customer/addresses") return { items: [address] };
+    if (call.url === "customer/orders")
+      throw Object.assign(new Error("stale"), {
+        status: 409,
+        errorCode: "L3DP_CONFLICT",
+      });
+    return quotation(
+      call.inputs.map((input) =>
+        row(input.modelId, input.materialId, input.quantity, 100),
+      ),
+    );
+  });
+  f.setup();
+  await f.next();
+  await f.place();
+  assert.match(f.error.value, /修改收货地址.*\s+.*200 字节/);
+  assert.equal(
+    f.calls.filter((call) => call.url === "customer/orders").length,
+    0,
+  );
+  address.address = "街".repeat(66) + "01";
+  await f.place();
+  assert.match(f.error.value, /打印规格已变化/);
+  assert.equal(f.uncertain.value, false);
+  f.backToStep(1);
+  assert.equal(f.step.value, 1);
 });
 
 test("invalid quantities and more than 100 print items cannot reach final quotation", async () => {

@@ -10,6 +10,8 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
 )
 
 // View identifies an internal authorization path selected by the route, never by a client body.
@@ -38,6 +40,7 @@ type ConfirmedItem struct {
 
 // PlaceInput freezes an owned address and a server-recomputed quotation under an idempotency key.
 type PlaceInput struct {
+	QuoteDigest       string          `json:"quoteDigest" v:"required|length:64,64" dc:"按原顺序提交服务端报价摘要，规格、服务或金额变化须重新报价" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
 	Items             []ConfirmedItem `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
 	AddressID         int64           `json:"addressId" dc:"本人收货地址簿主键" eg:"1"`
 	GoodsAmountFen    int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
@@ -46,7 +49,7 @@ type PlaceInput struct {
 	TotalAmountFen    int64           `json:"totalAmountFen" dc:"应付总金额，商品金额加服务端运费，整数分" eg:"120"`
 	Expedited         bool            `json:"expedited" dc:"是否选择本单加急，费用只由当前策略计算" eg:"false"`
 	IdempotencyKey    string          `json:"idempotencyKey" dc:"请求幂等键，1至64字符；相同键必须提交相同内容" eg:"checkout-001"`
-	Remark            string          `json:"remark" dc:"客户备注；空字符串表示未填写" eg:"请妥善包装"`
+	Remark            string          `json:"remark" v:"length:0,1000" dc:"客户备注，最多1000个字符；空字符串表示未填写" eg:"请妥善包装"`
 }
 
 // Query supplies bounded commercial filters; authorization always overrides caller shop/customer scope.
@@ -106,15 +109,16 @@ type Order struct {
 
 // Item is an immutable commercial line; it contains no private storage paths.
 type Item struct {
-	ID               int64           `json:"id" dc:"业务记录主键" eg:"1"`
-	ModelID          int64           `json:"modelId" dc:"本人模型主键" eg:"1"`
-	MaterialID       int64           `json:"materialId" dc:"材料主键" eg:"1"`
-	Quantity         int             `json:"quantity" dc:"打印数量，1至10000" eg:"1"`
-	EstimatedWeightG string          `json:"estimatedWeightG" dc:"估算用料克重，精确十进制字符串" eg:"1.200000"`
-	UnitAmountFen    int64           `json:"unitAmountFen" dc:"模型单件报价，整数分" eg:"120"`
-	GoodsAmountFen   int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
-	Material         json.RawMessage `json:"material" dc:"成交时材料快照，不随材料资料变化" eg:"{}"`
-	PrintSpec        json.RawMessage `json:"printSpec" dc:"成交打印规格快照" eg:"{}"`
+	PostProcesses    []pricing.SelectedProcess `json:"postProcesses" dc:"成交时该打印项所选的后处理及其费用，未选时为空数组" eg:"[]"`
+	ID               int64                     `json:"id" dc:"业务记录主键" eg:"1"`
+	ModelID          int64                     `json:"modelId" dc:"本人模型主键" eg:"1"`
+	MaterialID       int64                     `json:"materialId" dc:"材料主键" eg:"1"`
+	Quantity         int                       `json:"quantity" dc:"打印数量，1至10000" eg:"1"`
+	EstimatedWeightG string                    `json:"estimatedWeightG" dc:"估算用料克重，精确十进制字符串" eg:"1.200000"`
+	UnitAmountFen    int64                     `json:"unitAmountFen" dc:"模型单件报价，整数分" eg:"120"`
+	GoodsAmountFen   int64                     `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
+	Material         json.RawMessage           `json:"material" dc:"成交时材料快照，不随材料资料变化" eg:"{}"`
+	PrintSpec        json.RawMessage           `json:"printSpec" dc:"成交打印规格快照" eg:"{}"`
 }
 
 // Event records business transitions independently of generic host access logging.
@@ -199,18 +203,19 @@ type serviceImpl struct {
 	access   access.Service
 	models   modeling.Service
 	activity orderactivity.Service
+	payments payment.Service
 	config   Config
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New validates monetary configuration and requires the already-constructed model/access services.
-func New(a access.Service, m modeling.Service, activity orderactivity.Service, c Config) (Service, error) {
-	if a == nil || m == nil || activity == nil {
-		return nil, gerror.New("ordering requires shared access and modeling services")
+func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service, c Config) (Service, error) {
+	if a == nil || m == nil || activity == nil || payments == nil {
+		return nil, gerror.New("ordering requires shared access, modeling, activity and payment services")
 	}
 	if c.PaymentTTL < 0 {
 		return nil, gerror.New("invalid order charges or timeout")
 	}
-	return &serviceImpl{access: a, models: m, activity: activity, config: c}, nil
+	return &serviceImpl{access: a, models: m, activity: activity, payments: payments, config: c}, nil
 }

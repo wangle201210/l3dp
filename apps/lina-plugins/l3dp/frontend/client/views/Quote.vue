@@ -62,6 +62,7 @@ import {
   type PreviewModel,
 } from "../../shared/model-preview-file";
 import AddressBook from "./AddressBook.vue";
+import { shippingAddressIssue } from "../../shared/shipping-address";
 import type {
   Address,
   Material,
@@ -393,10 +394,10 @@ const checkoutKey = ref(key());
 const addressOpen = ref(false);
 const uncertain = ref(false);
 let fixedSubmission: Record<string, unknown> | null = null;
-async function loadModels() {
-  const result = await api<Page<Model>>("customer/models?page=1&pageSize=100");
-  if (!alive) return;
-  models.value = result.items || [];
+let modelRequest = 0;
+let latestUpload: number | undefined;
+function showModels(rows: Model[]) {
+  models.value = rows;
   const failedIds = new Set(
     models.value
       .filter((model) => model.status === "failed")
@@ -414,18 +415,62 @@ async function loadModels() {
         },
       ];
 }
+// In addition to the first page, retain at most 100 selections and the last upload (possibly an older ID).
+async function loadModels(registered?: Model) {
+  const sequence = ++modelRequest;
+  const result = await api<Page<Model>>("customer/models?page=1&pageSize=100");
+  if (!alive || sequence !== modelRequest) return;
+  const recent = result.items || [];
+  const seen = new Set(recent.map((m) => m.id));
+  const pinned = new Map<number, Model>();
+  if (registered && !seen.has(registered.id))
+    pinned.set(registered.id, registered);
+  for (const model of models.value) {
+    if (
+      !seen.has(model.id) &&
+      !pinned.has(model.id) &&
+      (selected.value.includes(model.id) || latestUpload === model.id)
+    )
+      pinned.set(model.id, model);
+  }
+  const historical = [...pinned.values()];
+  if (historical.length && !registered) {
+    // A manual refresh also picks up staff-initiated retries of previously failed models.
+    const updated = await readModelStatuses(historical, sequence);
+    if (!alive || sequence !== modelRequest) return;
+    showModels([...historical.map((m) => updated.get(m.id) || m), ...recent]);
+  } else showModels([...historical, ...recent]);
+}
+async function readModelStatuses(rows: Model[], sequence: number) {
+  const updates = new Map<number, Model>();
+  for (let offset = 0; offset < rows.length; offset += 100) {
+    if (!alive || sequence !== modelRequest) break;
+    const ids = rows.slice(offset, offset + 100).map((m) => m.id);
+    const page = await api<Page<Model>>(
+      `customer/models?${query({ page: 1, pageSize: 100, ids })}`,
+    );
+    for (const model of page.items || []) updates.set(model.id, model);
+  }
+  return updates;
+}
+function parsing(model: Model) {
+  return model.status === "pending" || model.status === "processing";
+}
+async function pollModels() {
+  const sequence = ++modelRequest;
+  const pending = models.value.filter(parsing);
+  const updated = await readModelStatuses(pending, sequence);
+  if (!alive || sequence !== modelRequest) return;
+  showModels(models.value.map((m) => updated.get(m.id) || m));
+}
 function schedulePoll() {
   clearTimeout(timer);
-  if (
-    !alive ||
-    polls >= 120 ||
-    !models.value.some((m) => ["pending", "processing"].includes(m.status))
-  )
+  if (!alive || uploading.value || polls >= 120 || !models.value.some(parsing))
     return;
   timer = setTimeout(async () => {
     polls++;
     try {
-      await loadModels();
+      await pollModels();
     } catch (e) {
       error.value = errorText(e);
     }
@@ -433,9 +478,16 @@ function schedulePoll() {
   }, 3000);
 }
 async function reloadModels() {
+  if (uploading.value) return;
+  clearTimeout(timer);
   polls = 0;
-  await loadModels();
-  schedulePoll();
+  try {
+    await loadModels();
+  } catch (e) {
+    if (alive) error.value = errorText(e);
+  } finally {
+    schedulePoll();
+  }
 }
 async function upload(file: File) {
   if (uploading.value) {
@@ -452,6 +504,7 @@ async function upload(file: File) {
     return false;
   }
   uploading.value = true;
+  clearTimeout(timer);
   uploadPercent.value = 0;
   uploadName.value = file.name;
   const controller = new AbortController();
@@ -476,16 +529,21 @@ async function upload(file: File) {
     });
     if (!alive || controller.signal.aborted) return false;
     names[model.id] = file.name;
-    await loadModels();
+    latestUpload = model.id;
+    // Keep the registered original reachable even if refreshing the recent page fails.
+    if (!models.value.some((m) => m.id === model.id))
+      showModels([model, ...models.value]);
+    await loadModels(model);
     if (!alive || controller.signal.aborted) return false;
     const latest = models.value.find((item) => item.id === model.id) || model;
     if (latest.status !== "failed" && !selected.value.includes(model.id)) {
-      if (bytes.value + model.sizeBytes > orderSourceLimit)
+      if (selected.value.length >= 100)
+        error.value = "模型已上传；每单最多选择100个模型，请调整选择。";
+      else if (bytes.value + model.sizeBytes > orderSourceLimit)
         error.value = "模型已上传；当前订单已选文件超过500MiB，请调整选择。";
       else selected.value.push(model.id);
     }
     polls = 0;
-    schedulePoll();
     if (latest.status === "failed")
       message.warning("模型解析失败，请查看原因后重新上传");
     else
@@ -500,6 +558,7 @@ async function upload(file: File) {
     if (uploadController === controller) {
       uploadController = undefined;
       uploading.value = false;
+      schedulePoll();
     }
   }
   return false;
@@ -609,18 +668,34 @@ function backToStep(target: number) {
 }
 async function place() {
   if (!quotation.value || !address.value || submitting.value) return;
+  if (!fixedSubmission) {
+    const a = address.value;
+    const issue = shippingAddressIssue(
+      a.receiverName,
+      a.receiverPhone,
+      a.province,
+      a.city,
+      a.address,
+    );
+    if (issue) {
+      error.value = `请修改收货地址。\n${issue}`;
+      message.error({ content: error.value, key: "l3dp-checkout-error" });
+      return;
+    }
+  }
   submitting.value = true;
   error.value = "";
   // Retain the exact request and key across ambiguous transport failures. Never create a second order on retry.
   if (!fixedSubmission)
     fixedSubmission = {
+      quoteDigest: quotation.value.quoteDigest,
       items: quotation.value.items.map((item) => ({
         modelId: item.modelId,
         materialId: item.materialId,
         quantity: item.quantity,
         unitAmountFen: item.unitAmountFen,
         goodsAmountFen: item.goodsAmountFen,
-        postProcessCodes: [...posts.value],
+        postProcessCodes: item.pricingSnapshot.postProcesses.map((p) => p.code),
       })),
       addressId: address.value.id,
       goodsAmountFen: quotation.value.goodsAmountFen,
@@ -652,6 +727,14 @@ async function place() {
     )
       fixedSubmission = null;
     uncertain.value = !!fixedSubmission;
+    if (
+      !uncertain.value &&
+      e &&
+      typeof e === "object" &&
+      "errorCode" in e &&
+      e.errorCode === "L3DP_CONFLICT"
+    )
+      error.value = "报价或打印规格已变化，请返回材料与服务重新确认。";
     message.error({ content: error.value, key: "l3dp-checkout-error" });
   } finally {
     submitting.value = false;
@@ -807,7 +890,9 @@ onUnmounted(() => {
           <Card size="small" class="card-section">
             <template #title>我的模型</template>
             <template #extra>
-              <Button type="text" @click="reloadModels">刷新状态</Button>
+              <Button type="text" :disabled="uploading" @click="reloadModels"
+                >刷新状态</Button
+              >
             </template>
             <p v-if="models.length" class="muted small quote-note">
               选择本次要打印的模型，解析完成后继续
@@ -824,7 +909,11 @@ onUnmounted(() => {
             >
               <Checkbox
                 :checked="selected.includes(m.id)"
-                :disabled="m.status === 'failed' || submitting"
+                :disabled="
+                  m.status === 'failed' ||
+                  submitting ||
+                  (selected.length >= 100 && !selected.includes(m.id))
+                "
                 @change="
                   (e) => {
                     selected = e.target.checked
@@ -890,7 +979,7 @@ onUnmounted(() => {
               </div>
             </div>
             <p v-if="models.length" class="muted small quote-note">
-              显示最近 100 个模型。所选原件合计
+              显示最近 100 个模型及刚上传、已选中的模型。所选原件合计
               {{ (bytes / 1024 / 1024).toFixed(2) }} / 500
               MiB，打印数量不重复计算文件大小。
             </p>
@@ -1084,9 +1173,17 @@ onUnmounted(() => {
                     × {{ item.quantity }}</strong
                   >
                   <p>
-                    {{ materials.find((m) => m.id === item.materialId)?.name }}
-                    {{ materials.find((m) => m.id === item.materialId)?.color }}
+                    {{ item.materialSnapshot.name }}
+                    {{ item.materialSnapshot.color }}
+                    {{ item.materialSnapshot.processCode }}
                     · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
+                  </p>
+                  <p v-if="item.pricingSnapshot.postProcesses.length">
+                    后处理：{{
+                      item.pricingSnapshot.postProcesses
+                        .map((p) => p.name)
+                        .join("、")
+                    }}
                   </p>
                 </div>
                 <strong>{{ money(item.goodsAmountFen) }}</strong>

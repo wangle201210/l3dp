@@ -12,6 +12,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
 )
 
 // scope never accepts customer/shop authority from a request-supplied filter.
@@ -193,7 +194,16 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	}
 	items := make([]Item, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, Item{ID: r.Id, ModelID: r.ModelId, MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec)})
+		var fees struct {
+			PostProcesses []pricing.SelectedProcess `json:"postProcesses"`
+		}
+		if err = json.Unmarshal([]byte(r.PricingSnapshot), &fees); err != nil {
+			return Detail{}, domain.Database(err)
+		}
+		if fees.PostProcesses == nil {
+			fees.PostProcesses = []pricing.SelectedProcess{}
+		}
+		items = append(items, Item{ID: r.Id, ModelID: r.ModelId, MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec), PostProcesses: fees.PostProcesses})
 	}
 	var log []*entity.OrderEvent
 	if err = dao.OrderEvent.Ctx(ctx).Where(do.OrderEvent{OrderId: id}).OrderDesc("id").Limit(100).Scan(&log); err != nil {

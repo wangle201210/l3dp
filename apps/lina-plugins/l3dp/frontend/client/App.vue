@@ -40,11 +40,13 @@ import {
   api,
   errorText,
   go,
+  loadAccount,
   loadCapabilities,
   ready,
   request,
   saveSession,
   session,
+  shopBindingPending,
   wechat,
   wechatAuthorizationURL,
 } from "./client";
@@ -134,8 +136,12 @@ async function login() {
       throw new Error("当前账号需要选择租户，请使用本平台账号登录。");
     saveSession(result);
     credentials.password = "";
-    pageError.value = await ready();
     authOpen.value = false;
+    try {
+      pageError.value = await ready();
+    } catch (error) {
+      pageError.value = errorText(error);
+    }
   } catch (error) {
     authError.value = errorText(error);
   } finally {
@@ -144,6 +150,17 @@ async function login() {
 }
 function authorize() {
   location.assign(wechatAuthorizationURL());
+}
+async function retryShopBinding() {
+  if (busy.value || !session.value) return;
+  busy.value = true;
+  try {
+    pageError.value = (await loadAccount()) || "";
+  } catch (error) {
+    pageError.value = errorText(error);
+  } finally {
+    busy.value = false;
+  }
 }
 function switchLoginMode(useAccount: boolean) {
   if (busy.value) return;
@@ -314,6 +331,18 @@ onUnmounted(() => {
                 }}</Button
               ></template
             >
+          </Result>
+          <Result
+            v-else-if="top === 'quote' && shopBindingPending()"
+            status="warning"
+            title="门店归属待确认"
+            sub-title="本次扫码尚未完成门店绑定，请重新确认后继续打印。"
+          >
+            <template #extra>
+              <Button type="primary" :loading="busy" @click="retryShopBinding">
+                重新确认门店
+              </Button>
+            </template>
           </Result>
           <Result
             v-else-if="top === 'quote' && !account.registration?.registeredAt"

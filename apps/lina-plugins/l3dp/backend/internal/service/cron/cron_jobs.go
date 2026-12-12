@@ -14,10 +14,18 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-model-recovery", "Model parsing recovery", "Retry pending model parsing with independent execution and bounded attempts", s.recoverModels); err != nil {
 		return err
 	}
-	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-recovery", "Printing recovery", "Reconcile pending payments, refunds and shipments", s.recover); err != nil {
+	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-refund-recovery", "Refund recovery", "Reconcile full refunds independently of payments", s.recoverRefunds); err != nil {
+		return err
+	}
+	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-recovery", "Printing recovery", "Reconcile pending payments and shipments", s.recover); err != nil {
 		return err
 	}
 	return s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-weekly-settlement", "Merchant weekly settlement", "Reconcile ungenerated closed weeks using the Shanghai Monday cutoff", s.settle)
+}
+
+// recoverRefunds has a separate host job so an exhausted payment scan cannot defer refunds.
+func (s *serviceImpl) recoverRefunds(ctx context.Context) error {
+	return s.payments.ProcessRefunds(ctx, 50)
 }
 
 // recoverModels receives a separate host deadline so slow geometry cannot consume payment or shipment recovery time.

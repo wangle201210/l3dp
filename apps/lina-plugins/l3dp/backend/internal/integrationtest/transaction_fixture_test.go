@@ -58,7 +58,7 @@ type transactionQuotes struct {
 }
 
 func (q *transactionQuotes) Quote(_ context.Context, input []modeling.QuoteItemInput, _ bool) (modeling.Quotation, error) {
-	result := modeling.Quotation{Items: make([]modeling.QuoteItem, 0, len(input))}
+	result := modeling.Quotation{QuoteDigest: strings.Repeat("a", 64), Items: make([]modeling.QuoteItem, 0, len(input))}
 	seen := make(map[int64]bool, len(input))
 	for _, item := range input {
 		if q.materials[item.ModelID] != item.MaterialID || item.Quantity <= 0 {
@@ -185,9 +185,9 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 		f.quotes.prices[model] = 1000 - int64(i)*500
 		f.quotes.sourceSizes[model] = 1024
 	}
-	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), ordering.Config{})
-	requireNoError(t, err)
 	f.payments, err = payservice.New(f.actor, f.remote, orderactivity.New(), payservice.Config{})
+	requireNoError(t, err)
+	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)
@@ -198,7 +198,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 
 // selection is a customer-confirmed two-line quotation; the fee is deployment-owned and excluded from commission.
 func (f *transactionFixture) selection(key string) ordering.PlaceInput {
-	return ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, UnitAmountFen: 1000, GoodsAmountFen: 2000}, {ModelID: f.models[1], MaterialID: f.materials[1], Quantity: 1, UnitAmountFen: 500, GoodsAmountFen: 500}}, AddressID: f.addressID, GoodsAmountFen: 2500, ShippingAmountFen: 200, TotalAmountFen: 2700, IdempotencyKey: key, Remark: "original customer terms"}
+	return ordering.PlaceInput{QuoteDigest: strings.Repeat("a", 64), Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, UnitAmountFen: 1000, GoodsAmountFen: 2000}, {ModelID: f.models[1], MaterialID: f.materials[1], Quantity: 1, UnitAmountFen: 500, GoodsAmountFen: 500}}, AddressID: f.addressID, GoodsAmountFen: 2500, ShippingAmountFen: 200, TotalAmountFen: 2700, IdempotencyKey: key, Remark: "original customer terms"}
 }
 
 // order reads through the real customer contract after each transition instead of trusting earlier projections.

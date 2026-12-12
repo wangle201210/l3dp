@@ -23,6 +23,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"lina-plugin-l3dp/backend/internal/service/payment"
 )
 
 // unreadFixture carries only current-test order IDs and published account contexts.
@@ -77,7 +78,7 @@ func withUnreadFixture(t *testing.T, run func(*testing.T, unreadFixture)) {
 				t.Fatal(err)
 			}
 			activity := orderactivity.New()
-			svc, err := New(actor, queryModels{}, activity, Config{})
+			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, Config{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -342,7 +343,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := orderactivity.New()
-	svc, err := New(actor, queryModels{}, activity, Config{})
+	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +378,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 			return gerror.New("list did not establish a repeatable read-only snapshot")
 		}
 		return svc.MarkRead(operator, orderID, 2, Platform)
-	}}, queryModels{}, activity, Config{})
+	}}, queryModels{}, activity, struct{ payment.Service }{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

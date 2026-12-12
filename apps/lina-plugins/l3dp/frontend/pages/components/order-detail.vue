@@ -133,6 +133,14 @@ const [Items, itemsApi] = useVbenVxeGrid({
         slots: { default: "material" },
       },
       {
+        field: "postProcesses",
+        title: "后处理",
+        minWidth: 140,
+        showOverflow: false,
+        formatter: ({ row }: { row: OrderItem }) =>
+          row.postProcesses.map((p) => p.name).join("、") || "无",
+      },
+      {
         field: "printSpec",
         title: "成交模型尺寸",
         minWidth: 190,
@@ -164,7 +172,8 @@ const [Items, itemsApi] = useVbenVxeGrid({
     ],
     height: 240,
     pagerConfig: { enabled: false },
-    rowConfig: { keyField: "id", height: 64 },
+    rowConfig: { keyField: "id" },
+    showOverflow: false,
     id: "l3dp-order-items-grid",
   },
 });
@@ -650,7 +659,7 @@ async function changed(id = activeOrderId) {
           ><template #material="{ row }"
             ><div>{{ row.material.name || `材料 #${row.materialId}` }}</div>
             <div class="mt-1 text-xs text-muted-foreground">
-              {{ row.material.color || "" }}
+              {{ row.material.color || "" }} {{ row.material.processCode }}
             </div></template
           ></Items
         >

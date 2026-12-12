@@ -28,6 +28,7 @@ interface Model {
   error: string;
 }
 interface Quotation {
+  quoteDigest: string;
   shippingAmountFen: number;
   rushAmountFen: number;
   totalAmountFen: number;
@@ -545,6 +546,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         "客户B本人地址",
       );
       const orderInput = {
+        quoteDigest: quotation.quoteDigest,
         items: quotation.items.map((item) => ({
           modelId: item.modelId,
           materialId: item.materialId,

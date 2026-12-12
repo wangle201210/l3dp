@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -287,7 +288,7 @@ func (s *serviceImpl) MarkPaid(ctx context.Context, id int64, version int, refer
 		return err
 	}
 	reference = strings.TrimSpace(reference)
-	if reference == "" || len(reference) > 128 {
+	if reference == "" || !utf8.ValidString(reference) || utf8.RuneCountInString(reference) > 128 {
 		return domain.Invalid()
 	}
 	return dao.Settlement.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {

@@ -173,9 +173,28 @@ func TestSupportLifecycle(t *testing.T) {
 			}
 			assertActivity(ownedOrder, 0)
 			assertActivity(otherOrder, 0)
-			linkedTicket, err := svc.Create(customer, CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: first})
+			linked := CreateInput{Kind: AfterSale, OrderID: ownedOrder, Title: "本人售后", MessageInput: MessageInput{Content: "请确认生产进度", ClientMessageKey: "linked-ticket"}}
+			linkedTicket, err := svc.Create(customer, linked)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if retry, err := svc.Create(customer, linked); err != nil || retry != linkedTicket {
+				t.Fatalf("lost response retry changed the ticket: %d %v", retry, err)
+			}
+			for _, change := range []func(*CreateInput){
+				func(in *CreateInput) { in.OrderID = pendingOrder },
+				func(in *CreateInput) { in.Kind = Consultation },
+				func(in *CreateInput) { in.Title = "改动标题" },
+				func(in *CreateInput) { in.Content = "改动正文" },
+			} {
+				changed := linked
+				change(&changed)
+				if _, err = svc.Create(customer, changed); err == nil {
+					t.Fatalf("changed ticket accepted for the same retry key: %+v", changed)
+				}
+			}
+			if count, err := dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{TicketId: linkedTicket}).Count(); err != nil || count != 1 {
+				t.Fatalf("ticket replay created duplicate messages: %d %v", count, err)
 			}
 			assertActivity(ownedOrder, 1)
 			linkedMessage := MessageInput{Content: "关联订单的客户补充", ClientMessageKey: "linked-new"}
@@ -200,7 +219,7 @@ func TestSupportLifecycle(t *testing.T) {
 			if _, err := broken.CustomerSend(customer, linkedTicket, MessageInput{Content: "必须回滚", ClientMessageKey: "rollback-send"}); err == nil {
 				t.Fatal("activity failure did not reject message")
 			}
-			if _, err := broken.Create(customer, CreateInput{Kind: Consultation, OrderID: ownedOrder, Title: "必须整体回滚", MessageInput: first}); err == nil {
+			if _, err := broken.Create(customer, CreateInput{Kind: Consultation, OrderID: ownedOrder, Title: "必须整体回滚", MessageInput: MessageInput{Content: "必须整体回滚", ClientMessageKey: "rollback-create"}}); err == nil {
 				t.Fatal("activity failure did not reject initial ticket")
 			}
 			if _, err := broken.Review(customer, ownedOrder, ReviewInput{Score: 4, Content: "必须回滚"}); err == nil {
@@ -382,6 +401,9 @@ func TestSupportLifecycle(t *testing.T) {
 			otherList, err := svc.CustomerTickets(other, Query{Page: 1, PageSize: 20})
 			if err != nil || otherList.Total != 0 {
 				t.Fatalf("customer list leaked cases %+v %v", otherList, err)
+			}
+			if another, err := svc.Create(other, CreateInput{Kind: Consultation, Title: "材料咨询", MessageInput: first}); err != nil || another == ticket {
+				t.Fatalf("same key from another customer collided: %d %v", another, err)
 			}
 			if _, err = svc.Review(customer, pendingOrder, ReviewInput{Score: 5, Content: "未完成"}); err == nil {
 				t.Fatal("pending order review allowed")

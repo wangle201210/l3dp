@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	payservice "lina-plugin-l3dp/backend/internal/service/payment"
+	"strings"
 	"testing"
 
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -34,16 +35,35 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, orderactivity.New(), ordering.Config{})
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, ordering.Config{})
 		requireNoError(t, err)
 		quoteInputs := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}}}
 		quote, err := models.Quote(f.ctx, quoteInputs, true)
 		requireNoError(t, err)
-		input := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}, UnitAmountFen: quote.Items[0].UnitAmountFen, GoodsAmountFen: quote.Items[0].GoodsAmountFen}}, AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "fee-confirmation"}
+		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}, UnitAmountFen: quote.Items[0].UnitAmountFen, GoodsAmountFen: quote.Items[0].GoodsAmountFen}}, AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "fee-confirmation"}
 		policy.policy.ShippingFeeFen = 51
 		_, err = orders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeConflict)
 		policy.policy.ShippingFeeFen = 50
+		// A stale or missing digest must not silently accept different equal-price production instructions.
+		missing := input
+		missing.QuoteDigest = ""
+		_, err = orders.Place(f.ctx, missing)
+		requireCode(t, err, domain.CodeConflict)
+		policy.policy.PostProcesses[0].Name = "喷漆"
+		_, err = orders.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeConflict)
+		policy.policy.PostProcesses[0].Name = "打磨"
+		_, err = dao.Material.Ctx(f.ctx).Where(do.Material{Id: f.materials[0]}).Data(do.Material{Color: "黑色", ProcessCode: "SLA", Version: 1}).Update()
+		requireNoError(t, err)
+		_, err = orders.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeConflict)
+		updated, err := models.Quote(f.ctx, quoteInputs, true)
+		requireNoError(t, err)
+		if quote.TotalAmountFen != updated.TotalAmountFen || quote.QuoteDigest == updated.QuoteDigest {
+			t.Fatal("equal-price change did not invalidate the confirmed specification")
+		}
+		input.QuoteDigest = updated.QuoteDigest
 		for _, kind := range []string{"shipping", "rush", "total"} {
 			wrong := input
 			wrong.IdempotencyKey = "wrong-" + kind
@@ -74,10 +94,48 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		snapshot := string(current.Order.FeesSnapshot)
 		policy.policy.Version = 4
 		policy.policy.StartFeePerPieceFen = 999
+		policy.policy.PostProcesses = nil
+		replay, err := orders.Place(f.ctx, input)
+		requireNoError(t, err)
+		if replay.ID != placed.ID {
+			t.Fatal("idempotent replay did not recover the original order")
+		}
 		current, err = orders.Get(f.ctx, placed.ID, ordering.Customer)
 		requireNoError(t, err)
 		if string(current.Order.FeesSnapshot) != snapshot || current.Items[0].UnitAmountFen != 1030 {
 			t.Fatal("live fee policy changed a commercial snapshot")
+		}
+		for _, view := range []ordering.View{ordering.Platform, ordering.Customer, ordering.Merchant} {
+			detail, err := orders.Get(f.ctx, placed.ID, view)
+			requireNoError(t, err)
+			services := detail.Items[0].PostProcesses
+			if len(services) != 1 || services[0].Code != "polish" || services[0].Name != "打磨" || services[0].AmountFen != 40 {
+				t.Fatalf("%s lost the purchased service: %+v", view, services)
+			}
+		}
+	})
+}
+
+// TestPlaceValidatesAddressAndRemark prevents stale invalid recipients from reaching paid production.
+func TestPlaceValidatesAddressAndRemark(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		in := f.selection("address-remark")
+		in.Remark = strings.Repeat("字", 1000)
+		address := strings.Repeat("院", 66) + "1号"
+		_, err := dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{Address: address}).Update()
+		requireNoError(t, err)
+		_, err = f.orders.Place(f.ctx, in)
+		requireCode(t, err, domain.CodeInvalid)
+		_, err = dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{Address: strings.Repeat("院", 66) + "12"}).Update()
+		requireNoError(t, err)
+		tooLong := in
+		tooLong.Remark += "字"
+		_, err = f.orders.Place(f.ctx, tooLong)
+		requireCode(t, err, domain.CodeInvalid)
+		placed, err := f.orders.Place(f.ctx, in)
+		requireNoError(t, err)
+		if placed.Remark != in.Remark {
+			t.Fatal("Chinese remark truncated")
 		}
 	})
 }
@@ -100,14 +158,14 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		requireNoError(t, err)
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, orderactivity.New(), ordering.Config{})
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, ordering.Config{})
 		requireNoError(t, err)
 		quote, err := models.Quote(f.ctx, inputs, true)
 		requireNoError(t, err)
 		if quote.SourceSizeBytes != modeling.MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 14150 || quote.ShippingAmountFen != 50 || quote.RushAmountFen != 100 || quote.TotalAmountFen != 14300 {
 			t.Fatalf("one model's materials multiplied source bytes or whole-order fees: %+v", quote)
 		}
-		input := ordering.PlaceInput{AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "one-model-multiple-materials"}
+		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, AddressID: f.addressID, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "one-model-multiple-materials"}
 		for i, line := range quote.Items {
 			input.Items = append(input.Items, ordering.ConfirmedItem{ModelID: line.ModelID, MaterialID: line.MaterialID, Quantity: line.Quantity, UnitAmountFen: line.UnitAmountFen, GoodsAmountFen: line.GoodsAmountFen, PostProcessCodes: inputs[i].PostProcessCodes})
 		}
@@ -143,7 +201,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		}
 		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
 		requireNoError(t, err)
-		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), ordering.Config{})
+		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments, ordering.Config{})
 		requireNoError(t, err)
 		_, err = otherModels.Quote(f.ctx, inputs, true)
 		requireCode(t, err, domain.CodeNotFound)

@@ -310,6 +310,68 @@ test("upload limits distinguish one 100MiB source from a 500MiB order and preser
   assert.match(fixture.bindings.error.value, /每单.*500MiB/);
 });
 
+test("a re-upload outside the latest 100 stays selectable, polls by ID and keeps its print choices", async (t) => {
+  const recent = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 10,
+    status: "ready",
+    sizeBytes: 1024,
+  }));
+  const registered = { id: 3, status: "pending", sizeBytes: 44 };
+  let status = "ready";
+  const requests = [];
+  const fixture = component(
+    "client/views/Quote.vue",
+    [
+      "upload",
+      "pollModels",
+      "reloadModels",
+      "models",
+      "selected",
+      "selections",
+      "chosen",
+      "bytes",
+      "next",
+      "step",
+      "loading",
+    ],
+    {
+      "../client": {
+        key: () => "older-model",
+        errorText: (error) => error.message,
+        query: ({ ids }) => ids.map((id) => `ids[]=${id}`).join("&"),
+        api: async (url) => {
+          if (url === "customer/files") return { fileId: "upload" };
+          if (url === "customer/models") return registered;
+          if (url.endsWith("pageSize=100")) return { items: recent };
+          requests.push(url);
+          return { items: [{ ...registered, status }] };
+        },
+      },
+    },
+  );
+  t.after(() => fixture.unmounted.forEach((callback) => callback()));
+  const b = fixture.bindings;
+  b.loading.value = false;
+  await b.upload({ name: "renamed.stl", size: 44 });
+  assert.equal(b.models.value.length, 101);
+  assert.equal(b.chosen.value[0].id, 3);
+  assert.equal(b.bytes.value, 44);
+  b.selections[3][0].quantity = 2;
+  await b.pollModels();
+  assert.deepEqual(requests, ["customer/models?ids[]=3"]);
+  assert.equal(b.chosen.value[0].status, "ready");
+  await b.reloadModels();
+  assert.equal(b.selections[3][0].quantity, 2);
+  assert.equal(b.chosen.value[0].id, 3);
+  await b.next();
+  assert.equal(b.step.value, 1);
+  b.step.value = 0;
+  status = "failed";
+  await b.reloadModels();
+  assert.equal(b.selected.value.length, 0);
+  assert.equal(b.models.value[0].status, "failed");
+});
+
 test("upload progress follows transport bytes then shows registration until the model is recorded", async (t) => {
   const fileRequest = deferred(),
     modelRequest = deferred(),
@@ -695,6 +757,45 @@ test("navigation refresh preserves submitted filters and busy-page edits; toolba
     requests.length,
     3,
     "refreshing dots must not query the table twice",
+  );
+});
+
+test("customer support preserves identical retries but issues fresh keys for edited messages and tickets", async (t) => {
+  const posted = [];
+  let counter = 0;
+  const fixture = component(
+    "client/views/Support.vue",
+    ["create", "send", "form", "selected", "activeTicket", "text"],
+    {
+      "../client": {
+        key: () => `draft-${++counter}`,
+        RequestError: Error,
+        errorText: (error) => error.message,
+        api: async (_url, options) => {
+          posted.push(options.body);
+          throw new Error("response lost");
+        },
+      },
+    },
+  );
+  t.after(() => fixture.unmounted.forEach((callback) => callback()));
+  const b = fixture.bindings;
+  b.form.title = "咨询";
+  b.form.content = "旧问题";
+  await b.create();
+  await b.create();
+  b.form.title = "另一个问题";
+  await b.create();
+  b.activeTicket.value = 11;
+  b.selected.value = { messages: [] };
+  b.text.value = "第一条";
+  await b.send();
+  await b.send();
+  b.text.value = "下一条";
+  await b.send();
+  assert.deepEqual(
+    posted.map((entry) => entry.clientMessageKey),
+    ["draft-1", "draft-1", "draft-2", "draft-3", "draft-3", "draft-4"],
   );
 });
 

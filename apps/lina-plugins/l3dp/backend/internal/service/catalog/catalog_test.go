@@ -7,11 +7,13 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/capmodel"
@@ -146,6 +148,11 @@ func TestCatalogLifecycle(t *testing.T) {
 				t.Fatal("stale shop version accepted")
 			}
 			addr := AddressInput{ReceiverName: "测试收件人", ReceiverPhone: "13800000000", Province: "四川", City: "成都", Address: "测试地址", IsDefault: true}
+			invalid := addr
+			invalid.Address = strings.Repeat("街", 67)
+			if _, err := svc.SaveAddress(customerCtx, 0, invalid); !bizerr.Is(err, domain.CodeInvalid) {
+				t.Fatalf("address exceeding carrier byte limit accepted: %v", err)
+			}
 			a1, err := svc.SaveAddress(customerCtx, 0, addr)
 			if err != nil {
 				t.Fatal(err)

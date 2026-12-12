@@ -113,12 +113,12 @@ type Shop struct {
 type FactoryInput struct {
 	Code                  string   `json:"code" dc:"工厂业务编码，最多32字符；创建后不可修改或复用" eg:"FACTORY001"`
 	Name                  string   `json:"name" dc:"工厂名称" eg:"成都3D打印工厂"`
-	ContactName           string   `json:"contactName" dc:"快递取件联系人" eg:"李先生"`
-	ContactPhone          string   `json:"contactPhone" dc:"快递取件联系电话" eg:"13800000001"`
-	Province              string   `json:"province" dc:"取件地址所在省；未填写时为空字符串" eg:"四川省"`
-	City                  string   `json:"city" dc:"取件地址所在市；未填写时为空字符串" eg:"成都市"`
+	ContactName           string   `json:"contactName" dc:"快递取件联系人，最多64字符且不超过100字节" eg:"李先生"`
+	ContactPhone          string   `json:"contactPhone" dc:"快递取件联系电话，最多20字节" eg:"13800000001"`
+	Province              string   `json:"province" dc:"取件地址所在省，必填" eg:"四川省"`
+	City                  string   `json:"city" dc:"取件地址所在市，必填" eg:"成都市"`
 	District              string   `json:"district" dc:"取件地址所在区县；未填写时为空字符串" eg:"武侯区"`
-	Address               string   `json:"address" dc:"详细取件地址" eg:"科华路1号"`
+	Address               string   `json:"address" dc:"详细取件地址，最多200字节" eg:"科华路1号"`
 	Status                string   `json:"status" dc:"工厂状态：active启用、disabled停用" eg:"active"`
 	Remark                string   `json:"remark" dc:"平台协调工厂的业务备注；未填写时为空字符串" eg:"取件前电话联系"`
 	SupportedProcessCodes []string `json:"supportedProcessCodes" dc:"明确支持的工艺字典值，最多50种；空数组不参与推荐" eg:"[\"FDM\"]"`
@@ -228,12 +228,12 @@ type Member struct {
 
 // AddressInput represents a customer's saved recipient and optional default selection.
 type AddressInput struct {
-	ReceiverName  string `json:"receiverName" dc:"收件人姓名" eg:"王先生"`
-	ReceiverPhone string `json:"receiverPhone" dc:"收件人联系电话" eg:"13800000002"`
+	ReceiverName  string `json:"receiverName" dc:"收件人姓名，最多64字符且不超过100字节" eg:"王先生"`
+	ReceiverPhone string `json:"receiverPhone" dc:"收件人联系电话，最多20字节" eg:"13800000002"`
 	Province      string `json:"province" dc:"收件地址所在省" eg:"四川省"`
 	City          string `json:"city" dc:"收件地址所在市" eg:"成都市"`
 	District      string `json:"district" dc:"收件地址所在区县；未填写时为空字符串" eg:"武侯区"`
-	Address       string `json:"address" dc:"详细收件地址" eg:"学府路1号3栋101室"`
+	Address       string `json:"address" dc:"详细收件地址，最多200字节" eg:"学府路1号3栋101室"`
 	IsDefault     bool   `json:"isDefault" dc:"是否为默认地址；设为true时原默认地址自动取消" eg:"true"`
 }
 

@@ -168,7 +168,8 @@ func (s *serviceImpl) SaveFactory(ctx context.Context, id int64, in FactoryInput
 	if err != nil {
 		return 0, err
 	}
-	if in.Code == "" || len(in.Code) > 32 || strings.TrimSpace(in.Name) == "" || in.ContactName == "" || in.ContactPhone == "" || in.Address == "" || !recordStatus(in.Status) || in.Version < 0 {
+	if in.Code == "" || len(in.Code) > 32 || strings.TrimSpace(in.Name) == "" || !recordStatus(in.Status) || in.Version < 0 ||
+		!domain.ValidSFAddress(in.ContactName, in.ContactPhone, in.Province, in.City, in.District, in.Address) {
 		return 0, domain.Invalid()
 	}
 	codes, err := normalizeFactoryProcesses(in.SupportedProcessCodes)

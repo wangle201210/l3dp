@@ -266,6 +266,25 @@ func TestModelLifecycle(t *testing.T) {
 			if _, err = svc.Get(other, registered.ID); err == nil {
 				t.Fatal("cross-customer geometry was exposed")
 			}
+			if page, err := svc.List(other, 1, 100, registered.ID); err != nil || page.Total != 0 || len(page.Items) != 0 {
+				t.Fatalf("batch exposed another customer's model: %+v %v", page, err)
+			}
+			if page, err := svc.List(ctx, 1, 100, registered.ID, registered.ID); err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != registered.ID {
+				t.Fatalf("model batch missed the owned model or duplicated it: %+v %v", page, err)
+			}
+			if page, err := svc.List(ctx, 1, 100, registered.ID+1); err != nil || page.Total != 0 {
+				t.Fatalf("model batch ignored the ID filter: %+v %v", page, err)
+			}
+			if _, err := svc.List(ctx, 1, 100, 0); err == nil {
+				t.Fatal("nonpositive model filter accepted")
+			}
+			oversized := make([]int64, 101)
+			for i := range oversized {
+				oversized[i] = int64(i) + 1
+			}
+			if _, err := svc.List(ctx, 1, 100, oversized...); err == nil {
+				t.Fatal("oversized model filter accepted")
+			}
 			if _, err = svc.Quote(other, input, false); err == nil {
 				t.Fatal("cross-customer model was quoted")
 			}

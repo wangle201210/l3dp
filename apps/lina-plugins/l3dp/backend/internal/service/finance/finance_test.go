@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,11 +145,19 @@ func TestWeeklySettlement(t *testing.T) {
 			if err = svc.MarkPaid(ctx, first.ID, 0, ""); err == nil {
 				t.Fatal("payout without reference accepted")
 			}
-			if err = svc.MarkPaid(ctx, first.ID, 0, "bank-reference"); err != nil {
+			proof := strings.Repeat("凭证", 64)
+			if err = svc.MarkPaid(ctx, first.ID, 0, proof+"超"); err == nil {
+				t.Fatal("accepted more than 128 characters")
+			}
+			if err = svc.MarkPaid(ctx, first.ID, 0, proof); err != nil {
 				t.Fatal(err)
 			}
-			if err = svc.MarkPaid(ctx, first.ID, 0, "bank-reference"); err != nil {
+			if err = svc.MarkPaid(ctx, first.ID, 0, proof); err != nil {
 				t.Fatal("idempotent payout failed", err)
+			}
+			paid, err := svc.Detail(ctx, first.ID, 1, 20, true)
+			if err != nil || paid.Statement.PaymentReference != proof {
+				t.Fatalf("full Chinese proof was not retained: %+v %v", paid, err)
 			}
 			if err = svc.MarkPaid(ctx, first.ID, 0, "other-reference"); err == nil {
 				t.Fatal("contradictory payout replay accepted")

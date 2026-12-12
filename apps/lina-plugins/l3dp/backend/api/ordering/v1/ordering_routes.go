@@ -89,7 +89,7 @@ type CustomerCompleteRes struct{}
 
 // PlaceReq contains confirmed selections, never trusted server snapshots.
 type PlaceReq struct {
-	g.Meta `path:"/customer/orders" method:"post" tags:"打印订单" summary:"确认报价下单" dc:"复核本人模型、材料、地址与逐项确认金额，相同幂等键不同请求被拒绝。"`
+	g.Meta `path:"/customer/orders" method:"post" tags:"打印订单" summary:"确认报价下单" dc:"按报价摘要复核本人模型、材料、后处理与逐项金额，校验收件地址；相同幂等键不同请求被拒绝。"`
 	service.PlaceInput
 }
 

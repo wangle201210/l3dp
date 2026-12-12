@@ -77,7 +77,7 @@ func TestSFOfficialAbsenceRecovery(t *testing.T) {
 				remote, err := integration.New(integration.Config{SF: integration.SFConfig{PartnerID: "fixture-partner", Checkword: "fixture-checkword", BaseURL: server.URL}}, server.Client(), struct{ cachecap.Service }{}, struct{ lockcap.Service }{})
 				requireNoError(t, err)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), ordering.Config{})
+				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)
@@ -392,7 +392,7 @@ func TestShipmentCrashRecovery(t *testing.T) {
 				}
 				isolateRecoveryQueues(t, f, original.OrderId, original.Id)
 				actor := &systemOnlyAccess{}
-				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), ordering.Config{})
+				workerOrders, err := ordering.New(actor, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
 				requireNoError(t, err)
 				worker, err := logistics.New(actor, workerOrders, remote)
 				requireNoError(t, err)

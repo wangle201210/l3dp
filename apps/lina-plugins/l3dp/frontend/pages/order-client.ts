@@ -70,6 +70,7 @@ export interface OrderItem {
   unitAmountFen: number;
   goodsAmountFen: number;
   material: { name?: string; color?: string; processCode?: string };
+  postProcesses: Array<{ code: string; name: string }>;
   printSpec: {
     metrics?: {
       dimensionsMm?: string[];

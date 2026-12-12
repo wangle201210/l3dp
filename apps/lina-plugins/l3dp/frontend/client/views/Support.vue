@@ -50,8 +50,10 @@ const form = reactive({
   kind: orderId ? "after_sale" : "consultation",
   orderId,
 });
-let createKey = key(),
-  messageKey = key();
+let createKey = "",
+  createDraft = "",
+  messageKey = "",
+  messageDraft = "";
 function supportErrorText(e: unknown, sending = false) {
   if (e instanceof RequestError && (e.status === 0 || e.status >= 500))
     return sending
@@ -167,7 +169,7 @@ async function open(id: number) {
   closeConversation();
   activeTicket.value = id;
   text.value = "";
-  messageKey = key();
+  messageDraft = "";
   const epoch = dialogEpoch;
   await pendingRead;
   await refreshConversation(epoch);
@@ -195,6 +197,12 @@ async function visibilityChanged() {
   }
 }
 async function create() {
+  if (saving.value) return;
+  const draft = JSON.stringify(form);
+  if (draft !== createDraft) {
+    createDraft = draft;
+    createKey = key();
+  }
   saving.value = true;
   error.value = "";
   try {
@@ -202,7 +210,7 @@ async function create() {
       method: "POST",
       body: { ...form, clientMessageKey: createKey },
     });
-    createKey = key();
+    createDraft = "";
     creating.value = false;
     form.title = "";
     form.content = "";
@@ -220,6 +228,10 @@ async function send() {
   const id = activeTicket.value,
     epoch = dialogEpoch;
   const content = text.value;
+  if (content !== messageDraft) {
+    messageDraft = content;
+    messageKey = key();
+  }
   const clientMessageKey = messageKey;
   saving.value = true;
   stopPolling();
@@ -232,7 +244,7 @@ async function send() {
       body: { content, clientMessageKey },
     });
     if (!current(id, epoch)) return;
-    messageKey = key();
+    messageDraft = "";
     text.value = "";
     await refreshConversation(epoch);
   } catch (e) {

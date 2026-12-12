@@ -28,7 +28,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, orderactivity.New(), ordering.Config{})
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, ordering.Config{})
 		requireNoError(t, err)
 		metrics := `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`
 		// Five distinct 100 MiB snapshots reach the order ceiling; a sixth one-byte source must fail.
@@ -62,6 +62,13 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		input.Items = input.Items[:5]
 		input.GoodsAmountFen, input.TotalAmountFen = 5000, 5000
 		input.IdempotencyKey = "source-quota-exact"
+		selections := make([]modeling.QuoteItemInput, 0, len(input.Items))
+		for _, line := range input.Items {
+			selections = append(selections, modeling.QuoteItemInput{ModelID: line.ModelID, MaterialID: line.MaterialID, Quantity: line.Quantity})
+		}
+		quote, err := models.Quote(f.ctx, selections, false)
+		requireNoError(t, err)
+		input.QuoteDigest = quote.QuoteDigest
 		exact, err := orders.Place(f.ctx, input)
 		requireNoError(t, err)
 		if exact.Status != string(domain.PendingPayment) || exact.TotalAmountFen != 5000 {
@@ -78,13 +85,23 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 1)
 		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: modelIDs[0]}).Data(do.Model{SizeBytes: modeling.MaxUploadBytes}).Update()
 		requireNoError(t, err)
-		// One source selected twice for many copies consumes its original bytes only once.
+		// A duplicated pair cannot bypass the line quantity limit. A distinct material may reuse the original.
 		repeated := ordering.PlaceInput{Items: []ordering.ConfirmedItem{{ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}, {ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000, UnitAmountFen: 1000, GoodsAmountFen: 10000000}}, AddressID: f.addressID, GoodsAmountFen: 20000000, TotalAmountFen: 20000000, IdempotencyKey: "repeated-source"}
+		_, err = orders.Place(f.ctx, repeated)
+		requireCode(t, err, domain.CodeInvalid)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 1)
+		repeated.Items[1].MaterialID = f.materials[1]
+		quote, err = models.Quote(f.ctx, []modeling.QuoteItemInput{
+			{ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000},
+			{ModelID: modelIDs[0], MaterialID: f.materials[1], Quantity: 10000},
+		}, false)
+		requireNoError(t, err)
+		repeated.QuoteDigest = quote.QuoteDigest
 		_, err = orders.Place(f.ctx, repeated)
 		requireNoError(t, err)
 		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
-		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), ordering.Config{})
+		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments, ordering.Config{})
 		requireNoError(t, err)
 		repeated.AddressID = f.otherAddressID
 		repeated.IdempotencyKey = "foreign-source"

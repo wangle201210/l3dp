@@ -89,6 +89,7 @@ type QuoteItem struct {
 
 // Quotation freezes one server policy version across geometry goods, per-piece services and whole-order charges.
 type Quotation struct {
+	QuoteDigest       string          `json:"quoteDigest" dc:"服务端报价摘要，确认下单时须原样提交" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
 	Items             []QuoteItem     `json:"items" dc:"报价明细" eg:"[]"`
 	GoodsAmountFen    int64           `json:"goodsAmountFen" dc:"商品金额合计，整数分" eg:"25"`
 	SourceSizeBytes   int64           `json:"sourceSizeBytes" dc:"本次所选不同模型原件字节数去重合计，不乘打印数量，每单最多524288000" eg:"1024"`
@@ -128,8 +129,8 @@ type Service interface {
 	Upload(ctx context.Context, filename string, reader io.Reader, size int64) (UploadedFile, error)
 	// Register validates and archives an owned file and immediately submits due models after standalone writes; caller-owned transactions defer to recovery.
 	Register(ctx context.Context, fileID string) (Model, error)
-	// List returns only the authenticated customer's page with a maximum of100 rows.
-	List(ctx context.Context, page, pageSize int) (Page, error)
+	// List returns a page of the customer's own models, optionally restricted to at most 100 positive IDs.
+	List(ctx context.Context, page, pageSize int, ids ...int64) (Page, error)
 	// ListForCustomer requires platform customer-read permission and whole-platform scope; it returns a bounded parsing projection without private source paths.
 	ListForCustomer(ctx context.Context, customerID int64, page, pageSize int) (PlatformPage, error)
 	// Reparse requires platform review permission and the last-read version; only failed or deferred-error models without order references can restart, preserving original bytes.

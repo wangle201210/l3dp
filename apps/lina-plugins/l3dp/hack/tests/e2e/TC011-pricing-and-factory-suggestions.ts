@@ -32,6 +32,7 @@ interface MenuNode {
   children?: MenuNode[];
 }
 interface Quote {
+  quoteDigest: string;
   items: Array<{
     modelId: number;
     materialId: number;
@@ -431,6 +432,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         )
       ).id;
       const place = {
+        quoteDigest: quote.quoteDigest,
         items: quote.items.map((item) => ({
           ...item,
           postProcessCodes: [postCode],
@@ -455,6 +457,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         }),
       );
       const retained = await success<{
+        items: Array<{ postProcesses: Array<{ code: string; name: string }> }>;
         order: {
           goodsAmountFen: number;
           shippingAmountFen: number;
@@ -470,6 +473,9 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         totalAmountFen: 2198,
       });
       expect(retained.order.feesSnapshot).toEqual(order.feesSnapshot);
+      expect(retained.items[0]!.postProcesses).toMatchObject([
+        { code: postCode, name: `验收精细打磨${stamp}` },
+      ]);
       const requote = await success<Quote>(
         customerAPI.get(pluginApiPath("l3dp", "customer/quotation"), {
           params: query,

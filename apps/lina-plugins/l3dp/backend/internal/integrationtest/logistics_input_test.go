@@ -40,3 +40,30 @@ func TestPickupStartRequiredBeforePersistence(t *testing.T) {
 		}
 	})
 }
+
+// TestSFRejectsInvalidFrozenAddresses also protects orders created before address validation was introduced.
+func TestSFRejectsInvalidFrozenAddresses(t *testing.T) {
+	for _, invalid := range []string{"sender", "receiver"} {
+		t.Run(invalid, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				order := sfPendingShipmentOrder(t, f, "invalid-"+invalid)
+				if invalid == "sender" {
+					_, err := dao.Factory.Ctx(f.ctx).Where(do.Factory{Id: f.factoryID}).Data(do.Factory{City: ""}).Update()
+					requireNoError(t, err)
+				} else {
+					_, err := dao.Order.Ctx(f.ctx).Where(do.Order{Id: order.ID}).Data(do.Order{ReceiverSnapshot: `{"name":"receiver","phone":"13800000001","province":"广东省","address":"street"}`}).Update()
+					requireNoError(t, err)
+				}
+				_, err := f.logistics.Create(f.ctx, order.ID, logistics.Request{
+					Product: "2", Package: json.RawMessage(`{"weightKg":"0.125","parcelQty":1,"cargoName":"打印模型"}`),
+					PickupStart: time.Now().Add(time.Hour).UnixMilli(),
+				})
+				requireCode(t, err, domain.CodeInvalid)
+				assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{OrderId: order.ID}), 0)
+				if len(f.remote.shipments) != 0 {
+					t.Fatal("invalid contact reached carrier")
+				}
+			})
+		})
+	}
+}

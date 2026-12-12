@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"lina-plugin-l3dp/backend/internal/service/payment"
 	"os"
 	"slices"
 	"strings"
@@ -74,7 +75,7 @@ func TestDetailReviewFact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, orderactivity.New(), Config{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestDetailEventNotesByAudience(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, orderactivity.New(), Config{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

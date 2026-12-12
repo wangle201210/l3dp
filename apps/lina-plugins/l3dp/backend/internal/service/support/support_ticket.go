@@ -4,7 +4,6 @@ package support
 
 import (
 	"context"
-	"crypto/rand"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -135,17 +134,27 @@ func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error)
 				return domain.NotFound()
 			}
 		}
-		data := do.ServiceTicket{TicketNo: "T" + strings.ToUpper(rand.Text()), CustomerId: customer, Kind: in.Kind, Title: in.Title, Status: Open}
+		// The unique ticket number serializes concurrent retries even before a ticket ID exists.
+		number := "T" + strings.ToUpper(messageKey(senderCustomer, customer, "", in.ClientMessageKey)[:32])
+		data := do.ServiceTicket{TicketNo: number, CustomerId: customer, Kind: in.Kind, Title: in.Title, Status: Open}
 		if in.OrderID > 0 {
 			data.OrderId = in.OrderID
 		}
-		var err error
-		id, err = dao.ServiceTicket.Ctx(ctx).Data(data).InsertAndGetId()
-		if err != nil {
+		if _, err := dao.ServiceTicket.Ctx(ctx).Data(data).OnConflict(dao.ServiceTicket.Columns().TicketNo).InsertIgnore(); err != nil {
 			return domain.Database(err)
 		}
-		_, err = s.appendMessage(ctx, &entity.ServiceTicket{Id: id, CustomerId: customer, OrderId: in.OrderID, Status: string(Open)}, senderCustomer, customer, "", in.MessageInput)
-		return err
+		var row *entity.ServiceTicket
+		if err := dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer, TicketNo: number}).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if row == nil || row.OrderId != in.OrderID || Kind(row.Kind) != in.Kind || row.Title != in.Title {
+			return domain.Conflict()
+		}
+		if _, err := s.appendMessage(ctx, row, senderCustomer, customer, "", in.MessageInput); err != nil {
+			return err
+		}
+		id = row.Id
+		return nil
 	})
 	return id, err
 }

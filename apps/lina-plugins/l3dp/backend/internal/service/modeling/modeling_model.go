@@ -196,16 +196,24 @@ func (s *serviceImpl) Get(ctx context.Context, id int64) (Model, error) {
 }
 
 // List counts and reads one bounded page without consulting files individually.
-func (s *serviceImpl) List(ctx context.Context, page, pageSize int) (Page, error) {
+func (s *serviceImpl) List(ctx context.Context, page, pageSize int, ids ...int64) (Page, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
 		return Page{}, err
 	}
-	if page < 1 || pageSize < 1 || pageSize > 100 {
+	if page < 1 || pageSize < 1 || pageSize > 100 || len(ids) > 100 {
 		return Page{}, domain.Invalid()
 	}
 	var rows []*entity.Model
 	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
+	if len(ids) > 0 {
+		for _, id := range ids {
+			if id <= 0 {
+				return Page{}, domain.Invalid()
+			}
+		}
+		m = m.WhereIn(dao.Model.Columns().Id, ids)
+	}
 	total, err := m.Count()
 	if err != nil {
 		return Page{}, domain.Database(err)

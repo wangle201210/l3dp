@@ -69,7 +69,7 @@ func refund(ctx context.Context, r *entity.Order, reasonType domain.RefundReason
 	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: r.Id, PaymentNo: number, Status: domain.Success}).LockUpdate().Scan(&p); err != nil {
 		return domain.Database(err)
 	}
-	if p == nil || p.AmountFen != r.TotalAmountFen {
+	if p == nil || p.AmountFen != r.TotalAmountFen || domain.IsDemoNumber(r.OrderNo) || domain.IsDemoNumber(p.PaymentNo) || domain.IsDemoNumber(p.PrepayReference) {
 		return domain.Conflict()
 	}
 	no, err := domain.Number("R")
@@ -92,7 +92,7 @@ func (s *serviceImpl) Review(ctx context.Context, id int64, version int, approve
 	if !approve && note == "" {
 		return domain.Invalid()
 	}
-	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		r, err := locked(ctx, id)
 		if err != nil {
 			return err
@@ -113,6 +113,10 @@ func (s *serviceImpl) Review(ctx context.Context, id int64, version int, approve
 		}
 		return update(ctx, r, data, event, note, 0, u)
 	})
+	if err == nil && !approve {
+		s.payments.EnqueueRefund(ctx, id)
+	}
+	return err
 }
 
 // RequestRefund replays an existing valid refund but never recreates qualification after review approval.
@@ -125,7 +129,8 @@ func (s *serviceImpl) RequestRefund(ctx context.Context, id int64, note string) 
 	if note == "" {
 		note = "客户审图前取消"
 	}
-	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	created := false
+	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		r, err := locked(ctx, id)
 		if err != nil {
 			return err
@@ -145,8 +150,13 @@ func (s *serviceImpl) RequestRefund(ctx context.Context, id int64, note string) 
 		if err = update(ctx, r, do.Order{Status: domain.Refunding}, domain.EventRefundRequested, note, cid, ""); err != nil {
 			return err
 		}
+		created = true
 		return s.activity.Record(ctx, id)
 	})
+	if err == nil && created {
+		s.payments.EnqueueRefund(ctx, id)
+	}
+	return err
 }
 
 // Assign keeps current factory information on the order and uses events for the change history.

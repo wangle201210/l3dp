@@ -27,7 +27,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
 		return Shipment{}, err
 	}
-	if _, err := strconv.Atoi(in.Product); err != nil {
+	if product, err := strconv.Atoi(in.Product); err != nil || product < 1 || product > 99999 {
 		return Shipment{}, domain.Invalid()
 	}
 	if !json.Valid(in.Package) || in.PickupStart <= 0 || in.PickupEnd < 0 || (in.PickupEnd > 0 && in.PickupEnd <= in.PickupStart) {
@@ -42,7 +42,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if o == nil {
 			return domain.NotFound()
 		}
-		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 {
+		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 || domain.IsDemoNumber(o.OrderNo) {
 			return domain.Conflict()
 		}
 		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
@@ -58,14 +58,13 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if f == nil {
 			return domain.NotFound()
 		}
-		sender, err := json.Marshal(struct {
-			Name     string `json:"name"`
-			Phone    string `json:"phone"`
-			Province string `json:"province"`
-			City     string `json:"city"`
-			District string `json:"district"`
-			Address  string `json:"address"`
-		}{f.ContactName, f.ContactPhone, f.Province, f.City, f.District, f.Address})
+		var receiver shipmentContact
+		if json.Unmarshal([]byte(o.ReceiverSnapshot), &receiver) != nil ||
+			!domain.ValidSFAddress(receiver.Name, receiver.Phone, receiver.Province, receiver.City, receiver.District, receiver.Address) ||
+			!domain.ValidSFAddress(f.ContactName, f.ContactPhone, f.Province, f.City, f.District, f.Address) {
+			return domain.Invalid()
+		}
+		sender, err := json.Marshal(shipmentContact{f.ContactName, f.ContactPhone, f.Province, f.City, f.District, f.Address})
 		if err != nil {
 			return domain.Invalid()
 		}
@@ -94,12 +93,39 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 	return s.dispatch(ctx, row)
 }
 
+// shipmentContact mirrors the immutable commercial address used by the SF client.
+type shipmentContact struct {
+	Name     string `json:"name"`
+	Phone    string `json:"phone"`
+	Province string `json:"province"`
+	City     string `json:"city"`
+	District string `json:"district"`
+	Address  string `json:"address"`
+}
+
+// demoShipment keeps fixture identifiers out of every outgoing carrier operation.
+func demoShipment(row *entity.Shipment) bool {
+	return domain.IsDemoNumber(row.RequestNo) || domain.IsDemoNumber(row.CarrierOrderNo) || domain.IsDemoNumber(row.TrackingNo)
+}
+
+// dispatchPending keeps a timed-out create reserved until its original claim is due for reconciliation.
+func dispatchPending(row *entity.Shipment) bool {
+	return row.Status == string(domain.Unknown) && row.LastAttemptAt != nil &&
+		time.Since(*row.LastAttemptAt) < time.Minute && row.NextActionAt != nil && row.NextActionAt.After(time.Now())
+}
+
 // dispatch claims the persisted original request before external creation and loads its result without a user-scoped detail call.
 func (s *serviceImpl) dispatch(ctx context.Context, row *entity.Shipment) (Shipment, error) {
+	if demoShipment(row) {
+		return Shipment{}, domain.Conflict()
+	}
 	if row.Status != string(domain.Created) && row.Status != string(domain.Failed) {
 		return s.recoverShipment(ctx, row)
 	}
-	claimed, err := claimDispatch(ctx, row)
+	// Bound the entire operation, including time waiting for the claim, below its one-minute lease.
+	dispatchCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	claimed, err := claimDispatch(dispatchCtx, row)
 	if err != nil {
 		return Shipment{}, err
 	}
@@ -117,14 +143,15 @@ func (s *serviceImpl) dispatch(ctx context.Context, row *entity.Shipment) (Shipm
 	if row.PickupEndAt != nil {
 		req.PickupEnd = *row.PickupEndAt
 	}
-	result, err := s.remote.CreateShipment(ctx, req)
+	result, err := s.remote.CreateShipment(dispatchCtx, req)
 	if err != nil {
 		return Shipment{}, err
 	}
 	if result.Number != row.RequestNo {
 		return Shipment{}, domain.Conflict()
 	}
-	if err = s.Apply(ctx, result); err != nil {
+	row.Version++ // claimDispatch incremented the persisted version before the network call.
+	if err = applyObserved(ctx, row, result); err != nil {
 		return Shipment{}, err
 	}
 	current, err := loadShipment(ctx, row.Id)
@@ -149,7 +176,7 @@ func claimDispatch(ctx context.Context, expected *entity.Shipment) (bool, error)
 		if order == nil || row == nil {
 			return domain.NotFound()
 		}
-		if row.Version != expected.Version || order.Status != string(domain.PendingShipment) || row.PickedUpAt != nil || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
+		if row.Version != expected.Version || order.Status != string(domain.PendingShipment) || row.PickedUpAt != nil || row.TrackingNo != "" || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
 			return nil
 		}
 		now := time.Now().UTC()
@@ -177,6 +204,9 @@ func loadShipment(ctx context.Context, id int64) (*entity.Shipment, error) {
 
 // recoverShipment retries creation only after an authenticated query explicitly confirms the original request was not accepted.
 func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment) (Shipment, error) {
+	if demoShipment(row) || dispatchPending(row) || row.Status == string(domain.Cancelled) {
+		return Shipment{}, domain.Conflict()
+	}
 	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
 	if err != nil {
 		return Shipment{}, err
@@ -184,7 +214,7 @@ func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment)
 	if result.Number != row.RequestNo {
 		return Shipment{}, domain.Conflict()
 	}
-	if err = s.Apply(ctx, result); err != nil {
+	if err = applyObserved(ctx, row, result); err != nil {
 		return Shipment{}, err
 	}
 	current, err := loadShipment(ctx, row.Id)
@@ -227,28 +257,36 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 	if row.Status == string(domain.Cancelled) {
 		return nil
 	}
-	if row.PickedUpAt != nil {
+	if row.PickedUpAt != nil || demoShipment(row) || dispatchPending(row) {
 		return domain.Conflict()
 	}
 	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
 	if err != nil {
 		return err
 	}
+	if result.Number != row.RequestNo {
+		return domain.Conflict()
+	}
 	if result.State == string(domain.Failed) {
+		if row.TrackingNo != "" || row.Status == string(domain.Ordered) {
+			return domain.Conflict()
+		}
 		result.State = string(domain.Cancelled)
-		return s.Apply(ctx, result)
+		return applyObserved(ctx, row, result)
+	}
+	// Fence earlier absence queries before the remote cancellation. Even if cancellation
+	// times out, a waybill observed here must never become eligible for re-dispatch.
+	if err = applyObserved(ctx, row, result); err != nil {
+		return err
 	}
 	if result.State == string(domain.PickedUp) || result.State == string(domain.Delivered) {
-		if err = s.Apply(ctx, result); err != nil {
-			return err
-		}
 		return domain.Conflict()
 	}
 	result, err = s.remote.CancelShipment(ctx, row.RequestNo)
 	if err != nil {
 		return err
 	}
-	if result.State != string(domain.Cancelled) {
+	if result.Number != row.RequestNo || result.State != string(domain.Cancelled) {
 		return domain.Conflict()
 	}
 	return s.Apply(ctx, result)

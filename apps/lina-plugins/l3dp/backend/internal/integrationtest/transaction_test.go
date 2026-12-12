@@ -185,7 +185,7 @@ func TestCustomerIsolation(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		order, err := f.orders.Place(f.ctx, f.selection("owned-order"))
 		requireNoError(t, err)
-		otherOrders, err := ordering.New(f.other, f.quotes, orderactivity.New(), ordering.Config{})
+		otherOrders, err := ordering.New(f.other, f.quotes, orderactivity.New(), f.payments, ordering.Config{})
 		requireNoError(t, err)
 		_, err = otherOrders.Get(f.ctx, order.ID, ordering.Customer)
 		requireCode(t, err, domain.CodeNotFound)

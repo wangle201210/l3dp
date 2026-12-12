@@ -22,6 +22,7 @@ import {
 import { PlusOutlined, EnvironmentOutlined } from "@ant-design/icons-vue";
 import { api, errorText } from "../client";
 import type { Address } from "../types";
+import { shippingAddressIssue } from "../../shared/shipping-address";
 const screens = Grid.useBreakpoint();
 const emit = defineEmits<{ changed: [items: Address[]] }>();
 const items = ref<Address[]>([]),
@@ -70,8 +71,15 @@ function edit(item?: Address) {
   open.value = true;
 }
 async function save() {
+  formError.value = shippingAddressIssue(
+    form.receiverName,
+    form.receiverPhone,
+    form.province,
+    form.city,
+    form.address,
+  );
+  if (formError.value) return;
   saving.value = true;
-  formError.value = "";
   try {
     const { id, ...body } = form;
     await api(`customer/addresses${id ? `/${id}` : ""}`, {
@@ -229,7 +237,7 @@ onMounted(load);
             :rules="[{ required: true, message: '请输入详细地址' }]"
             ><Input.TextArea
               v-model:value="form.address"
-              :maxlength="500"
+              :maxlength="200"
               :rows="2"
               placeholder="街道、门牌号及房间号"
               autocomplete="street-address"

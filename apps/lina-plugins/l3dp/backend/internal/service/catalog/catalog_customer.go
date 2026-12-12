@@ -124,7 +124,7 @@ func (s *serviceImpl) SaveAddress(ctx context.Context, id int64, in AddressInput
 	if err != nil {
 		return 0, err
 	}
-	if in.ReceiverName == "" || in.ReceiverPhone == "" || in.Province == "" || in.City == "" || in.Address == "" {
+	if !domain.ValidSFAddress(in.ReceiverName, in.ReceiverPhone, in.Province, in.City, in.District, in.Address) {
 		return 0, domain.Invalid()
 	}
 	err = dao.Customer.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {

@@ -5,6 +5,7 @@ package domain
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
 )
 
@@ -15,4 +16,9 @@ func Number(prefix string) (string, error) {
 		return "", Unavailable(err)
 	}
 	return prefix + time.Now().UTC().Format("20060102150405") + hex.EncodeToString(b[:]), nil
+}
+
+// IsDemoNumber identifies fixture order and gateway references that must stay local.
+func IsDemoNumber(number string) bool {
+	return strings.HasPrefix(number, "DEMO_") || strings.HasPrefix(number, "L3DP_DEMO_")
 }

@@ -39,7 +39,7 @@ type Service interface {
 	CustomerTickets(ctx context.Context, query Query) (Page[Ticket], error)
 	// PlatformTickets requires platform read permission before applying database-side filters.
 	PlatformTickets(ctx context.Context, query Query) (Page[Ticket], error)
-	// Create creates a customer-owned case and its first message atomically; after-sales requires an owned order.
+	// Create atomically creates a customer-owned ticket and first message. Replays return its ID, changed payloads conflict.
 	Create(ctx context.Context, input CreateInput) (int64, error)
 	// CustomerTicket returns one owned ticket and its latest bounded message page; inaccessible IDs report not found.
 	CustomerTicket(ctx context.Context, id int64) (Detail, error)

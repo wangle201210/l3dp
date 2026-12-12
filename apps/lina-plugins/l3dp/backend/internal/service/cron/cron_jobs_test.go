@@ -43,10 +43,13 @@ func (s testModels) ProcessPending(_ context.Context, n int) error { return s.ru
 // testPayments records the payment consumer's actual configured batch.
 type testPayments struct {
 	payment.Service
-	run func(int) error
+	run     func(int) error
+	refunds func(int) error
 }
 
 func (s testPayments) ProcessPending(_ context.Context, n int) error { return s.run(n) }
+
+func (s testPayments) ProcessRefunds(_ context.Context, n int) error { return s.refunds(n) }
 
 // testShipments records the shipment consumer's actual configured batch.
 type testShipments struct {
@@ -73,7 +76,7 @@ func TestRecoveryRegistration(t *testing.T) {
 	if err := svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.handlers) != 3 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil {
+	if len(jobs.handlers) != 4 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil {
 		t.Fatal("native scheduler jobs were not registered")
 	}
 	if err := jobs.handlers["l3dp-model-recovery"](t.Context()); !errors.Is(err, failure) {
@@ -82,6 +85,39 @@ func TestRecoveryRegistration(t *testing.T) {
 	err = jobs.handlers["l3dp-recovery"](t.Context())
 	if !errors.Is(err, failure) || !slices.Equal(batches, []int{20, 50, 50}) {
 		t.Fatalf("independent consumers lost their bounds, order or failure: %v %v", batches, err)
+	}
+}
+
+// TestSlowPaymentsDoNotBlockRefunds keeps the payment worker occupied while invoking the independent refund task.
+func TestSlowPaymentsDoNotBlockRefunds(t *testing.T) {
+	started, resume := make(chan struct{}), make(chan struct{})
+	jobs := testRegistrar{handlers: make(map[string]pluginhost.JobHandler)}
+	var handled int
+	svc, err := New(jobs, &testModels{}, testPayments{
+		run:     func(int) error { close(started); <-resume; return context.DeadlineExceeded },
+		refunds: func(n int) error { handled = n; return nil },
+	}, testShipments{run: func(int) error { return nil }}, &testFinance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- jobs.handlers["l3dp-recovery"](t.Context()) }()
+	t.Cleanup(func() {
+		close(resume)
+		if !errors.Is(<-done, context.DeadlineExceeded) {
+			t.Error("lost payment failure")
+		}
+	})
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("payment scan did not start")
+	}
+	if err := jobs.handlers["l3dp-refund-recovery"](t.Context()); err != nil || handled != 50 {
+		t.Fatalf("refund scan unavailable: limit=%d err=%v", handled, err)
 	}
 }
 

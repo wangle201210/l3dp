@@ -222,7 +222,7 @@ func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 		past := time.Now().UTC().Add(-time.Minute)
 		_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: r.Id}).Data(do.Refund{NextActionAt: &past}).Update()
 		requireNoError(t, err)
-		requireNoError(t, svc.ProcessPending(f.ctx, 10))
+		requireNoError(t, svc.ProcessRefunds(f.ctx, 10))
 		if f.refundRow(t, o.ID).Status != string(domain.Processing) {
 			t.Fatal("real gateway refund request did not persist processing")
 		}

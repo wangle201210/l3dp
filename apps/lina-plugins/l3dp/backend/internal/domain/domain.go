@@ -3,7 +3,9 @@ package domain
 
 import (
 	"math/big"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Status is a persisted business state, independent of translated dictionary labels.
@@ -41,6 +43,17 @@ const (
 	Confirmed         Status = "confirmed"
 	Paid              Status = "paid"
 )
+
+// ValidSFAddress checks the same UTF-8 byte limits at data entry, checkout and carrier submission.
+// District is optional. Names and administrative divisions must also fit their database columns.
+func ValidSFAddress(name, phone, province, city, district, address string) bool {
+	return strings.TrimSpace(name) != "" && len(name) <= 100 && utf8.RuneCountInString(name) <= 64 &&
+		strings.TrimSpace(phone) != "" && len(phone) <= 20 &&
+		strings.TrimSpace(province) != "" && utf8.RuneCountInString(province) <= 64 &&
+		strings.TrimSpace(city) != "" && utf8.RuneCountInString(city) <= 64 &&
+		utf8.RuneCountInString(district) <= 64 &&
+		strings.TrimSpace(address) != "" && len(address) <= 200
+}
 
 // Milli projects database timestamps to the host API's Unix millisecond contract.
 func Milli(t *time.Time) int64 {

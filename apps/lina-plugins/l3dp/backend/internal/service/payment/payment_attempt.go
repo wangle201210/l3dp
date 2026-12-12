@@ -75,7 +75,7 @@ func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel C
 		if o == nil {
 			return domain.NotFound()
 		}
-		if o.Status != string(domain.PendingPayment) {
+		if o.Status != string(domain.PendingPayment) || domain.IsDemoNumber(o.OrderNo) {
 			return domain.Conflict()
 		}
 		if o.PaymentExpiresAt != nil && !o.PaymentExpiresAt.After(utcNow()) {
@@ -131,6 +131,9 @@ func (s *serviceImpl) claimAttempt(ctx context.Context, cid, id int64, channel C
 
 // createAttempt is shared by customer initiation and confirmed-missing recovery; it never invents a user context or merchant number.
 func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, clientIP string) (Payment, error) {
+	if isDemoPayment(row) {
+		return Payment{}, domain.Conflict()
+	}
 	created, err := s.remote.CreatePayment(ctx, integration.PaymentRequest{Channel: Channel(row.Channel), ClientIP: clientIP, Number: row.PaymentNo, AmountFen: row.AmountFen, Description: "3D打印订单"})
 	if err != nil {
 		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown}).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute))}).Update(); dbErr != nil {
@@ -157,6 +160,15 @@ func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, cl
 	}
 	out := project(row)
 	if row.Status == string(domain.Created) || row.Status == string(domain.Waiting) || row.Status == string(domain.Unknown) {
+		// A different number may have won while the gateway was creating this credential.
+		payable, err := dao.Order.Ctx(ctx).Where(do.Order{Id: row.OrderId, Status: domain.PendingPayment}).Exist()
+		if err != nil {
+			return Payment{}, domain.Database(err)
+		}
+		if !payable {
+			s.enqueue(ctx, row.OrderId, s.closeOutstanding)
+			return Payment{}, domain.Conflict()
+		}
 		out.CodeURL, out.PayURL = created.CodeURL, created.PayURL
 	}
 	return out, nil
@@ -179,6 +191,9 @@ func (s *serviceImpl) Get(ctx context.Context, number string) (Payment, error) {
 		return Payment{}, domain.NotFound()
 	}
 	if row.Status != string(domain.Success) {
+		if isDemoPayment(row) {
+			return Payment{}, domain.Conflict()
+		}
 		result, err := s.remote.QueryPayment(ctx, number)
 		if err != nil {
 			return Payment{}, err
@@ -202,7 +217,8 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 	if found == nil {
 		return domain.NotFound()
 	}
-	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	var closeOther bool
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var o *entity.Order
 		var p *entity.Payment
 		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: found.OrderId}).LockUpdate().Scan(&o); err != nil {
@@ -233,6 +249,20 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 			if err := applyReceipt(ctx, o, p, result); err != nil {
 				return err
 			}
+			// Only a previously terminal number can have a live successor. Persist its
+			// wake-up atomically with acceptance so a crash cannot lose the close.
+			if p.Status == string(domain.Closed) || p.Status == string(domain.Failed) {
+				result, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: o.Id}).WhereIn("status", livePaymentStates).
+					Data(do.Payment{NextActionAt: timePointer(utcNow())}).Update()
+				if err != nil {
+					return domain.Database(err)
+				}
+				count, err := result.RowsAffected()
+				if err != nil {
+					return domain.Database(err)
+				}
+				closeOther = count != 0
+			}
 			return s.activity.Record(ctx, o.Id)
 		case domain.Closed:
 			now := utcNow()
@@ -259,6 +289,10 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 			return domain.Conflict()
 		}
 	})
+	if err == nil && closeOther {
+		s.enqueue(ctx, found.OrderId, s.closeOutstanding)
+	}
+	return err
 }
 
 // applyReceipt runs under the caller's order-then-attempt locks, preserving every verified receipt while accepting commercial payment at most once.
@@ -333,6 +367,9 @@ func (s *serviceImpl) Close(ctx context.Context, id int64) error {
 // closeAttempt is shared by an authorized customer close and the system expiry worker; it never derives a customer identity.
 // A late successful query is applied before returning false, so callers cannot cancel a paid commercial order.
 func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool, error) {
+	if isDemoPayment(p) {
+		return false, domain.Conflict()
+	}
 	if p.Status == string(domain.Success) {
 		return false, nil
 	}

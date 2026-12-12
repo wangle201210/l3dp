@@ -599,8 +599,13 @@ onMounted(async () => {
                     <small>× {{ item.quantity }}</small>
                   </Typography.Text>
                   <span class="muted small">
-                    {{ item.material.color }} ·
+                    {{ item.material.color }} {{ item.material.processCode }} ·
                     {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
+                  </span>
+                  <span v-if="item.postProcesses.length" class="muted small">
+                    后处理：{{
+                      item.postProcesses.map((p) => p.name).join("、")
+                    }}
                   </span>
                 </Flex>
                 <strong>{{ money(item.goodsAmountFen) }}</strong>

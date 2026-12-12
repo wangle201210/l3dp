@@ -18,8 +18,9 @@ type RegisterRes struct{ modeling.Model }
 // ListReq queries only the authenticated customer's model records.
 type ListReq struct {
 	g.Meta   `path:"/customer/models" method:"get" tags:"打印模型" summary:"模型列表" dc:"分页返回本人模型及解析状态，不返回私有存储路径。"`
-	Page     int `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
-	PageSize int `json:"pageSize" d:"20" v:"between:1,100" dc:"每页数量，最大100" eg:"20"`
+	Page     int     `json:"page" d:"1" v:"min:1" dc:"页码" eg:"1"`
+	PageSize int     `json:"pageSize" d:"20" v:"between:1,100" dc:"每页数量，最大100" eg:"20"`
+	IDs      []int64 `json:"ids" dc:"可选，按本人模型ID筛选，使用ids[]=1&ids[]=2；最多100项，超限或非正数拒绝，省略时返回近期模型" eg:"[1,2]"`
 }
 
 // ListRes returns one bounded projection page.

@@ -283,6 +283,91 @@ func TestClosedPaymentQueryCapturesLateSuccess(t *testing.T) {
 	})
 }
 
+// TestLateWinnerRetiresReplacement checks the durable fallback when the old receipt wins before the new credential is paid.
+func TestLateWinnerRetiresReplacement(t *testing.T) {
+	for _, race := range []bool{false, true} {
+		withTransaction(t, func(t *testing.T, f *transactionFixture) {
+			o, err := f.orders.Place(f.ctx, f.selection("late-first"))
+			requireNoError(t, err)
+			remote := &gatewayRemote{}
+			svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+			requireNoError(t, err)
+			first, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+			requireNoError(t, err)
+			requireNoError(t, svc.Close(f.ctx, o.ID))
+			second, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelAliWap, ClientIP: "203.0.113.8"})
+			requireNoError(t, err)
+			isolateRecoveryQueues(t, f, o.ID, 0)
+			result := remote.payments[first.Number]
+			result.State = string(domain.Success)
+			result.PaidAt = time.Now().UTC()
+			remote.payments[first.Number] = result
+			requireNoError(t, svc.ApplyPayment(f.ctx, result))
+			remote.payOnClose = race
+			requireNoError(t, svc.ProcessPending(f.ctx, 10))
+			var stored *entity.Payment
+			requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: second.ID}).Scan(&stored))
+			if race {
+				if stored.Status != string(domain.Success) || stored.LastError == "" {
+					t.Fatalf("lost competing receipt: %+v", stored)
+				}
+			} else if stored.Status != string(domain.Closed) || remote.payments[second.Number].State != string(domain.Closed) {
+				t.Fatal("replacement still payable")
+			}
+			requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "original"))
+			if f.refundRow(t, o.ID).PaymentId != first.ID {
+				t.Fatal("wrong accepted payment")
+			}
+		})
+	}
+}
+
+// TestDemoPaymentsStayLocal uses an empty gateway stub so any outbound call fails the test.
+func TestDemoPaymentsStayLocal(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, err := f.orders.Place(f.ctx, f.selection("no-demo"))
+		requireNoError(t, err)
+		svc, err := payservice.New(f.actor, struct{ integration.Service }{}, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		input := payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+		_, err = dao.Payment.Ctx(f.ctx).Data(do.Payment{OrderId: o.ID, PaymentNo: "DEMO_PAY_" + f.code, Channel: input.Channel, AmountFen: o.TotalAmountFen, Status: domain.Waiting, PrepayReference: "DEMO_PREPAY_NOT_VALID"}).Insert()
+		requireNoError(t, err)
+		_, err = svc.Create(f.ctx, o.ID, input)
+		requireCode(t, err, domain.CodeConflict)
+		_, err = svc.Get(f.ctx, "DEMO_PAY_"+f.code)
+		requireCode(t, err, domain.CodeConflict)
+		requireCode(t, svc.Close(f.ctx, o.ID), domain.CodeConflict)
+		_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID}).Data(do.Order{OrderNo: "L3DP_DEMO_ORDER_001"}).Update()
+		requireNoError(t, err)
+		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}).Data(do.Payment{Status: domain.Closed}).Update()
+		requireNoError(t, err)
+		_, err = svc.Create(f.ctx, o.ID, input)
+		requireCode(t, err, domain.CodeConflict)
+	})
+}
+
+// TestDueDemoRefundDoesNotBlockRecovery keeps even accidentally due sample rows away from the gateway and subsequent batches.
+func TestDueDemoRefundDoesNotBlockRecovery(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, _, _ := f.placeAndPay(t, "local-demo-refund")
+		isolateRecoveryQueues(t, f, o.ID, 0)
+		requireNoError(t, f.orders.RequestRefund(f.ctx, o.ID, "local only"))
+		past := time.Now().UTC().Add(-time.Minute)
+		_, err := dao.Refund.Ctx(f.ctx).Where(do.Refund{OrderId: o.ID}).Data(do.Refund{RefundNo: "DEMO_REFUND_" + f.code[15:], NextActionAt: &past}).Update()
+		requireNoError(t, err)
+		next, _, _ := f.placeAndPay(t, "real-after-demo")
+		requireNoError(t, f.orders.RequestRefund(f.ctx, next.ID, "regular"))
+		remote := &gatewayRemote{}
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		requireNoError(t, svc.ProcessRefunds(f.ctx, 1))
+		requireNoError(t, svc.ProcessRefunds(f.ctx, 1))
+		if len(remote.refundCreates) != 1 || remote.refundCreates[0].Number != f.refundRow(t, next.ID).RefundNo || len(remote.refundQueries) != 0 {
+			t.Fatal("sample refund leaked to the gateway or blocked normal recovery")
+		}
+	})
+}
+
 // TestRefundSelectsAcceptedAttempt uses the commercial acceptance event rather than the incidental order of successful receipt rows.
 func TestRefundSelectsAcceptedAttempt(t *testing.T) {
 	for _, lateBefore := range []bool{true, false} {
@@ -386,7 +471,7 @@ func TestGatewayRefundFailureIsNotResubmitted(t *testing.T) {
 				}
 				svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
-				requireNoError(t, svc.ProcessPending(f.ctx, 10))
+				requireNoError(t, svc.ProcessRefunds(f.ctx, 10))
 				if state == domain.Failed {
 					if len(remote.refundCreates) != 0 || len(remote.refundQueries) != 0 || f.refundRow(t, o.ID).LastError == "" {
 						t.Fatal("failed refund was recreated or lost manual warning")

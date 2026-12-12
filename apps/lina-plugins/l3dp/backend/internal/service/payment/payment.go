@@ -72,7 +72,11 @@ type Service interface {
 	ApplyPayment(context.Context, integration.PaymentResult) error
 	// ApplyRefund accepts only a verified original full-refund result and atomically completes the commercial refund.
 	ApplyRefund(context.Context, integration.RefundResult) error
-	// ProcessPending reconciles bounded expired orders, payments and refunds under a 45-second system budget without user context or invented provider facts.
+	// EnqueueRefund wakes the persisted refund after a successful local transaction. Recovery covers missed submissions.
+	EnqueueRefund(ctx context.Context, orderID int64)
+	// ProcessRefunds reconciles due refunds independently from expired orders and payment queries.
+	ProcessRefunds(context.Context, int) error
+	// ProcessPending reconciles bounded expired orders and payments under a separate system budget.
 	ProcessPending(context.Context, int) error
 }
 
@@ -82,6 +86,7 @@ type serviceImpl struct {
 	remote         integration.Service
 	activity       orderactivity.Service
 	trustedProxies []netip.Prefix
+	immediateSlots chan struct{}
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -99,7 +104,7 @@ func New(a access.Service, r integration.Service, activity orderactivity.Service
 		}
 		trusted = append(trusted, prefix.Masked())
 	}
-	return &serviceImpl{access: a, remote: r, activity: activity, trustedProxies: trusted}, nil
+	return &serviceImpl{access: a, remote: r, activity: activity, trustedProxies: trusted, immediateSlots: make(chan struct{}, 16)}, nil
 }
 
 // utcNow is kept explicit at each business fact boundary.

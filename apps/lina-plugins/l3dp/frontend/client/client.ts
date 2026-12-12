@@ -348,6 +348,12 @@ export async function request<T>(
   return data.data as T;
 }
 export function api<T>(part: string, options?: Options) {
+  if (
+    part === "customer/orders" &&
+    options?.method === "POST" &&
+    shopBindingPending()
+  )
+    return Promise.reject<T>(new Error("尚未确认门店归属，请先重新确认。"));
   return request<T>(path(part), options);
 }
 export function query(values: Record<string, unknown>) {
@@ -360,14 +366,24 @@ export function query(values: Record<string, unknown>) {
   }
   return params.toString();
 }
+// Only an unresolved scan can prevent a direct order. A permanent binding always wins.
+export function shopBindingPending() {
+  return !!pendingShopCode.value && !account.registration?.shopId;
+}
 export async function loadAccount() {
+  const revision = account.revision;
   const [profile, registration] = await Promise.all([
     request<Profile>("/api/v1/user/profile"),
     api<Registration>("customer/registration"),
   ]);
+  if (account.revision !== revision) return;
   account.profile = profile;
   account.registration = registration;
   if (pendingShopCode.value) {
+    if (registration.shopId) {
+      clearShopCode(pendingShopCode.value);
+      return;
+    }
     const invalidCode = discardMalformedShopCode();
     if (invalidCode) return invalidCode;
     const shopCode = pendingShopCode.value;
@@ -378,6 +394,7 @@ export async function loadAccount() {
         body: { shopCode },
       });
     } catch (error) {
+      if (account.revision !== revision) return;
       if (
         error instanceof RequestError &&
         ["L3DP_NOT_FOUND", "L3DP_INVALID"].includes(error.errorCode)
@@ -388,9 +405,15 @@ export async function loadAccount() {
       // Transport/authentication failures leave the original attribution intent available for retry.
       throw error;
     }
+    if (account.revision !== revision) return;
+    if (!bound?.shopId) throw new Error("尚未确认门店归属，请先重新确认。");
     account.shopName = bound.shopName;
+    const confirmed = await api<Registration>("customer/registration");
+    if (account.revision !== revision) return;
+    if (confirmed.shopId !== bound.shopId)
+      throw new Error("尚未确认门店归属，请先重新确认。");
+    account.registration = confirmed;
     clearShopCode(shopCode);
-    account.registration = await api<Registration>("customer/registration");
   }
 }
 

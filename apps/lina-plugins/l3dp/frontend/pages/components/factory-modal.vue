@@ -8,6 +8,7 @@ import { message } from "ant-design-vue";
 import { useVbenForm } from "#/adapter/form";
 import { useDictStore } from "#/store/dict";
 import { createFactory, updateFactory } from "../catalog-client";
+import { shippingAddressIssue } from "../../shared/shipping-address";
 
 const emit = defineEmits<{ reload: [] }>();
 const current = ref<Factory | null>(null);
@@ -52,7 +53,7 @@ const [Form, formApi] = useVbenForm({
       label: "取件电话",
       component: "Input",
       rules: "required",
-      componentProps: { maxlength: 32 },
+      componentProps: { maxlength: 20 },
     },
     {
       fieldName: "supportedProcessCodes",
@@ -86,12 +87,14 @@ const [Form, formApi] = useVbenForm({
       fieldName: "province",
       label: "省",
       component: "Input",
+      rules: "required",
       componentProps: { maxlength: 64 },
     },
     {
       fieldName: "city",
       label: "市",
       component: "Input",
+      rules: "required",
       componentProps: { maxlength: 64 },
     },
     {
@@ -113,7 +116,7 @@ const [Form, formApi] = useVbenForm({
       component: "Textarea",
       rules: "required",
       formItemClass: "md:col-span-2",
-      componentProps: { maxlength: 512, rows: 2 },
+      componentProps: { maxlength: 200, rows: 2 },
     },
     {
       fieldName: "remark",
@@ -189,6 +192,17 @@ async function save() {
       supportedProcessCodes: values.supportedProcessCodes ?? [],
       maxConcurrentOrders: values.maxConcurrentOrders ?? 0,
     };
+    const issue = shippingAddressIssue(
+      payload.contactName,
+      payload.contactPhone,
+      payload.province,
+      payload.city,
+      payload.address,
+    );
+    if (issue) {
+      message.error(issue);
+      return;
+    }
     if (current.value) await updateFactory(current.value.id, payload);
     else await createFactory(payload);
     message.success(current.value ? "工厂已更新" : "工厂已创建");

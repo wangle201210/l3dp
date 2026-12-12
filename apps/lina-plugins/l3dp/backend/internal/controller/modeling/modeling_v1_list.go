@@ -9,7 +9,7 @@ import (
 
 // List preserves authenticated ownership and returns a stable API projection.
 func (c *ControllerV1) List(ctx context.Context, req *v1.ListReq) (*v1.ListRes, error) {
-	out, err := c.service.List(ctx, req.Page, req.PageSize)
+	out, err := c.service.List(ctx, req.Page, req.PageSize, req.IDs...)
 	if err != nil {
 		return nil, err
 	}

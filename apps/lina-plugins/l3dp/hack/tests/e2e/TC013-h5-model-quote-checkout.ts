@@ -121,6 +121,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await ui.next();
       await expect(ui.item("quote-step")).toContainText("3");
       const quote = await clientSuccess<{
+        quoteDigest: string;
         goodsAmountFen: number;
         shippingAmountFen: number;
         rushAmountFen: number;
@@ -188,6 +189,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       }>(placed);
       expect(order.id).toBe(firstRealOrderId);
       expect(submittedBodies).toHaveLength(2);
+      expect(submittedBodies[0]).toMatchObject({
+        quoteDigest: quote.quoteDigest,
+      });
       expect(submittedBodies[1]).toEqual(submittedBodies[0]);
       await page.unroute(orderEndpoint);
       const persisted = await clientSuccess<{

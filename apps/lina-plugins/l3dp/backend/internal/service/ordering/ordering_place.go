@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -24,7 +25,7 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 	if err != nil {
 		return Order{}, err
 	}
-	if len(in.Items) == 0 || len(in.Items) > 100 || in.AddressID <= 0 || len(in.IdempotencyKey) == 0 || len(in.IdempotencyKey) > 64 || len(in.Remark) > 1000 {
+	if len(in.Items) == 0 || len(in.Items) > 100 || in.AddressID <= 0 || len(in.IdempotencyKey) == 0 || len(in.IdempotencyKey) > 64 || utf8.RuneCountInString(in.Remark) > 1000 {
 		return Order{}, domain.Invalid()
 	}
 	encoded, err := json.Marshal(in)
@@ -59,6 +60,9 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		}
 		if address == nil {
 			return domain.NotFound()
+		}
+		if !domain.ValidSFAddress(address.ReceiverName, address.ReceiverPhone, address.Province, address.City, address.District, address.Address) {
+			return domain.Invalid()
 		}
 		selected := make([]modeling.QuoteItemInput, 0, len(in.Items))
 		for _, v := range in.Items {
@@ -155,6 +159,9 @@ func confirmQuote(quote modeling.Quotation, in PlaceInput) error {
 	}
 	if quote.TotalAmountFen <= 0 || !json.Valid(quote.PricingSnapshot) {
 		return domain.Invalid()
+	}
+	if in.QuoteDigest == "" || quote.QuoteDigest != in.QuoteDigest {
+		return domain.Conflict()
 	}
 	if len(quote.Items) != len(in.Items) || quote.GoodsAmountFen != in.GoodsAmountFen || quote.ShippingAmountFen != in.ShippingAmountFen || quote.RushAmountFen != in.RushAmountFen || quote.TotalAmountFen != in.TotalAmountFen {
 		return domain.Conflict()
