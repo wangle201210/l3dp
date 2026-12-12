@@ -17,10 +17,18 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-refund-recovery", "Refund recovery", "Reconcile full refunds independently of payments", s.recoverRefunds); err != nil {
 		return err
 	}
+	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-order-expiry", "Order expiry", "Reconcile overdue unpaid orders independently of current payments", s.expireOrders); err != nil {
+		return err
+	}
 	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-recovery", "Printing recovery", "Reconcile pending payments and shipments", s.recover); err != nil {
 		return err
 	}
 	return s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-weekly-settlement", "Merchant weekly settlement", "Reconcile ungenerated closed weeks using the Shanghai Monday cutoff", s.settle)
+}
+
+// expireOrders has its own host deadline so unavailable gateways cannot consume the current payment scan.
+func (s *serviceImpl) expireOrders(ctx context.Context) error {
+	return s.payments.ProcessExpired(ctx, 50)
 }
 
 // recoverRefunds has a separate host job so an exhausted payment scan cannot defer refunds.

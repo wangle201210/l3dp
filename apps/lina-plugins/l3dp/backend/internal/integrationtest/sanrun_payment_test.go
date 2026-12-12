@@ -190,7 +190,7 @@ func TestLateReceiptsPreserveFinancialFacts(t *testing.T) {
 					_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: o.ID}).Data(do.Order{PaymentExpiresAt: &past}).Update()
 					requireNoError(t, err)
 					isolateRecoveryQueues(t, f, o.ID, 0)
-					requireNoError(t, svc.ProcessPending(f.ctx, 10))
+					requireNoError(t, svc.ProcessExpired(f.ctx, 10))
 					if f.order(t, o.ID).Status != string(domain.Expired) {
 						t.Fatal("terminal failed payment prevented automatic expiry")
 					}

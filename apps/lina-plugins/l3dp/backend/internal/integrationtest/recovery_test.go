@@ -253,7 +253,7 @@ func TestThreeDayOrderExpiry(t *testing.T) {
 			}
 		}
 		legacy(window - time.Minute)
-		requireNoError(t, f.payments.ProcessPending(f.ctx, 10))
+		requireNoError(t, f.payments.ProcessExpired(f.ctx, 10))
 		if f.order(t, o.ID).Status != string(domain.PendingPayment) {
 			t.Fatal("order expired before the deadline")
 		}
@@ -272,7 +272,7 @@ func TestThreeDayOrderExpiry(t *testing.T) {
 		_, err = f.payments.Create(f.ctx, o.ID, input)
 		requireCode(t, err, domain.CodeConflict)
 		requireCode(t, f.orders.CancelUnpaid(f.ctx, o.ID, ordering.Customer), domain.CodeConflict)
-		requireNoError(t, f.payments.ProcessPending(f.ctx, 10))
+		requireNoError(t, f.payments.ProcessExpired(f.ctx, 10))
 		_, err = f.payments.Create(f.ctx, o.ID, input)
 		requireCode(t, err, domain.CodeConflict)
 		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}), 0)
@@ -296,6 +296,67 @@ func TestThreeDayOrderExpiry(t *testing.T) {
 				t.Fatalf("%s missing expired status count", view)
 			}
 		}
+	})
+}
+
+// TestExpiryBacklogIsolation fills a real scheduler batch with unavailable attempts, then
+// verifies local expiry, normal receipts and the next remote batch each make progress.
+func TestExpiryBacklogIsolation(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		isolateRecoveryQueues(t, f, 0, 0)
+		var (
+			past    = time.Now().UTC().Add(-time.Hour)
+			remote  = &recoveryProvider{queryErr: domain.Unavailable(nil)}
+			input   = payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"}
+			overdue []int64
+		)
+		worker, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		for i := range 51 {
+			order, err := f.orders.Place(f.ctx, f.selection(fmt.Sprintf("backlog-%d", i)))
+			requireNoError(t, err)
+			p, err := f.payments.Create(f.ctx, order.ID, input)
+			requireNoError(t, err)
+			overdue = append(overdue, order.ID)
+			_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.ID}).Data(do.Payment{NextActionAt: &past}).Update()
+			requireNoError(t, err)
+			if i == 50 {
+				remote.payment = integration.PaymentResult{Number: p.Number, AmountFen: p.AmountFen, State: string(domain.Closed)}
+			}
+		}
+		local, err := f.orders.Place(f.ctx, f.selection("local-expiry"))
+		requireNoError(t, err)
+		_, err = dao.Order.Ctx(f.ctx).WhereIn("id", append(overdue, local.ID)).Data(do.Order{PaymentExpiresAt: &past}).Update()
+		requireNoError(t, err)
+
+		current, err := f.orders.Place(f.ctx, f.selection("normal-poll"))
+		requireNoError(t, err)
+		paid, err := f.payments.Create(f.ctx, current.ID, input)
+		requireNoError(t, err)
+		due := past.Add(time.Minute)
+		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: paid.ID}).Data(do.Payment{NextActionAt: &due}).Update()
+		requireNoError(t, err)
+		poll := &recoveryProvider{payment: integrationPayment(paid.Number, paid.AmountFen)}
+		regular, err := payservice.New(&systemOnlyAccess{}, poll, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		requireNoError(t, regular.ProcessPending(f.ctx, 50))
+		if len(poll.queries) != 1 || f.order(t, current.ID).Status != string(domain.PendingReview) {
+			t.Fatal("overdue attempts displaced the current payment")
+		}
+
+		requireCode(t, worker.ProcessExpired(f.ctx, 50), domain.CodeUnavailable)
+		if len(remote.queries) != 50 || f.order(t, local.ID).Status != string(domain.Expired) {
+			t.Fatal("unavailable attempts blocked expiry of the order without a payment")
+		}
+		assertRows(t, dao.Payment.Ctx(f.ctx).WhereIn("order_id", overdue).
+			WhereGT("next_action_at", time.Now().UTC()).Where(do.Payment{AttemptCount: 1}), 50)
+		remote.queryErr = nil
+		requireNoError(t, worker.ProcessExpired(f.ctx, 50))
+		if len(remote.queries) != 51 || remote.queries[50] != remote.payment.Number ||
+			f.order(t, overdue[50]).Status != string(domain.Expired) {
+			t.Fatal("failed lookups were not rotated behind the next overdue payment")
+		}
+		assertRows(t, dao.Order.Ctx(f.ctx).WhereIn("id", overdue).Where(do.Order{Status: domain.PendingPayment}), 50)
 	})
 }
 
@@ -342,7 +403,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 				actor := &systemOnlyAccess{}
 				worker, err := payservice.New(actor, remote, orderactivity.New(), payservice.Config{})
 				requireNoError(t, err)
-				err = worker.ProcessPending(f.ctx, 10)
+				err = worker.ProcessExpired(f.ctx, 10)
 				if scenario == "query-unavailable" || scenario == "close-unavailable" {
 					requireCode(t, err, domain.CodeUnavailable)
 				} else {
@@ -359,7 +420,7 @@ func TestExpiredPaymentRecovery(t *testing.T) {
 					}
 					event := do.OrderEvent{OrderId: o.ID, EventKey: "payment_expired", EventType: domain.EventPaymentExpired, ToStatus: domain.Expired, ActorType: domain.ActorSystem}
 					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(event), 1)
-					requireNoError(t, worker.ProcessPending(f.ctx, 10))
+					requireNoError(t, worker.ProcessExpired(f.ctx, 10))
 					assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(event), 1)
 				case "already-paid", "paid-during-close":
 					if o.Status != string(domain.PendingReview) || o.PaidAmountFen != 2700 || o.PaidAt == 0 {

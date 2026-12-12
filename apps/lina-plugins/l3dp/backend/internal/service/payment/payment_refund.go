@@ -89,20 +89,18 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 	})
 }
 
-// ProcessPending handles expiration and payment queries only. Refunds have an independent host job.
+// ProcessPending excludes overdue orders before pagination. Their attempts belong to ProcessExpired.
 func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
 	defer cancel()
 	limit = min(max(limit, 1), 100)
 	var failures []error
-	if err := s.expireDue(ctx, limit); err != nil {
-		failures = append(failures, err)
-	}
-	if ctx.Err() != nil {
-		return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
-	}
 	var payments []*entity.Payment
-	if err := dao.Payment.Ctx(ctx).WhereIn("status", livePaymentStates).WhereLTE("next_action_at", utcNow()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&payments); err != nil {
+	now := utcNow()
+	if err := dao.Payment.Ctx(ctx).As("p").Fields("p.*").WhereIn("p.status", livePaymentStates).
+		WhereLTE("p.next_action_at", now).
+		WhereNotExists(overdueOrders(ctx, now).Where("o.id = p.order_id")).
+		OrderAsc("p.next_action_at").OrderAsc("p.id").Limit(limit).Scan(&payments); err != nil {
 		return domain.Database(err)
 	}
 	// Resolve already-paid orders once for the whole batch, including missed post-commit wake-ups.

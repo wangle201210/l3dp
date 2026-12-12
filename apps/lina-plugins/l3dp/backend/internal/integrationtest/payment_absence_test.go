@@ -87,9 +87,16 @@ func TestMissingPaymentCanCancelWithoutRemoteCreate(t *testing.T) {
 							}
 							return nil
 						}
-						requireCode(t, svc.ProcessPending(f.ctx, 10), domain.CodeUnavailable)
+						requireCode(t, svc.ProcessExpired(f.ctx, 10), domain.CodeUnavailable)
+						requireNoError(t, svc.ProcessExpired(f.ctx, 10))
+						requireNoError(t, svc.ProcessPending(f.ctx, 10))
+						if remote.queries != 1 || f.order(t, o.ID).Status != string(domain.PendingPayment) {
+							t.Fatal("another scan ignored the expiry backoff or guessed the payment outcome")
+						}
+						_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.Id}).Data(do.Payment{NextActionAt: &past}).Update()
+						requireNoError(t, err)
 					}
-					requireNoError(t, svc.ProcessPending(f.ctx, 10))
+					requireNoError(t, svc.ProcessExpired(f.ctx, 10))
 				}
 				var closed *entity.Payment
 				requireNoError(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{Id: p.Id}).Scan(&closed))

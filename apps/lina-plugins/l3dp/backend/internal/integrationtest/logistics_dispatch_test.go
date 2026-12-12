@@ -12,6 +12,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
 )
 
 // dispatchCarrier models temporary order absence while SF accepts a create request.
@@ -185,6 +186,87 @@ func TestSFScreeningCancellation(t *testing.T) {
 				}
 				if remote.queries != 1 || remote.creates != 0 {
 					t.Fatalf("cancellation raced with %d queries and %d creations", remote.queries, remote.creates)
+				}
+			})
+		})
+	}
+}
+
+// TestSFScreeningCancelTimeout resumes an unanswered cancellation from another instance after the lease expires.
+func TestSFScreeningCancelTimeout(t *testing.T) {
+	for _, scenario := range []string{"scheduler", "retry", "create", "carrier-progress"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				row := makeUndispatchedShipment(t, f, domain.Unknown)
+				isolateRecoveryQueues(t, f, row.OrderId, row.Id)
+				expire := func() {
+					past := time.Now().UTC().Add(-2 * time.Minute)
+					_, err := dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id}).Data(do.Shipment{LastAttemptAt: &past, NextActionAt: &past}).Update()
+					requireNoError(t, err)
+				}
+				expire()
+				cancel := func() {
+					carrier := &dispatchCarrier{screening: true, cancelTimeout: true, onCancel: func() {}}
+					svc, err := logistics.New(f.actor, f.orders, carrier)
+					requireNoError(t, err)
+					requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeUnavailable)
+					assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Unknown}), 1)
+					expire()
+				}
+				cancel()
+				remote := &recoveryProvider{shipment: integration.ShipmentResult{Number: row.RequestNo, State: string(domain.Failed)}}
+				restarted, err := logistics.New(f.actor, f.orders, remote)
+				requireNoError(t, err)
+				switch scenario {
+				case "scheduler":
+					requireNoError(t, restarted.ProcessPending(f.ctx, 10))
+				case "retry":
+					cancel()
+					remote.shipment.State = string(domain.Waiting)
+					pending, err := restarted.Retry(f.ctx, row.Id)
+					requireNoError(t, err)
+					if pending.Status != string(domain.Unknown) {
+						t.Fatal("screening without confirmed absence released the active shipment")
+					}
+					expire()
+					remote.shipment.State = string(domain.Failed)
+					_, err = restarted.Retry(f.ctx, row.Id)
+					requireNoError(t, err)
+				case "create":
+					_, err = restarted.Create(f.ctx, row.OrderId, logistics.Request{Product: row.CarrierProduct, Package: []byte(row.PackageSnapshot), PickupStart: row.PickupStartAt.UnixMilli()})
+					requireNoError(t, err)
+				case "carrier-progress":
+					remote.shipment.State = string(domain.Ordered)
+					remote.shipment.TrackingNo = "SF-" + row.RequestNo
+					accepted, err := restarted.Retry(f.ctx, row.Id)
+					requireNoError(t, err)
+					remote.shipment = integration.ShipmentResult{Number: row.RequestNo, State: string(domain.Failed)}
+					_, err = restarted.Retry(f.ctx, row.Id)
+					requireCode(t, err, domain.CodeConflict)
+					for _, status := range []domain.Status{domain.PickedUp, domain.Delivered} {
+						remote.shipment = routeResult(accepted, status, time.Now().UTC())
+						observed, err := restarted.Retry(f.ctx, row.Id)
+						requireNoError(t, err)
+						if observed.Status != string(status) || observed.TrackingNo != accepted.TrackingNo {
+							t.Fatalf("cancellation suppressed a verified carrier fact: %+v", observed)
+						}
+					}
+					if len(remote.created) != 0 || f.order(t, row.OrderId).Status != string(domain.Shipped) {
+						t.Fatal("a confirmed shipment was recreated or completed automatically")
+					}
+					return
+				}
+				if len(remote.created) != 0 || len(remote.shipmentQueries) == 0 {
+					t.Fatalf("expected reconciliation only, got %d queries and %d creates", len(remote.shipmentQueries), len(remote.created))
+				}
+				assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Cancelled}), 1)
+				assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: row.Id}), 1)
+				for _, view := range []ordering.View{ordering.Platform, ordering.Customer, ordering.Merchant} {
+					detail, err := restarted.Get(f.ctx, row.OrderId, view)
+					requireNoError(t, err)
+					if len(detail.Events) != 0 || detail.Shipment.Status != string(domain.Cancelled) {
+						t.Fatalf("cancellation leaked into carrier routes or was lost: %+v", detail)
+					}
 				}
 			})
 		})

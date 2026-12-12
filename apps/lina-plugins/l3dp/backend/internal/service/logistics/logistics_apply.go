@@ -17,6 +17,20 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/integration"
 )
 
+// The platform's own request is durable across workers and never represents an SF route.
+type shipmentEventSource string
+type shipmentEventType string
+
+const (
+	platformSource  shipmentEventSource = "platform"
+	cancelRequested shipmentEventType   = "cancel_requested"
+)
+
+// cancellationIntent is unique per shipment attempt, including repeated operator requests.
+func cancellationIntent(id int64) do.ShipmentEvent {
+	return do.ShipmentEvent{ShipmentId: id, Source: platformSource, SourceEventKey: cancelRequested, EventType: cancelRequested}
+}
+
 // Apply accepts only protocol-authenticated carrier facts and locks the commercial order first.
 func (s *serviceImpl) Apply(ctx context.Context, result integration.ShipmentResult) error {
 	var found *entity.Shipment
@@ -29,13 +43,13 @@ func (s *serviceImpl) Apply(ctx context.Context, result integration.ShipmentResu
 	return applyObserved(ctx, found, result, false)
 }
 
-// applyObserved advances the caller's version only for its own committed writes. A cancellation
+// applyObserved returns the committed status and version to the worker. A cancellation
 // reserves the request in the same transaction as its preflight query, even without a waybill.
 func applyObserved(ctx context.Context, found *entity.Shipment, result integration.ShipmentResult, claimCancel bool) error {
 	if result.State == string(domain.Waiting) {
 		result.State = string(domain.Unknown)
 	}
-	version := found.Version
+	version, status := found.Version, found.Status
 	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var order *entity.Order
 		var row *entity.Shipment
@@ -54,11 +68,11 @@ func applyObserved(ctx context.Context, found *entity.Shipment, result integrati
 		if err := applyLocked(ctx, order, row, result, claimCancel); err != nil {
 			return err
 		}
-		version = row.Version
+		version, status = row.Version, row.Status
 		return nil
 	})
 	if err == nil {
-		found.Version = version
+		found.Version, found.Status = version, status
 	}
 	return err
 }
@@ -77,6 +91,17 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	if (row.Status == string(domain.Ordered) || row.TrackingNo != "") && (result.State == string(domain.Failed) || result.State == string(domain.Unknown)) {
 		return domain.Conflict()
 	}
+	// Only verified nonacceptance can resolve a screening cancellation after a lost reply.
+	// Check under the same lock that guards cancellation and dispatch claims.
+	if result.State == string(domain.Failed) {
+		requested, err := dao.ShipmentEvent.Ctx(ctx).Where(cancellationIntent(row.Id)).Exist()
+		if err != nil {
+			return domain.Database(err)
+		}
+		if requested {
+			result.State = string(domain.Cancelled)
+		}
+	}
 	data, err := carrierData(row, result)
 	if err != nil {
 		return err
@@ -86,11 +111,19 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	}
 	if claimCancel {
 		reserveAttempt(&data)
+		if result.State == string(domain.Unknown) {
+			intent := cancellationIntent(row.Id)
+			intent.EventAt = data.LastAttemptAt
+			if _, err := dao.ShipmentEvent.Ctx(ctx).Data(intent).InsertIgnore(); err != nil {
+				return domain.Database(err)
+			}
+		}
 	}
 	if _, err = dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(data).Update(); err != nil {
 		return domain.Database(err)
 	}
 	row.Version++
+	row.Status = result.State
 	return persistRoutes(ctx, row.Id, result.Events)
 }
 

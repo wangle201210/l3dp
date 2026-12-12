@@ -45,11 +45,14 @@ type testPayments struct {
 	payment.Service
 	run     func(int) error
 	refunds func(int) error
+	expired func(int) error
 }
 
 func (s testPayments) ProcessPending(_ context.Context, n int) error { return s.run(n) }
 
 func (s testPayments) ProcessRefunds(_ context.Context, n int) error { return s.refunds(n) }
+
+func (s testPayments) ProcessExpired(_ context.Context, n int) error { return s.expired(n) }
 
 // testShipments records the shipment consumer's actual configured batch.
 type testShipments struct {
@@ -76,7 +79,7 @@ func TestRecoveryRegistration(t *testing.T) {
 	if err := svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.handlers) != 4 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil {
+	if len(jobs.handlers) != 5 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil || jobs.handlers["l3dp-order-expiry"] == nil {
 		t.Fatal("native scheduler jobs were not registered")
 	}
 	if err := jobs.handlers["l3dp-model-recovery"](t.Context()); !errors.Is(err, failure) {
@@ -85,6 +88,46 @@ func TestRecoveryRegistration(t *testing.T) {
 	err = jobs.handlers["l3dp-recovery"](t.Context())
 	if !errors.Is(err, failure) || !slices.Equal(batches, []int{20, 50, 50}) {
 		t.Fatalf("independent consumers lost their bounds, order or failure: %v %v", batches, err)
+	}
+}
+
+// TestSlowExpiryDoesNotBlockPayments keeps the expiry job occupied while the normal payment job completes.
+func TestSlowExpiryDoesNotBlockPayments(t *testing.T) {
+	started, resume := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	jobs := testRegistrar{handlers: make(map[string]pluginhost.JobHandler)}
+	var polled int
+	svc, err := New(jobs, &testModels{}, testPayments{
+		run: func(n int) error { polled = n; return nil },
+		expired: func(n int) error {
+			if n != 50 {
+				return gerror.New("wrong expiry batch size")
+			}
+			close(started)
+			<-resume
+			return context.DeadlineExceeded
+		},
+	}, testShipments{run: func(int) error { return nil }}, &testFinance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- jobs.handlers["l3dp-order-expiry"](t.Context()) }()
+	t.Cleanup(func() {
+		close(resume)
+		if !errors.Is(<-done, context.DeadlineExceeded) {
+			t.Error("lost expiry failure")
+		}
+	})
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("expiry scan did not start")
+	}
+	if err := jobs.handlers["l3dp-recovery"](t.Context()); err != nil || polled != 50 {
+		t.Fatalf("current payment scan unavailable: limit=%d err=%v", polled, err)
 	}
 }
 

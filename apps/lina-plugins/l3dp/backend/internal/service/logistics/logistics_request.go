@@ -222,9 +222,8 @@ func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment)
 	if err = applyObserved(ctx, row, result, false); err != nil {
 		return Shipment{}, err
 	}
-	// Continue with this observation's version and immutable request, never a newer worker's claim.
-	if result.State == string(domain.Failed) && row.PickedUpAt == nil {
-		row.Status = result.State
+	// A confirmed absence can also finalize a cancellation. Retry only a committed failure.
+	if row.Status == string(domain.Failed) && row.PickedUpAt == nil {
 		return s.dispatch(ctx, row)
 	}
 	current, err := loadShipment(ctx, row.Id)
@@ -314,7 +313,7 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view ordering.View) (De
 		return Detail{Events: []Event{}}, nil
 	}
 	var rows []*entity.ShipmentEvent
-	if err := dao.ShipmentEvent.Ctx(ctx).Where(do.ShipmentEvent{ShipmentId: row.Id}).OrderDesc("event_at").OrderDesc("id").Limit(100).Scan(&rows); err != nil {
+	if err := dao.ShipmentEvent.Ctx(ctx).Where(do.ShipmentEvent{ShipmentId: row.Id, Source: domain.CarrierSF}).OrderDesc("event_at").OrderDesc("id").Limit(100).Scan(&rows); err != nil {
 		return Detail{}, domain.Database(err)
 	}
 	events := make([]Event, 0, len(rows))

@@ -6,6 +6,7 @@ package payment
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"lina-core/pkg/logger"
@@ -15,13 +16,23 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 )
 
-// expireDue checks both indexed cutoffs so an older, longer payment window cannot delay expiry.
-func (s *serviceImpl) expireDue(ctx context.Context, limit int) error {
+// overdueOrders defines the same indexed cutoff for local expiry, remote closure and regular polling.
+func overdueOrders(ctx context.Context, now time.Time) *gdb.Model {
+	return dao.Order.Ctx(ctx).As("o").Fields("o.id").Where("o.status", domain.PendingPayment).
+		Where("(o.payment_expires_at <= ? OR o.created_at <= ?)", now, now.Add(-domain.PaymentWindow))
+}
+
+// ProcessExpired gives local-only orders a full batch before any gateway work.
+func (s *serviceImpl) ProcessExpired(ctx context.Context, limit int) error {
+	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
+	defer cancel()
+	limit = min(max(limit, 1), 100)
 	now := utcNow()
 	var rows []*entity.Order
-	if err := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Status: domain.PendingPayment}).
-		Where("(payment_expires_at <= ? OR created_at <= ?)", now, now.Add(-domain.PaymentWindow)).
-		OrderAsc("created_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
+	blocking := dao.Payment.Ctx(ctx).As("p").Fields("p.id").Where("p.order_id = o.id").
+		WhereIn("p.status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success})
+	if err := overdueOrders(ctx, now).WhereNotExists(blocking).
+		OrderAsc("o.created_at").OrderAsc("o.id").Limit(limit).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}
 	var failures []error
@@ -29,30 +40,43 @@ func (s *serviceImpl) expireDue(ctx context.Context, limit int) error {
 		if ctx.Err() != nil {
 			return errors.Join(append(failures, domain.Unavailable(ctx.Err()))...)
 		}
-		if err := s.expireOrder(ctx, row.Id); err != nil {
+		if err := markExpired(ctx, row.Id); err != nil {
 			failures = append(failures, err)
 			logger.Warningf(ctx, "l3dp expired payment reconciliation failed order=%d", row.Id)
 		}
 	}
-	return errors.Join(failures...)
-}
-
-// expireOrder performs remote work before the final order-first transaction and retains original merchant numbers.
-func (s *serviceImpl) expireOrder(ctx context.Context, id int64) error {
+	// The first expiry check may precede the next routine poll. Subsequent checks
+	// respect backoff, and the unique live-attempt index limits each order to one row.
 	var attempts []*entity.Payment
-	if err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).OrderAsc("id").Limit(10).Scan(&attempts); err != nil {
-		return domain.Database(err)
+	if err := dao.Payment.Ctx(ctx).As("p").Fields("p.*").WhereIn("p.status", livePaymentStates).
+		WhereIn("p.order_id", overdueOrders(ctx, now)).
+		Where("(p.next_action_at <= ? OR p.attempt_count = 0)", now).
+		OrderAsc("p.next_action_at").OrderAsc("p.id").Limit(limit).Scan(&attempts); err != nil {
+		return errors.Join(append(failures, domain.Database(err))...)
 	}
+	// Reserve time to persist the retry even when the last request runs out of time.
+	deadline, _ := ctx.Deadline()
+	remote, stop := context.WithDeadline(ctx, deadline.Add(-time.Second))
+	defer stop()
 	for _, attempt := range attempts {
-		closed, err := s.closeAttempt(ctx, attempt)
-		if err != nil {
-			return err
+		if remote.Err() != nil {
+			return errors.Join(append(failures, domain.Unavailable(remote.Err()))...)
 		}
-		if !closed {
-			return nil
+		if creatingPayment(attempt) {
+			continue
+		}
+		closed, err := s.closeAttempt(remote, attempt)
+		if closed && err == nil {
+			err = markExpired(ctx, attempt.OrderId)
+		} else if dbErr := s.recoveryAttempt(ctx, attempt, err); dbErr != nil {
+			err = errors.Join(err, dbErr)
+		}
+		if err != nil {
+			failures = append(failures, err)
+			logger.Warningf(ctx, "l3dp expired payment reconciliation failed order=%d", attempt.OrderId)
 		}
 	}
-	return markExpired(ctx, id)
+	return errors.Join(failures...)
 }
 
 // markExpired rechecks the deadline, unpaid state and all attempts under the commercial lock before writing one system event.

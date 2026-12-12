@@ -76,7 +76,9 @@ type Service interface {
 	EnqueueRefund(ctx context.Context, orderID int64)
 	// ProcessRefunds reconciles due refunds independently from expired orders and payment queries.
 	ProcessRefunds(context.Context, int) error
-	// ProcessPending reconciles bounded expired orders and payments under a separate system budget.
+	// ProcessExpired verifies overdue orders and closes their outstanding attempts under a separate system deadline.
+	ProcessExpired(context.Context, int) error
+	// ProcessPending reconciles current payments and closes outstanding attempts of paid orders.
 	ProcessPending(context.Context, int) error
 }
 
