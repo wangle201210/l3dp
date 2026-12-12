@@ -47,7 +47,7 @@ async function expectUnpaid(value: Awaited<ReturnType<typeof unpaidOrder>>) {
 }
 
 test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资金联调）", () => {
-  test("TC-24a~c: 显式选微信、精确金额及地址拒绝，二维码不推进订单，未知和关闭均只读查询", async ({
+  test("TC-24a~c: 仅主动发起微信扫码，校验金额和地址，二维码不推进订单，未知和关闭均只读查询", async ({
     page,
   }) => {
     test.setTimeout(120000);
@@ -92,8 +92,10 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
       await ui.orderDirect(own.id);
       await ui.openPayment();
       await expect(ui.item("payment-wx-native")).toHaveText("微信扫码支付");
-      await expect(ui.item("payment-ali-wap")).toHaveText("支付宝网页支付");
+      await expect(ui.item("payment-ali-wap")).toHaveCount(0);
       await expect(ui.item("payment-amount")).toHaveText("¥12.34");
+      expect(createdChannels).toEqual([]);
+      await ui.capture(fixture.image("sanrun-wechat-only"));
       await ui.payChannel("wx_native");
       await expect(ui.item("payment-error")).toHaveText(
         "付款信息与当前订单不一致，请刷新后重试。",
@@ -152,7 +154,7 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
     }
   });
 
-  test("TC-24d: 两渠道沙箱均明确提示且不渲染可调起二维码、不跳支付宝，查询不能把测试凭证转实盘", async ({
+  test("TC-24d: 微信沙箱明确提示且不渲染可调起二维码，查询不能把测试凭证转实盘", async ({
     page,
   }) => {
     test.setTimeout(120000);
@@ -160,18 +162,14 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
     try {
       const own = await unpaidOrder(fixture, "sandbox"),
         ui = new L3dpClientPage(page);
-      let current: Payment = { ...own.payment, sandbox: true },
-        externalRequests = 0;
+      const current: Payment = { ...own.payment, sandbox: true };
       await page.route(
         (url) =>
           url.pathname === clientPath(`customer/orders/${own.id}/payment`),
         async (route) => {
-          current = {
-            ...own.payment,
-            channel: route.request().postDataJSON().channel,
-            sandbox: true,
-            payUrl: "https://openapi.alipay.com/gateway.do?UI_ONLY=1",
-          };
+          expect(route.request().postDataJSON()).toEqual({
+            channel: "wx_native",
+          });
           await route.fulfill({ json: { code: 0, data: current } });
         },
       );
@@ -188,29 +186,22 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
           });
         },
       );
-      page.on("request", (request) => {
-        if (new URL(request.url()).hostname.endsWith("alipay.com"))
-          externalRequests++;
-      });
       await page.setViewportSize({ width: 390, height: 844 });
       await ui.goto();
       await ui.login(own.actor.username, own.actor.password);
       await ui.orderDirect(own.id);
       const before = page.url();
       await ui.openPayment();
-      for (const channel of ["wx_native", "ali_wap"] as const) {
-        await ui.payChannel(channel);
-        await expect(ui.item("payment-notice")).toContainText("沙箱／测试支付");
-        await expect(ui.item("payment-notice")).toContainText(
-          "不会调起真实支付应用",
-        );
-        await expect(ui.item("payment-qrcode")).toHaveCount(0);
-        expect(page.url()).toBe(before);
-        await ui.queryPayment();
-        await expect(ui.item("payment-notice")).toContainText("沙箱／测试支付");
-        await expect(ui.item("payment-qrcode")).toHaveCount(0);
-      }
-      expect(externalRequests).toBe(0);
+      await ui.payChannel("wx_native");
+      await expect(ui.item("payment-notice")).toContainText("沙箱／测试支付");
+      await expect(ui.item("payment-notice")).toContainText(
+        "不会调起真实支付应用",
+      );
+      await expect(ui.item("payment-qrcode")).toHaveCount(0);
+      expect(page.url()).toBe(before);
+      await ui.queryPayment();
+      await expect(ui.item("payment-notice")).toContainText("沙箱／测试支付");
+      await expect(ui.item("payment-qrcode")).toHaveCount(0);
       await expectUnpaid(own);
       await ui.bounds();
       await ui.capture(fixture.image("sanrun-sandbox-no-launch"));
@@ -219,7 +210,7 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
     }
   });
 
-  test("TC-24e~f: 支付宝仅可信HTTPS跳转，跳转返回和支付成功DTO仍以重新读取的订单事实为准", async ({
+  test("TC-24e~f: 历史支付宝单未结束时只允许查单，收款仍以重新读取的订单事实为准", async ({
     page,
   }) => {
     test.setTimeout(120000);
@@ -228,22 +219,29 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
       const own = await unpaidOrder(fixture, "alipay"),
         ui = new L3dpClientPage(page),
         payUrl = `https://openapi.alipay.com/gateway.do?UI_ONLY=${fixture.stamp}`;
-      let launch: Payment = {
-          ...own.payment,
-          channel: "ali_wap",
-          payUrl: "https://openapi.alipay.com.attacker.example/gateway.do",
-        },
-        queryStatus: Payment["status"] = "waiting",
+      let queryStatus: Payment["status"] = "waiting",
         projectedPaidOrder = false,
+        attempts = 0,
+        queries = 0,
         providerPageVisits = 0;
       await page.route(
         (url) =>
           url.pathname === clientPath(`customer/orders/${own.id}/payment`),
         async (route) => {
+          attempts++;
           expect(route.request().postDataJSON()).toEqual({
-            channel: "ali_wap",
+            channel: "wx_native",
           });
-          await route.fulfill({ json: { code: 0, data: launch } });
+          await route.fulfill({
+            json: {
+              code: 1,
+              errorCode: "L3DP_PAYMENT_CHANNEL_CONFLICT",
+              messageParams: {
+                channel: "ali_wap",
+                paymentNo: own.payment.paymentNo,
+              },
+            },
+          });
         },
       );
       await page.route(
@@ -251,6 +249,8 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
           url.pathname ===
           clientPath(`customer/payments/${own.payment.paymentNo}`),
         async (route) => {
+          expect(route.request().method()).toBe("GET");
+          queries++;
           await route.fulfill({
             json: {
               code: 0,
@@ -259,7 +259,7 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
                 channel: "ali_wap",
                 status: queryStatus,
                 codeUrl: "",
-                payUrl: "",
+                payUrl,
               },
             },
           });
@@ -280,39 +280,33 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
           await route.fulfill({ response, json: payload });
         },
       );
-      // The trusted destination is intercepted before any external HTTP. This is a local UI page, not Alipay.
+      // A historical credential must never launch the external provider.
       await page.route(payUrl, async (route) => {
         providerPageVisits++;
-        await route.fulfill({
-          contentType: "text/html",
-          body: "<!doctype html><title>LOCAL PAYMENT UI PROJECTION</title><p>NOT A PAYMENT PROVIDER</p>",
-        });
+        await route.abort();
       });
       await page.setViewportSize({ width: 390, height: 844 });
       await ui.goto();
       await ui.login(own.actor.username, own.actor.password);
       await ui.orderDirect(own.id);
       await ui.openPayment();
-      await ui.payChannel("ali_wap");
-      await expect(ui.item("payment-error")).toHaveText(
-        "支付地址校验失败，请联系客服。",
+      await ui.payChannel("wx_native");
+      await expect(ui.item("payment-error")).toContainText(
+        "请查询付款结果，暂时无法发起微信支付",
       );
-      expect(providerPageVisits).toBe(0);
-      await ui.capture(fixture.image("sanrun-alipay-address-rejected"));
-      launch = { ...launch, payUrl };
-      await ui.payChannel("ali_wap");
-      await expect(page).toHaveURL(payUrl);
-      expect(providerPageVisits).toBe(1);
-      await expectUnpaid(own);
-      await ui.orderDirect(own.id);
-      await expect(ui.item("detail-status")).toHaveText("待支付");
+      await expect(ui.item("payment-wx-native")).toBeDisabled();
+      await expect(ui.item("payment-ali-wap")).toHaveCount(0);
+      await ui.queryPayment();
       await expect(ui.item("payment-notice")).toContainText("暂未确认付款成功");
-      launch = { ...launch, status: "success", payUrl: "" };
-      await ui.openPayment();
-      await ui.payChannel("ali_wap");
-      await expect(ui.item("payment-notice")).toContainText("收款结果正在同步");
+      await expect(ui.item("payment-channel-notice")).toContainText(
+        "暂时无法发起微信支付",
+      );
+      await expect(ui.item("payment-wx-native")).toBeDisabled();
+      await expect(ui.item("payment-ali-wap")).toHaveCount(0);
+      await expect(ui.item("payment-qrcode")).toHaveCount(0);
       await expect(ui.item("detail-status")).toHaveText("待支付");
-      expect(providerPageVisits).toBe(1);
+      await expectUnpaid(own);
+      await ui.capture(fixture.image("sanrun-historical-query-only"));
       await ui.closeModal();
       queryStatus = "success";
       await ui.queryPayment(false);
@@ -327,6 +321,9 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
         ui.item("payment-notice").filter({ visible: true }),
       ).toContainText("服务端已确认收款");
       await expect(ui.item("detail-payment")).toHaveCount(0);
+      expect(attempts).toBe(1);
+      expect(queries).toBe(3);
+      expect(providerPageVisits).toBe(0);
       // Only this GET projection changed: the real DB/API must still have zero paid money.
       await expectUnpaid(own);
       await ui.bounds();

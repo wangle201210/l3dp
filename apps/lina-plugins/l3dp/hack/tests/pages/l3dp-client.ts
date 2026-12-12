@@ -227,7 +227,7 @@ export class L3dpClientPage {
       this.page.getByRole("dialog", { name: "支付订单", exact: true }),
     ).toBeVisible();
   }
-  async payChannel(channel: "wx_native" | "ali_wap") {
+  async payChannel(channel: "wx_native") {
     await this.item(`payment-${channel.replaceAll("_", "-")}`).click();
   }
   async queryPayment(inModal = true) {

@@ -80,16 +80,17 @@ const paymentOpen = ref(false),
   payment = ref<Payment | null>(null),
   paymentError = ref(""),
   paymentCodeUrl = ref(""),
-  activeChannel = ref<PaymentChannel | null>(null),
+  paying = ref(false),
   serverChannel = ref<PaymentChannel | null>(null);
 const lockedChannel = computed(
   () => serverChannel.value || pendingPaymentChannel(payment.value),
 );
-const channelNotice = computed(() =>
-  lockedChannel.value
-    ? `本订单已有${lockedChannel.value === "wx_native" ? "微信扫码" : "支付宝网页"}支付正在处理中，请继续使用该方式或查询付款结果。关闭支付窗口不会关闭支付单。`
-    : "",
-);
+const channelNotice = computed(() => {
+  if (!lockedChannel.value) return "";
+  return lockedChannel.value === "wx_native"
+    ? "本订单已有微信扫码支付正在处理中，请继续扫码或查询付款结果。关闭支付窗口不会关闭支付单。"
+    : "本订单已有其他支付正在处理中，请查询付款结果，暂时无法发起微信支付。关闭支付窗口不会关闭支付单。";
+});
 const reviewOpen = ref(false),
   review = reactive({ score: 5, content: "" }),
   reviewError = ref(""),
@@ -183,9 +184,9 @@ function pendingPaymentNotice(value: Payment) {
     value.status === "created"
       ? "支付请求已受理，付款信息正在生成，请稍后查询，请勿重复支付。"
       : value.status === "closed"
-        ? "本次支付已关闭。若仍需付款，请重新选择支付方式。"
+        ? "本次支付已关闭。若仍需付款，请重新发起支付。"
         : value.status === "failed"
-          ? "本次支付未成功，请查询确认后重新选择支付方式。"
+          ? "本次支付未成功，请查询确认后重新发起支付。"
           : value.status === "unknown"
             ? "付款结果暂未确认，请稍后查询，请勿重复支付。"
             : value.status === "success"
@@ -251,14 +252,15 @@ async function checkPayment() {
     acting.value = false;
   }
 }
-async function pay(channel: PaymentChannel) {
+async function payWithWeChat() {
   if (!order.value || acting.value) return;
+  const channel = "wx_native";
   if (lockedChannel.value && lockedChannel.value !== channel) {
     paymentError.value = channelNotice.value;
     return;
   }
   acting.value = true;
-  activeChannel.value = channel;
+  paying.value = true;
   paymentError.value = "";
   paymentNotice.value = "";
   paymentCodeUrl.value = "";
@@ -291,9 +293,7 @@ async function pay(channel: PaymentChannel) {
       paymentNotice.value = pendingPaymentNotice(created);
       return;
     }
-    const url = paymentCredentialURL(created);
-    if (channel === "wx_native") paymentCodeUrl.value = url;
-    else location.assign(url);
+    paymentCodeUrl.value = paymentCredentialURL(created);
   } catch (e) {
     if (
       e instanceof RequestError &&
@@ -307,9 +307,11 @@ async function pay(channel: PaymentChannel) {
         sessionStorage.setItem(`l3dp.h5.payment.${order.value.id}`, number);
         if (payment.value?.paymentNo !== number) payment.value = null;
       }
-      paymentError.value = channelNotice.value || errorText(e);
+      paymentError.value =
+        channelNotice.value || "本订单已有支付正在处理中，请查询付款结果。";
     } else paymentError.value = errorText(e);
   } finally {
+    paying.value = false;
     acting.value = false;
   }
 }
@@ -529,7 +531,7 @@ onMounted(async () => {
                     :loading="acting"
                     data-testid="l3dp-h5-detail-payment"
                     @click="openPayment"
-                    >选择支付方式 {{ money(order.totalAmountFen) }}</Button
+                    >去支付 {{ money(order.totalAmountFen) }}</Button
                   ><Button
                     :loading="acting"
                     data-testid="l3dp-h5-detail-payment-query"
@@ -711,7 +713,13 @@ onMounted(async () => {
           show-icon
           data-testid="l3dp-h5-payment-notice"
         />
-        <Descriptions :column="1" size="small" bordered>
+        <Descriptions
+          :column="1"
+          size="small"
+          bordered
+          :label-style="{ whiteSpace: 'nowrap' }"
+          :content-style="{ overflowWrap: 'anywhere' }"
+        >
           <Descriptions.Item label="订单号">{{
             order.orderNo
           }}</Descriptions.Item>
@@ -731,27 +739,14 @@ onMounted(async () => {
           show-icon
           data-testid="l3dp-h5-payment-channel-notice"
         />
-        <Flex gap="small" wrap="wrap">
-          <Button
-            type="primary"
-            :loading="acting && activeChannel === 'wx_native'"
-            :disabled="
-              acting || (!!lockedChannel && lockedChannel !== 'wx_native')
-            "
-            data-testid="l3dp-h5-payment-wx-native"
-            @click="pay('wx_native')"
-            >微信扫码支付</Button
-          >
-          <Button
-            :loading="acting && activeChannel === 'ali_wap'"
-            :disabled="
-              acting || (!!lockedChannel && lockedChannel !== 'ali_wap')
-            "
-            data-testid="l3dp-h5-payment-ali-wap"
-            @click="pay('ali_wap')"
-            >支付宝网页支付</Button
-          >
-        </Flex>
+        <Button
+          type="primary"
+          :loading="paying"
+          :disabled="acting || lockedChannel === 'ali_wap'"
+          data-testid="l3dp-h5-payment-wx-native"
+          @click="payWithWeChat"
+          >微信扫码支付</Button
+        >
         <template v-if="paymentCodeUrl && !payment?.sandbox">
           <Flex justify="center"
             ><QRCode
