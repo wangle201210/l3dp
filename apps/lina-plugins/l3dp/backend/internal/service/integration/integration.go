@@ -58,6 +58,11 @@ func ValidateSFParcel(data json.RawMessage) error {
 	return protocol.ValidateSFParcel(data)
 }
 
+// SameSFParcel compares the effective SF declarations before reusing an existing reservation.
+func SameSFParcel(frozen, submitted json.RawMessage) bool {
+	return protocol.SameSFParcel(frozen, submitted)
+}
+
 // ShipmentResult defines confirmed provider shipment facts.
 type ShipmentResult = protocol.ShipmentResult
 
@@ -66,6 +71,11 @@ type ShipmentEvent = protocol.ShipmentEvent
 
 // WaybillDocument contains verified PDF bytes and opaque SF metadata; callers own shipment authorization and persistence.
 type WaybillDocument = protocol.WaybillDocument
+
+// ValidWaybillPDF applies the callback's PDF checks to private copies and replays.
+func ValidWaybillPDF(data []byte) bool {
+	return protocol.ValidWaybillPDF(data)
+}
 
 const (
 	// MaxWaybillBytes bounds one decoded SF cloud-print PDF.

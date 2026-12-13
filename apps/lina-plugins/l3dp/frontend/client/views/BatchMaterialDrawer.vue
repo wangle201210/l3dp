@@ -8,6 +8,7 @@ import {
   Flex,
   Input,
   List,
+  Pagination,
   Segmented,
   Select,
   Typography,
@@ -23,11 +24,16 @@ import {
 const props = defineProps<{
   models: Model[];
   materials: Material[];
+  knownMaterials: Map<number, Material>;
+  page: number;
+  total: number;
+  loading: boolean;
   names: Record<number, string>;
   selections: Record<number, PrintSelection[]>;
 }>();
 const emit = defineEmits<{
   apply: [changes: Map<number, PrintSelection[]>];
+  page: [page: number, draft: number[]];
   close: [];
 }>();
 const mode = ref<MaterialBatch["mode"]>("replace");
@@ -37,12 +43,18 @@ const menuOpen = ref(false);
 const allIds = computed(() => props.models.map((model) => model.id));
 const checked = ref([...allIds.value]);
 const search = ref("");
-const materialNames = computed(
-  () => new Map(props.materials.map((item) => [item.id, item.name])),
-);
-const options = computed(() =>
-  props.materials.map((item) => ({
+const options = computed(() => {
+  const visible = new Map(props.materials.map((item) => [item.id, item]));
+  for (const id of selectedMaterials.value) {
+    const selected = props.knownMaterials.get(id);
+    if (selected) visible.set(id, selected);
+  }
+  return [...visible.values()].map((item) => ({
     value: item.id,
+    disabled:
+      mode.value === "append" &&
+      appendIds.value.length >= 100 &&
+      !appendIds.value.includes(item.id),
     label: [
       item.processCode.toUpperCase(),
       item.name,
@@ -50,8 +62,8 @@ const options = computed(() =>
     ]
       .filter(Boolean)
       .join(" · "),
-  })),
-);
+  }));
+});
 const rows = computed(() =>
   props.models.map((model) => ({
     id: model.id,
@@ -61,7 +73,7 @@ const rows = computed(() =>
       `模型 #${model.id}.${model.extension}`,
     summary: props.selections[model.id]!.map(
       (line) =>
-        `${materialNames.value.get(line.materialId || 0) || "未选材料"} × ${line.quantity ?? "—"}`,
+        `${props.knownMaterials.get(line.materialId || 0)?.name || "未选材料"} × ${line.quantity ?? "—"}`,
     ).join("、"),
   })),
 );
@@ -93,7 +105,7 @@ const plan = computed(() =>
   }),
 );
 const canApply = computed(
-  () => !plan.value.issue && plan.value.changes.size > 0,
+  () => !props.loading && !plan.value.issue && plan.value.changes.size > 0,
 );
 </script>
 
@@ -114,8 +126,33 @@ const canApply = computed(
           { value: 'append', label: '追加材料' },
         ]"
       />
+      <Flex
+        v-if="total > 100 || page > 1"
+        align="center"
+        justify="space-between"
+        wrap="wrap"
+      >
+        <Typography.Text>可选材料（{{ total }} 种）</Typography.Text>
+        <Pagination
+          simple
+          :total="total"
+          :page-size="100"
+          :current="page"
+          :disabled="loading"
+          data-testid="l3dp-h5-batch-material-pages"
+          @change="
+            (next: number) =>
+              emit(
+                'page',
+                next,
+                replaceId ? [...appendIds, replaceId] : appendIds,
+              )
+          "
+        />
+      </Flex>
       <Select
         v-if="mode === 'replace'"
+        :disabled="loading"
         v-model:value="replaceId"
         :options="options"
         @dropdown-visible-change="(open: boolean) => (menuOpen = open)"
@@ -126,6 +163,7 @@ const canApply = computed(
       />
       <Select
         v-else
+        :disabled="loading"
         v-model:value="appendIds"
         mode="multiple"
         :options="options"

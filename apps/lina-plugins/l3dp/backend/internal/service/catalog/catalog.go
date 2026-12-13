@@ -94,7 +94,7 @@ type ShopInput struct {
 	ContactName       string          `json:"contactName" dc:"门店联系人；未填写时为空字符串" eg:"张先生"`
 	ContactPhone      string          `json:"contactPhone" dc:"门店联系电话；未填写时为空字符串" eg:"13800000000"`
 	Address           string          `json:"address" dc:"门店地址；未填写时为空字符串" eg:"成都市武侯区学府路1号"`
-	CommissionRateBps int             `json:"commissionRateBps" dc:"新订单分佣比例，单位万分比；0到10000，1000表示10%" eg:"1000"`
+	CommissionRateBps int             `json:"commissionRateBps" dc:"新订单分佣比例，整数万分比0到10000。新增省略时默认1000（10%），更新必填，0表示不分佣" eg:"1000"`
 	Payee             json.RawMessage `json:"payee" dc:"商户收款信息JSON对象，供平台打款使用；未配置时为空对象" eg:"{}"`
 	Status            string          `json:"status" dc:"商户状态：active启用、disabled停用；停用不解除客户永久归属" eg:"active"`
 	Version           int             `json:"version" dc:"乐观锁版本；新增时为0，更新时提交上次读取的版本" eg:"0"`

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -24,6 +25,9 @@ const maxParseAttempts = 3
 
 // recoveryBatchTimeout leaves headroom within the host's five-minute execution timeout.
 const recoveryBatchTimeout = 4 * time.Minute
+
+// errFileTimeout identifies the first deadline to expire even when the synchronous SDK returns after both.
+var errFileTimeout = gerror.New("model calculation exceeded its own timeout")
 
 // exhaustedParseDescription preserves sources for platform investigation without exposing internal diagnostics.
 const exhaustedParseDescription = "模型解析连续失败，已停止自动重试，请联系平台检查原件或解析服务"
@@ -79,7 +83,7 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	finished := time.Now().UTC()
 	data := do.Model{ParseVersion: geometry.Version, ParseError: "", ParseStatus: domain.Ready, Version: gdb.Raw("version + 1")}
 	recoverable := retryParse(parseErr)
-	fileFailure := ctx.Err() == nil && geometry.IsSourceFailure(parseErr)
+	fileFailure := geometry.IsSourceFailure(parseErr)
 	retry := recoverable && (!fileFailure || row.SourceFailureCount+1 < maxParseAttempts)
 	if fileFailure {
 		data.SourceFailureCount = gdb.Raw("source_failure_count + 1")
@@ -113,7 +117,15 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 		data.BaseMetrics = string(encoded)
 	}
-	result, err = dao.Model.Ctx(ctx).Where(do.Model{Id: id, Version: row.Version + 1, ParseStatus: domain.Processing}).Data(data).Update()
+	// Native work can outlast the whole scheduler job. Allow only its version-guarded
+	// failure write to finish independently; leave any caller-owned transaction intact.
+	recordCtx := ctx
+	if parseErr != nil && gdb.TXFromCtx(ctx, dao.Model.DB().GetGroup()) == nil {
+		var cancel context.CancelFunc
+		recordCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
+	result, err = dao.Model.Ctx(recordCtx).Where(do.Model{Id: id, Version: row.Version + 1, ParseStatus: domain.Processing}).Data(data).Update()
 	if err != nil {
 		return domain.Database(err)
 	}
@@ -177,11 +189,16 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 		return geometry.Metrics{}, domain.Unavailable(err)
 	}
 	cancelRead()
-	parseCtx, cancelParse := context.WithTimeout(ctx, s.config.ParseTimeout)
+	parseCtx, cancelParse := context.WithTimeoutCause(ctx, s.config.ParseTimeout, errFileTimeout)
 	defer cancelParse()
 	// The SDK call stays synchronous: cancellation can reject a completed result but cannot stop native code.
 	// Process retains parsePermit until this call returns, including after the soft deadline has elapsed.
-	return s.parseGeometry(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles})
+	metrics, err := s.parseGeometry(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles})
+	if parseCtx.Err() != nil && !errors.Is(context.Cause(parseCtx), errFileTimeout) {
+		// A scheduler deadline or cancellation before the file deadline is a platform interruption.
+		return geometry.Metrics{}, domain.Unavailable(parseCtx.Err())
+	}
+	return metrics, err
 }
 
 // ProcessPending bounds each batch by count and wall time; cancellation stops before claiming another source.

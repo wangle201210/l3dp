@@ -75,6 +75,7 @@ COPY --from=build /sdk/LICENSE /opt/l3dp/licenses/volume3D-LICENSE
 COPY --from=build /sdk/NOTICE /opt/l3dp/licenses/volume3D-NOTICE
 COPY --from=build /sdk/THIRD_PARTY_NOTICES.md /opt/l3dp/licenses/volume3D-THIRD_PARTY_NOTICES.md
 COPY --from=build /sdk/licenses/ /opt/l3dp/licenses/
+COPY apps/lina-plugins/l3dp/hack/docker/licenses/ /opt/l3dp/licenses/
 RUN ldconfig && /app/lina --help >/dev/null
 EXPOSE 9120
 ENTRYPOINT ["/app/lina"]

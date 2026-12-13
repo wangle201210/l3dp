@@ -68,11 +68,23 @@ async function load() {
     detail.value = shipment;
     statuses.value = statusOptions;
     eventTypes.value = eventOptions;
+    return shipment.shipment;
   } catch {
     if (current === readSequence) failed.value = true;
   } finally {
     if (current === readSequence) loading.value = false;
   }
+}
+async function refresh() {
+  const shipment = await load();
+  // Refresh the commercial version and completion controls when polling has
+  // advanced fulfillment since the order dialog was opened.
+  if (
+    shipment?.status === "delivered" ||
+    (shipment?.status === "picked_up" &&
+      props.orderStatus === "pending_shipment")
+  )
+    emit("reload");
 }
 function create() {
   createApi.setData({ orderId: props.orderId });
@@ -116,13 +128,16 @@ async function act(action: "retry" | "cancel" | "handover") {
     <div class="l3dp-dialog-section-heading">
       <h3>顺丰寄件与物流</h3>
       <Space
-        ><Button size="small" :loading="loading" @click="load">刷新物流</Button
+        ><Button size="small" :loading="loading" @click="refresh"
+          >刷新物流</Button
         ><Button
           v-if="
             canWrite &&
             orderStatus === 'pending_shipment' &&
+            !loading &&
             !failed &&
-            (!detail?.shipment.id || detail.shipment.status === 'cancelled')
+            detail &&
+            (!detail.shipment.id || detail.shipment.status === 'cancelled')
           "
           size="small"
           type="primary"

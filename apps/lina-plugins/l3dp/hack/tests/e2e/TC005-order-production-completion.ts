@@ -7,6 +7,7 @@ import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { config, pluginApiPath } from "@host-tests/fixtures/config";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { L3dpOrderPage } from "../pages/L3dpOrderPage";
+import { L3dpShipmentPage } from "../pages/L3dpShipmentPage";
 import { L3dpVisualPage } from "../pages/L3dpVisualPage";
 
 test.describe("TC-5 l3dp 订单审核与生产完成", () => {
@@ -168,6 +169,13 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       await expect(
         detail.getByRole("button", { name: "记录开始生产", exact: true }),
       ).toBeVisible();
+      expect(
+        JSON.parse(
+          queryPgScalar(
+            `SELECT detail::text FROM plugin_l3dp_order_event WHERE order_id=${orderId} AND event_type='assigned'`,
+          ),
+        ),
+      ).toEqual({ fromFactoryId: 0, toFactoryId: factoryId });
       await ui.confirmAction("记录开始生产");
       await expect(
         detail.getByRole("button", { name: "记录生产完成", exact: true }),
@@ -219,10 +227,14 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       execPgSQL(
         `UPDATE plugin_l3dp_shipment SET status='delivered',delivered_at=CURRENT_TIMESTAMP,version=version+1 WHERE order_id=${orderId}; UPDATE plugin_l3dp_order SET delivered_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=${orderId}`,
       );
-      await ui.refresh();
+      // The logistics refresh alone must also refresh the commercial order version.
+      await new L3dpShipmentPage(adminPage).refresh();
       await expect(
         detail.getByRole("button", { name: "确认订单完成", exact: true }),
       ).toBeVisible();
+      await expect(detail.getByText("尚未签收", { exact: true })).toHaveCount(
+        0,
+      );
       await ui.confirmAction("确认订单完成");
       await expect(
         detail.getByText("已完成", { exact: true }).first(),

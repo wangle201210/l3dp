@@ -202,6 +202,24 @@ func ValidateSFParcel(data json.RawMessage) error {
 	return err
 }
 
+// SameSFParcel compares carrier fields after decoding, independent of JSONB key order and decimal padding.
+func SameSFParcel(frozen, submitted json.RawMessage) bool {
+	original, err := sfParcel(frozen)
+	if err != nil {
+		return false
+	}
+	current, err := sfParcel(submitted)
+	if err != nil || original.ParcelQty != current.ParcelQty || original.CargoName != current.CargoName {
+		return false
+	}
+	weight, err := domain.PositiveDecimal(original.WeightKg)
+	if err != nil {
+		return false
+	}
+	other, err := domain.PositiveDecimal(current.WeightKg)
+	return err == nil && weight.Cmp(other) == 0
+}
+
 // sfParcel validates the actual declared gross weight to the official three-decimal kilogram precision.
 func sfParcel(data json.RawMessage) (sfPackage, error) {
 	var parcel sfPackage

@@ -24,6 +24,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
 	"lina-plugin-l3dp/backend/internal/service/waybills"
+	"lina-plugin-l3dp/backend/internal/testutil/waybillpdf"
 )
 
 // shipmentAuthority models the existing callback match and platform read contracts without replacing their production policies.
@@ -247,7 +248,7 @@ func fixture(t *testing.T) (waybills.Service, *shipmentAuthority, *privateStorag
 
 // document uses inert complete PDF bytes; the protocol parser has separate signature and Base64 tests.
 func document() integration.WaybillDocument {
-	return integration.WaybillDocument{WaybillNo: "SF100000000001", FileName: "opaque-carrier-file.pdf", TemplateCode: "template-1", SeqNo: 1, AreaNo: 1, PageNo: 1, Content: []byte("%PDF-1.7\noriginal fixture\n%%EOF\n")}
+	return integration.WaybillDocument{WaybillNo: "SF100000000001", FileName: "opaque-carrier-file.pdf", TemplateCode: "template-1", SeqNo: 1, AreaNo: 1, PageNo: 1, Content: waybillpdf.Fixture(0)}
 }
 
 // requireCode distinguishes a business denial from a test setup or unexpected provider failure.
@@ -291,7 +292,7 @@ func TestReceiveReplayConflictAndDownload(t *testing.T) {
 	requireOK(t, svc.Receive(t.Context(), in))
 	requireOK(t, svc.Receive(t.Context(), in))
 	changed := in
-	changed.Content = []byte("%PDF-1.7\ndifferent complete PDF\n%%EOF")
+	changed.Content = waybillpdf.Fixture(700)
 	requireCode(t, svc.Receive(t.Context(), changed), domain.CodeConflict)
 	page, err := svc.List(t.Context(), 91, "", 20)
 	requireOK(t, err)
@@ -476,13 +477,32 @@ func TestReceiveInvalidAndUnresolvedDocuments(t *testing.T) {
 	}
 }
 
+// TestInvalidPDFRetry keeps a bad push from reserving a key and permits repair of an old incomplete object.
+func TestInvalidPDFRetry(t *testing.T) {
+	svc, _, storage, _ := fixture(t)
+	in := document()
+	broken := []byte("%PDF-%%EOF")
+	in.Content = broken
+	requireCode(t, svc.Receive(t.Context(), in), domain.CodeInvalid)
+	if len(storage.puts) != 0 {
+		t.Fatal("invalid document was saved")
+	}
+	requireOK(t, svc.Receive(t.Context(), document()))
+	key := storage.puts[0].Path
+	storage.objects[key] = broken
+	_, err := svc.Open(t.Context(), 91, strings.TrimSuffix(path.Base(key), ".pdf"))
+	requireCode(t, err, domain.CodeUnavailable)
+	requireOK(t, svc.Receive(t.Context(), document()))
+	if !bytes.Equal(storage.objects[key], document().Content) {
+		t.Fatal("incomplete stored PDF could not be repaired")
+	}
+}
+
 // TestPDFLimitAndDocumentIdentity checks the inclusive byte budget and every authenticated metadata dimension of the stable document ID.
 func TestPDFLimitAndDocumentIdentity(t *testing.T) {
 	svc, _, storage, _ := fixture(t)
 	in := document()
-	in.Content = bytes.Repeat([]byte("x"), integration.MaxWaybillBytes)
-	copy(in.Content, "%PDF-1.7\n")
-	copy(in.Content[len(in.Content)-5:], "%%EOF")
+	in.Content = waybillpdf.Fixture(integration.MaxWaybillBytes)
 	requireOK(t, svc.Receive(t.Context(), in))
 	oversized := in
 	oversized.Content = append(bytes.Clone(in.Content[:len(in.Content)-5]), []byte("x%%EOF")...)
@@ -537,7 +557,7 @@ func TestBackendAndReleaseErrorsStayVisible(t *testing.T) {
 			if failure == "list" {
 				_, err = svc.List(t.Context(), 91, "", 20)
 			} else if failure == "conflict-release" {
-				in.Content = []byte("%PDF-1.7\nconflict\n%%EOF")
+				in.Content = waybillpdf.Fixture(700)
 				err = svc.Receive(t.Context(), in)
 				requireCode(t, err, domain.CodeConflict)
 				if !errors.Is(err, sentinel) {

@@ -105,13 +105,14 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 		return domain.Conflict()
 	}
 	if row.DeliveredAt != nil && result.State != string(domain.Delivered) {
-		return nil
+		// Partial SF responses may include new route nodes without repeating the signature.
+		return persistRoutes(ctx, row.Id, result.Events)
 	}
 	if result.Unserviceable {
 		return applyRefusal(ctx, row, result)
 	}
 	if row.PickedUpAt != nil && (result.State == string(domain.Ordered) || result.State == string(domain.Failed) || result.State == string(domain.Unknown)) {
-		return nil
+		return persistRoutes(ctx, row.Id, result.Events)
 	}
 	if result.State == string(domain.Failed) || result.State == string(domain.Unknown) {
 		assigned, err := hasWaybillEvidence(ctx, row)
@@ -132,6 +133,11 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 		if requested {
 			result.State = string(domain.Cancelled)
 		}
+	}
+	// The commercial order records the first verified signature. Later route batches
+	// still add history but must not give the shipment a different delivery time.
+	if result.State == string(domain.Delivered) && order.DeliveredAt != nil {
+		result.DeliveredAt = *order.DeliveredAt
 	}
 	data, err := carrierData(row, result)
 	if err != nil {
@@ -218,7 +224,7 @@ func carrierData(row *entity.Shipment, result integration.ShipmentResult) (do.Sh
 			return data, domain.Conflict()
 		}
 		pickup := result.PickedUpAt
-		if pickup.IsZero() && row.PickedUpAt != nil {
+		if row.PickedUpAt != nil {
 			pickup = *row.PickedUpAt
 		}
 		if pickup.IsZero() {

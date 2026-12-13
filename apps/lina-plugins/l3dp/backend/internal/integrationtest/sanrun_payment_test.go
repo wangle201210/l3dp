@@ -380,6 +380,39 @@ func TestLateWinnerRetiresReplacement(t *testing.T) {
 	}
 }
 
+// TestSanrunProviderReferenceWidth exercises both 128-byte IDs through acknowledgement,
+// receipt, full refund and replay using the same business order and rollback-only storage.
+func TestSanrunProviderReferenceWidth(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order, err := f.orders.Place(f.ctx, f.selection("provider-id-width"))
+		requireNoError(t, err)
+		var (
+			number   = "P" + f.code
+			tradeID  = strings.Repeat("P", 128-len(f.code)) + f.code
+			refundID = strings.Repeat("R", 128-len(f.code)) + f.code
+			result   = integration.PaymentResult{Number: number, State: string(domain.Waiting), AmountFen: order.TotalAmountFen, TransactionID: tradeID}
+		)
+		_, err = dao.Payment.Ctx(f.ctx).Data(do.Payment{OrderId: order.ID, PaymentNo: number, AmountFen: order.TotalAmountFen, Channel: integration.ChannelWXNative, Status: domain.Created}).Insert()
+		requireNoError(t, err)
+		requireNoError(t, f.payments.ApplyPayment(f.ctx, result))
+		result.State, result.PaidAt = string(domain.Success), time.Now().UTC()
+		requireNoError(t, f.payments.ApplyPayment(f.ctx, result))
+		requireNoError(t, f.payments.ApplyPayment(f.ctx, result))
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{PaymentNo: number, PrepayReference: tradeID, ProviderTradeNo: tradeID, Status: domain.Success}), 1)
+
+		requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, "refund with full provider reference"))
+		refund := integration.RefundResult{Number: f.refundRow(t, order.ID).RefundNo, PaymentID: tradeID, RefundID: refundID, AmountFen: result.AmountFen, State: string(domain.Processing)}
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, refund))
+		refund.State, refund.RefundedAt = string(domain.Success), time.Now().UTC()
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, refund))
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, refund))
+		stored := f.refundRow(t, order.ID)
+		if stored.ProviderRefundNo != refundID || stored.Status != string(domain.Success) || f.order(t, order.ID).Status != string(domain.Refunded) {
+			t.Fatal("provider identifiers were truncated or the full refund was not recorded")
+		}
+	})
+}
+
 // TestPaymentReferencePrefixes checks the same amount, gateway ID and full-refund
 // boundaries for ordinary and prefixed business numbers.
 func TestPaymentReferencePrefixes(t *testing.T) {

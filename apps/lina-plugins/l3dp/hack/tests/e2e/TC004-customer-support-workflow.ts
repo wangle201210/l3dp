@@ -204,11 +204,39 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         fullPage: true,
         animations: "disabled",
       });
-      await ui.reply(`已说明PLA与树脂的用途${stamp}`);
+      const replyPath = `**/x/l3dp/api/v1/platform/tickets/${ticketId}/messages`;
+      let releaseReply!: () => void;
+      const holdReply = new Promise<void>((resolve) => {
+        releaseReply = resolve;
+      });
+      const sending = adminPage.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          request.url().endsWith(`/platform/tickets/${ticketId}/messages`),
+      );
+      await adminPage.route(
+        replyPath,
+        async (route) => {
+          await holdReply;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      try {
+        await ui.reply(`已说明PLA与树脂的用途${stamp}`);
+        await sending;
+        await ui.draftReply("下一条回复草稿");
+      } finally {
+        releaseReply();
+      }
       await expect(
         detail.getByText(`已说明PLA与树脂的用途${stamp}`, { exact: true }),
       ).toBeAttached();
       await ui.revealMessage(`已说明PLA与树脂的用途${stamp}`);
+      await expect(
+        detail.getByRole("button", { name: "发送回复" }),
+      ).toBeEnabled();
+      await expect(detail.getByLabel("回复客户")).toHaveValue("下一条回复草稿");
       await expect(
         detail.getByText(`已说明PLA与树脂的用途${stamp}`, { exact: true }),
       ).toBeVisible();

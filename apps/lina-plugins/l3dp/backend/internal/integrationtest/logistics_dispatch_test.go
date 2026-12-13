@@ -64,6 +64,61 @@ func (r *dispatchCarrier) CreateShipment(ctx context.Context, in integration.Shi
 	return integration.ShipmentResult{Number: in.Number, State: string(domain.Ordered), TrackingNo: "SF-" + in.Number}, nil
 }
 
+// TestSFEditedReservation verifies that a timeout cannot silently send old terms after a changed submission.
+func TestSFEditedReservation(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o := sfPendingShipmentOrder(t, f, "edited-reservation")
+		start := time.Now().UTC().Add(time.Hour).UnixMilli()
+		original := logistics.Request{Product: "1", Package: []byte(`{"weightKg":"1.250","parcelQty":1,"cargoName":"原件"}`), PickupStart: start, PickupEnd: start + time.Hour.Milliseconds()}
+		offline := &dispatchCarrier{timeout: true}
+		first, err := logistics.New(f.actor, f.orders, offline)
+		requireNoError(t, err)
+		_, err = first.Create(f.ctx, o.ID, original)
+		requireCode(t, err, domain.CodeUnavailable)
+		detail, err := first.Get(f.ctx, o.ID, ordering.Platform)
+		requireNoError(t, err)
+		row := detail.Shipment
+		if offline.creates != 1 || row.Status != string(domain.Unknown) {
+			t.Fatal("timeout must preserve the uncertain booking")
+		}
+		// Simulate lease expiry and a new worker querying a confirmed absence.
+		past := time.Now().UTC().Add(-2 * time.Minute)
+		_, err = dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.ID}).Data(do.Shipment{LastAttemptAt: &past, NextActionAt: &past}).Update()
+		requireNoError(t, err)
+		remote := &recoveryProvider{shipment: integration.ShipmentResult{Number: row.RequestNo, State: string(domain.Failed)}}
+		restarted, err := logistics.New(f.actor, f.orders, remote)
+		requireNoError(t, err)
+		for _, edit := range []func(*logistics.Request){
+			func(r *logistics.Request) { r.Product = "2" },
+			func(r *logistics.Request) { r.PickupStart++ },
+			func(r *logistics.Request) { r.PickupEnd = 0 },
+			func(r *logistics.Request) {
+				r.Package = []byte(`{"weightKg":"0.125","parcelQty":1,"cargoName":"原件"}`)
+			},
+			func(r *logistics.Request) {
+				r.Package = []byte(`{"weightKg":"1.250","parcelQty":1,"cargoName":"不同物品"}`)
+			},
+		} {
+			changed := original
+			edit(&changed)
+			_, err = restarted.Create(f.ctx, o.ID, changed)
+			requireCode(t, err, domain.CodeConflict)
+		}
+		if len(remote.shipmentQueries) != 0 || len(remote.created) != 0 {
+			t.Fatal("edited booking reached the carrier")
+		}
+		assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{OrderId: o.ID, Version: row.Version, Status: domain.Unknown}), 1)
+		same := original
+		same.Package = []byte(`{"cargoName":"原件", "parcelQty":1, "weightKg":"1.25"}`)
+		booked, err := restarted.Create(f.ctx, o.ID, same)
+		requireNoError(t, err)
+		if len(remote.shipmentQueries) != 1 || remote.shipmentQueries[0] != row.RequestNo || len(remote.created) != 1 ||
+			remote.created[0].Number != row.RequestNo || booked.ID != row.ID || booked.Status != string(domain.Ordered) {
+			t.Fatal("equivalent booking must recover the same request after confirming absence")
+		}
+	})
+}
+
 // TestSFDispatchGuard protects against a concurrent cancellation and a stale absence query arriving after acceptance.
 func TestSFDispatchGuard(t *testing.T) {
 	for _, scenario := range []string{"cancel-during-dispatch", "stale-absence", "timeout", "cancel-timeout", "handover-during-cancel"} {

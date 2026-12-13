@@ -54,16 +54,16 @@ func (s *Store) Receive(ctx context.Context, in integration.WaybillDocument) err
 		if err != nil {
 			return err
 		}
+		if found && bytes.Equal(existing, in.Content) {
+			return nil
+		}
 		if found && validPDF(existing) {
-			if sha256.Sum256(existing) == sha256.Sum256(in.Content) {
-				return nil
-			}
 			return domain.Conflict()
 		}
-		// Only a previously incomplete envelope may be repaired; complete PDFs are immutable even when the callback changes.
+		// Only an unreadable document may be repaired. Valid PDFs are immutable across retries.
 		_, putErr := s.storage.Put(ctx, storagecap.PutInput{Path: path, Body: bytes.NewReader(in.Content), Size: int64(len(in.Content)), ContentType: "application/pdf", Overwrite: found})
 		persisted, saved, readErr := s.read(ctx, path)
-		if readErr == nil && saved && validPDF(persisted) && sha256.Sum256(persisted) == sha256.Sum256(in.Content) {
+		if readErr == nil && saved && bytes.Equal(persisted, in.Content) {
 			// A transport/backend error after a complete write is safe to acknowledge once the authoritative bytes are verified.
 			return nil
 		}

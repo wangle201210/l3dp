@@ -7,6 +7,7 @@ replace lina-core => ../../lina-core
 replace lina-plugin-linapro-extlogin-core => ../linapro-extlogin-core
 
 require (
+	github.com/benoitkugler/pdf v0.0.17
 	github.com/gogf/gf/contrib/drivers/pgsql/v2 v2.10.0
 	github.com/gogf/gf/v2 v2.10.1
 	github.com/wangle201210/volume3D v0.0.0-20261211030701-11a0b84db49d
@@ -19,6 +20,7 @@ require golang.org/x/image v0.25.0
 
 require (
 	github.com/BurntSushi/toml v1.5.0 // indirect
+	github.com/benoitkugler/pstokenizer v1.0.1 // indirect
 	github.com/clbanning/mxj/v2 v2.7.0 // indirect
 	github.com/emirpasic/gods/v2 v2.0.0-alpha // indirect
 	github.com/fatih/color v1.18.0 // indirect
@@ -28,6 +30,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/grokify/html-strip-tags-go v0.1.0 // indirect
+	github.com/hhrutter/lzw v1.0.0 // indirect
 	github.com/lib/pq v1.10.9 // indirect
 	github.com/magiconair/properties v1.8.10 // indirect
 	github.com/mattn/go-colorable v0.1.13 // indirect

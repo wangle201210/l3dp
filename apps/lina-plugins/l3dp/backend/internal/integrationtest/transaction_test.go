@@ -20,6 +20,44 @@ import (
 	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 )
 
+// TestAssignmentHistory records each change atomically while keeping internal coordination out of public timelines.
+func TestAssignmentHistory(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, _, _ := f.placeAndPay(t, "assignment-history")
+		requireNoError(t, f.orders.Review(f.ctx, o.ID, o.Version, true, "可生产"))
+		o = f.order(t, o.ID)
+		otherID, err := dao.Factory.Ctx(f.ctx).Data(do.Factory{Code: f.code + "B", Name: "工厂乙", ContactName: "factoryB", ContactPhone: "13900000002", Province: "广东省", City: "深圳市", District: "宝安区", Address: "工厂地址3号"}).InsertAndGetId()
+		requireNoError(t, err)
+		requireNoError(t, f.orders.Assign(f.ctx, o.ID, o.Version, f.factoryID, ""))
+		requireCode(t, f.orders.Assign(f.ctx, o.ID, o.Version, otherID, "过期记录"), domain.CodeConflict)
+		o = f.order(t, o.ID)
+		requireNoError(t, f.orders.Assign(f.ctx, o.ID, o.Version, otherID, "内部改派说明"))
+		var history []entity.OrderEvent
+		requireNoError(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: o.ID, EventType: domain.EventAssigned}).OrderAsc("id").Scan(&history))
+		if len(history) != 2 || history[1].Note != "内部改派说明" || f.order(t, o.ID).FactoryID != otherID {
+			t.Fatalf("unexpected assignment history: %+v", history)
+		}
+		for i, pair := range [][2]int64{{0, f.factoryID}, {f.factoryID, otherID}} {
+			var detail map[string]int64
+			requireNoError(t, json.Unmarshal([]byte(history[i].Detail), &detail))
+			if len(detail) != 2 || detail["fromFactoryId"] != pair[0] || detail["toFactoryId"] != pair[1] {
+				t.Fatalf("assignment %d has lost the original or new factory: %+v", i, detail)
+			}
+		}
+		for _, view := range []ordering.View{ordering.Customer, ordering.Merchant} {
+			detail, err := f.orders.Get(f.ctx, o.ID, view)
+			requireNoError(t, err)
+			raw, err := json.Marshal(detail.Events)
+			requireNoError(t, err)
+			for _, private := range []string{"fromFactoryId", "toFactoryId", "内部改派说明"} {
+				if strings.Contains(string(raw), private) {
+					t.Fatalf("assignment detail leaked to %s", view)
+				}
+			}
+		}
+	})
+}
+
 // TestCommercialLifecycle reaches settlement only after payment, approved review, production, real route delivery and explicit confirmation.
 func TestCommercialLifecycle(t *testing.T) {
 	for _, confirmer := range []ordering.View{ordering.Customer, ordering.Platform} {

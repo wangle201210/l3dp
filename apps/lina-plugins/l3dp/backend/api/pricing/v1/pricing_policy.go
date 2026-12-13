@@ -17,7 +17,7 @@ type GetRes struct{ pricing.Policy }
 
 // UpdateReq conditionally replaces the one atomic fee policy.
 type UpdateReq struct {
-	g.Meta `path:"/platform/pricing" method:"put" tags:"计价规则" summary:"更新计价规则" dc:"按读取版本更新完整计价规则；重复代码、费用超限和版本冲突会拒绝，成功后版本加1。" permission:"l3dp:pricing:write"`
+	g.Meta `path:"/platform/pricing" method:"put" tags:"计价规则" summary:"更新计价规则" dc:"完整提交版本、三项基础费用和后处理数组，无后处理时提交空数组。每项后处理须包含代码、名称、费用和启用状态。费用为非负整数分，允许0。成功后版本加1。" permission:"l3dp:pricing:write"`
 	pricing.Policy
 }
 

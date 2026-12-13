@@ -31,6 +31,7 @@ export interface Address {
 }
 export interface Material {
   id: number;
+  version: number;
   name: string;
   processCode: string;
   color: string;
@@ -64,8 +65,14 @@ export interface QuoteItem {
   estimatedWeightG: string;
   unitAmountFen: number;
   goodsAmountFen: number;
-  materialSnapshot: Pick<Material, "name" | "color" | "processCode">;
-  pricingSnapshot: { postProcesses: Array<{ code: string; name: string }> };
+  materialSnapshot: Pick<
+    Material,
+    "name" | "color" | "processCode" | "version"
+  >;
+  pricingSnapshot: {
+    policyVersion: number;
+    postProcesses: Array<{ code: string; name: string }>;
+  };
 }
 export interface Quotation {
   quoteDigest: string;
@@ -76,6 +83,7 @@ export interface Quotation {
   totalAmountFen: number;
   sourceSizeBytes: number;
   pricingSnapshot: {
+    policyVersion: number;
     startFeeFen?: number;
     postProcessFen?: number;
     materialGoodsAmountFen?: number;

@@ -15,6 +15,7 @@ import (
 
 	"lina-core/pkg/bizerr"
 	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/testutil/waybillpdf"
 )
 
 // waybillFixtureSecret is a test-only checkword, never loaded from deployment configuration.
@@ -34,7 +35,7 @@ func waybillFixture(t *testing.T) (*Client, http.Header, url.Values) {
 		}
 	)
 	waybillSetData(t, form, map[string]any{
-		"content":      base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\nfixture-only + & %\n%%EOF\r\n")),
+		"content":      base64.StdEncoding.EncodeToString(waybillpdf.Fixture(0)),
 		"fileType":     "pdf",
 		"waybillNo":    "SF-fixture-123456789",
 		"fileName":     "顺丰+云打印*%2A.pdf",
@@ -107,7 +108,7 @@ func TestSFVerifyWaybill(t *testing.T) {
 				waybillSetData(t, form, fields)
 			}
 			document, err := client.VerifyWaybill(t.Context(), headers, []byte(form.Encode()))
-			if err != nil || document.WaybillNo != "SF-fixture-123456789" || document.FileName != "顺丰+云打印*%2A.pdf" || document.TemplateCode != "fm_fixture_150" || document.SeqNo != 1 || document.PageNo != 3 || !bytes.Equal(document.Content, []byte("%PDF-1.7\nfixture-only + & %\n%%EOF\r\n")) {
+			if err != nil || document.WaybillNo != "SF-fixture-123456789" || document.FileName != "顺丰+云打印*%2A.pdf" || document.TemplateCode != "fm_fixture_150" || document.SeqNo != 1 || document.PageNo != 3 || !bytes.Equal(document.Content, waybillpdf.Fixture(0)) {
 				t.Fatalf("valid signed PDF was not preserved: %v", err)
 			}
 			if stringsOnly && document.AreaNo != 10000 || !stringsOnly && document.AreaNo != 2 {
@@ -302,6 +303,41 @@ func TestSFVerifyWaybillRejectsDocument(t *testing.T) {
 	}
 }
 
+// TestCompressedWaybill checks both the page decompression and the signed byte limit independently.
+func TestCompressedWaybill(t *testing.T) {
+	content, err := waybillpdf.Compressed()
+	if err != nil || !ValidWaybillPDF(content) {
+		t.Fatalf("compressed page rejected: %v", err)
+	}
+	start := bytes.Index(content, []byte("stream\n")) + len("stream\n")
+	content[start] ^= 0xff
+	if ValidWaybillPDF(content) {
+		t.Fatal("accepted broken compressed page")
+	}
+}
+
+// TestSignedInvalidPDF rejects damaged page trees and streams even when the envelope is signed.
+func TestSignedInvalidPDF(t *testing.T) {
+	original := waybillpdf.Fixture(0)
+	for _, content := range [][]byte{
+		[]byte("%PDF-%%EOF"),
+		[]byte("%PDF-1.7\nsigned garbage\n%%EOF"),
+		bytes.Replace(original, []byte("/Count 1"), []byte("/Count 0"), 1),
+		bytes.Replace(original, []byte("Kids [3"), []byte("Kids [2"), 1),
+		bytes.Replace(original, []byte("/Contents 4"), []byte("/Contents 9"), 1),
+		bytes.Replace(original, []byte("startxref"), []byte("startbad!"), 1),
+		bytes.Replace(original, []byte("10 10 re f"), []byte("10 10 typo"), 1),
+	} {
+		client, headers, form := waybillFixture(t)
+		fields := waybillFields(t, form)
+		fields["content"] = base64.StdEncoding.EncodeToString(content)
+		waybillSetData(t, form, fields)
+		if _, err := client.VerifyWaybill(t.Context(), headers, []byte(form.Encode())); !bizerr.Is(err, domain.CodeInvalid) {
+			t.Fatalf("accepted damaged PDF with %d bytes: %v", len(content), err)
+		}
+	}
+}
+
 // TestSFVerifyWaybillSizeLimits checks both exact PDF allocation boundaries and the raw callback limit independently of persistence.
 func TestSFVerifyWaybillSizeLimits(t *testing.T) {
 	for _, size := range []int{MaxWaybillBytes, MaxWaybillBytes + 1} {
@@ -309,10 +345,8 @@ func TestSFVerifyWaybillSizeLimits(t *testing.T) {
 			client, headers, form := waybillFixture(t)
 			var (
 				fields  = waybillFields(t, form)
-				content = bytes.Repeat([]byte("a"), size)
+				content = waybillpdf.Fixture(size)
 			)
-			copy(content, "%PDF-1.7\n")
-			copy(content[len(content)-5:], "%%EOF")
 			fields["content"] = base64.StdEncoding.EncodeToString(content)
 			waybillSetData(t, form, fields)
 			document, err := client.VerifyWaybill(t.Context(), headers, []byte(form.Encode()))

@@ -1,4 +1,10 @@
-# Browser preview dependency notices
+# Plugin dependency notices
+
+## Waybill PDF validation
+
+The backend uses `github.com/benoitkugler/pdf` `v0.0.17`, `github.com/benoitkugler/pstokenizer` `v1.0.1` and `github.com/hhrutter/lzw` `v1.0.0` for waybill validation. The runtime image includes the [shared MIT license](hack/docker/licenses/benoitkugler-pdf-pstokenizer-LICENSE) and the [LZW license](hack/docker/licenses/hhrutter-lzw-LICENSE) under `/opt/l3dp/licenses/`.
+
+## Browser preview
 
 Browser model previews use these upstream components. Framework-owned Vue and Ant dependencies continue to use the host's existing copies and notices.
 

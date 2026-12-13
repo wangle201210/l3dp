@@ -15,6 +15,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
   }) => {
     test.setTimeout(360000);
     const fixture = await ClientFixture.create();
+    let releaseRefresh: (() => void) | undefined;
     try {
       const actor = await fixture.actor("quote"),
         other = await fixture.actor("other");
@@ -108,6 +109,35 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await modelSelection.check();
       await expect(ui.item("quote-next")).toBeEnabled();
       await ui.capture(fixture.image("quote-model-ready"));
+      // Deliver a concurrent upload's list update only after the checkout response is lost.
+      const listURL = (url: URL) =>
+        url.pathname === clientPath("customer/models") &&
+        url.searchParams.get("pageSize") === "100";
+      const gate = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      await page.route(
+        listURL,
+        async (route) => {
+          const response = await route.fetch();
+          const result = await response.json();
+          result.data.items.push({
+            id: model.id + 1,
+            status: "pending",
+            extension: "stl",
+            sizeBytes: 684,
+          });
+          result.data.total++;
+          await gate;
+          await route.fulfill({ response, json: result });
+        },
+        { times: 1 },
+      );
+      const refreshStarted = page.waitForRequest((r) =>
+        listURL(new URL(r.url())),
+      );
+      await ui.item("refresh-models").click();
+      const refresh = await refreshStarted;
       await ui.next();
       await expect(ui.item("quote-step")).toContainText("2");
       await ui.selectMaterial(model.id, `H5真实计价材料${fixture.stamp}`);
@@ -137,11 +167,21 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           },
         }),
       );
+      const fees = ui
+        .item("quote-fees")
+        .getByRole("button", { name: "费用明细" });
+      await expect(fees).toHaveAttribute("aria-expanded", "false");
+      await expect(ui.item("quote-goods")).toBeHidden();
+      await expect(ui.item("quote-total")).toBeVisible();
+      await expect(ui.item("quote-total")).toHaveText(
+        `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
+      );
+      await fees.click();
+      await expect(fees).toHaveAttribute("aria-expanded", "true");
       for (const [field, fen] of [
         ["goods", quote.goodsAmountFen],
         ["shipping", quote.shippingAmountFen],
         ["rush", quote.rushAmountFen],
-        ["total", quote.totalAmountFen],
       ] as const)
         await expect(ui.item(`quote-${field}`)).toHaveText(
           `¥${(fen / 100).toFixed(2)}`,
@@ -176,8 +216,21 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const scanner = new L3dpClientPage(scanPage);
       const binding = `**${clientPath("customer/shop")}`;
       try {
-        await scanPage.route(binding, (route) => route.abort("failed"));
+        // A verified checkout in the other tab must block even before this profile loads.
+        await scanPage.route(
+          "**/api/v1/user/profile",
+          (route) => route.abort("failed"),
+          { times: 1 },
+        );
         const oldCode = `Missing${fixture.stamp}`;
+        await scanner.goto("home", oldCode);
+        await expect(scanPage.getByText(/网络连接中断/)).toBeVisible();
+        await ui.checkout(address.id);
+        await expect(ui.item("checkout-error")).toContainText(
+          "尚未确认门店归属",
+        );
+        expect(submittedBodies).toHaveLength(0);
+        await scanPage.route(binding, (route) => route.abort("failed"));
         await scanner.goto("home", oldCode);
         await expect(scanPage.getByText(/网络连接中断/)).toBeVisible();
         await ui.checkout(address.id);
@@ -214,6 +267,12 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       }
       await ui.item("order-submit").click();
       await expect(ui.item("checkout-error")).toContainText(/响应.*完整/);
+      releaseRefresh?.();
+      const lateList = await refresh.response();
+      expect((await lateList?.json()).data.total).toBe(2);
+      await expect(ui.item("quote-total")).toHaveText(
+        `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
+      );
       await expect(
         page.locator(".ant-message-notice").filter({ hasText: /响应.*完整/ }),
       ).toBeInViewport();
@@ -305,6 +364,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await ui.capture(fixture.image("checkout-awaiting-payment"));
       await page.unroute(paymentEndpoint);
     } finally {
+      releaseRefresh?.();
       await fixture.dispose();
     }
   });
@@ -357,9 +417,10 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const rejected = await (await quotation).json();
       expect(rejected.code).not.toBe(0);
       expect(rejected.errorCode).toBe("L3DP_MODEL_TOO_SMALL");
-      await expect(ui.item("checkout-error")).toHaveText(
+      await expect(ui.item("price-error")).toContainText(
         /模型过小，请核对文件单位和尺寸后重新上传。/,
       );
+      await expect(ui.item(`material-price-${model.id}`)).toHaveText("待报价");
       await expect(ui.item("quote-step")).toHaveText("2");
       await expect(ui.item("order-submit")).toHaveCount(0);
       const orders = await clientSuccess<{ total: number }>(

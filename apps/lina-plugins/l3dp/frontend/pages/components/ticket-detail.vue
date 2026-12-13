@@ -347,12 +347,13 @@ async function saveState() {
   }
 }
 async function send() {
-  if (!ticket.value || !canWrite.value) return;
+  if (!ticket.value || !canWrite.value || sending.value) return;
   const id = ticket.value.id,
     generation = viewGeneration;
   const values = await messageApi.getValues<{ content?: string }>();
-  if (!current(id, generation)) return;
-  const content = values.content?.trim() || "";
+  if (!current(id, generation) || sending.value || !canWrite.value) return;
+  const original = values.content;
+  const content = original?.trim() || "";
   if (!content) {
     message.warning("请填写回复内容");
     return;
@@ -368,13 +369,20 @@ async function send() {
       content,
       clientMessageKey: draftKey,
     });
-    await refresh(id, generation);
     if (!current(id, generation)) return;
-    await messageApi.resetForm();
     draftSignature = "";
     draftKey = "";
+    // The operator can already be composing the next reply during the request.
+    if (canWrite.value) {
+      const draft = await messageApi.getValues<{ content?: string }>();
+      if (!current(id, generation)) return;
+      if (draft.content === original)
+        await messageApi.setFieldValue("content", "");
+    }
+    if (!current(id, generation)) return;
     message.success("回复已发送");
     emit("reload");
+    await refresh(id, generation);
   } finally {
     if (current(id, generation)) sending.value = false;
   }

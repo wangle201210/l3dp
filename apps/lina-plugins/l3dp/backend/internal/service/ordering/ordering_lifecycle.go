@@ -4,6 +4,7 @@ package ordering
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,12 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
 )
+
+// assignmentDetail is kept in private order history. Zero means this order had no earlier assignment.
+type assignmentDetail struct {
+	FromFactoryID int64 `json:"fromFactoryId"`
+	ToFactoryID   int64 `json:"toFactoryId"`
+}
 
 // locked returns a row protected for the entire owner's transaction.
 func locked(ctx context.Context, id int64) (*entity.Order, error) {
@@ -49,7 +56,19 @@ func update(ctx context.Context, r *entity.Order, data do.Order, kind domain.Eve
 		}
 		to = string(status)
 	}
-	return appendEvent(ctx, r.Id, string(kind)+":"+strconv.Itoa(r.Version+1), kind, r.Status, to, note, customerID, operator)
+	event := do.OrderEvent{OrderId: r.Id, EventKey: string(kind) + ":" + strconv.Itoa(r.Version+1), EventType: kind, FromStatus: r.Status, ToStatus: to, Note: note}
+	if kind == domain.EventAssigned {
+		factoryID, ok := data.FactoryId.(int64)
+		if !ok || factoryID <= 0 {
+			return domain.Invalid()
+		}
+		detail, err := json.Marshal(assignmentDetail{FromFactoryID: r.FactoryId, ToFactoryID: factoryID})
+		if err != nil {
+			return domain.Invalid()
+		}
+		event.Detail = string(detail)
+	}
+	return appendEvent(ctx, event, customerID, operator)
 }
 
 // refund creates only the original successful payment's full amount; it cannot allocate a second refund record.

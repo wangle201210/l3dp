@@ -1104,6 +1104,90 @@ test("an open checkout sees another tab's failed scan before sending an order", 
   assert.equal((await submit()).id, 1);
 });
 
+test("a scan blocks other checkouts even before the account lookup resolves or if it fails", async () => {
+  const profile = deferred();
+  let offline = false,
+    bound = 0,
+    orders = 0;
+  const calls = [];
+  const transport = async (url, options) => {
+    if (url.endsWith("user/profile"))
+      return offline ? profile.promise : response({ id: 17 });
+    if (url.endsWith("customer/registration"))
+      return response({ customerId: 4, registeredAt: 1, shopId: bound });
+    if (url.endsWith("customer/shop")) {
+      calls.push(JSON.parse(options.body).shopCode);
+      bound = 71;
+      return response({ shopId: bound, shopName: "A" });
+    }
+    if (url.endsWith("customer/orders"))
+      return response({ id: ++orders, shopId: bound });
+    throw Error(url);
+  };
+  const checkout = createClient(transport);
+  await checkout.client.loadAccount();
+  const submit = () =>
+    checkout.client.api("customer/orders", { method: "POST" });
+  offline = true;
+  const scan = createClient(transport, {
+    storage: checkout.storage,
+    shopCode: "A",
+  });
+  const loading = scan.client.loadAccount();
+  await assert.rejects(submit(), checkout.client.ShopBindingError);
+  profile.resolve(response(null, 503));
+  await assert.rejects(loading);
+  await assert.rejects(submit(), checkout.client.ShopBindingError);
+  assert.equal(orders, 0);
+  offline = false;
+  const reopened = createClient(transport, {
+    storage: checkout.storage,
+    shopCode: "B",
+  });
+  await reopened.client.loadAccount();
+  assert.deepEqual(calls, ["A"]);
+  assert.equal((await submit()).shopId, 71);
+  assert.equal(checkout.storage.size, 1);
+});
+
+test("an unresolved scan never follows another login when the profile lookup fails", async () => {
+  const scan = createClient(async () => response(null, 503), { shopCode: "A" });
+  await assert.rejects(scan.client.loadAccount());
+  const next = { accessToken: "other", refreshToken: "other-r" };
+  scan.client.saveSession(null);
+  scan.client.saveSession(next);
+  assert.equal(scan.client.pendingShopCode.value, "");
+  assert.deepEqual(JSON.parse(scan.storage.get(sessionKey)), next);
+});
+
+test("an expired login before profile verification retains the fresh scan through sign-in", async () => {
+  let expired = true,
+    bound = 0;
+  const received = [];
+  const { client } = createClient(
+    async (url, options) => {
+      if (expired) return response(null, 401);
+      if (url.endsWith("user/profile")) return response({ id: 18 });
+      if (url.endsWith("customer/registration"))
+        return response({ customerId: 6, shopId: bound });
+      if (url.endsWith("customer/shop")) {
+        received.push(JSON.parse(options.body).shopCode);
+        bound = 11;
+        return response({ shopId: bound });
+      }
+      throw Error(url);
+    },
+    { shopCode: "fresh-shop" },
+  );
+  await assert.rejects(client.loadAccount());
+  assert.equal(client.session.value, null);
+  expired = false;
+  client.saveSession({ accessToken: "active", refreshToken: "fresh" });
+  await client.loadAccount();
+  assert.deepEqual(received, ["fresh-shop"]);
+  assert.equal(client.account.registration.shopId, 11);
+});
+
 test("a scan during token refresh blocks automatic order retransmission", async () => {
   let attempts = 0;
   const { client, storage } = createClient(async (url) => {

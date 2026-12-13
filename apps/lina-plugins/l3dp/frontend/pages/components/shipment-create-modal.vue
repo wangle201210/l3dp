@@ -107,6 +107,16 @@ const [Modal, modalApi] = useVbenModal({
       }
       emit("saved");
       modalApi.close();
+    } catch (error) {
+      // Invalid fields can be corrected in place. A lost response or conflict may
+      // already have a live booking, so return to the authoritative shipment.
+      const code = (error as { errorCode?: string })?.errorCode;
+      if (code === "L3DP_INVALID") return;
+      message.warning(
+        "预约提交未确认，请核对寄件状态。如需更改，请先取消原预约再重新提交。",
+      );
+      emit("saved");
+      modalApi.close();
     } finally {
       modalApi.lock(false);
     }

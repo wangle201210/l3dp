@@ -21,6 +21,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Pagination,
   Progress,
   Radio,
   Row,
@@ -112,6 +113,17 @@ const selected = ref<number[]>([]),
   remark = ref("");
 const selections = ref<Record<number, PrintSelection[]>>({});
 const batchOpen = ref(false);
+const materialPage = ref(1),
+  materialTotal = ref(0),
+  catalogLoading = ref(false);
+const pinnedMaterials = ref<Material[]>([]);
+const knownMaterials = computed(
+  () =>
+    new Map(
+      [...pinnedMaterials.value, ...materials.value].map((m) => [m.id, m]),
+    ),
+);
+let catalogController: AbortController | undefined;
 const showIndividual = ref(true);
 let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
@@ -138,6 +150,8 @@ const printSubtotal = computed(() => {
   return total;
 });
 function selectedPrice(modelId: number, selection: PrintSelection) {
+  if (optionLoading.value || pricesLoading.value || priceError.value)
+    return undefined;
   const item =
     livePrices.value[materialPriceKey(modelId, selection.materialId || 0)];
   return item?.quantity === selection.quantity ? item : undefined;
@@ -187,7 +201,11 @@ function materialOptions(modelId: number, selection: PrintSelection) {
       }>;
     }
   >();
-  for (const item of availableMaterials(modelId, selection.id)) {
+  const options = availableMaterials(modelId, selection.id);
+  const current = knownMaterials.value.get(selection.materialId || 0);
+  if (current && !options.some((m) => m.id === current.id))
+    options.unshift(current);
+  for (const item of options) {
     const group = groups.get(item.processCode) || {
       label: materialProcessTitle(
         item.processCode,
@@ -199,7 +217,10 @@ function materialOptions(modelId: number, selection: PrintSelection) {
     const candidate =
       (expandedMaterialItem.value === selection.id
         ? optionPrices.value[priceKey]
-        : undefined) || livePrices.value[priceKey];
+        : undefined) ||
+      (selection.materialId === item.id
+        ? selectedPrice(modelId, selection)
+        : undefined);
     const price =
       candidate?.quantity === selection.quantity ? candidate : undefined;
     const material = [item.name, item.color].filter(Boolean).join(" ");
@@ -229,6 +250,95 @@ function stopMaterialPrices() {
   pricesLoading.value = false;
   optionLoading.value = false;
 }
+// The catalog is paged independently of the 100-line order. Keep labels only for
+// the active order and the drawer's unfinished selections when leaving a page.
+async function loadMaterialPage(page: number, draft: number[] = []) {
+  if (submitting.value || uncertain.value || calculating.value) return;
+  catalogController?.abort();
+  const controller = new AbortController();
+  catalogController = controller;
+  catalogLoading.value = true;
+  stopMaterialPrices();
+  try {
+    const [result, currentPolicy] = await Promise.all([
+      api<Page<Material>>(`materials?page=${page}&pageSize=100`, {
+        signal: controller.signal,
+      }),
+      policy.value && !priceError.value
+        ? policy.value
+        : api<Policy>("pricing", { signal: controller.signal }),
+    ]);
+    if (!alive || controller.signal.aborted) return;
+    const retained = new Set([
+      ...printItems.value.map((item) => item.materialId),
+      ...draft,
+    ]);
+    pinnedMaterials.value = Array.from(knownMaterials.value.values()).filter(
+      (m) => retained.has(m.id),
+    );
+    materials.value = result.items || [];
+    materialTotal.value = result.total;
+    materialPage.value = page;
+    policy.value = currentPolicy;
+    error.value = "";
+    const valid = posts.value.filter((code) =>
+      currentPolicy.postProcesses.some((p) => p.code === code),
+    );
+    if (valid.length !== posts.value.length) {
+      posts.value = valid;
+      message.warning("已移除停用的后处理，请重新确认服务选项。");
+    }
+    priceError.value = "";
+    if (step.value === 1) scheduleMaterialPrices();
+  } catch (cause) {
+    if (!controller.signal.aborted && alive) {
+      priceError.value = errorText(cause);
+      if (step.value === 0 || batchOpen.value) message.error(priceError.value);
+    }
+  } finally {
+    if (catalogController === controller) {
+      catalogLoading.value = false;
+      catalogController = undefined;
+    }
+  }
+}
+
+// A new policy or material revision invalidates the complete displayed batch,
+// including rows outside the current page. Never mix prices from different reads.
+function checkQuote(result: Quotation, inputs: MaterialQuoteSelection[]) {
+  const prices = indexMaterialPrices(result, inputs);
+  const version = result.pricingSnapshot.policyVersion;
+  if (
+    !Number.isSafeInteger(version) ||
+    version !== policy.value?.version ||
+    result.items.some((line) => line.pricingSnapshot.policyVersion !== version)
+  ) {
+    policy.value = null;
+    throw new Error("计价配置已变化，请更新材料与报价后重新确认服务。");
+  }
+  let changed = false;
+  for (const item of result.items) {
+    const material = knownMaterials.value.get(item.materialId);
+    if (material && material.version !== item.materialSnapshot.version) {
+      Object.assign(material, item.materialSnapshot);
+      changed = true;
+    }
+    const key = materialPriceKey(item.modelId, item.materialId);
+    for (const previous of [livePrices.value[key], optionPrices.value[key]]) {
+      if (
+        previous?.quantity === item.quantity &&
+        previous.goodsAmountFen !== item.goodsAmountFen
+      )
+        changed = true;
+    }
+  }
+  if (changed) throw new Error("材料或价格已变化，请重新获取打印价。");
+  return prices;
+}
+function rejectPrices(cause: unknown) {
+  stopMaterialPrices();
+  priceError.value = errorText(cause);
+}
 async function fetchMaterialPrices(
   inputs: MaterialQuoteSelection[],
   signal: AbortSignal,
@@ -245,11 +355,15 @@ async function fetchMaterialPrices(
     })}`,
     { signal },
   );
-  return indexMaterialPrices(result, inputs);
+  if (signal.aborted) return {};
+  return checkQuote(result, inputs);
 }
 async function refreshSelectedPrices(observed = priceGeneration) {
   if (
     !alive ||
+    !policy.value ||
+    catalogLoading.value ||
+    calculating.value ||
     step.value !== 1 ||
     !chosen.value.length ||
     chosen.value.some((model) => model.status !== "ready")
@@ -286,7 +400,7 @@ async function refreshSelectedPrices(observed = priceGeneration) {
       livePrices.value = result;
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
-      priceError.value = errorText(cause);
+      rejectPrices(cause);
   } finally {
     if (selectedPriceController === controller) {
       pricesLoading.value = false;
@@ -304,6 +418,9 @@ async function refreshOptionPrices(
   );
   if (
     !alive ||
+    !policy.value ||
+    catalogLoading.value ||
+    calculating.value ||
     !selection ||
     step.value !== 1 ||
     expandedMaterialItem.value !== selectionId ||
@@ -315,6 +432,7 @@ async function refreshOptionPrices(
   optionsPriceController?.abort();
   const controller = new AbortController();
   optionsPriceController = controller;
+  priceError.value = "";
   optionLoading.value = true;
   optionPrices.value = {};
   try {
@@ -334,7 +452,7 @@ async function refreshOptionPrices(
       optionPrices.value = result;
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
-      priceError.value = errorText(cause);
+      rejectPrices(cause);
   } finally {
     if (optionsPriceController === controller) {
       optionsPriceController = undefined;
@@ -355,6 +473,7 @@ function materialDropdown(modelId: number, selectionId: number, open: boolean) {
 }
 function scheduleMaterialPrices() {
   stopMaterialPrices();
+  if (!policy.value) return;
   priceError.value = "";
   if (!alive || step.value !== 1) return;
   const observed = priceGeneration;
@@ -416,9 +535,7 @@ const materialSummary = computed(() => {
     let group = groups.get(item.materialId);
     if (!group) {
       group = {
-        name:
-          materials.value.find((m) => m.id === item.materialId)?.name ||
-          "未选材料",
+        name: knownMaterials.value.get(item.materialId)?.name || "未选材料",
         models: 0,
         quantity: 0,
         amountFen: 0,
@@ -537,14 +654,20 @@ async function pollModels() {
 }
 function schedulePoll() {
   clearTimeout(timer);
-  if (!alive || uploading.value || polls >= 120 || !models.value.some(parsing))
+  if (
+    !alive ||
+    step.value !== 0 ||
+    uploading.value ||
+    polls >= 120 ||
+    !models.value.some(parsing)
+  )
     return;
   timer = setTimeout(async () => {
     polls++;
     try {
       await pollModels();
     } catch (e) {
-      error.value = errorText(e);
+      if (alive && step.value === 0) error.value = errorText(e);
     }
     schedulePoll();
   }, 3000);
@@ -556,7 +679,7 @@ async function reloadModels() {
   try {
     await loadModels();
   } catch (e) {
-    if (alive) error.value = errorText(e);
+    if (alive && step.value === 0) error.value = errorText(e);
   } finally {
     schedulePoll();
   }
@@ -672,6 +795,9 @@ async function next() {
     return;
   }
   if (!step.value) {
+    // Discard an in-flight manual refresh before entering the material step.
+    ++modelRequest;
+    clearTimeout(timer);
     showIndividual.value = chosen.value.length <= 5;
     step.value = 1;
     return;
@@ -696,6 +822,9 @@ async function next() {
       "请为每个打印项选择材料和1至10000之间的整数数量，每单最多100项";
     return;
   }
+  if (catalogLoading.value || !policy.value) return;
+  stopMaterialPrices();
+  priceError.value = "";
   calculating.value = true;
   const observed = priceGeneration,
     controller = new AbortController();
@@ -712,7 +841,9 @@ async function next() {
       })}`,
       { signal: controller.signal },
     );
-    indexMaterialPrices(result, inputs);
+    if (!alive || controller.signal.aborted || observed !== priceGeneration)
+      return;
+    checkQuote(result, inputs);
     const book = await api<{ items: Address[] }>("customer/addresses", {
       signal: controller.signal,
     });
@@ -730,8 +861,9 @@ async function next() {
         addresses.value.find((a) => a.isDefault)?.id || addresses.value[0]?.id;
     step.value = 2;
   } catch (e) {
-    if (!controller.signal.aborted && observed === priceGeneration)
-      error.value = errorText(e);
+    if (!controller.signal.aborted && observed === priceGeneration) {
+      rejectPrices(e);
+    }
   } finally {
     if (finalQuoteController === controller) {
       finalQuoteController = undefined;
@@ -856,8 +988,9 @@ async function place() {
   }
 }
 watch(
-  [selected, posts, expedited, selections],
+  [() => selected.value.map((id) => selections.value[id]), posts, expedited],
   () => {
+    if (submitting.value || uncertain.value || fixedSubmission) return;
     quotation.value = null;
     checkoutKey.value = key();
     scheduleMaterialPrices();
@@ -869,6 +1002,7 @@ watch(
   () => {
     batchOpen.value = false;
     expandedMaterialItem.value = undefined;
+    if (step.value === 0) schedulePoll();
     scheduleMaterialPrices();
   },
   { flush: "sync" },
@@ -887,12 +1021,7 @@ watch(step, () => quoteRoot.value?.scrollIntoView({ block: "start" }), {
 });
 onMounted(async () => {
   try {
-    const [m, p] = await Promise.all([
-      api<Page<Material>>("materials?page=1&pageSize=100"),
-      api<Policy>("pricing"),
-    ]);
-    materials.value = m.items || [];
-    policy.value = p;
+    await loadMaterialPage(1);
     await reloadModels();
   } catch (e) {
     error.value = errorText(e);
@@ -903,6 +1032,7 @@ onMounted(async () => {
 onUnmounted(() => {
   alive = false;
   uploadController?.abort();
+  catalogController?.abort();
   clearTimeout(timer);
   stopMaterialPrices();
 });
@@ -1014,6 +1144,7 @@ onUnmounted(() => {
                 type="link"
                 size="small"
                 :disabled="uploading"
+                data-testid="l3dp-h5-refresh-models"
                 @click="reloadModels"
                 ><template #icon><ReloadOutlined /></template>刷新状态</Button
               >
@@ -1108,6 +1239,27 @@ onUnmounted(() => {
         </template>
         <template v-else-if="step === 1">
           <Flex
+            v-if="materialTotal > 100 || materialPage > 1"
+            wrap="wrap"
+            align="center"
+            justify="space-between"
+            gap="small"
+            class="card-section"
+          >
+            <Typography.Text
+              >可选材料（{{ materialTotal }} 种）</Typography.Text
+            >
+            <Pagination
+              simple
+              :total="materialTotal"
+              :page-size="100"
+              :current="materialPage"
+              :disabled="catalogLoading || calculating"
+              data-testid="l3dp-h5-material-pages"
+              @change="(page: number) => loadMaterialPage(page)"
+            />
+          </Flex>
+          <Flex
             v-if="chosen.length > 1"
             vertical
             gap="small"
@@ -1126,7 +1278,7 @@ onUnmounted(() => {
               <Button
                 type="primary"
                 ghost
-                :disabled="calculating || !materials.length"
+                :disabled="calculating || catalogLoading || !materials.length"
                 data-testid="l3dp-h5-batch-open"
                 @click="batchOpen = true"
                 ><template #icon><AppstoreOutlined /></template>批量选材</Button
@@ -1170,19 +1322,29 @@ onUnmounted(() => {
             v-if="batchOpen"
             :models="chosen"
             :materials="materials"
+            :known-materials="knownMaterials"
+            :page="materialPage"
+            :total="materialTotal"
+            :loading="catalogLoading"
             :selections="selections"
             :names="names"
             @close="batchOpen = false"
             @apply="applyBatch"
+            @page="loadMaterialPage"
           />
           <Alert
             v-if="priceError"
+            class="card-section"
             :message="priceError"
             type="warning"
+            data-testid="l3dp-h5-price-error"
             show-icon
             ><template #action
-              ><Button size="small" @click="scheduleMaterialPrices"
-                >重新获取打印价</Button
+              ><Button
+                size="small"
+                :loading="catalogLoading"
+                @click="loadMaterialPage(materialPage)"
+                >更新材料与报价</Button
               ></template
             ></Alert
           >
@@ -1227,6 +1389,7 @@ onUnmounted(() => {
                       <Form.Item label="打印材料">
                         <Select
                           v-model:value="selection.materialId"
+                          :disabled="catalogLoading"
                           :options="materialOptions(m.id, selection)"
                           option-label-prop="material"
                           :virtual="false"
@@ -1306,7 +1469,9 @@ onUnmounted(() => {
                 type="dashed"
                 block
                 :disabled="
-                  !availableMaterials(m.id).length || printItems.length >= 100
+                  catalogLoading ||
+                  !availableMaterials(m.id).length ||
+                  printItems.length >= 100
                 "
                 :data-testid="`l3dp-h5-add-material-${m.id}`"
                 @click="addMaterial(m.id)"
@@ -1315,7 +1480,7 @@ onUnmounted(() => {
               >
             </Flex>
           </Card>
-          <Card size="small" class="card-section">
+          <Card v-if="policy" size="small" class="card-section">
             <template #title><ControlOutlined /> 服务选项</template>
             <Typography.Paragraph strong>后处理（可选）</Typography.Paragraph>
             <Space wrap :size="[8, 8]">
@@ -1573,6 +1738,7 @@ onUnmounted(() => {
               type="primary"
               block
               :loading="calculating"
+              :disabled="catalogLoading || !policy"
               data-testid="l3dp-h5-quote-next"
               @click="next"
               >获取报价<ArrowRightOutlined

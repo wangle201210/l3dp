@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
-const ts = createRequire(
+const requireClient = createRequire(
   new URL("../../frontend/client/package.json", import.meta.url),
-)("typescript");
+);
+const ts = requireClient("typescript");
 const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
 };
@@ -79,11 +80,16 @@ const row = (modelId, materialId, quantity, goodsAmountFen) => ({
   quantity,
   goodsAmountFen,
   unitAmountFen: goodsAmountFen / quantity,
-  pricingSnapshot: { postProcesses: [{ code: "polish", name: "打磨" }] },
+  materialSnapshot: { version: 1 },
+  pricingSnapshot: {
+    policyVersion: 1,
+    postProcesses: [{ code: "polish", name: "打磨" }],
+  },
 });
 function quotation(items) {
   return {
     quoteDigest: "ab".repeat(32),
+    pricingSnapshot: { policyVersion: 1 },
     items,
     totalAmountFen: 999999999,
     goodsAmountFen: 999999000,
@@ -92,7 +98,7 @@ function quotation(items) {
   };
 }
 
-function fixture(respond) {
+function fixture(respond, reactive = false) {
   const calls = [],
     timers = new Map(),
     watches = [],
@@ -108,6 +114,13 @@ function fixture(respond) {
     "selected",
     "models",
     "materials",
+    "policy",
+    "loadMaterialPage",
+    "materialPage",
+    "knownMaterials",
+    "reloadModels",
+    "showModels",
+    "checkoutKey",
     "selections",
     "batchOpen",
     "applyBatch",
@@ -152,13 +165,14 @@ function fixture(respond) {
         }),
         reactive: (value) => value,
         watch: (source, cb) => watches.push({ source, cb }),
+        ...(reactive ? requireClient("vue") : {}),
         onMounted() {},
         onUnmounted: (cb) => unmounted.push(cb),
         onDeactivated: (cb) => deactivated.push(cb),
       },
       "./quote-material-prices": helper,
       "../../shared/shipping-address": shipping,
-      "ant-design-vue": { message: { success() {}, error() {} } },
+      "ant-design-vue": { message: { success() {}, error() {}, warning() {} } },
       "../client": {
         ShopBindingError: class extends Error {},
         account: { revision: 1 },
@@ -215,6 +229,7 @@ function fixture(respond) {
     deactivated,
     setup() {
       result.loading.value = false;
+      result.policy.value = { version: 1, postProcesses: [] };
       result.step.value = 1;
       result.models.value = [
         { id: 1, status: "ready", sizeBytes: 1000 },
@@ -222,9 +237,9 @@ function fixture(respond) {
       ];
       result.selected.value = [1, 2];
       result.materials.value = [
-        { id: 11, name: "PLA", color: "白", processCode: "fdm" },
-        { id: 12, name: "树脂", color: "灰", processCode: "sla" },
-        { id: 13, name: "金属", color: "银", processCode: "slm" },
+        { id: 11, version: 1, name: "PLA", color: "白", processCode: "fdm" },
+        { id: 12, version: 1, name: "树脂", color: "灰", processCode: "sla" },
+        { id: 13, version: 1, name: "金属", color: "银", processCode: "slm" },
       ];
       result.selections.value[1] = [{ id: 101, materialId: 11, quantity: 2 }];
       result.selections.value[2] = [{ id: 102, materialId: 12, quantity: 3 }];
@@ -375,6 +390,7 @@ test("100 alternatives remain one request, 101 are refused before API I/O and un
   f.setup();
   f.materials.value = Array.from({ length: 100 }, (_, i) => ({
     id: i + 1,
+    version: 1,
     name: `material${i}`,
     processCode: "fdm",
   }));
@@ -845,6 +861,185 @@ test("a changed address reopens the book without discarding the quote or resendi
     f.calls.filter((call) => call.url === "customer/orders").length,
     1,
   );
+});
+
+test("a late list refresh cannot replace the frozen checkout or suppress a retry", async () => {
+  const delayed = deferred();
+  let attempts = 0;
+  const f = fixture(async (call) => {
+    if (call.url.startsWith("customer/models?")) return delayed.promise;
+    if (call.url === "customer/addresses")
+      return { items: [{ ...recipient, id: 8 }] };
+    if (call.url === "customer/orders") {
+      if (++attempts === 1) throw new Error("response interrupted");
+      return { id: 301 };
+    }
+    return quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+    );
+  }, true);
+  f.setup();
+  f.backToStep(0);
+  const refreshing = f.reloadModels();
+  await f.next();
+  await f.next();
+  const quote = f.quotation.value;
+  await f.place();
+  assert.equal(f.uncertain.value, true);
+  const refreshed = [
+    ...f.models.value,
+    { id: 3, status: "ready", sizeBytes: 200 },
+  ];
+  delayed.resolve({ items: refreshed });
+  await refreshing;
+  assert.equal(f.models.value.length, 2);
+  f.showModels(refreshed);
+  assert.equal(f.quotation.value, quote);
+  await f.place();
+  const orders = f.calls.filter((call) => call.url === "customer/orders");
+  assert.equal(orders.length, 2);
+  assert.equal(orders[0].body, orders[1].body);
+});
+
+test("new prices, failed candidates and final quote errors retire the displayed subtotal and rows", async () => {
+  let price = 100,
+    failed = false;
+  const f = fixture(async (call) => {
+    if (failed) throw new Error("材料下架");
+    return quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, price)),
+    );
+  });
+  f.setup();
+  await f.refreshSelectedPrices();
+  assert.equal(f.printSubtotal.value, 200);
+  price = 200;
+  f.materialDropdown(1, 101, true);
+  assert.equal(
+    f.printSubtotal.value,
+    undefined,
+    "hide earlier totals while waiting",
+  );
+  await settle();
+  assert.match(f.priceError.value, /变化/);
+  assert.equal(f.printSubtotal.value, undefined);
+  assert.equal(
+    f.materialOptions(1, f.selections[1][0])[0].options[0].price,
+    "待报价",
+  );
+  await f.refreshSelectedPrices();
+  assert.equal(f.printSubtotal.value, 400);
+  failed = true;
+  f.materialDropdown(1, 101, true);
+  await settle();
+  assert.match(f.priceError.value, /下架/);
+  assert.equal(f.printSubtotal.value, undefined);
+  failed = false;
+  await f.refreshSelectedPrices();
+  failed = true;
+  await f.next();
+  assert.equal(f.step.value, 1);
+  assert.equal(f.printSubtotal.value, undefined);
+  assert.equal(f.quotation.value, null);
+});
+
+test("a new material revision cannot silently change an equal-price selection", async () => {
+  const f = fixture(async (call) => {
+    const quote = quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+    );
+    quote.items[0].materialSnapshot = { version: 2, name: "新版", color: "黑" };
+    return quote;
+  });
+  f.setup();
+  await f.next();
+  assert.equal(f.step.value, 1);
+  assert.equal(f.quotation.value, null);
+  assert.equal(f.materialSummary.value.get(11).name, "新版");
+  assert.match(f.priceError.value, /变化/);
+  assert.equal(f.calls.length, 1);
+});
+
+test("a changed fee policy requires refreshed options before checkout, even at equal amounts", async () => {
+  const f = fixture(async (call) => {
+    if (call.url === "pricing") return { version: 2, postProcesses: [] };
+    if (call.url.startsWith("materials?"))
+      return { items: f.materials.value, total: 3 };
+    if (call.url === "customer/addresses") return { items: [] };
+    const quote = quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+    );
+    quote.pricingSnapshot.policyVersion = 2;
+    for (const item of quote.items) item.pricingSnapshot.policyVersion = 2;
+    return quote;
+  });
+  f.setup();
+  f.posts.value = ["old-service"];
+  await f.next();
+  assert.equal(f.step.value, 1);
+  assert.equal(f.quotation.value, null);
+  assert.match(f.priceError.value, /计价配置已变化/);
+  await f.loadMaterialPage(1);
+  assert.equal(f.policy.value.version, 2);
+  assert.equal(f.posts.value.length, 0);
+  await f.next();
+  assert.equal(f.step.value, 2);
+});
+
+test("paged choices preserve selected labels and let a batch use materials after item 100", async () => {
+  const pageOne = Array.from({ length: 100 }, (_, index) => ({
+    id: index + 1,
+    name: `m${index + 1}`,
+    version: 1,
+    processCode: "fdm",
+  }));
+  const f = fixture(async (call) => {
+    if (call.url.startsWith("materials?")) {
+      assert.equal(call.params.get("pageSize"), "100");
+      const second = call.params.get("page") === "2";
+      return {
+        items: second
+          ? [{ id: 101, name: "m101", version: 1, processCode: "sla" }]
+          : pageOne,
+        total: 101,
+      };
+    }
+    return quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+    );
+  });
+  f.setup();
+  f.materials.value = pageOne;
+  await f.loadMaterialPage(2);
+  assert.equal(f.calls.length, 1);
+  assert.equal(
+    f.knownMaterials.value.size,
+    3,
+    "keep only the two chosen materials and current page",
+  );
+  assert.equal(f.materialPage.value, 2);
+  const choices = f
+    .materialOptions(1, f.selections[1][0])
+    .flatMap((group) => group.options);
+  assert.ok(choices.some((option) => option.value === 101));
+  assert.ok(choices.some((option) => option.value === 11));
+  f.addMaterial(1);
+  assert.equal(f.selections[1][1].materialId, 101);
+  f.batchOpen.value = true;
+  const batch = planMaterialBatch(f.selections, [1, 2], {
+    modelIds: [1, 2],
+    materialIds: [101],
+    mode: "append",
+  });
+  f.applyBatch(batch.changes);
+  assert.equal(f.selections[2][1].materialId, 101);
+  await f.loadMaterialPage(1);
+  assert.equal(f.materialSummary.value.get(101).name, "m101");
+  await f.refreshSelectedPrices();
+  assert.equal(f.printSubtotal.value, 400);
+  f.materialDropdown(1, 101, true);
+  await settle();
+  assert.equal(f.calls.at(-1).inputs.length, 100);
 });
 
 test("invalid quantities and more than 100 print items cannot reach final quotation", async () => {

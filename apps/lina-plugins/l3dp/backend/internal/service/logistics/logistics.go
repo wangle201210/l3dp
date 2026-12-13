@@ -50,7 +50,8 @@ type Detail struct {
 
 // Service owns commercial correlation while cryptographic and carrier-specific protocol work remains in integration.
 type Service interface {
-	// Create freezes an authorized pending-shipment order's sender/receiver and reuses an existing active request.
+	// Create freezes the authorized order's sender/receiver. Only identical booking terms reuse a live request.
+	// Changed terms require confirmed cancellation first and return a conflict without contacting SF.
 	Create(context.Context, int64, Request) (Shipment, error)
 	// Get returns only a route-authorized order's latest shipment and routes.
 	Get(context.Context, int64, ordering.View) (Detail, error)

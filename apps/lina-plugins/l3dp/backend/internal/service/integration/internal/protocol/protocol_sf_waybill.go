@@ -4,7 +4,6 @@
 package protocol
 
 import (
-	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/subtle"
@@ -180,7 +179,7 @@ func sfWaybillDocument(data string) (WaybillDocument, error) {
 		*target = int(number)
 	}
 	content, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || len(content) > MaxWaybillBytes || !bytes.HasPrefix(content, []byte("%PDF-")) || !bytes.HasSuffix(bytes.TrimSpace(content), []byte("%%EOF")) {
+	if err != nil || !ValidWaybillPDF(content) {
 		return WaybillDocument{}, domain.Invalid()
 	}
 	document.Content = content

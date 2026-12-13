@@ -184,6 +184,60 @@ func TestModelSDKSoftDeadlineRetainsPermit(t *testing.T) {
 	})
 }
 
+// TestRecoveryAfterNativeDeadline covers both deadline orders without relying on a slow real model.
+func TestRecoveryAfterNativeDeadline(t *testing.T) {
+	for _, fileFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "file-first", false: "job-first"}[fileFirst], func(t *testing.T) {
+			f := newDispatchFixture(t, nil)
+			requireDispatchRecoveryScope(t, f)
+			// Simulate a saturated immediate queue. Only the recovery worker should claim this model.
+			for range cap(f.service.parseAdmission) {
+				f.service.parseAdmission <- struct{}{}
+			}
+			t.Cleanup(func() {
+				for range cap(f.service.parseAdmission) {
+					<-f.service.parseAdmission
+				}
+			})
+			model, err := f.service.Register(f.ctx, f.files[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fileFirst {
+				f.service.config.ParseTimeout = 100 * time.Millisecond
+			}
+			for attempt := 1; attempt <= 3; attempt++ {
+				// Skip the durable wait only in this isolated test.
+				due := time.Now().UTC().Add(-time.Second)
+				if _, err := dao.Model.Ctx(f.ctx).Where(do.Model{Id: model.ID}).Data(do.Model{NextActionAt: &due}).Update(); err != nil {
+					t.Fatal(err)
+				}
+				job, cancel := context.WithTimeout(f.ctx, 3*time.Second)
+				f.service.parseGeometry = func(parseCtx context.Context, format geometry.Format, data []byte, config geometry.Config) (geometry.Metrics, error) {
+					if fileFirst {
+						<-parseCtx.Done()
+					}
+					cancel()
+					return geometry.Parse(parseCtx, format, data, config)
+				}
+				err := f.service.ProcessPending(job, 1)
+				cancel()
+				row := recoveryModelRow(t, f.ctx, model.ID)
+				wantStatus, wantFailures := domain.ReviewPending, 0
+				if fileFirst {
+					wantFailures = attempt
+					if attempt == 3 {
+						wantStatus = domain.Failed
+					}
+				}
+				if row.AttemptCount != attempt || row.SourceFailureCount != wantFailures || row.ParseStatus != string(wantStatus) {
+					t.Fatalf("unexpected recovery state after attempt %d: %+v (err=%v)", attempt, row, err)
+				}
+			}
+		})
+	}
+}
+
 // TestDelayedParserClosedPoolReleasesAdmission proves a delayed submission cannot leak capacity after shutdown.
 func TestDelayedParserClosedPoolReleasesAdmission(t *testing.T) {
 	fixture := newDispatchFixture(t, nil)

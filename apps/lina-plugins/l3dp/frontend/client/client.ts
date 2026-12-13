@@ -3,7 +3,9 @@ import { previewTooLargeMessage } from "../shared/model-preview-file";
 import type { Profile, Registration, Session } from "./types";
 
 const sessionKey = "l3dp.h5.session";
-function readSession(): Session | null {
+// This temporary queue belongs to one host login until its profile identifies the customer.
+type StoredSession = Session & { unverifiedScans?: string[] };
+function readSession(): StoredSession | null {
   try {
     const value = JSON.parse(localStorage.getItem(sessionKey) || "null");
     return value &&
@@ -19,10 +21,15 @@ function readSession(): Session | null {
 function persistSession(value: Session | null, previous?: Session | null) {
   try {
     // A delayed refresh/logout from another page must not overwrite its newer login.
-    if (previous && readSession()?.refreshToken !== previous.refreshToken)
-      return;
-    if (value) localStorage.setItem(sessionKey, JSON.stringify(value));
-    else localStorage.removeItem(sessionKey);
+    const stored = readSession();
+    if (previous && stored?.refreshToken !== previous.refreshToken) return;
+    if (value) {
+      const renewed =
+        previous && stored?.unverifiedScans
+          ? { ...value, unverifiedScans: stored.unverifiedScans }
+          : value;
+      localStorage.setItem(sessionKey, JSON.stringify(renewed));
+    } else localStorage.removeItem(sessionKey);
   } catch {
     // Storage-disabled browsers may still use the current login in memory.
   }
@@ -79,18 +86,20 @@ if (pendingShopCode.value)
   sessionStorage.setItem("l3dp.h5.shopCode", pendingShopCode.value);
 // Keep the remaining codes on this page if this browser refuses a storage write.
 let pendingScans: string[] = [];
+let scanStarted = false;
 const invalidShopCodeNotice =
   "商户码无效或门店已停用，请重新扫描有效的门店码。";
 export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
   // Leave verified retries with their owner. A pre-login scan still belongs to this login flow.
-  if (account.profile && pendingShopCode.value) {
+  if ((account.profile || scanStarted) && pendingShopCode.value) {
     clearScanEntry(
       sessionStorage.getItem("l3dp.h5.shopCode") || pendingShopCode.value,
     );
     pendingShopCode.value = "";
     pendingScans = [];
   }
+  scanStarted = false;
   const previous = session.value;
   session.value = value;
   persistSession(value, value ? undefined : previous);
@@ -99,6 +108,14 @@ export function saveSession(value: Session | null) {
   account.shopName = "";
   account.revision++;
 }
+
+// Expiration during the first profile read leaves the landing scan with this
+// sign-in flow. An explicit logout still discards the page's pending scan.
+function expireSession() {
+  if (!account.profile) scanStarted = false;
+  saveSession(null);
+}
+
 export class RequestError extends Error {
   constructor(
     message: string,
@@ -169,7 +186,7 @@ async function refresh() {
               "AUTH_TENANT_UNAVAILABLE",
             ].includes(error.errorCode))
         )
-          saveSession(null);
+          expireSession();
         throw error;
       } finally {
         refreshing = null;
@@ -316,7 +333,7 @@ export async function request<T>(
   }
   // The host returns a plain-text 401. Expiry is authoritative even when no JSON envelope is present.
   if (response.status === 401 && auth) {
-    if (session.value === original) saveSession(null);
+    if (session.value === original) expireSession();
     throw new RequestError("登录已过期，请重新登录。", 401, 401);
   }
   if (
@@ -344,8 +361,6 @@ export async function request<T>(
       -1,
     );
   if (!response.ok || !data || data.code !== 0) {
-    if (response.status === 401 && auth && session.value === original)
-      saveSession(null);
     throw new RequestError(
       printingErrors[data.errorCode] ||
         data?.message ||
@@ -389,9 +404,11 @@ function checkOrderBinding() {
   if (shopBindingPending() || !id || !Number.isSafeInteger(id))
     throw new ShopBindingError("尚未确认门店归属，请先重新确认。");
   // Keep an open quote intact. Only the tab handling the scan owns its retry.
-  let saved: string | null;
+  let saved: boolean;
   try {
-    saved = localStorage.getItem(`l3dp.h5.shopCode.${id}`);
+    saved =
+      !!localStorage.getItem(`l3dp.h5.shopCode.${id}`) ||
+      loginScans().length > 0;
   } catch {
     // Browsers without persistent storage retain the current page's scan guard.
     return;
@@ -425,6 +442,37 @@ function saveShopCodes(key: string, codes: string[]) {
   else localStorage.setItem(key, JSON.stringify(codes));
 }
 
+// Read the shared login at the time of each check, including before a 401 replay.
+function loginScans(stored = readSession()) {
+  if (
+    !stored ||
+    stored.refreshToken !== session.value?.refreshToken ||
+    !Array.isArray(stored.unverifiedScans)
+  )
+    return [];
+  return stored.unverifiedScans.filter(
+    (code) => typeof code === "string" && code,
+  );
+}
+
+// A second checkout may already be open. Publish the scan before either profile request can fail.
+function stageShopScan() {
+  const scan = pendingShopCode.value;
+  if (!scan || !session.value) return;
+  scanStarted = true;
+  try {
+    const stored = readSession();
+    if (!stored || stored.refreshToken !== session.value.refreshToken) return;
+    const codes = [...new Set([...loginScans(stored), scan])];
+    localStorage.setItem(
+      sessionKey,
+      JSON.stringify({ ...stored, unverifiedScans: codes }),
+    );
+  } catch {
+    // The current tab still has the scan in memory and in the landing URL.
+  }
+}
+
 // Registration may not exist yet. Use the authenticated host ID, never a token or a shared customer ID of 0.
 function resumeShopBinding(profile: Profile) {
   if (!Number.isSafeInteger(profile.id) || profile.id <= 0) return;
@@ -433,10 +481,16 @@ function resumeShopBinding(profile: Profile) {
   try {
     const saved = savedShopCodes(key);
     const incoming = scan ? [scan, ...pendingScans] : [];
-    const codes = [...new Set([...saved, ...incoming])];
+    const stored = readSession();
+    const staged = loginScans(stored);
+    const codes = [...new Set([...saved, ...staged, ...incoming])];
     pendingShopCode.value = codes[0] || "";
     pendingScans = codes.slice(1);
     if (codes.length > saved.length) saveShopCodes(key, codes);
+    if (stored && staged.length) {
+      delete stored.unverifiedScans;
+      localStorage.setItem(sessionKey, JSON.stringify(stored));
+    }
     if (scan) clearScanEntry(scan);
   } catch {
     // Storage may be unavailable. Do not discard the incoming URL or page entry.
@@ -445,6 +499,7 @@ function resumeShopBinding(profile: Profile) {
 
 export async function loadAccount() {
   const revision = account.revision;
+  stageShopScan();
   const [, registration] = await Promise.all([
     request<Profile>("/api/v1/user/profile").then((profile) => {
       if (account.revision !== revision) return;

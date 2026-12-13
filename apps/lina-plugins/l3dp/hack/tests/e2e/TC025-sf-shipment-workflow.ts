@@ -39,7 +39,7 @@ interface ShipmentInput {
 // UI protocol projection only: the browser never forwards shipment reads or actions to SF.
 // Real provider signing, acceptance and cancellation have separate protocol/sandbox evidence.
 test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运商）", () => {
-  test("TC-25a~f: 包裹校验、固定预约请求、同号核对、确认取消与不可收派后重约", async ({
+  test("TC-25a~g: 包裹校验、固定预约请求、同号核对、确认取消、重约与超时回读", async ({
     adminPage,
   }) => {
     test.setTimeout(120000);
@@ -70,6 +70,7 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       userId = 0;
     let state: ShipmentDetail | undefined;
     let cancellationConfirmed = false,
+      checkSubmissionFailure = false,
       queryCount = 0,
       bodyCompleted = false;
     const shipmentId = 9_000_000 + (fixture.stamp % 1_000_000);
@@ -96,6 +97,31 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       });
       if (pathname === orderPath && request.method() === "POST" && state) {
         submitted.push(request.postDataJSON());
+        if (checkSubmissionFailure) {
+          if (submitted.length === 3) {
+            await route.fulfill({
+              status: 400,
+              json: { code: 51, errorCode: "L3DP_INVALID", data: null },
+            });
+            return;
+          }
+          // The reservation was committed before the carrier timed out.
+          state = {
+            shipment: {
+              ...state.shipment,
+              id: shipmentId + 2,
+              requestNo: `UI_TIMEOUT_${fixture.stamp}`,
+              status: "unknown",
+              lastError: "",
+            },
+            events: [],
+          };
+          await route.fulfill({
+            status: 503,
+            json: { code: 56, errorCode: "L3DP_UNAVAILABLE", data: null },
+          });
+          return;
+        }
         if (cancellationConfirmed) {
           state = {
             shipment: {
@@ -440,6 +466,39 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       expect(submitted[1]?.package.cargoName).toBe("件".repeat(42) + "AB");
       expect(unexpected).toEqual([]);
       await capture("unserviceable-rebook-enabled");
+      checkSubmissionFailure = true;
+      await ui.openAppointment();
+      await ui.product("顺丰标快");
+      await ui.field("包裹重量（kg）", "0.5");
+      await ui.field("托寄物名称", "保留原始输入");
+      await ui.pickup(pickupText);
+      const invalid = adminPage.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+            clientPath(`platform/orders/${orderId}/shipment`) &&
+          response.request().method() === "POST",
+      );
+      await ui.submit();
+      expect((await (await invalid).json()).errorCode).toBe("L3DP_INVALID");
+      await expect(ui.form.getByLabel("托寄物名称")).toHaveValue(
+        "保留原始输入",
+      );
+      await ui.field("托寄物名称", "核实原预约");
+      const beforeTimeout = queryCount;
+      await ui.submit();
+      await expect(ui.form).toHaveCount(0);
+      await expect(ui.section).toContainText(`UI_TIMEOUT_${fixture.stamp}`);
+      await expect(
+        ui.section.getByRole("button", { name: "预约取件" }),
+      ).toHaveCount(0);
+      await expect(
+        ui.section.getByRole("button", { name: "核对受理 / 重试" }),
+      ).toBeVisible();
+      expect(queryCount).toBeGreaterThan(beforeTimeout);
+      expect(submitted).toHaveLength(4);
+      expect(submitted[3]?.package.cargoName).toBe("核实原预约");
+      expect(unexpected).toEqual([]);
+      await capture("timeout-read-original");
       bodyCompleted = true;
     } finally {
       // Keep interception installed through cleanup so a late UI request can never reach SF.

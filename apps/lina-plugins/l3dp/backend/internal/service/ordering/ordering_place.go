@@ -129,7 +129,8 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		if _, err = dao.OrderItem.Ctx(ctx).Data(batch).Insert(); err != nil {
 			return domain.Database(err)
 		}
-		if err = appendEvent(ctx, id, "created", domain.EventCreated, "", string(domain.PendingPayment), in.Remark, cid, ""); err != nil {
+		event := do.OrderEvent{OrderId: id, EventKey: "created", EventType: domain.EventCreated, ToStatus: domain.PendingPayment, Note: in.Remark}
+		if err = appendEvent(ctx, event, cid, ""); err != nil {
 			return err
 		}
 		return s.activity.Record(ctx, id)
@@ -181,17 +182,16 @@ func confirmQuote(quote modeling.Quotation, in PlaceInput) error {
 }
 
 // appendEvent is the single local business-history write used inside the owner's transaction.
-func appendEvent(ctx context.Context, id int64, key string, kind domain.EventType, from, to, note string, customerID int64, operator string) error {
-	actor := domain.ActorSystem
-	var customer, op any
+func appendEvent(ctx context.Context, event do.OrderEvent, customerID int64, operator string) error {
+	event.ActorType = domain.ActorSystem
 	if customerID > 0 {
-		actor = domain.ActorCustomer
-		customer = customerID
+		event.ActorType = domain.ActorCustomer
+		event.CustomerId = customerID
 	} else if operator != "" {
-		actor = domain.ActorOperator
-		op = operator
+		event.ActorType = domain.ActorOperator
+		event.OperatorId = operator
 	}
-	_, err := dao.OrderEvent.Ctx(ctx).Data(do.OrderEvent{OrderId: id, EventKey: key, EventType: kind, FromStatus: from, ToStatus: to, ActorType: actor, CustomerId: customer, OperatorId: op, Note: note}).Insert()
+	_, err := dao.OrderEvent.Ctx(ctx).Data(event).Insert()
 	if err != nil {
 		return domain.Database(err)
 	}

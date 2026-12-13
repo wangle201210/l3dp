@@ -27,7 +27,8 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
 		return Shipment{}, err
 	}
-	if product, err := strconv.Atoi(in.Product); err != nil || product < 1 || product > 99999 {
+	product, err := strconv.Atoi(in.Product)
+	if err != nil || product < 1 || product > 99999 {
 		return Shipment{}, domain.Invalid()
 	}
 	if err := integration.ValidateSFParcel(in.Package); err != nil {
@@ -37,7 +38,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		return Shipment{}, domain.Invalid()
 	}
 	var row *entity.Shipment
-	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var o *entity.Order
 		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: orderID}).LockUpdate().Scan(&o); err != nil {
 			return domain.Database(err)
@@ -52,6 +53,13 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 			return domain.Database(err)
 		}
 		if row != nil {
+			// A timeout may leave the original booking live. Never submit its frozen details
+			// on behalf of an edited request, even if SF has yet to accept the original.
+			frozenProduct, err := strconv.Atoi(row.CarrierProduct)
+			if err != nil || frozenProduct != product || domain.Milli(row.PickupStartAt) != in.PickupStart ||
+				domain.Milli(row.PickupEndAt) != in.PickupEnd || !integration.SameSFParcel([]byte(row.PackageSnapshot), in.Package) {
+				return domain.Conflict()
+			}
 			return nil
 		}
 		var f *entity.Factory

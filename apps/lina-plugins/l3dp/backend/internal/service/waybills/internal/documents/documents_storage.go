@@ -3,7 +3,6 @@
 package documents
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -66,9 +65,9 @@ func (s *Store) read(ctx context.Context, path string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-// validPDF validates the bounded complete envelope; decoding embedded PDF objects is outside the callback storage contract.
+// validPDF uses the same document contract as signed callbacks, including when repairing older objects.
 func validPDF(data []byte) bool {
-	return len(data) <= integration.MaxWaybillBytes && bytes.HasPrefix(data, []byte("%PDF-")) && bytes.HasSuffix(bytes.TrimSpace(data), []byte("%%EOF"))
+	return integration.ValidWaybillPDF(data)
 }
 
 // validID admits only the canonical digest emitted by Receive, never slashes, extensions or caller-supplied logical paths.

@@ -60,6 +60,10 @@ func TestRouteBinding(t *testing.T) {
 	server.Group("/x/l3dp/api/v1", func(g *ghttp.RouterGroup) {
 		g.Middleware(func(r *ghttp.Request) {
 			r.Middleware.Next()
+			if r.GetError() != nil {
+				r.Response.WriteStatus(400)
+				return
+			}
 			if r.GetHandlerResponse() != nil {
 				r.Response.WriteJsonExit(r.GetHandlerResponse())
 			}
@@ -90,4 +94,34 @@ func TestRouteBinding(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 || out.Version != 3 || svc.updated.StartFeePerPieceFen != 35 || len(svc.updated.PostProcesses) != 1 || svc.updated.PostProcesses[0].UnitAmountFen != 45 {
 		t.Fatalf("conditional policy lost typed fields: %d %s %v", rec.Code, rec.Body.String(), err)
 	}
+	// Check actual HTTP binding, including the zeroes that a permissive conversion would invent.
+	const complete = `{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"expeditedFeeFen":0,"postProcesses":[{"code":"polish","name":"打磨","unitAmountFen":0,"enabled":false}]}`
+	update := func(body string, valid bool) {
+		t.Helper()
+		svc.updated.Version = -1
+		req := httptest.NewRequest("PUT", "/x/l3dp/api/v1/platform/pricing", strings.NewReader(body)).WithContext(t.Context())
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		if valid {
+			if rec.Code != 200 || svc.updated.Version != 0 || svc.updated.ShippingFeeFen != 0 {
+				t.Errorf("valid zero policy rejected: %s %s", body, rec.Body.String())
+			}
+		} else if rec.Code != 400 || svc.updated.Version != -1 {
+			t.Errorf("invalid policy accepted: %s status=%d update=%+v", body, rec.Code, svc.updated)
+		}
+	}
+	update(complete, true)
+	update(`{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"expeditedFeeFen":0,"postProcesses":[]}`, true)
+	for _, field := range []string{"version", "startFeePerPieceFen", "shippingFeeFen", "expeditedFeeFen", "unitAmountFen"} {
+		prefix := `"` + field + `":`
+		update(strings.Replace(complete, prefix+"0,", "", 1), false)
+		for _, bad := range []string{"null", "true", "123.9", "-0.5", `"broken"`, `"0"`, "9223372036854775808"} {
+			update(strings.Replace(complete, prefix+"0", prefix+bad, 1), false)
+		}
+	}
+	update(strings.Replace(complete, `,"enabled":false`, "", 1), false)
+	update(strings.Replace(complete, "false", `"false"`, 1), false)
+	update(`{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"expeditedFeeFen":0}`, false)
+	update(`{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"expeditedFeeFen":0,"postProcesses":null}`, false)
 }

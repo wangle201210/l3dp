@@ -184,6 +184,7 @@ function component(path, names, dependencies = {}) {
   ).outputText;
   const context = {
     Date: dependencies.__clock || Date,
+    crypto,
     exports: {},
     defineProps: () => dependencies.__props || { merchant: false },
     defineEmits:
@@ -1245,6 +1246,27 @@ test("a slow notice page cannot overwrite a later page or advance the pager afte
   assert.equal(b.page.value, 3);
 });
 
+test("manual logistics refresh propagates confirmed pickup and delivery to the parent", async () => {
+  for (const [status, orderStatus, expected] of [
+    ["ordered", "pending_shipment", 0],
+    ["picked_up", "pending_shipment", 1],
+    ["delivered", "shipped", 1],
+  ]) {
+    const { bindings, events } = component(
+      "pages/components/order-shipment.vue",
+      ["refresh"],
+      {
+        __props: { orderId: 7, orderStatus, merchant: false },
+        "../logistics-client": {
+          getShipment: async () => ({ shipment: { id: 3, status } }),
+        },
+      },
+    );
+    await bindings.refresh();
+    assert.deepEqual(events, expected ? [["reload"]] : []);
+  }
+});
+
 test("an earlier logistics refresh cannot hide verified pickup", async () => {
   const pending = deferred();
   let queries = 0;
@@ -1312,6 +1334,51 @@ test("a rejected shipment cancellation refreshes both shipment and parent order"
   assert.equal(bindings.detail.value.shipment.status, "delivered");
   assert.deepEqual(events, [["reload"]]);
   assert.deepEqual(notices, []);
+});
+
+test("an acknowledged operator reply only clears the text that was actually sent", async () => {
+  const delivered = deferred(),
+    sent = [];
+  const f = component(
+    "pages/components/ticket-detail.vue",
+    ["send", "messageApi"],
+    {
+      "../../shared/conversation-pages": conversationPages(),
+      "#/api/system/user": { userList: async () => ({ items: [] }) },
+      "../support-client": {
+        getTicket: async () => ({
+          ticket: { id: 7, status: "processing" },
+          messages: [],
+          editToken: "a",
+        }),
+        sendMessage: async (_, payload) => {
+          sent.push(payload);
+          return delivered.promise;
+        },
+      },
+    },
+  );
+  f.modals[0].data = { id: 7 };
+  await f.modals[0].options.onOpenChange(true);
+  f.setValues({ content: "第一条" });
+  const first = f.bindings.send();
+  await settle();
+  f.setValues({ content: "第二条草稿" });
+  const duplicate = f.bindings.send();
+  delivered.resolve();
+  await Promise.all([first, duplicate]);
+  assert.equal((await f.bindings.messageApi.getValues()).content, "第二条草稿");
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["第一条"],
+  );
+  await f.bindings.send();
+  assert.equal((await f.bindings.messageApi.getValues()).content || "", "");
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["第一条", "第二条草稿"],
+  );
+  assert.notEqual(sent[0].clientMessageKey, sent[1].clientMessageKey);
 });
 
 test("support polls preserve the original draft token until explicit reload", async () => {

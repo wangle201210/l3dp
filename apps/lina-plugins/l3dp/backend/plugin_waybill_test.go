@@ -21,6 +21,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/waybills"
+	"lina-plugin-l3dp/backend/internal/testutil/waybillpdf"
 )
 
 // waybillCallbackSecret is a local fixture only; deployment configuration is never read by these tests.
@@ -97,7 +98,7 @@ func TestWaybillCallbackAcknowledgement(t *testing.T) {
 	for _, scenario := range []string{"valid", "malformed", "bad-signature", "simple-signature", "php-signature", "duplicate-field", "not-pdf", "query-parameters", "oversize-declared", "oversize-stream", "receive-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			var (
-				content  = []byte("%PDF-1.7\nfixture callback\n%%EOF\n")
+				content  = waybillpdf.Fixture(0)
 				receiver = &callbackWaybills{}
 				form     = waybillCallbackBody(t, content)
 				target   = "/x/l3dp/api/v1/callbacks/sf-waybills"
@@ -158,11 +159,9 @@ func TestWaybillCallbackAcknowledgement(t *testing.T) {
 // TestWaybillCallbackLargeEncodedPDF proves a valid bounded PDF survives worst-case form expansion beyond the host's usual 8MiB form budget.
 func TestWaybillCallbackLargeEncodedPDF(t *testing.T) {
 	var (
-		content  = bytes.Repeat([]byte{0xff}, 3*1024*1024)
+		content  = waybillpdf.Fixture(3 * 1024 * 1024)
 		receiver = &callbackWaybills{}
 	)
-	copy(content, "%PDF-1.7\n")
-	copy(content[len(content)-5:], "%%EOF")
 	body := waybillCallbackBody(t, content).Encode()
 	if len(body) <= 8*1024*1024 || len(body) > integration.MaxWaybillCallbackBytes {
 		t.Fatalf("fixture does not exercise the independent form budget: bytes=%d", len(body))
