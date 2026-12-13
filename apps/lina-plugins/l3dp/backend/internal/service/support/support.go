@@ -59,7 +59,7 @@ type Service interface {
 	Review(ctx context.Context, orderID int64, input ReviewInput) (int64, error)
 	// Reviews returns a bounded platform review page with optional customer, order and visibility filters.
 	Reviews(ctx context.Context, query ReviewQuery) (Page[Review], error)
-	// Moderate changes only reply or visibility after platform authorization, never score/content/customer ownership.
+	// Moderate changes only reply or visibility after platform authorization and rejects stale list tokens.
 	Moderate(ctx context.Context, id int64, input ModerateInput) error
 }
 
@@ -181,12 +181,14 @@ type ReviewQuery struct {
 
 // ModerateInput deliberately excludes customer-authored fields.
 type ModerateInput struct {
+	EditToken  string      `json:"editToken" v:"required|length:64,64" dc:"评价列表读取的编辑令牌，提交时原样传回，版本冲突后须核对最新评价" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
 	Visibility *Visibility `json:"visibility" dc:"visible展示、hidden隐藏，省略不变" eg:"visible"`
 	Reply      *string     `json:"reply" dc:"平台回复，最多2000字符；空字符串清空回复，省略不变" eg:"感谢您的反馈"`
 }
 
 // Review is the bounded platform projection preserving the original author and content.
 type Review struct {
+	EditToken  string     `json:"editToken" dc:"当前评价的编辑令牌，回复或隐藏时原样传回" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
 	ID         int64      `json:"id" dc:"评价主键" eg:"1"`
 	OrderID    int64      `json:"orderId" dc:"已完成订单主键" eg:"1"`
 	OrderNo    string     `json:"orderNo" dc:"已完成订单业务单号，供展示与核对" eg:"O20261130001"`

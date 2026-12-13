@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"lina-core/pkg/bizerr"
+	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -77,8 +78,18 @@ type orderPricingSnapshot struct {
 	TotalAmountFen         int64 `json:"totalAmountFen"`
 }
 
-// Quote permits at most100 selected lines, validates all ownership in SQL and retains caller order in its response.
+// Quote keeps live material switching free of storage I/O.
 func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput, expedited bool) (Quotation, error) {
+	return s.quote(ctx, inputs, expedited, false)
+}
+
+// QuoteForOrder checks availability only on new orders. Original-key retries resolve before this call.
+func (s *serviceImpl) QuoteForOrder(ctx context.Context, inputs []QuoteItemInput, expedited bool) (Quotation, error) {
+	return s.quote(ctx, inputs, expedited, true)
+}
+
+// quote permits at most 100 lines, checks ownership in SQL and retains caller order.
+func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, expedited, checkout bool) (Quotation, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
 		return Quotation{}, err
@@ -153,7 +164,38 @@ func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput, expedi
 	if err != nil {
 		return Quotation{}, err
 	}
-	return applyFees(out, fees, expedited)
+	result, err := applyFees(out, fees, expedited)
+	if err != nil || !checkout {
+		return result, err
+	}
+	if err = s.checkOrderSources(ctx, modelRows); err != nil {
+		return Quotation{}, err
+	}
+	return result, nil
+}
+
+// checkOrderSources takes a single bounded metadata snapshot for the already deduplicated owned models.
+func (s *serviceImpl) checkOrderSources(ctx context.Context, models []*entity.Model) error {
+	paths := make([]string, 0, len(models))
+	for _, m := range models {
+		paths = append(paths, m.ArchiveStoragePath)
+	}
+	info, err := s.storage.BatchStat(ctx, storagecap.BatchStatInput{Paths: paths})
+	if err != nil || info == nil {
+		return domain.Unavailable(err)
+	}
+	sizes := make(map[string]int64, len(info.Objects))
+	for _, obj := range info.Objects {
+		if obj != nil {
+			sizes[obj.Path] = obj.Size
+		}
+	}
+	for _, m := range models {
+		if sizes[m.ArchiveStoragePath] != m.SizeBytes {
+			return bizerr.NewCode(domain.CodeModelSourceMissing)
+		}
+	}
+	return nil
 }
 
 // applyFees adds per-piece charges to each unit price while keeping freight and expedited order charges outside commission goods.

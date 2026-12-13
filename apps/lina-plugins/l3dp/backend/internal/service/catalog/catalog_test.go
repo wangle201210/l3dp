@@ -141,6 +141,11 @@ func TestCatalogLifecycle(t *testing.T) {
 			if err != nil || bound.ShopID != s1 || bound.ShopID == s2 {
 				t.Fatalf("rebind: %+v %v", bound, err)
 			}
+			for _, own := range []string{"410001", " 0410001 "} {
+				if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: own, Status: string(domain.Active)}); !bizerr.Is(err, codeShopSelfGrant) {
+					t.Fatalf("operator could lock themselves out with %q: %v", own, err)
+				}
+			}
 			if err = svc.SetMember(ctx, s1, MemberInput{HostUserID: "410002", Status: string(domain.Active)}); err != nil {
 				t.Fatal(err)
 			}

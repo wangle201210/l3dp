@@ -155,6 +155,7 @@ func TestSFDispatchGuard(t *testing.T) {
 						requireCode(t, err, domain.CodeConflict)
 					}
 					requireCode(t, first.Cancel(f.ctx, row.Id), domain.CodeUnavailable)
+					assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: row.Id, SourceEventKey: "cancel_requested"}), 1)
 					if remote.creates != 0 {
 						t.Fatal("a second shipment was dispatched while cancellation was still uncertain")
 					}

@@ -33,7 +33,7 @@ func (p *feePolicy) GetPublic(context.Context) (pricing.Policy, error) { return 
 func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		policy := &feePolicy{policy: pricing.Policy{Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
-		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: 1024}, policy, modeling.Config{})
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
 		requireNoError(t, err)
@@ -191,7 +191,7 @@ func TestQuoteMaximumPersistedWeight(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		materials, err := catalog.New(f.actor, struct{ usercap.Service }{}, quotaReadFiles{})
 		requireNoError(t, err)
-		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: 1024}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
 		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
 		requireNoError(t, err)
@@ -252,7 +252,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		requireNoError(t, err)
 		_, err = dao.Material.Ctx(f.ctx).Where(do.Material{Id: f.materials[1]}).Data(do.Material{Name: "Resin", ProcessCode: "SLA", DensityGCm3: "2", PricePerGramFen: "2000"}).Update()
 		requireNoError(t, err)
-		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: modeling.MaxUploadBytes}, policy, modeling.Config{})
 		requireNoError(t, err)
 		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
 		requireNoError(t, err)

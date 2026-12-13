@@ -11,27 +11,25 @@ export class L3dpReviewsPage {
   async goto() {
     await new L3dpNavigationPage(this.page).goto("reviews");
   }
-  async filterOrder(orderId: number) {
-    await this.panel
-      .getByLabel("订单编号", { exact: true })
-      .fill(String(orderId));
+  async filterOrder(orderNo: string) {
+    await this.panel.getByLabel("订单号", { exact: true }).fill(orderNo);
     await this.panel
       .getByRole("button", { name: /搜\s*索/, exact: true })
       .click();
     await waitForTableReady(this.page);
   }
-  async moderate(id: number, reply: string) {
+  async moderate(id: number, reply?: string) {
     await this.panel.getByTestId(`l3dp-review-edit-${id}`).click();
     const dialog = this.page.getByRole("dialog", {
       name: "处理订单评价",
       exact: true,
     });
     await waitForDialogReady(dialog);
-    await dialog.getByLabel("平台回复").fill(reply);
+    if (reply !== undefined) await dialog.getByLabel("平台回复").fill(reply);
     await dialog.getByLabel("展示状态").press("ArrowDown");
     await this.page
       .locator(".ant-select-dropdown:visible .ant-select-item-option")
-      .filter({ hasText: "隐藏" })
+      .filter({ hasText: reply === undefined ? "可见" : "隐藏" })
       .click();
     await dialog.getByRole("button", { name: /确\s*认/, exact: true }).click();
     await expect(dialog).toBeHidden();

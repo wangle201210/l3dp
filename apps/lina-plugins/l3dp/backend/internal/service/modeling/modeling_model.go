@@ -80,6 +80,13 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 		return Model{}, domain.Database(err)
 	}
 	if existing != nil {
+		// A deduplicated row can outlive the object. Avoid downloading a healthy
+		// archive on each upload. Format corrections verify the content below.
+		if existing.ParseStatus != string(domain.Failed) || existing.Extension == extension {
+			if err = s.restoreArchive(ctx, existing, data, digest); err != nil {
+				return Model{}, err
+			}
+		}
 		return s.recoverFailedRegistration(ctx, existing, fileID, filename, extension, data, digest)
 	}
 	archivePath := fmt.Sprintf("models/%d/%s/source.%s", cid, hash, extension)
@@ -98,6 +105,25 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 	}
 	// A competing first upload may already have failed under a different extension.
 	return s.recoverFailedRegistration(ctx, existing, fileID, filename, extension, data, digest)
+}
+
+// restoreArchive repairs missing bytes only after matching the owner's archived digest.
+// A replay keeps the model identity, parse budget and any ordered specifications intact.
+func (s *serviceImpl) restoreArchive(ctx context.Context, row *entity.Model, data []byte, digest [sha256.Size]byte) error {
+	if row.ArchiveStoragePath == "" || row.SizeBytes != int64(len(data)) {
+		return domain.Conflict()
+	}
+	info, err := s.storage.Stat(ctx, storagecap.StatInput{Path: row.ArchiveStoragePath})
+	if err != nil || info == nil {
+		return domain.Unavailable(err)
+	}
+	if !info.Found {
+		return s.ensureModelArchive(ctx, row.ArchiveStoragePath, data, digest)
+	}
+	if info.Object == nil || info.Object.Size != row.SizeBytes {
+		return domain.Conflict()
+	}
+	return nil
 }
 
 // ensureModelArchive preserves one immutable source object and verifies reentrant writes by content.

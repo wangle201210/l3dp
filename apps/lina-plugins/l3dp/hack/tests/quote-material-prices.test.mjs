@@ -98,13 +98,41 @@ function quotation(items) {
   };
 }
 
-function fixture(respond, reactive = false) {
+// Reload the real H5 session module against a per-test tab store to cover navigation and hard refresh.
+function login(tab = new Map(), accountId = 17, customerId = 9) {
+  const client = compile(
+    readFileSync(
+      new URL("../../frontend/client/client.ts", import.meta.url),
+      "utf8",
+    ),
+    { vue: requireClient("vue") },
+    {
+      location: { href: "https://client.example/x/l3dp/h5" },
+      navigator: { userAgent: "H5" },
+      URL,
+      localStorage: {
+        getItem: () =>
+          JSON.stringify({ accessToken: "access", refreshToken: "refresh" }),
+      },
+      sessionStorage: {
+        getItem: (key) => tab.get(key) || null,
+        setItem: (key, value) => tab.set(key, value),
+        removeItem: (key) => tab.delete(key),
+      },
+    },
+  );
+  client.account.profile = { id: accountId };
+  client.account.registration = { customerId, registeredAt: 1 };
+  return client;
+}
+function fixture(respond, reactive = false, client = login()) {
   const calls = [],
     timers = new Map(),
     watches = [],
     unmounted = [],
     deactivated = [];
-  let timerID = 0;
+  let timerID = 0,
+    mount;
   const raw = readFileSync(
     new URL("../../frontend/client/views/Quote.vue", import.meta.url),
     "utf8",
@@ -146,6 +174,7 @@ function fixture(respond, reactive = false) {
     "loading",
     "submitting",
     "uncertain",
+    "restoredSubmission",
     "addressId",
     "addressOpen",
     "remark",
@@ -166,7 +195,9 @@ function fixture(respond, reactive = false) {
         reactive: (value) => value,
         watch: (source, cb) => watches.push({ source, cb }),
         ...(reactive ? requireClient("vue") : {}),
-        onMounted() {},
+        onMounted(cb) {
+          mount = cb;
+        },
         onUnmounted: (cb) => unmounted.push(cb),
         onDeactivated: (cb) => deactivated.push(cb),
       },
@@ -174,8 +205,7 @@ function fixture(respond, reactive = false) {
       "../../shared/shipping-address": shipping,
       "ant-design-vue": { message: { success() {}, error() {}, warning() {} } },
       "../client": {
-        ShopBindingError: class extends Error {},
-        account: { revision: 1 },
+        ...client,
         key: () => "checkout-key",
         label: (_type, code) => code,
         money: (fen) => `¥${(fen / 100).toFixed(2)}`,
@@ -226,6 +256,7 @@ function fixture(respond, reactive = false) {
     timers,
     watches,
     unmounted,
+    mount,
     deactivated,
     setup() {
       result.loading.value = false;
@@ -792,8 +823,173 @@ test("stale recipients are blocked before checkout and equal-price conflicts per
   await f.place();
   assert.match(f.error.value, /打印规格已变化/);
   assert.equal(f.uncertain.value, false);
-  f.backToStep(1);
   assert.equal(f.step.value, 1);
+  assert.equal(f.quotation.value, null);
+  await f.place();
+  assert.equal(
+    f.calls.filter((call) => call.url === "customer/orders").length,
+    1,
+  );
+});
+
+test("missing originals return the customer to upload without freezing an unplaced order", async () => {
+  const f = fixture(async (call) => {
+    if (call.url === "customer/addresses") return { items: [recipient] };
+    if (call.url === "customer/orders")
+      throw Object.assign(new Error("missing archive"), {
+        status: 409,
+        errorCode: "L3DP_MODEL_SOURCE_MISSING",
+      });
+    return quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+    );
+  });
+  f.setup();
+  await f.next();
+  await f.place();
+  assert.equal(f.step.value, 0);
+  assert.equal(f.uncertain.value, false);
+  assert.equal(f.quotation.value, null);
+  assert.equal(
+    f.calls.filter((call) => call.url === "customer/orders").length,
+    1,
+  );
+});
+
+test("pending checkout survives navigation and same-tab reload only for the original login and customer", async () => {
+  const tab = new Map();
+  const client = login(tab);
+  const waiting = deferred();
+  const f = fixture(
+    async (call) => {
+      if (call.url === "customer/addresses")
+        return { items: [{ ...recipient, id: 8 }] };
+      if (call.url === "customer/orders") return waiting.promise;
+      return quotation(
+        call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+      );
+    },
+    true,
+    client,
+  );
+  f.setup();
+  f.remark.value = "保留包装备注";
+  await f.next();
+  const pending = f.place();
+  const body = f.calls.at(-1).body;
+  f.unmounted.forEach((cb) => cb());
+  const reopened = fixture(
+    async () => {
+      throw new Error("outage");
+    },
+    true,
+    client,
+  );
+  await reopened.mount();
+  assert.equal(reopened.calls.length, 0);
+  assert.equal(reopened.uncertain.value, true);
+  assert.equal(reopened.checkoutKey.value, body.idempotencyKey);
+  waiting.resolve({});
+  await pending;
+  await reopened.place();
+  assert.equal(reopened.calls[0].body, body);
+  assert.equal(reopened.uncertain.value, true);
+  assert.equal(login(tab, 18).resumeCheckout(), null);
+  assert.equal(login(tab, 17, 10).resumeCheckout(), null);
+  assert.doesNotMatch(
+    [...tab.values()].join(""),
+    /13800000000|科技路|accessToken|refreshToken/,
+  );
+  const refreshed = fixture(async () => ({ id: 391 }), true, login(tab));
+  await refreshed.mount();
+  await refreshed.place();
+  assert.equal(JSON.stringify(refreshed.calls[0].body), JSON.stringify(body));
+  assert.equal(login(tab).resumeCheckout(), null);
+  client.rememberCheckout(body);
+  client.saveSession(null);
+  assert.equal(login(tab).resumeCheckout(), null);
+});
+
+test("session storage failure retains the in-memory retry until a new login", () => {
+  const tab = new Map();
+  tab.set = () => {
+    throw new Error("quota");
+  };
+  const client = login(tab);
+  const body = { idempotencyKey: "order1", items: [{}] };
+  client.rememberCheckout(body);
+  assert.equal(client.resumeCheckout(), body);
+  client.saveSession({ accessToken: "new", refreshToken: "new" });
+  client.account.profile = { id: 17 };
+  client.account.registration = { customerId: 9, registeredAt: 1 };
+  assert.equal(client.resumeCheckout(), null);
+});
+
+test("a confirmed conflict after reload releases only the rejected request and reloads the catalog", async () => {
+  const client = login();
+  client.rememberCheckout({ idempotencyKey: "original", items: [{}] });
+  const f = fixture(
+    async (call) => {
+      if (call.url === "customer/orders")
+        throw Object.assign(new Error("changed"), {
+          status: 200,
+          errorCode: "L3DP_CONFLICT",
+        });
+      if (call.url === "pricing") return { version: 3, postProcesses: [] };
+      if (call.url.startsWith("materials?"))
+        return { items: [{ id: 101, name: "材料" }], total: 1 };
+      return { items: [{ id: 7, status: "ready" }], total: 1 };
+    },
+    true,
+    client,
+  );
+  await f.mount();
+  await f.place();
+  assert.equal(f.calls[0].body.idempotencyKey, "original");
+  assert.equal(f.uncertain.value, false);
+  assert.equal(client.resumeCheckout(), null);
+  assert.equal(f.restoredSubmission.value, null);
+  assert.equal(f.quotation.value, null);
+  assert.equal(f.policy.value.version, 3);
+  assert.equal(f.selections[7][0].materialId, 101);
+  assert.match(f.error.value, /报价或打印规格已变化/);
+});
+
+test("a model added after paging restores its missing material label from the priced line", async () => {
+  const f = fixture(async (call) => {
+    if (call.url.startsWith("materials?"))
+      return {
+        items: [{ id: 101, name: "后续材料", version: 1, processCode: "sla" }],
+        total: 101,
+      };
+    return quotation(
+      call.inputs.map((i) => ({
+        ...row(i.modelId, i.materialId, i.quantity, 100),
+        materialSnapshot: {
+          version: 1,
+          name: "首选材料",
+          color: "白",
+          processCode: "fdm",
+        },
+      })),
+    );
+  }, true);
+  f.setup();
+  f.selected.value = [1];
+  f.selections[1][0].materialId = 12;
+  f.selections[2][0].materialId = 11;
+  await f.loadMaterialPage(2);
+  assert.equal(f.knownMaterials.value.has(11), false);
+  f.backToStep(0);
+  f.selected.value = [1, 2];
+  await f.next();
+  await f.debounce();
+  assert.equal(f.materialSummary.value.get(11).name, "首选材料");
+  assert.equal(f.materialSummary.value.get(11).amountFen, 100);
+  assert.equal(
+    f.materialOptions(2, f.selections[2][0])[0].options[0].material,
+    "首选材料 白",
+  );
 });
 
 test("a failed post-commit read or incomplete order response preserves the original submission", async () => {

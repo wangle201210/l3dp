@@ -1,4 +1,4 @@
-// This file performs nine fixed-size database reads; no query count grows with days, orders or process groups.
+// This file performs eight fixed-size database reads; no query count grows with days, orders or process groups.
 
 package insight
 
@@ -218,9 +218,19 @@ func (s *serviceImpl) processes(ctx context.Context, shop int64, start, end time
 		ProcessCode string
 		ItemCount   string
 		Quantity    string
+		AllItems    string
 	}
-	if err := base.Clone().Fields("i.process_code", "COUNT(*) AS item_count", "COALESCE(SUM(i.quantity),0) AS quantity").Group("i.process_code").OrderDesc("item_count").OrderAsc("i.process_code").Limit(20).Scan(&rows); err != nil {
+	// Count all groups before LIMIT in the same snapshot, including during a concurrent refund.
+	if err := base.Fields("i.process_code", "COUNT(*) AS item_count", "COALESCE(SUM(i.quantity),0) AS quantity", "SUM(COUNT(*)) OVER () AS all_items").
+		Group("i.process_code").OrderDesc("item_count").OrderAsc("i.process_code").Limit(20).Scan(&rows); err != nil {
 		return domain.Database(err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	total, err := strconv.ParseInt(rows[0].AllItems, 10, 64)
+	if err != nil {
+		return domain.Invalid()
 	}
 	var used int64
 	for _, row := range rows {
@@ -238,10 +248,6 @@ func (s *serviceImpl) processes(ctx context.Context, shop int64, start, end time
 		}
 		out.Processes = append(out.Processes, ProcessShare{Code: row.ProcessCode, ItemCount: count, Quantity: quantity})
 	}
-	total, err := base.Clone().Count()
-	if err != nil {
-		return domain.Database(err)
-	}
-	out.OtherProcessItems = int64(total) - used
+	out.OtherProcessItems = total - used
 	return nil
 }

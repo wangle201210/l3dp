@@ -11,10 +11,16 @@ const printingErrors = {
       not: { found: "打印业务记录不存在或无权访问" },
       conflict: "记录已更新或当前状态不允许此操作，请刷新后重试",
       database: "数据操作未完成，请稍后重试",
-      shop: { active: { members: "请先停用该商户的全部成员，再删除商户" } },
+      shop: {
+        active: { members: "请先停用该商户的全部成员，再删除商户" },
+        self: { grant: "不能将当前管理员账号关联为商户，请选择独立的商户账号" },
+      },
       unavailable: "服务未配置或暂时不可用，请联系平台",
       registration: { required: "请先确认开通打印服务" },
-      model: { too: { small: "模型重量低于计价精度，请检查文件单位及尺寸" } },
+      model: {
+        too: { small: "模型重量低于计价精度，请检查文件单位及尺寸" },
+        source: { missing: "模型原件不可用，请联系客户重新上传或检查存储" },
+      },
       preview: {
         too: { large: previewTooLargeMessage },
         busy: "模型预览正在准备中，请稍后重试。",

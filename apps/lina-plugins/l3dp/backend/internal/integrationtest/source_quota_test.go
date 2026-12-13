@@ -4,6 +4,7 @@
 package integrationtest
 
 import (
+	"context"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
 	"strconv"
 	"strings"
@@ -19,14 +20,25 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/ordering"
 )
 
-// quotaReadFiles and quotaReadStorage satisfy explicit construction; quotation must use persisted snapshots without any owner I/O.
+// Quotation uses only persisted metrics. New orders may check metadata but never download sources.
 type quotaReadFiles struct{ filecap.Service }
-type quotaReadStorage struct{ storagecap.Service }
+type quotaReadStorage struct {
+	storagecap.Service
+	size int64
+}
+
+func (s quotaReadStorage) BatchStat(_ context.Context, in storagecap.BatchStatInput) (*storagecap.BatchStatOutput, error) {
+	out := &storagecap.BatchStatOutput{}
+	for _, path := range in.Paths {
+		out.Objects = append(out.Objects, &storagecap.Object{Path: path, Size: s.size})
+	}
+	return out, nil
+}
 
 // TestOrderDistinctSourceQuota proves one-byte-over rejection, exact-boundary placement, print-quantity independence and ownership.
 func TestOrderDistinctSourceQuota(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
+		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: modeling.MaxUploadBytes}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
 		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
 		requireNoError(t, err)
@@ -69,8 +81,20 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		quote, err := models.Quote(f.ctx, selections, false)
 		requireNoError(t, err)
 		input.QuoteDigest = quote.QuoteDigest
+		missing, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
+		requireNoError(t, err)
+		blocked, err := ordering.New(f.actor, missing, orderactivity.New(), f.payments)
+		requireNoError(t, err)
+		_, err = blocked.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeModelSourceMissing)
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 0)
 		exact, err := orders.Place(f.ctx, input)
 		requireNoError(t, err)
+		replay, err := blocked.Place(f.ctx, input)
+		requireNoError(t, err)
+		if replay.ID != exact.ID {
+			t.Fatal("archive check changed an existing order")
+		}
 		if exact.Status != string(domain.PendingPayment) || exact.TotalAmountFen != 5000 {
 			t.Fatalf("five 100 MiB sources did not place exactly at 500 MiB: %+v", exact)
 		}

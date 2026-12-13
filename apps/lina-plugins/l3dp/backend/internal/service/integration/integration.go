@@ -105,6 +105,7 @@ type Service interface {
 	CreateShipment(context.Context, ShipmentRequest) (ShipmentResult, error)
 	// QueryShipment queries the merchant order result and actual routing by the same stable merchant number.
 	// A route error may accompany a verified order and mother waybill. Preserve that identity only, and stop dispatch or cancellation.
+	// A CancellationCheck hint accompanying an order-query error permits checking an authorized cancellation by original number only.
 	QueryShipment(context.Context, string) (ShipmentResult, error)
 	// CancelShipment requests official cancellation and returns success only after provider acceptance.
 	CancelShipment(context.Context, string) (ShipmentResult, error)

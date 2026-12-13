@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -126,6 +127,15 @@ func (s *serviceImpl) SetMember(ctx context.Context, id int64, in MemberInput) e
 	}
 	revoke := in.Status == string(domain.Disabled)
 	if !revoke {
+		// The host accepts padded numeric IDs, but the membership key is its canonical string.
+		id, parseErr := strconv.Atoi(strings.TrimSpace(in.HostUserID))
+		if parseErr != nil || id <= 0 {
+			return domain.Invalid()
+		}
+		in.HostUserID = strconv.Itoa(id)
+		if in.HostUserID == u {
+			return bizerr.NewCode(codeShopSelfGrant)
+		}
 		if err = s.users.EnsureVisible(ctx, []usercap.UserID{usercap.UserID(in.HostUserID)}); err != nil {
 			return err
 		}

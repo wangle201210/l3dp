@@ -28,6 +28,7 @@ export interface ServiceMessage {
   createdAt: number;
 }
 export interface Review {
+  editToken: string;
   id: number;
   orderId: number;
   orderNo: string;
@@ -98,5 +99,5 @@ export const listReviews = (params: {
   );
 export const updateReview = (
   id: number,
-  data: { reply?: string; visibility?: string },
+  data: { editToken: string; reply?: string; visibility?: string },
 ) => requestClient.put(printingApi(`platform/reviews/${id}`), data);

@@ -111,13 +111,17 @@ func TestSanrunPreflightRejectsWithoutReservation(t *testing.T) {
 		requireNoError(t, err)
 		existing, err := f.payments.Create(f.ctx, live.ID, input)
 		requireNoError(t, err)
-		for _, scenario := range []string{"credentials", "callback", "return", "token"} {
-			c := integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture", AppSecret: "fixture", AppID: "app", MerchantNo: "shop", SignSecret: "key", PaymentNotifyURL: server.URL}
+		for _, scenario := range []string{"credentials", "callback", "refund-missing", "refund-insecure", "return", "token"} {
+			c := integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture", AppSecret: "fixture", AppID: "app", MerchantNo: "shop", SignSecret: "key", PaymentNotifyURL: server.URL, RefundNotifyURL: server.URL}
 			switch scenario {
 			case "credentials":
 				c.AppKey = "   "
 			case "callback":
 				c.PaymentNotifyURL = ""
+			case "refund-missing":
+				c.RefundNotifyURL = ""
+			case "refund-insecure":
+				c.RefundNotifyURL = "http://invalid.example/refund"
 			case "return":
 				c.ReturnURL = "http://invalid.example"
 			}
@@ -186,7 +190,7 @@ func TestSanrunPreflightSurvivesCacheOutage(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		cache := &singleReadTokenCache{}
-		cfg := integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture", AppSecret: "fixture", AppID: "app", MerchantNo: "shop", SignSecret: "key", PaymentNotifyURL: server.URL}
+		cfg := integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture", AppSecret: "fixture", AppID: "app", MerchantNo: "shop", SignSecret: "key", PaymentNotifyURL: server.URL, RefundNotifyURL: server.URL}
 		remote, err := integration.New(integration.Config{Sanrun: cfg}, server.Client(), cache, gatewayTokenLock{})
 		requireNoError(t, err)
 		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})

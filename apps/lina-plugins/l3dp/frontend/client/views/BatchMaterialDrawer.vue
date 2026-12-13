@@ -14,7 +14,7 @@ import {
   Typography,
 } from "ant-design-vue";
 import { SearchOutlined } from "@ant-design/icons-vue";
-import type { Material, Model } from "../types";
+import type { Material, MaterialLabel, Model } from "../types";
 import {
   planMaterialBatch,
   type MaterialBatch,
@@ -24,7 +24,7 @@ import {
 const props = defineProps<{
   models: Model[];
   materials: Material[];
-  knownMaterials: Map<number, Material>;
+  knownMaterials: Map<number, MaterialLabel>;
   page: number;
   total: number;
   loading: boolean;
@@ -44,7 +44,9 @@ const allIds = computed(() => props.models.map((model) => model.id));
 const checked = ref([...allIds.value]);
 const search = ref("");
 const options = computed(() => {
-  const visible = new Map(props.materials.map((item) => [item.id, item]));
+  const visible = new Map<number, MaterialLabel>(
+    props.materials.map((item) => [item.id, item]),
+  );
   for (const id of selectedMaterials.value) {
     const selected = props.knownMaterials.get(id);
     if (selected) visible.set(id, selected);

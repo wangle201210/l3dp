@@ -182,6 +182,13 @@ func (s *testStorage) Put(_ context.Context, in storagecap.PutInput) (*storageca
 	s.puts++
 	return &storagecap.PutOutput{}, nil
 }
+func (s *testStorage) Stat(_ context.Context, in storagecap.StatInput) (*storagecap.StatOutput, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, found := s.data[in.Path]
+	return &storagecap.StatOutput{Found: found, Object: &storagecap.Object{Path: in.Path, Size: int64(len(b))}}, nil
+}
+
 func (s *testStorage) Get(_ context.Context, in storagecap.GetInput) (*storagecap.GetOutput, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

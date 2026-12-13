@@ -75,6 +75,84 @@ func sfPendingShipmentOrder(t *testing.T, f *transactionFixture, key string) ord
 	return f.order(t, o.ID)
 }
 
+// TestSFCancellationRecovery verifies that an ambiguous search only permits checking the original cancellation.
+func TestSFCancellationRecovery(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		row := makeUndispatchedShipment(t, f, domain.Unknown)
+		isolateRecoveryQueues(t, f, row.OrderId, row.Id)
+		tracking := "SF-" + row.RequestNo
+		requireNoError(t, f.logistics.Apply(f.ctx, integration.ShipmentResult{Number: row.RequestNo, State: string(domain.Ordered), TrackingNo: tracking}))
+		var cancellations atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in sfLifecycleRequest
+			if err := json.Unmarshal([]byte(r.FormValue("msgData")), &in); err != nil || in.Number != row.RequestNo {
+				t.Error("wrong original number", err)
+				return
+			}
+			var business any
+			switch r.FormValue("serviceCode") {
+			case "EXP_RECE_SEARCH_ORDER_RESP":
+				business = map[string]any{"success": false, "errorCode": 8037, "msgData": nil}
+			case "EXP_RECE_UPDATE_ORDER":
+				if in.Action != 2 {
+					t.Error("not a cancellation")
+				}
+				switch cancellations.Add(1) {
+				case 1:
+					w.WriteHeader(http.StatusGatewayTimeout)
+					return
+				case 2:
+					business = map[string]any{"orderId": "wrong", "resStatus": 2}
+				case 3:
+					business = map[string]any{"orderId": in.Number, "errorCode": 8037, "resStatus": 2}
+				default:
+					business = map[string]any{"orderId": in.Number, "resStatus": 2}
+				}
+			default:
+				t.Error("unexpected SF operation")
+				return
+			}
+			if err := json.NewEncoder(w).Encode(map[string]any{"apiResultCode": "A1000", "apiResultData": business}); err != nil {
+				t.Error(err)
+			}
+		}))
+		defer server.Close()
+		remote, err := integration.New(integration.Config{SF: integration.SFConfig{BaseURL: server.URL, PartnerID: "test", Checkword: "test"}}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
+		requireNoError(t, err)
+		svc, err := logistics.New(f.actor, f.orders, remote)
+		requireNoError(t, err)
+		expire := func() {
+			past := time.Now().UTC().Add(-2 * time.Minute)
+			_, err := dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id}).Data(do.Shipment{LastAttemptAt: &past, NextActionAt: &past}).Update()
+			requireNoError(t, err)
+		}
+		_, err = svc.Retry(f.ctx, row.Id)
+		requireCode(t, err, domain.CodeUnavailable)
+		if cancellations.Load() != 0 {
+			t.Fatal("unrequested cancellation")
+		}
+		requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeUnavailable)
+		requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeConflict)
+		assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: row.Id, SourceEventKey: "cancel_requested"}), 1)
+		restarted, err := logistics.New(f.actor, f.orders, remote)
+		requireNoError(t, err)
+		for range 2 {
+			expire()
+			if _, err = restarted.Retry(f.ctx, row.Id); err == nil {
+				t.Fatal("invalid cancellation receipt accepted")
+			}
+			assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Ordered, TrackingNo: tracking}), 1)
+		}
+		expire()
+		requireNoError(t, restarted.ProcessPending(f.ctx, 1))
+		requireNoError(t, restarted.Cancel(f.ctx, row.Id))
+		assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Cancelled, TrackingNo: tracking}), 1)
+		if cancellations.Load() != 4 || f.order(t, row.OrderId).Status != string(domain.PendingShipment) {
+			t.Fatal("unexpected carrier attempts or commercial progress")
+		}
+	})
+}
+
 // TestSFUnserviceable checks explicit refusals through the real SF client, scheduler and manual entry points.
 func TestSFUnserviceable(t *testing.T) {
 	for _, scenario := range []string{"create", "scheduler", "cancel", "existing-waybill", "returned-waybill", "child-only", "wrong-order"} {

@@ -147,6 +147,8 @@ type Service interface {
 	ProcessPending(ctx context.Context, limit int) error
 	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
 	Quote(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)
+	// QuoteForOrder additionally checks the distinct private sources once before a new commercial order.
+	QuoteForOrder(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)
 }
 
 // serviceImpl shares host capabilities and owns only bounded local execution budgets; durable work remains in the model table.

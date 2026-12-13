@@ -157,6 +157,64 @@ test.describe("TC-16 H5文字客服对话自动更新", () => {
     }
   });
 
+  test("TC-16h: 提交旧问题后迟到的创建结果保留草稿和当前工单", async ({
+    page,
+  }) => {
+    const fixture = await ClientFixture.create();
+    let release: (() => void) | undefined;
+    try {
+      const actor = await fixture.actor("latecreate");
+      await fixture.register(actor);
+      const ticket = await clientSuccess<{ id: number }>(
+        actor.api.post(clientPath("customer/tickets"), {
+          data: {
+            title: "当前工单",
+            kind: "consultation",
+            content: "处理中的问题",
+            clientMessageKey: `current-${fixture.stamp}`,
+          },
+        }),
+      );
+      const ui = new L3dpConversationPage(page);
+      await ui.goto();
+      await ui.login(actor.username, actor.password);
+      await ui.nav("mine");
+      await ui.nav("support");
+      let submitted = false;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        `**${clientPath("customer/tickets")}`,
+        async (route) => {
+          const response = await route.fetch();
+          submitted = true;
+          await gate;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await ui.item("support-new").click();
+      await ui.item("support-title").fill("第一次提交");
+      await ui.item("support-content").fill("原始问题");
+      await ui.item("support-create").click();
+      await expect.poll(() => submitted).toBe(true);
+      await ui.item("support-content").fill("尚未发送的草稿");
+      await ui.closeModal();
+      await ui.openConversation(ticket.id);
+      release?.();
+      await expect(page.getByText("问题已提交", { exact: true })).toBeVisible();
+      await ui.expectMessage("处理中的问题");
+      await ui.closeModal();
+      await ui.item("support-new").click();
+      await expect(ui.item("support-content")).toHaveValue("尚未发送的草稿");
+      await ui.capture(fixture.image("late-create-draft"));
+    } finally {
+      release?.();
+      await fixture.dispose();
+    }
+  });
+
   test("TC-16g: 关闭旧工单后迟到读取不能覆盖新工单", async ({ page }) => {
     test.setTimeout(90000);
     const fixture = await ClientFixture.create();

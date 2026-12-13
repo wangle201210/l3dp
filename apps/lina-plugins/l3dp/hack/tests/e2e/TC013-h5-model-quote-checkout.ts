@@ -189,6 +189,24 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await ui.bounds();
       await ui.capture(fixture.image("quote-server-fees"));
       const orderEndpoint = "**/x/l3dp/api/v1/customer/orders";
+      // An explicit rejection must discard the old confirmation before a second submission.
+      await page.route(
+        orderEndpoint,
+        (route) =>
+          route.fulfill({
+            json: { code: 51, errorCode: "L3DP_CONFLICT", data: null },
+          }),
+        { times: 1 },
+      );
+      await ui.checkout(address.id);
+      await expect(ui.item("quote-step")).toContainText("2");
+      await expect(ui.item("quote-total")).toHaveCount(0);
+      await expect(ui.item("order-submit")).toHaveCount(0);
+      await expect(ui.item("checkout-error")).toContainText(
+        "报价或打印规格已变化",
+      );
+      await ui.next();
+      await expect(ui.item("quote-step")).toContainText("3");
       const submittedBodies: unknown[] = [];
       let firstRealOrderId = 0;
       await page.route(orderEndpoint, async (route) => {
@@ -287,6 +305,14 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(
         ui.item("address-select").locator('input[type="radio"]').first(),
       ).toBeDisabled();
+      await ui.nav("orders");
+      await ui.nav("quote");
+      await expect(ui.item("order-submit")).toHaveText(/按原提交重试/);
+      await page.reload();
+      await expect(ui.item("order-submit")).toHaveText(/按原提交重试/);
+      await expect(ui.item("quote-next")).toHaveCount(0);
+      expect(submittedBodies).toHaveLength(2);
+      await ui.capture(fixture.image("checkout-retry-after-navigation"));
       const placed = page.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === clientPath("customer/orders") &&

@@ -271,6 +271,38 @@ func TestSanrunIdempotentPaymentWithoutCredential(t *testing.T) {
 	}
 }
 
+// TestSanrunQueryCredential checks production responses even when the order has no ifCode.
+// A missing refund callback must block creation without preventing existing order lookups.
+func TestSanrunQueryCredential(t *testing.T) {
+	for _, flag := range []string{"true", "invalid", "false", ""} {
+		t.Run("sandbox="+flag, func(t *testing.T) {
+			f := newProviderFixture(t)
+			f.config.Sanrun.RefundNotifyURL = ""
+			client := f.client(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/oauth/token" {
+					writeJSON(t, w, map[string]any{"accessToken": "token", "tokenType": "app", "expiresIn": 3600})
+					return
+				}
+				verifySanrunRequest(t, r)
+				state := "success"
+				if r.Method == http.MethodPost {
+					state = "closed"
+				}
+				writeJSON(t, w, map[string]any{"order": orderWire("PAY0001", state), "credential": map[string]string{"sandbox": flag}})
+			})
+			result, err := client.QueryPayment(t.Context(), "PAY0001")
+			closeErr := client.ClosePayment(t.Context(), "PAY0001")
+			if flag == "true" || flag == "invalid" {
+				if err == nil || closeErr == nil || result.State == "success" {
+					t.Fatal("production accepted a sandbox or invalid credential")
+				}
+			} else if err != nil || closeErr != nil || result.State != "success" || result.Sandbox {
+				t.Fatalf("existing order verification failed: %+v %v %v", result, err, closeErr)
+			}
+		})
+	}
+}
+
 func TestSanrunStatesAndSandboxMode(t *testing.T) {
 	for _, tc := range []struct {
 		remote, want string

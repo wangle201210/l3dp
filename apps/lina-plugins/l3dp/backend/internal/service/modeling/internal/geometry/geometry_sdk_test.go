@@ -5,6 +5,7 @@ package geometry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -80,6 +81,24 @@ func TestNativeDeadlineRejectsLateMeasurements(t *testing.T) {
 	})
 	if out != (Metrics{}) || !IsSourceFailure(err) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expired native result was accepted: %+v %v", out, err)
+	}
+}
+
+// TestCADSetupFailure reproduces calculateCAD's wrapping of errors before and after gmshOpen.
+func TestCADSetupFailure(t *testing.T) {
+	for _, op := range []string{"gmshInitialize", "set terminal", "set CAD Boolean unbinding", "set STEP unit", "gmshOpen", "get CAD solids"} {
+		t.Run(op, func(t *testing.T) {
+			for _, format := range []Format{STP, STEP} {
+				_, err := parseNative(t.Context(), format, nil, Config{}, func([]byte, volume3d.Options) (volume3d.Result, error) {
+					native := fmt.Errorf("%s: %d", op, 1)
+					return volume3d.Result{}, &volume3d.Error{Op: "geometry", Format: volume3d.FormatSTEP, Err: fmt.Errorf("%w: %w", volume3d.ErrInvalidGeometry, native)}
+				})
+				setup := op != "gmshOpen" && op != "get CAD solids"
+				if err == nil || IsRuntimeUnavailable(err) != setup || IsSourceFailure(err) {
+					t.Fatalf("unexpected %s category for %s: %v", format, op, err)
+				}
+			}
+		})
 	}
 }
 

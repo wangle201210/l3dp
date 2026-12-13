@@ -236,6 +236,21 @@ func TestOperatingFacts(t *testing.T) {
 			if _, err := svc.Shop(ctx); err == nil {
 				t.Fatal("operator without mapping accessed arbitrary shop")
 			}
+			// The total counts rows (not pieces) and includes all groups beyond the top twenty.
+			for i := range 21 {
+				process := "PROCESS-" + strconv.Itoa(i)
+				mid, err := dao.Material.Ctx(ctx).Data(do.Material{Code: code + strconv.Itoa(i), Name: process, ProcessCode: process, DensityGCm3: "1", PricePerGramFen: "1"}).InsertAndGetId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := dao.OrderItem.Ctx(ctx).Data(do.OrderItem{OrderId: paidID, ModelId: model, MaterialId: mid, ProcessCode: process, MaterialSnapshot: "{}", PrintSpec: "{}", PricingSnapshot: "{}", Quantity: 2, EstimatedWeightG: "1", UnitAmountFen: 1, GoodsAmountFen: 2}).Insert(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			capped, err := svc.Shop(mine)
+			if err != nil || len(capped.Processes) != 20 || capped.OtherProcessItems != 2 {
+				t.Fatalf("unexpected process breakdown: %+v, %v", capped, err)
+			}
 		})
 		return rollback
 	})

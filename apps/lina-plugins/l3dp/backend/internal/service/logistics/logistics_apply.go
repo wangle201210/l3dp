@@ -148,12 +148,10 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	}
 	if claimCancel {
 		reserveAttempt(&data)
-		if result.State == string(domain.Unknown) {
-			intent := cancellationIntent(row.Id)
-			intent.EventAt = data.LastAttemptAt
-			if _, err := dao.ShipmentEvent.Ctx(ctx).Data(intent).InsertIgnore(); err != nil {
-				return domain.Database(err)
-			}
+		intent := cancellationIntent(row.Id)
+		intent.EventAt = data.LastAttemptAt
+		if _, err := dao.ShipmentEvent.Ctx(ctx).Data(intent).InsertIgnore(); err != nil {
+			return domain.Database(err)
 		}
 	}
 	if _, err = dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(data).Update(); err != nil {

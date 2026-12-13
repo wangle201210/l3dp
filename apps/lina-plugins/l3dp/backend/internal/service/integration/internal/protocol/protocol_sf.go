@@ -36,19 +36,23 @@ type sfErrorCode string
 type sfRouteCode string
 
 const (
-	sfCreate         sfService   = "EXP_RECE_CREATE_ORDER"
-	sfSearch         sfService   = "EXP_RECE_SEARCH_ORDER_RESP"
-	sfRoutes         sfService   = "EXP_RECE_SEARCH_ROUTES"
-	sfCancel         sfService   = "EXP_RECE_UPDATE_ORDER"
-	sfOrderMissing   sfErrorCode = "6150"
-	sfOrderNotPlaced sfErrorCode = "8024"
-	sfRoutePickedUp  sfRouteCode = "50"
-	sfRouteReceived  sfRouteCode = "54"
-	sfRouteDelivered sfRouteCode = "80"
+	sfCreate            sfService   = "EXP_RECE_CREATE_ORDER"
+	sfSearch            sfService   = "EXP_RECE_SEARCH_ORDER_RESP"
+	sfRoutes            sfService   = "EXP_RECE_SEARCH_ROUTES"
+	sfCancel            sfService   = "EXP_RECE_UPDATE_ORDER"
+	sfOrderMissing      sfErrorCode = "6150"
+	sfOrderNotPlaced    sfErrorCode = "8024"
+	sfCancellationCheck sfErrorCode = "8037"
+	sfRoutePickedUp     sfRouteCode = "50"
+	sfRouteReceived     sfRouteCode = "54"
+	sfRouteDelivered    sfRouteCode = "80"
 )
 
 // errSFOrderNotAccepted is internal evidence from the order-query service, never a transport or creation failure.
 var errSFOrderNotAccepted = gerror.New("SF order query confirms that the original order is absent")
+
+// errSFCancellationCheck is not proof of cancellation. Only a matching update response can release a waybill.
+var errSFCancellationCheck = gerror.New("SF requires cancellation verification under the original order number")
 
 // sfOrder is shared by the official create/query/cancel responses; numeric metadata is allowed as number or string.
 type sfOrder struct {
@@ -140,13 +144,17 @@ func sfBusinessData(data json.RawMessage, code sfService) (json.RawMessage, erro
 	if err := json.Unmarshal(data, &business); err != nil {
 		return nil, domain.Unavailable(gerror.New("invalid SF business response"))
 	}
+	errorCode := sfScalar(business.ErrorCode)
 	if business.Success == nil {
-		if code == sfCancel {
+		if code == sfCancel && (errorCode == "" || errorCode == "S0000" || errorCode == "0") {
 			return data, nil
 		}
 		return nil, domain.Unavailable(nil)
 	}
-	errorCode := sfScalar(business.ErrorCode)
+	if code == sfSearch && !*business.Success && sfErrorCode(errorCode) == sfCancellationCheck &&
+		(len(business.Data) == 0 || string(business.Data) == "null") {
+		return nil, domain.Unavailable(errSFCancellationCheck)
+	}
 	// This classification is deliberately query-specific. The same code from create/cancel/route APIs cannot authorize dispatch.
 	if code == sfSearch && !*business.Success && (sfErrorCode(errorCode) == sfOrderMissing || sfErrorCode(errorCode) == sfOrderNotPlaced) {
 		return nil, domain.Unavailable(errSFOrderNotAccepted)
@@ -344,6 +352,9 @@ func (s *Client) QueryShipment(ctx context.Context, number string) (ShipmentResu
 		Language string `json:"language"`
 	}{number, "zh-CN"}
 	data, err := s.sfRequest(ctx, sfSearch, request)
+	if errors.Is(err, errSFCancellationCheck) {
+		return ShipmentResult{Number: number, CancellationCheck: true}, err
+	}
 	if errors.Is(err, errSFOrderNotAccepted) {
 		return ShipmentResult{Number: number, CarrierOrderNo: number, State: string(domain.Failed)}, nil
 	}

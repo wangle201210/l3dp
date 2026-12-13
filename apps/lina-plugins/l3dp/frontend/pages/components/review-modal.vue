@@ -4,13 +4,15 @@ import type { Review } from "../support-client";
 
 import { ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
-import { message, Rate } from "ant-design-vue";
+import { Alert, message, Rate } from "ant-design-vue";
 import { useVbenForm } from "#/adapter/form";
 import { useDictStore } from "#/store/dict";
 import { updateReview } from "../support-client";
 
 const emit = defineEmits<{ reload: [] }>();
 const review = ref<Review | null>(null);
+const conflict = ref(false);
+let generation = 0;
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   commonConfig: { labelWidth: 90, componentProps: { class: "w-full" } },
@@ -33,23 +35,25 @@ const [Form, formApi] = useVbenForm({
 const [Modal, modalApi] = useVbenModal({
   title: "处理订单评价",
   onOpenChange: async (open: boolean) => {
+    const current = ++generation;
+    conflict.value = false;
+    review.value = null;
     if (!open) return;
-    review.value = modalApi.getData<{ review: Review }>()?.review ?? null;
+    const row = modalApi.getData<{ review: Review }>().review;
     await formApi.resetForm();
     const options = await useDictStore().getDictOptionsAsync(
       "l3dp_review_visibility",
     );
+    if (generation !== current) return;
     formApi.updateSchema([
       { fieldName: "visibility", componentProps: { options } },
     ]);
-    if (review.value)
-      await formApi.setValues({
-        visibility: review.value.visibility,
-        reply: review.value.reply,
-      });
+    await formApi.setValues({ visibility: row.visibility, reply: row.reply });
+    if (generation === current) review.value = { ...row };
   },
   onConfirm: async () => {
-    if (!review.value) return;
+    const row = review.value;
+    if (!row || conflict.value) return;
     modalApi.lock(true);
     try {
       const { valid } = await formApi.validate();
@@ -58,10 +62,30 @@ const [Modal, modalApi] = useVbenModal({
         visibility: string;
         reply: string;
       }>();
-      await updateReview(review.value.id, values);
+      if (review.value !== row) return;
+      const reply = values.reply ?? "";
+      if (values.visibility === row.visibility && reply === row.reply) {
+        modalApi.close();
+        return;
+      }
+      await updateReview(row.id, {
+        editToken: row.editToken,
+        ...(values.visibility !== row.visibility
+          ? { visibility: values.visibility }
+          : {}),
+        ...(reply !== row.reply ? { reply } : {}),
+      });
+      if (review.value !== row) return;
       message.success("评价处理已保存");
       emit("reload");
       modalApi.close();
+    } catch (error) {
+      if ((error as { errorCode?: string })?.errorCode !== "L3DP_CONFLICT")
+        throw error;
+      if (review.value === row) {
+        conflict.value = true;
+        emit("reload");
+      }
     } finally {
       modalApi.lock(false);
     }
@@ -94,6 +118,12 @@ const [Modal, modalApi] = useVbenModal({
       </div>
     </section>
     <h3 class="l3dp-dialog-heading mb-4">平台处理</h3>
+    <Alert
+      v-if="conflict"
+      type="warning"
+      show-icon
+      message="评价已由其他人更新，当前草稿已保留。请复制需要的内容后关闭窗口，重新打开并核对最新评价。"
+    />
     <Form />
   </Modal>
 </template>

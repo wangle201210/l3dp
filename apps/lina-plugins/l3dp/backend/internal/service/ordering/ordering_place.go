@@ -76,7 +76,7 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		for _, v := range in.Items {
 			selected = append(selected, modeling.QuoteItemInput{ModelID: v.ModelID, MaterialID: v.MaterialID, Quantity: v.Quantity, PostProcessCodes: v.PostProcessCodes})
 		}
-		quote, err := s.models.Quote(ctx, selected, in.Expedited)
+		quote, err := s.models.QuoteForOrder(ctx, selected, in.Expedited)
 		if err != nil {
 			return err
 		}

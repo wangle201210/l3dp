@@ -229,8 +229,8 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	var log []*entity.OrderEvent
 	timeline := dao.OrderEvent.Ctx(ctx).Fields("event_type,from_status,to_status,actor_type,note,created_at").Where(do.OrderEvent{OrderId: id})
 	if view != Platform {
-		// Hide even the presence of platform-assisted refunds before limiting the timeline.
-		timeline = timeline.Where("event_key NOT LIKE ?", domain.ExternalRefundEventPrefix+"%")
+		// Keep reconciliation and attention events private before selecting the latest public events.
+		timeline = timeline.WhereNotIn("event_type", []domain.EventType{domain.EventRefundAttention, domain.EventRefundReconciled})
 	}
 	if err = timeline.OrderDesc("id").Limit(100).Scan(&log); err != nil {
 		return Detail{}, domain.Database(err)

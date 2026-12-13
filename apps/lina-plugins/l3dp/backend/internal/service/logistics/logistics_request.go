@@ -219,10 +219,14 @@ func loadShipment(ctx context.Context, id int64) (*entity.Shipment, error) {
 }
 
 // queryShipment keeps independent acceptance evidence even if the subsequent route query times out.
-// The error still stops both cancellation and redispatch. No unverified routes enter the order transaction.
+// A query-specific cancellation hint carries no route or acceptance facts.
 func (s *serviceImpl) queryShipment(ctx context.Context, row *entity.Shipment) (integration.ShipmentResult, error) {
 	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
 	if err != nil {
+		if result.CancellationCheck && result.Number == row.RequestNo && row.TrackingNo != "" &&
+			row.Status == string(domain.Ordered) && row.HandedOverAt == nil && row.PickedUpAt == nil && row.DeliveredAt == nil {
+			return integration.ShipmentResult{Number: row.RequestNo, CancellationCheck: true}, err
+		}
 		if row.TrackingNo == "" && result.Number == row.RequestNo && result.State == string(domain.Ordered) && result.TrackingNo != "" {
 			// Use a short write budget even when the route request consumed its deadline.
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -246,10 +250,20 @@ func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment)
 		return Shipment{}, domain.Conflict()
 	}
 	result, err := s.queryShipment(ctx, row)
-	if err != nil {
-		return Shipment{}, err
+	if result.CancellationCheck {
+		// Recovery must never initiate a cancellation the platform did not request.
+		requested, lookupErr := dao.ShipmentEvent.Ctx(ctx).Where(cancellationIntent(row.Id)).Exist()
+		if lookupErr != nil {
+			return Shipment{}, domain.Database(lookupErr)
+		}
+		if !requested {
+			return Shipment{}, err
+		}
+		err = s.verifyCancellation(ctx, row)
+	} else if err == nil {
+		err = applyObserved(ctx, row, result, false)
 	}
-	if err = applyObserved(ctx, row, result, false); err != nil {
+	if err != nil {
 		return Shipment{}, err
 	}
 	// A confirmed absence can also finalize a cancellation. Retry only a committed failure.
@@ -297,6 +311,10 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 		return domain.Conflict()
 	}
 	result, err := s.queryShipment(ctx, row)
+	if result.CancellationCheck {
+		// Explicit platform cancellation also covers bookings made before intent recording.
+		return s.verifyCancellation(ctx, row)
+	}
 	if err != nil {
 		return err
 	}
@@ -330,7 +348,23 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 	if pickedUp {
 		return domain.Conflict()
 	}
-	result, err = s.remote.CancelShipment(cancelCtx, row.RequestNo)
+	return s.cancelReserved(cancelCtx, row)
+}
+
+// verifyCancellation claims the unchanged local waybill, preserving its status until SF confirms cancellation.
+func (s *serviceImpl) verifyCancellation(ctx context.Context, row *entity.Shipment) error {
+	cancelCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	current := integration.ShipmentResult{Number: row.RequestNo, State: row.Status, TrackingNo: row.TrackingNo}
+	if err := applyObserved(cancelCtx, row, current, true); err != nil {
+		return err
+	}
+	return s.cancelReserved(cancelCtx, row)
+}
+
+// cancelReserved accepts only a verified receipt under the original number and the reserved version.
+func (s *serviceImpl) cancelReserved(ctx context.Context, row *entity.Shipment) error {
+	result, err := s.remote.CancelShipment(ctx, row.RequestNo)
 	if err != nil {
 		return err
 	}

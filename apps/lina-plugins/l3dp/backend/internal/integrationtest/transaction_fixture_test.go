@@ -57,7 +57,7 @@ type transactionQuotes struct {
 	sourceSizes map[int64]int64
 }
 
-func (q *transactionQuotes) Quote(_ context.Context, input []modeling.QuoteItemInput, _ bool) (modeling.Quotation, error) {
+func (q *transactionQuotes) QuoteForOrder(_ context.Context, input []modeling.QuoteItemInput, _ bool) (modeling.Quotation, error) {
 	result := modeling.Quotation{QuoteDigest: strings.Repeat("a", 64), Items: make([]modeling.QuoteItem, 0, len(input))}
 	seen := make(map[int64]bool, len(input))
 	for _, item := range input {

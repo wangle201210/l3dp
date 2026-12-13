@@ -96,6 +96,10 @@ func reconcileVerifiedRefund(ctx context.Context, original *entity.Refund, versi
 	if paid == nil || paid.ProviderTradeNo == "" || result.PaymentID != paid.ProviderTradeNo || !refundPaymentMatches(result, paid) || result.AmountFen != row.AmountFen || row.AmountFen != paid.AmountFen || paid.AmountFen != order.PaidAmountFen {
 		return domain.Conflict()
 	}
+	// A different gateway ID is valid only for a separately verified assisted refund.
+	if result.Number == row.RefundNo && row.ProviderRefundNo != "" && result.RefundID != row.ProviderRefundNo {
+		return domain.Conflict()
+	}
 	used, err := dao.Refund.Ctx(ctx).WhereNot("id", row.Id).Where("refund_no = ? OR resolution_refund_no = ?", result.Number, result.Number).Exist()
 	if err != nil {
 		return domain.Database(err)

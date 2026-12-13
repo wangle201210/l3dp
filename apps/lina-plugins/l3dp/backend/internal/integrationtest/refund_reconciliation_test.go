@@ -14,6 +14,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
+	"lina-plugin-l3dp/backend/internal/service/ordering"
 	payservice "lina-plugin-l3dp/backend/internal/service/payment"
 )
 
@@ -32,7 +33,7 @@ func (a financialPermissions) Operator(_ context.Context, permission string) (st
 
 // TestManualRefundReconciliation keeps original request history and rejects uncertain, partial or unrelated provider outcomes.
 func TestManualRefundReconciliation(t *testing.T) {
-	for _, scenario := range []string{"external-success", "original-success", "failed", "processing", "partial", "wrong-payment", "missing-payment", "wrong-number", "missing-refund-id", "missing-time", "stale-version", "no-order-read", "no-financial-pay", "number-already-used", "transport-failure"} {
+	for _, scenario := range []string{"external-success", "original-success", "original-id-conflict", "failed", "processing", "partial", "wrong-payment", "missing-payment", "wrong-number", "missing-refund-id", "missing-time", "stale-version", "no-order-read", "no-financial-pay", "number-already-used", "transport-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			withTransaction(t, func(t *testing.T, f *transactionFixture) {
 				o, paid, receipt := f.placeAndPay(t, "manual-refund-"+scenario)
@@ -49,6 +50,8 @@ func TestManualRefundReconciliation(t *testing.T) {
 				)
 				switch scenario {
 				case "original-success":
+					proof.Number, proof.RefundID = original.RefundNo, original.ProviderRefundNo
+				case "original-id-conflict":
 					proof.Number = original.RefundNo
 				case "failed":
 					proof.State = string(domain.Failed)
@@ -89,7 +92,7 @@ func TestManualRefundReconciliation(t *testing.T) {
 					if err == nil {
 						t.Fatal("unverified or unauthorized input marked refund successful")
 					}
-					if row := f.refundRow(t, o.ID); row.Status != string(domain.Failed) || row.RefundNo != original.RefundNo || row.ResolutionRefundNo != "" || row.LastError == "" || f.order(t, o.ID).Status != string(domain.Refunding) {
+					if row := f.refundRow(t, o.ID); row.Status != string(domain.Failed) || row.RefundNo != original.RefundNo || row.ProviderRefundNo != original.ProviderRefundNo || row.ResolutionRefundNo != "" || row.LastError == "" || f.order(t, o.ID).Status != string(domain.Refunding) {
 						t.Fatalf("rejected reconciliation changed original facts: %+v", row)
 					}
 					if len(remote.refundCreates) != 0 {
@@ -126,10 +129,69 @@ func TestManualRefundReconciliation(t *testing.T) {
 					if latest := f.refundRow(t, o.ID); latest.ProviderRefundNo != proof.RefundID || latest.ResolutionRefundNo != input {
 						t.Fatal("late original receipt replaced reconciled evidence")
 					}
+					for _, view := range []ordering.View{ordering.Customer, ordering.Merchant, ordering.Platform} {
+						detail, err := f.orders.Get(f.ctx, o.ID, view)
+						requireNoError(t, err)
+						events := make(map[domain.EventType]int)
+						for _, event := range detail.Events {
+							events[domain.EventType(event.Type)]++
+						}
+						private := 0
+						if view == ordering.Platform {
+							private = 1
+						}
+						if events[domain.EventRefunded] != 1 || events[domain.EventRefundAttention] != private || events[domain.EventRefundReconciled] != private {
+							t.Errorf("%s refund timeline: %v", view, events)
+						}
+					}
 				}
 			})
 		})
 	}
+}
+
+// TestRefundProviderIdentity requires each original refund to keep its first authenticated gateway ID.
+func TestRefundProviderIdentity(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order, paid, receipt := f.placeAndPay(t, "refund-provider-id")
+		isolateRecoveryQueues(t, f, order.ID, 0)
+		requireNoError(t, f.orders.RequestRefund(f.ctx, order.ID, "同号核对"))
+		original := f.refundRow(t, order.ID)
+		fact := integration.RefundResult{Number: original.RefundNo, PaymentID: receipt.TransactionID, AmountFen: paid.AmountFen, RefundID: "gateway-a", State: string(domain.Processing)}
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, fact))
+		before := f.refundRow(t, order.ID)
+		for _, state := range []domain.Status{domain.Success, domain.Failed, domain.Processing, domain.Created} {
+			conflict := fact
+			conflict.RefundID, conflict.State = "gateway-b", string(state)
+			if state == domain.Success {
+				conflict.RefundedAt = time.Now().UTC()
+			}
+			requireCode(t, f.payments.ApplyRefund(f.ctx, conflict), domain.CodeConflict)
+		}
+		after := f.refundRow(t, order.ID)
+		if after.ProviderRefundNo != fact.RefundID || after.Status != before.Status || after.Version != before.Version || f.order(t, order.ID).Status != string(domain.Refunding) {
+			t.Fatalf("conflicting gateway ID changed persisted facts: %+v", after)
+		}
+		fact.State, fact.RefundedAt = string(domain.Success), time.Now().UTC()
+		// A worker that gets the same conflict should only query, preserving the original ID and one warning.
+		remote := &gatewayRemote{refund: fact}
+		remote.refund.RefundID = "gateway-b"
+		svc, err := payservice.New(&systemOnlyAccess{}, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		past := time.Now().UTC().Add(-time.Minute)
+		_, err = dao.Refund.Ctx(f.ctx).Where(do.Refund{Id: original.Id}).Data(do.Refund{NextActionAt: &past}).Update()
+		requireNoError(t, err)
+		requireCode(t, svc.ProcessRefunds(f.ctx, 10), domain.CodeConflict)
+		after = f.refundRow(t, order.ID)
+		if len(remote.refundCreates) != 0 || len(remote.refundQueries) != 1 || after.Status != before.Status || after.ProviderRefundNo != fact.RefundID {
+			t.Fatalf("recovery replaced or resubmitted an acknowledged refund: %+v", after)
+		}
+		assertRows(t, dao.OrderEvent.Ctx(f.ctx).Where(do.OrderEvent{OrderId: order.ID, EventType: domain.EventRefundAttention}), 1)
+		requireNoError(t, f.payments.ApplyRefund(f.ctx, fact))
+		if f.order(t, order.ID).Status != string(domain.Refunded) {
+			t.Fatal("the original verified refund could not finish")
+		}
+	})
 }
 
 // TestConfirmedRefundFailureStopsPolling proves repeated host ticks leave diagnostic and request history intact.

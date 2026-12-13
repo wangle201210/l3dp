@@ -39,6 +39,10 @@ export interface Material {
   densityGCm3: string;
   pricePerGramFen: string;
 }
+export type MaterialLabel = Pick<
+  Material,
+  "id" | "name" | "color" | "processCode" | "version"
+>;
 export interface Model {
   id: number;
   filename?: string;
@@ -88,6 +92,27 @@ export interface Quotation {
     postProcessFen?: number;
     materialGoodsAmountFen?: number;
   };
+}
+// Only the original order request can be replayed. No contact details or model files are needed.
+export interface CheckoutRequest {
+  idempotencyKey: string;
+  quoteDigest: string;
+  addressId: number;
+  addressDigest: string;
+  expedited: boolean;
+  remark: string;
+  goodsAmountFen: number;
+  shippingAmountFen: number;
+  rushAmountFen: number;
+  totalAmountFen: number;
+  items: Array<
+    Pick<
+      QuoteItem,
+      "modelId" | "materialId" | "quantity" | "unitAmountFen" | "goodsAmountFen"
+    > & {
+      postProcessCodes: string[];
+    }
+  >;
 }
 export interface Order {
   id: number;

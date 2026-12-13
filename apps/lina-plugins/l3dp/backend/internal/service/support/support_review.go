@@ -4,6 +4,9 @@ package support
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -63,9 +66,16 @@ func (s *serviceImpl) Review(ctx context.Context, orderID int64, in ReviewInput)
 	return id, err
 }
 
+// reviewEditToken binds a platform draft to this review and its last observed moderation state.
+func reviewEditToken(row *entity.OrderReview) string {
+	data := fmt.Sprintf("%d:%q:%q:%q:%d:%d", row.Id, row.Visibility, row.Reply, row.RepliedBy, domain.Milli(row.RepliedAt), row.UpdatedAt.UnixNano())
+	hash := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(hash[:])
+}
+
 // reviewProjection converts timestamps without leaking generated ORM models.
 func reviewProjection(row *entity.OrderReview) Review {
-	return Review{ID: row.Id, OrderID: row.OrderId, CustomerID: row.CustomerId, Score: row.Score, Content: row.Content, Visibility: Visibility(row.Visibility), Reply: row.Reply, RepliedBy: row.RepliedBy, RepliedAt: domain.Milli(row.RepliedAt), CreatedAt: domain.Milli(row.CreatedAt)}
+	return Review{EditToken: reviewEditToken(row), ID: row.Id, OrderID: row.OrderId, CustomerID: row.CustomerId, Score: row.Score, Content: row.Content, Visibility: Visibility(row.Visibility), Reply: row.Reply, RepliedBy: row.RepliedBy, RepliedAt: domain.Milli(row.RepliedAt), CreatedAt: domain.Milli(row.CreatedAt)}
 }
 
 // Reviews executes a count, bounded page and one related-order batch after official platform support authorization.
@@ -118,7 +128,7 @@ func (s *serviceImpl) Moderate(ctx context.Context, id int64, in ModerateInput) 
 	if err != nil {
 		return err
 	}
-	if id <= 0 || (in.Visibility == nil && in.Reply == nil) {
+	if id <= 0 || len(in.EditToken) != sha256.Size*2 || (in.Visibility == nil && in.Reply == nil) {
 		return domain.Invalid()
 	}
 	if in.Visibility != nil && *in.Visibility != Visible && *in.Visibility != Hidden {
@@ -135,11 +145,14 @@ func (s *serviceImpl) Moderate(ctx context.Context, id int64, in ModerateInput) 
 		if row == nil {
 			return domain.NotFound()
 		}
+		if in.EditToken != reviewEditToken(row) {
+			return domain.Conflict()
+		}
 		var data reviewReplyData
-		if in.Visibility != nil {
+		if in.Visibility != nil && string(*in.Visibility) != row.Visibility {
 			data.Visibility = *in.Visibility
 		}
-		if in.Reply != nil {
+		if in.Reply != nil && *in.Reply != row.Reply {
 			data.Reply = *in.Reply
 			if strings.TrimSpace(*in.Reply) == "" {
 				data.Reply = ""
@@ -150,6 +163,9 @@ func (s *serviceImpl) Moderate(ctx context.Context, id int64, in ModerateInput) 
 				data.RepliedBy = user
 				data.RepliedAt = &now
 			}
+		}
+		if data.Visibility == nil && data.Reply == nil {
+			return nil
 		}
 		if _, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{Id: id}).Data(data).Update(); err != nil {
 			return domain.Database(err)

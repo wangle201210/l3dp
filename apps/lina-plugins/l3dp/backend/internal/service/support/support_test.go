@@ -444,10 +444,22 @@ func TestSupportLifecycle(t *testing.T) {
 			assertActivity(ownedOrder, 3)
 			assertActivity(otherOrder, 0)
 			hidden := Hidden
-			if err = svc.Moderate(customer, review, ModerateInput{Visibility: &hidden}); err == nil {
+			currentReview := func() Review {
+				t.Helper()
+				page, err := svc.Reviews(operator, ReviewQuery{Page: 1, PageSize: 1, OrderNo: "support-owned-order"})
+				if err != nil || len(page.Items) != 1 || len(page.Items[0].EditToken) != 64 {
+					t.Fatalf("missing review snapshot: %+v %v", page, err)
+				}
+				return page.Items[0]
+			}
+			firstToken := currentReview().EditToken
+			if err = svc.Moderate(customer, review, ModerateInput{EditToken: firstToken, Visibility: &hidden}); err == nil {
 				t.Fatal("customer moderated a review")
 			}
-			if err = svc.Moderate(operator, review, ModerateInput{Visibility: &hidden, Reply: pointer("已联系客户处理")}); err != nil {
+			if err = svc.Moderate(operator, review, ModerateInput{Visibility: &hidden}); !bizerr.Is(err, domain.CodeInvalid) {
+				t.Fatalf("missing review token accepted: %v", err)
+			}
+			if err = svc.Moderate(operator, review, ModerateInput{EditToken: firstToken, Visibility: &hidden, Reply: pointer("已联系客户处理")}); err != nil {
 				t.Fatal(err)
 			}
 			assertActivity(ownedOrder, 3)
@@ -462,8 +474,23 @@ func TestSupportLifecycle(t *testing.T) {
 			if got.Score != 5 || got.Content != "原始评价" || got.Reply != "已联系客户处理" || got.RepliedBy != "520003" || got.RepliedAt == 0 || got.OrderNo != "support-owned-order" {
 				t.Fatalf("moderation altered author fields %+v", got)
 			}
+			editor := identity(ctx, 520006, ReadPermission, WritePermission)
+			visible := Visible
+			if err := svc.Moderate(editor, review, ModerateInput{EditToken: firstToken, Reply: pointer("过期回复"), Visibility: &visible}); !bizerr.Is(err, domain.CodeConflict) {
+				t.Fatalf("stale snapshot allowed: %v", err)
+			}
+			if err := svc.Moderate(editor, review, ModerateInput{EditToken: got.EditToken, Visibility: &visible, Reply: &got.Reply}); err != nil {
+				t.Fatal(err)
+			}
+			changed := currentReview()
+			if changed.Visibility != Visible || changed.EditToken == got.EditToken || changed.Reply != got.Reply || changed.RepliedAt != got.RepliedAt || changed.RepliedBy != got.RepliedBy {
+				t.Fatalf("visibility edit replaced the reply author or time: %+v", changed)
+			}
+			if err := svc.Moderate(operator, review, ModerateInput{EditToken: got.EditToken, Reply: pointer("")}); !bizerr.Is(err, domain.CodeConflict) {
+				t.Fatalf("stale clear allowed after visibility edit: %v", err)
+			}
 			for _, reply := range []string{"", " \t\n"} {
-				if err := svc.Moderate(operator, review, ModerateInput{Reply: &reply}); err != nil {
+				if err := svc.Moderate(operator, review, ModerateInput{EditToken: currentReview().EditToken, Reply: &reply}); err != nil {
 					t.Fatal(err)
 				}
 				var cleared *entity.OrderReview
@@ -473,13 +500,13 @@ func TestSupportLifecycle(t *testing.T) {
 				if cleared.Reply != "" || cleared.RepliedBy != "" || cleared.RepliedAt != nil || cleared.Score != 5 || cleared.Content != "原始评价" {
 					t.Fatalf("empty reply kept stale author/time or changed customer content: %+v", cleared)
 				}
-				if err := svc.Moderate(operator, review, ModerateInput{Visibility: &hidden}); err != nil {
+				if err := svc.Moderate(operator, review, ModerateInput{EditToken: currentReview().EditToken, Visibility: &hidden}); err != nil {
 					t.Fatal(err)
 				}
 				if count, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{Id: review}).WhereNull("replied_by").WhereNull("replied_at").Count(); err != nil || count != 1 {
 					t.Fatalf("clear or visibility-only update recreated reply metadata: count=%d err=%v", count, err)
 				}
-				if err := svc.Moderate(operator, review, ModerateInput{Reply: pointer("已联系客户处理")}); err != nil {
+				if err := svc.Moderate(operator, review, ModerateInput{EditToken: currentReview().EditToken, Reply: pointer("已联系客户处理")}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -217,8 +217,13 @@ async function visibilityChanged() {
     schedulePolling(epoch);
   }
 }
+function beginCreate() {
+  dialogEpoch++;
+  creating.value = true;
+}
 async function create() {
   if (saving.value) return;
+  const epoch = dialogEpoch;
   const draft = JSON.stringify(form);
   if (draft !== createDraft) {
     createDraft = draft;
@@ -231,15 +236,25 @@ async function create() {
       method: "POST",
       body: { ...form, clientMessageKey: createKey },
     });
+    if (disposed) return;
+    message.success("问题已提交");
+    // Closing, switching tickets or editing the next draft retires this submission's view.
+    const currentDraft = () =>
+      !disposed &&
+      epoch === dialogEpoch &&
+      creating.value &&
+      JSON.stringify(form) === draft;
+    if (!currentDraft()) return;
+    await load(1);
+    if (!currentDraft()) return;
     createDraft = "";
     creating.value = false;
     form.title = "";
     form.content = "";
-    await load(1);
     await open(result.id);
-    message.success("问题已提交");
   } catch (e) {
-    error.value = supportErrorText(e, true);
+    if (!disposed && epoch === dialogEpoch)
+      error.value = supportErrorText(e, true);
   } finally {
     saving.value = false;
   }
@@ -344,7 +359,7 @@ onUnmounted(() => {
         type="primary"
         :block="!screens.sm"
         data-testid="l3dp-h5-support-new"
-        @click="creating = true"
+        @click="beginCreate"
         ><template #icon><PlusOutlined /></template>提交问题</Button
       >
     </Flex>

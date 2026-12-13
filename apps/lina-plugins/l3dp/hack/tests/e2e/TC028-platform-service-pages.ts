@@ -153,7 +153,8 @@ test.describe("TC-28 平台客服与评价独立页面", () => {
       await expect(adminPage.getByTestId("l3dp-support-panel")).toHaveCount(0);
       await expect(adminPage.getByRole("tab")).toHaveCount(0);
       await nav.refresh("reviews");
-      await reviewUI.filterOrder(orderId);
+      const orderNo = `H5SERVICE${fixture.stamp}`;
+      await reviewUI.filterOrder(orderNo);
       await expect(
         reviewUI.panel.getByText(original, { exact: true }),
       ).toBeVisible();
@@ -176,11 +177,14 @@ test.describe("TC-28 平台客服与评价独立页面", () => {
           score: number;
           content: string;
           reply: string;
+          editToken: string;
+          repliedAt: number;
+          repliedBy: string;
           visibility: string;
         }>;
       }>(
         fixture.admin.get(clientPath("platform/reviews"), {
-          params: { orderId, page: 1, pageSize: 20 },
+          params: { orderNo, page: 1, pageSize: 20 },
         }),
       );
       expect(persisted.items).toEqual([
@@ -196,6 +200,32 @@ test.describe("TC-28 平台客服与评价独立页面", () => {
         fullPage: false,
         animations: "disabled",
       });
+      const previous = persisted.items[0]!;
+      const visibilityChange = adminPage.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+            clientPath(`platform/reviews/${review.id}`) &&
+          response.request().method() === "PUT",
+      );
+      await reviewUI.moderate(review.id);
+      const saved = await visibilityChange;
+      expect(saved.request().postDataJSON()).toEqual({
+        editToken: previous.editToken,
+        visibility: "visible",
+      });
+      expect((await saved.json()).code).toBe(0);
+      const latest = await clientSuccess<typeof persisted>(
+        fixture.admin.get(clientPath("platform/reviews"), {
+          params: { orderNo },
+        }),
+      );
+      expect(latest.items[0]).toMatchObject({
+        visibility: "visible",
+        reply,
+        repliedAt: previous.repliedAt,
+        repliedBy: previous.repliedBy,
+      });
+      expect(latest.items[0]!.editToken).not.toEqual(previous.editToken);
 
       const menus = await clientSuccess<{ list: Menu[] }>(
         fixture.admin.get("menu"),
@@ -285,7 +315,7 @@ test.describe("TC-28 平台客服与评价独立页面", () => {
       await readNav.clickSidebar("reviews");
       await readNav.refresh("reviews");
       const readReviews = new L3dpReviewsPage(readPage);
-      await readReviews.filterOrder(orderId);
+      await readReviews.filterOrder(orderNo);
       await expect(
         readReviews.panel.getByText(original, { exact: true }),
       ).toBeVisible();
@@ -296,6 +326,7 @@ test.describe("TC-28 平台客服与评价独立页面", () => {
         readReviews.panel.getByText("只读", { exact: true }),
       ).toBeVisible();
       await denied(reader, "put", clientPath(`platform/reviews/${review.id}`), {
+        editToken: latest.items[0]!.editToken,
         reply: "只读账号不得修改",
       });
       for (const endpoint of ["platform/reviews", "platform/tickets"])

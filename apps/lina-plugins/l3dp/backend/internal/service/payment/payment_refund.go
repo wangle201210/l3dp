@@ -23,6 +23,9 @@ import (
 
 // ApplyRefund verifies original payment correlation and prevents terminal state from regressing on retries.
 func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.RefundResult) error {
+	if result.RefundID == "" || result.Number == "" {
+		return domain.Invalid()
+	}
 	var found *entity.Refund
 	if err := dao.Refund.Ctx(ctx).Where("refund_no = ? OR resolution_refund_no = ?", result.Number, result.Number).Scan(&found); err != nil {
 		return domain.Database(err)
@@ -30,7 +33,8 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 	if found == nil {
 		return s.observeExternalRefund(ctx, result)
 	}
-	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	var idConflict bool
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var o *entity.Order
 		var r *entity.Refund
 		var p *entity.Payment
@@ -49,13 +53,22 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 		if p == nil || p.Status != string(domain.Success) || !refundPaymentMatches(result, p) || result.AmountFen != r.AmountFen || r.AmountFen != p.AmountFen || o.ReviewStatus == string(domain.ReviewApproved) {
 			return domain.Conflict()
 		}
+		// An assisted refund has its own merchant number and gateway ID. A delayed
+		// observation of the original request must not replace that resolution.
+		boundNumber := r.RefundNo
+		if r.ResolutionRefundNo != "" {
+			boundNumber = r.ResolutionRefundNo
+		}
+		if result.Number == boundNumber && r.ProviderRefundNo != "" && result.RefundID != r.ProviderRefundNo {
+			idConflict = true
+			fingerprint := sha256.Sum256([]byte(result.Number + "\x00" + result.RefundID))
+			note := fmt.Sprintf("退款商户单号 %s 的三润退款号与原记录不符，请人工核对。\n原三润退款号 %s\n本次三润退款号 %s", result.Number, r.ProviderRefundNo, result.RefundID)
+			return refundEvent(ctx, o, r, domain.EventRefundAttention, "refund-id-conflict:"+hex.EncodeToString(fingerprint[:]), note, "", result)
+		}
 		if r.Status == string(domain.Success) {
-			if r.ResolutionRefundNo != "" && result.State == string(domain.Success) && (result.Number != r.ResolutionRefundNo || result.RefundID != r.ProviderRefundNo) {
+			if result.State == string(domain.Success) && result.Number != boundNumber {
 				fingerprint := sha256.Sum256([]byte(result.RefundID))
 				return refundEvent(ctx, o, r, domain.EventRefundAttention, "refund-attention:"+hex.EncodeToString(fingerprint[:]), "人工核对完成后收到另一笔退款成功，请平台核对是否重复退款", "", result)
-			}
-			if result.State == string(domain.Success) && r.ProviderRefundNo != result.RefundID {
-				return domain.Conflict()
 			}
 			return nil
 		}
@@ -74,6 +87,11 @@ func (s *serviceImpl) ApplyRefund(ctx context.Context, result integration.Refund
 			return domain.Conflict()
 		}
 	})
+	// Commit the private, replay-safe warning before rejecting the conflicting observation.
+	if err == nil && idConflict {
+		return domain.Conflict()
+	}
+	return err
 }
 
 // recordRefundProgress applies a validated gateway observation under the caller's order and refund locks.

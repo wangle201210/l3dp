@@ -5,6 +5,7 @@ import type { Member, Shop } from "../catalog-client";
 import { computed, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
+import { useUserStore } from "@vben/stores";
 import { message, Popconfirm } from "ant-design-vue";
 import { useVbenForm } from "#/adapter/form";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
@@ -16,6 +17,7 @@ import { listShopMembers, setShopMember } from "../catalog-client";
 import { createPagerConfig } from "../use-grid-layout";
 
 const { hasAccessByCodes } = useAccess();
+const user = useUserStore();
 const shop = ref<Shop | null>(null);
 const statuses = ref<Array<{ label: string; value: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
@@ -120,10 +122,12 @@ async function searchUsers(keyword: string) {
     {
       fieldName: "hostUserId",
       componentProps: {
-        options: result.items.map((user) => ({
-          label: `${user.nickname || user.username}（${user.username}）`,
-          value: String(user.id),
-        })),
+        options: result.items
+          .filter((item) => String(item.id) !== String(user.userInfo?.userId))
+          .map((item) => ({
+            label: `${item.nickname || item.username}（${item.username}）`,
+            value: String(item.id),
+          })),
       },
     },
   ]);

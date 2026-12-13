@@ -38,6 +38,38 @@ func TestSourceFilenameSnapshot(t *testing.T) {
 	}
 }
 
+// TestRepeatUploadRestoresSource repairs pending and ready models without recalculation or replacement.
+func TestRepeatUploadRestoresSource(t *testing.T) {
+	for _, status := range []domain.Status{domain.ReviewPending, domain.Ready} {
+		t.Run(string(status), func(t *testing.T) {
+			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				if status == domain.Ready {
+					if err := svc.Process(ctx, model.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := recoveryModelRow(t, ctx, model.ID)
+				objects := storage.Service.(*testStorage)
+				delete(objects.data, before.ArchiveStoragePath)
+				for range 2 {
+					replayed, err := svc.Register(ctx, "repeated-upload")
+					if err != nil || replayed.ID != model.ID || replayed.Status != string(status) {
+						t.Fatalf("replayed %+v, err %v", replayed, err)
+					}
+				}
+				after := recoveryModelRow(t, ctx, model.ID)
+				if after.Version != before.Version || after.AttemptCount != before.AttemptCount || objects.puts != 2 || string(objects.data[before.ArchiveStoragePath]) != cubeSTL {
+					t.Fatal("restoration changed parsing state or lost the source")
+				}
+				objects.data[before.ArchiveStoragePath] = []byte("other data")
+				if _, err := svc.Register(ctx, "retry"); !bizerr.Is(err, domain.CodeConflict) || objects.puts != 2 {
+					t.Fatalf("unexpected existing object overwritten: %v", err)
+				}
+			})
+		})
+	}
+}
+
 // TestCorrectedModelExtensionRecovers exercises the actual SDK before and after a user corrects the same source's filename.
 func TestCorrectedModelExtensionRecovers(t *testing.T) {
 	withRecoveryModel(t, "mistaken.step", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {

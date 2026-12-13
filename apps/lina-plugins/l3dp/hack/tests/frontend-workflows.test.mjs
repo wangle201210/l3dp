@@ -776,6 +776,37 @@ test("late suggestions keep the selected factory and cannot follow a different o
   assert.equal((await f.bindings.formApi.getValues()).factoryId, 13);
 });
 
+test("shop member search excludes the current operator", async () => {
+  let options;
+  const f = component("pages/components/shop-members.vue", ["searchUsers"], {
+    "@vben/access": { useAccess: () => ({ hasAccessByCodes: () => true }) },
+    "@vben/stores": { useUserStore: () => ({ userInfo: { userId: "42" } }) },
+    "#/adapter/form": {
+      useVbenForm: () => [
+        {},
+        {
+          updateSchema: ([field]) => {
+            options = field.componentProps.options;
+          },
+        },
+      ],
+    },
+    "#/api/system/user": {
+      userList: async () => ({
+        items: [
+          { id: 42, username: "self" },
+          { id: 43, username: "shop" },
+        ],
+      }),
+    },
+  });
+  await f.bindings.searchUsers("");
+  assert.deepEqual(
+    options.map((option) => option.value),
+    ["43"],
+  );
+});
+
 test("member administration loads mapped accounts without a user-search form", async () => {
   const calls = [];
   const f = component("pages/components/shop-members.vue", ["toggle"], {
@@ -1421,6 +1452,102 @@ test("support polls preserve the original draft token until explicit reload", as
   assert.equal(b.staleDraft.value, false);
   await b.saveState();
   assert.equal(updates[1].editToken, "another");
+});
+
+test("review visibility changes preserve reply attribution and stale drafts stay open", async () => {
+  const writes = [];
+  const f = component(
+    "pages/components/review-modal.vue",
+    ["formApi", "conflict"],
+    {
+      "../support-client": {
+        updateReview: async (id, data) => {
+          writes.push([id, { ...data }]);
+          if (writes.length > 1) throw { errorCode: "L3DP_CONFLICT" };
+        },
+      },
+    },
+  );
+  const modal = f.modals[0];
+  modal.data = {
+    review: {
+      id: 7,
+      reply: "原回复",
+      visibility: "visible",
+      editToken: "snapshot",
+    },
+  };
+  await modal.options.onOpenChange(true);
+  await f.bindings.formApi.setFieldValue("visibility", "hidden");
+  await modal.options.onConfirm();
+  assert.deepEqual(writes, [
+    [7, { editToken: "snapshot", visibility: "hidden" }],
+  ]);
+  await modal.options.onOpenChange(true);
+  await f.bindings.formApi.setFieldValue("reply", "草稿");
+  await modal.options.onConfirm();
+  assert.deepEqual(writes[1], [7, { editToken: "snapshot", reply: "草稿" }]);
+  assert.equal(f.bindings.conflict.value, true);
+  assert.equal((await f.bindings.formApi.getValues()).reply, "草稿");
+  assert.equal(modal.closes, 1);
+});
+
+test("a delayed new ticket cannot clear edits or replace a newer conversation", async (t) => {
+  for (const scenario of ["edit", "switch", "during-refresh", "normal"]) {
+    const pending = deferred(),
+      list = deferred();
+    const f = component(
+      "client/views/Support.vue",
+      [
+        "beginCreate",
+        "creating",
+        "create",
+        "form",
+        "open",
+        "activeTicket",
+        "selected",
+      ],
+      {
+        "../../shared/conversation-pages": conversationPages(),
+        "../client": {
+          key: () => "fixture",
+          api: async (url, opt) => {
+            if (opt?.method === "POST") return pending.promise;
+            if (url.includes("?")) return list.promise;
+            return {
+              ticket: { id: Number(url.split("/").pop()) },
+              messages: [],
+              nextBeforeId: 0,
+            };
+          },
+        },
+      },
+    );
+    t.after(() => f.unmounted.forEach((cb) => cb()));
+    const b = f.bindings;
+    b.beginCreate();
+    b.form.title = "A";
+    b.form.content = "A1";
+    const request = b.create();
+    if (scenario === "edit") b.form.content = "A2";
+    if (scenario === "switch") {
+      b.creating.value = false;
+      await b.open(20);
+    }
+    pending.resolve({ id: 10 });
+    await settle();
+    if (scenario === "during-refresh") b.form.content = "A2";
+    list.resolve({ items: [], total: 0 });
+    await request;
+    if (scenario === "normal" || scenario === "switch") {
+      assert.equal(b.selected.value.ticket.id, scenario === "normal" ? 10 : 20);
+      assert.equal(b.form.content, scenario === "normal" ? "" : "A1");
+    } else {
+      assert.equal(b.form.content, "A2");
+      assert.equal(b.activeTicket.value, 0);
+      assert.equal(b.creating.value, true);
+    }
+  }
 });
 
 test("customer support preserves identical retries but issues fresh keys for edited messages and tickets", async (t) => {

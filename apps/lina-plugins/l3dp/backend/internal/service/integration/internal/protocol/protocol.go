@@ -134,6 +134,7 @@ type ShipmentResult struct {
 	TrackingNo        string
 	Unserviceable     bool // Explicit SF screening refusal, distinct from a missing order eligible for resend.
 	UnverifiedWaybill bool // A refused request returned a number without an identifiable mother waybill.
+	CancellationCheck bool // Query error hint only. Never authorizes release without a positive cancellation receipt.
 	PickedUpAt        time.Time
 	DeliveredAt       time.Time
 	Events            []ShipmentEvent

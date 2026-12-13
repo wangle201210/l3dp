@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	volume3d "github.com/wangle201210/volume3D"
@@ -42,6 +43,31 @@ func executionContextError(err error) error {
 	return runtimeFailure(err)
 }
 
+// cadSetupFailure recognizes only the four pre-open failures in volume3D 11a0b84.
+// That SDK wraps them and genuine file errors with the same ErrInvalidGeometry.
+// Match the structured CAD error and exact native operation, never user input.
+func cadSetupFailure(err error) bool {
+	var sdk *volume3d.Error
+	if !errors.As(err, &sdk) || sdk.Format != volume3d.FormatSTEP || sdk.Op != "geometry" {
+		return false
+	}
+	native, ok := sdk.Err.(interface{ Unwrap() []error })
+	if !ok {
+		return false
+	}
+	causes := native.Unwrap()
+	if len(causes) != 2 || !errors.Is(causes[0], volume3d.ErrInvalidGeometry) {
+		return false
+	}
+	op, code, _ := strings.Cut(causes[1].Error(), ": ")
+	switch op {
+	case "gmshInitialize", "set terminal", "set CAD Boolean unbinding", "set STEP unit":
+		_, parseErr := strconv.Atoi(code)
+		return parseErr == nil
+	}
+	return false
+}
+
 // parseNative takes its calculator per call for deterministic fault tests; production always passes the actual pinned SDK.
 // It never detaches a native calculation into a goroutine when the deadline expires.
 func parseNative(ctx context.Context, format Format, data []byte, config Config, calculate func([]byte, volume3d.Options) (volume3d.Result, error)) (Metrics, error) {
@@ -49,6 +75,9 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 		return Metrics{}, executionContextError(err)
 	}
 	result, err := calculate(data, volume3d.Options{Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024})
+	if err != nil && cadSetupFailure(err) {
+		return Metrics{}, runtimeFailure(err)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Metrics{}, executionContextError(ctxErr)
 	}

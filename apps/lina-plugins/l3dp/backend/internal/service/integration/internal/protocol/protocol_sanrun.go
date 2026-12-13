@@ -107,10 +107,26 @@ func (s *Client) paymentProjection(row sanrunOrder, pending bool) (PaymentResult
 	return result, nil
 }
 
-// paymentConfigured also guards direct recovery calls that bypass customer initiation.
+// New receipts require a usable refund callback. Existing orders can still be queried or closed.
 func (s *Client) paymentConfigured() bool {
 	c := s.config.Sanrun
-	return s.sanrunConfigured() && safeEndpoint(c.PaymentNotifyURL) && (c.ReturnURL == "" || safeEndpoint(c.ReturnURL))
+	return s.sanrunConfigured() && safeEndpoint(c.PaymentNotifyURL) && safeEndpoint(c.RefundNotifyURL) &&
+		(c.ReturnURL == "" || safeEndpoint(c.ReturnURL))
+}
+
+// orderResult applies the same sandbox checks to creation, query and close responses.
+// The credential marker can be present independently of the order's ifCode.
+func (s *Client) orderResult(reply sanrunOrderReply) (PaymentResult, error) {
+	switch reply.Credential.Sandbox {
+	case "", "false":
+	case "true":
+		if !s.config.Sanrun.SandboxMode {
+			return PaymentResult{}, domain.Invalid()
+		}
+	default:
+		return PaymentResult{}, domain.Invalid()
+	}
+	return s.paymentProjection(reply.Order, reply.Pending)
 }
 
 // paymentAuthorization binds the preflight credential to the issuing client.
@@ -163,22 +179,14 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders", input, &reply, in.auth); err != nil {
 		return PaymentCreated{}, err
 	}
-	result, err := s.paymentProjection(reply.Order, reply.Pending)
+	result, err := s.orderResult(reply)
 	if err != nil || result.Number != in.Number || result.AmountFen != in.AmountFen {
 		return PaymentCreated{}, domain.Invalid()
 	}
-	if reply.Credential.Sandbox != "" && reply.Credential.Sandbox != "true" && reply.Credential.Sandbox != "false" {
-		return PaymentCreated{}, domain.Invalid()
-	}
-	sandbox := c.SandboxMode || reply.Credential.Sandbox == "true" || reply.Order.IfCode == sanrunSandbox
-	if sandbox && !c.SandboxMode {
-		return PaymentCreated{}, domain.Invalid()
-	}
-	result.Sandbox = sandbox
-	out := PaymentCreated{PrepayID: result.TransactionID, Sandbox: sandbox, Result: &result}
+	out := PaymentCreated{PrepayID: result.TransactionID, Sandbox: result.Sandbox, Result: &result}
 	// A dedicated sandbox app returns placeholder credentials. Never expose or launch
 	// sandbox:// values; its verified state remains observable through queries.
-	if sandbox {
+	if result.Sandbox {
 		return out, nil
 	}
 	if result.State == string(domain.Waiting) {
@@ -223,7 +231,7 @@ func (s *Client) QueryPayment(ctx context.Context, number string) (PaymentResult
 	if err := s.sanrunRequest(ctx, http.MethodGet, "/api/pay/v1/orders/"+url.PathEscape(number), nil, &reply, nil); err != nil {
 		return PaymentResult{}, err
 	}
-	out, err := s.paymentProjection(reply.Order, reply.Pending)
+	out, err := s.orderResult(reply)
 	if err != nil || out.Number != number {
 		return PaymentResult{}, domain.Invalid()
 	}
@@ -239,7 +247,7 @@ func (s *Client) ClosePayment(ctx context.Context, number string) error {
 	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders/"+url.PathEscape(number)+"/close", nil, &reply, nil); err != nil {
 		return err
 	}
-	out, err := s.paymentProjection(reply.Order, reply.Pending)
+	out, err := s.orderResult(reply)
 	if err != nil || out.Number != number || (out.State != string(domain.Closed) && out.State != string(domain.Failed)) {
 		return domain.Unavailable(gerror.New("Sanrun has not confirmed closure"))
 	}
@@ -283,7 +291,7 @@ func (s *Client) Refund(ctx context.Context, in RefundRequest) (RefundResult, er
 		return RefundResult{}, domain.Invalid()
 	}
 	c := s.config.Sanrun
-	if c.RefundNotifyURL == "" || !safeEndpoint(c.RefundNotifyURL) {
+	if !safeEndpoint(c.RefundNotifyURL) {
 		return RefundResult{}, domain.Unavailable(nil)
 	}
 	// Keep the existing local 1000-byte outbound budget, not an asserted provider

@@ -55,12 +55,15 @@ import {
 import {
   api,
   errorText,
+  forgetCheckout,
   go,
   key,
   label,
   money,
   query,
+  rememberCheckout,
   request,
+  resumeCheckout,
   path,
   account,
   ShopBindingError,
@@ -77,7 +80,9 @@ import type { PrintSelection } from "./quote-batch-materials";
 import { shippingAddressIssue } from "../../shared/shipping-address";
 import type {
   Address,
+  CheckoutRequest,
   Material,
+  MaterialLabel,
   Model,
   Order,
   Page,
@@ -116,7 +121,7 @@ const batchOpen = ref(false);
 const materialPage = ref(1),
   materialTotal = ref(0),
   catalogLoading = ref(false);
-const pinnedMaterials = ref<Material[]>([]);
+const pinnedMaterials = ref<MaterialLabel[]>([]);
 const knownMaterials = computed(
   () =>
     new Map(
@@ -156,7 +161,10 @@ function selectedPrice(modelId: number, selection: PrintSelection) {
     livePrices.value[materialPriceKey(modelId, selection.materialId || 0)];
   return item?.quantity === selection.quantity ? item : undefined;
 }
-function availableMaterials(modelId: number, selectionId?: number) {
+function availableMaterials(
+  modelId: number,
+  selectionId?: number,
+): MaterialLabel[] {
   return materials.value.filter(
     (material) =>
       !selections.value[modelId]?.some(
@@ -319,7 +327,13 @@ function checkQuote(result: Quotation, inputs: MaterialQuoteSelection[]) {
   let changed = false;
   for (const item of result.items) {
     const material = knownMaterials.value.get(item.materialId);
-    if (material && material.version !== item.materialSnapshot.version) {
+    if (!material) {
+      // A model added after paging can still have a default from an earlier page.
+      pinnedMaterials.value.push({
+        ...item.materialSnapshot,
+        id: item.materialId,
+      });
+    } else if (material.version !== item.materialSnapshot.version) {
       Object.assign(material, item.materialSnapshot);
       changed = true;
     }
@@ -579,10 +593,11 @@ const orderSourceLimit = 524288000;
 let timer: ReturnType<typeof setTimeout> | undefined,
   alive = true,
   polls = 0;
-const checkoutKey = ref(key());
+const checkoutKey = ref<string>(key());
 const addressOpen = ref(false);
 const uncertain = ref(false);
-let fixedSubmission: Record<string, unknown> | null = null;
+let fixedSubmission: CheckoutRequest | null = null;
+const restoredSubmission = ref<CheckoutRequest | null>(null);
 let modelRequest = 0;
 let latestUpload: number | undefined;
 function showModels(rows: Model[]) {
@@ -886,8 +901,10 @@ function backToStep(target: number) {
   step.value = target;
 }
 async function place() {
-  if (!quotation.value || !address.value || submitting.value) return;
+  if (!alive || submitting.value) return;
+  const revision = account.revision;
   if (!fixedSubmission) {
+    if (!quotation.value || !address.value) return;
     const a = address.value;
     const issue = shippingAddressIssue(
       a.receiverName,
@@ -901,11 +918,6 @@ async function place() {
       message.error({ content: error.value, key: "l3dp-checkout-error" });
       return;
     }
-  }
-  submitting.value = true;
-  error.value = "";
-  // Retain the exact request and key across ambiguous transport failures. Never create a second order on retry.
-  if (!fixedSubmission)
     fixedSubmission = {
       quoteDigest: quotation.value.quoteDigest,
       items: quotation.value.items.map((item) => ({
@@ -926,19 +938,29 @@ async function place() {
       remark: remark.value,
       idempotencyKey: checkoutKey.value,
     };
+  }
+  submitting.value = true;
+  error.value = "";
   try {
+    // Save before sending, including when the user leaves during the first request.
+    if (uncertain.value) {
+      if (resumeCheckout()?.idempotencyKey !== fixedSubmission.idempotencyKey)
+        throw new ShopBindingError("下单账号已变化，请重新打开打印页。");
+    } else rememberCheckout(fixedSubmission);
     const order = await api<Order>("customer/orders", {
       method: "POST",
       body: fixedSubmission,
     });
     if (!Number.isSafeInteger(order?.id) || order.id <= 0)
       throw new Error("响应未完整收到，请重试本次操作，或查询订单确认结果。");
-    if (!alive) return;
+    if (!alive || revision !== account.revision) return;
+    forgetCheckout(fixedSubmission.idempotencyKey);
     fixedSubmission = null;
     uncertain.value = false;
     message.success("订单已创建，请继续支付");
     go(`orders/${order.id}`);
   } catch (e) {
+    if (!alive || revision !== account.revision) return;
     error.value = errorText(e);
     // A local block sent nothing. Only an earlier ambiguous submission stays frozen.
     if (e instanceof ShopBindingError && !uncertain.value)
@@ -957,18 +979,32 @@ async function place() {
         "L3DP_ADDRESS_CHANGED",
         "L3DP_ZERO_QUOTE",
         "L3DP_MODEL_TOO_SMALL",
+        "L3DP_MODEL_SOURCE_MISSING",
         "L3DP_NOT_FOUND",
         "L3DP_REGISTRATION_REQUIRED",
       ].includes(String(e.errorCode))
     )
       fixedSubmission = null;
     uncertain.value = !!fixedSubmission;
+    if (!uncertain.value) {
+      forgetCheckout(checkoutKey.value);
+      if (restoredSubmission.value) {
+        restoredSubmission.value = null;
+        checkoutKey.value = key();
+        submitting.value = false;
+        const reason = error.value;
+        await initializeQuote();
+        if (!alive || revision !== account.revision) return;
+        error.value = reason;
+      }
+    }
     if (
       !uncertain.value &&
       e &&
       typeof e === "object" &&
       "errorCode" in e &&
-      e.errorCode === "L3DP_ADDRESS_CHANGED"
+      e.errorCode === "L3DP_ADDRESS_CHANGED" &&
+      quotation.value
     ) {
       addresses.value = [];
       addressId.value = undefined;
@@ -979,9 +1015,21 @@ async function place() {
       e &&
       typeof e === "object" &&
       "errorCode" in e &&
+      e.errorCode === "L3DP_MODEL_SOURCE_MISSING"
+    ) {
+      quotation.value = null;
+      step.value = 0;
+    } else if (
+      !uncertain.value &&
+      e &&
+      typeof e === "object" &&
+      "errorCode" in e &&
       e.errorCode === "L3DP_CONFLICT"
-    )
-      error.value = "报价或打印规格已变化，请返回材料与服务重新确认。";
+    ) {
+      quotation.value = null;
+      if (step.value === 2) step.value = 1;
+      error.value = "报价或打印规格已变化，请重新确认材料与服务并获取报价。";
+    }
     message.error({ content: error.value, key: "l3dp-checkout-error" });
   } finally {
     submitting.value = false;
@@ -1019,7 +1067,8 @@ onDeactivated(stopMaterialPrices);
 watch(step, () => quoteRoot.value?.scrollIntoView({ block: "start" }), {
   flush: "post",
 });
-onMounted(async () => {
+async function initializeQuote() {
+  loading.value = true;
   try {
     await loadMaterialPage(1);
     await reloadModels();
@@ -1028,6 +1077,18 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
+}
+onMounted(async () => {
+  const saved = resumeCheckout();
+  if (saved) {
+    fixedSubmission = saved;
+    restoredSubmission.value = saved;
+    checkoutKey.value = saved.idempotencyKey;
+    uncertain.value = true;
+    loading.value = false;
+    return;
+  }
+  await initializeQuote();
 });
 onUnmounted(() => {
   alive = false;
@@ -1043,7 +1104,38 @@ onUnmounted(() => {
     data-testid="l3dp-h5-page-quote"
     class="quote-page client-quote"
   >
+    <Card v-if="restoredSubmission" title="确认上次提交结果">
+      <Flex vertical gap="middle">
+        <Alert
+          type="warning"
+          show-icon
+          message="上次提交结果待确认。重试会沿用原订单信息，若已创建将直接打开原订单。"
+        />
+        <Typography.Text
+          >共 {{ restoredSubmission.items.length }} 个打印项 · 应付
+          {{ money(restoredSubmission.totalAmountFen) }}</Typography.Text
+        >
+        <Alert
+          v-if="error"
+          :message="error"
+          type="error"
+          show-icon
+          data-testid="l3dp-h5-checkout-error"
+        />
+        <Button
+          type="primary"
+          block
+          :loading="submitting"
+          data-testid="l3dp-h5-order-submit"
+          @click="place"
+        >
+          按原提交重试
+        </Button>
+        <Button block @click="go('orders')">查看我的订单</Button>
+      </Flex>
+    </Card>
     <Steps
+      v-if="!restoredSubmission"
       :current="step"
       :items="[
         {
@@ -1061,10 +1153,13 @@ onUnmounted(() => {
       label-placement="vertical"
       @change="backToStep"
       class="quote-steps"
-    /><span class="sr-only" data-testid="l3dp-h5-quote-step">{{
-      step + 1
-    }}</span>
-    <Flex vertical gap="middle">
+    /><span
+      v-if="!restoredSubmission"
+      class="sr-only"
+      data-testid="l3dp-h5-quote-step"
+      >{{ step + 1 }}</span
+    >
+    <Flex v-if="!restoredSubmission" vertical gap="middle">
       <Alert
         v-if="error"
         :message="error"
