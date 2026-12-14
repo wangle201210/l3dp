@@ -42,9 +42,39 @@ export const account = reactive<{
   revision: number;
 }>({ profile: null, registration: null, shopName: "", revision: 0 });
 
+// Some webviews reject access to sessionStorage itself. Keep every access inside the guard.
+function readTabItem(key: string) {
+  try {
+    return sessionStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeTabItem(key: string, value: string) {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // The active page still owns its scan, pending submission and payment numbers.
+  }
+}
+
+function clearTabItem(key: string) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // A browser can deny deletion independently of replacing the value.
+    writeTabItem(key, "");
+  }
+}
+
 // One unresolved request per tab. Keep only the order POST fields, never the address book or login tokens.
 const checkoutStorageKey = "l3dp.h5.pendingCheckout";
-let pendingCheckout: { owner: string; body: CheckoutRequest } | null = null;
+// Undefined means never loaded. Null prevents a failed deletion from reviving a settled request.
+let pendingCheckout:
+  | { owner: string; body: CheckoutRequest }
+  | null
+  | undefined;
 
 function checkoutOwner() {
   const user = account.profile?.id,
@@ -58,20 +88,18 @@ export function rememberCheckout(body: CheckoutRequest) {
   const owner = checkoutOwner();
   if (!owner) throw new ShopBindingError("请重新登录确认下单账号。");
   pendingCheckout = { owner, body };
-  try {
-    sessionStorage.setItem(checkoutStorageKey, JSON.stringify(pendingCheckout));
-  } catch {
-    // With session storage unavailable, in-app navigation still retains the original POST in memory.
-  }
+  writeTabItem(checkoutStorageKey, JSON.stringify(pendingCheckout));
 }
 
 export function resumeCheckout(): CheckoutRequest | null {
   const owner = checkoutOwner();
   if (!owner) return null;
   try {
-    pendingCheckout ??= JSON.parse(
-      sessionStorage.getItem(checkoutStorageKey) || "null",
-    );
+    if (pendingCheckout === undefined) {
+      const saved = readTabItem(checkoutStorageKey);
+      if (!saved) return null;
+      pendingCheckout = JSON.parse(saved);
+    }
   } catch {
     return null;
   }
@@ -87,14 +115,28 @@ export function resumeCheckout(): CheckoutRequest | null {
 }
 
 export function forgetCheckout(key?: string) {
-  if (key && pendingCheckout?.body.idempotencyKey !== key) return;
+  if (key && pendingCheckout?.body?.idempotencyKey !== key) return;
   pendingCheckout = null;
-  try {
-    sessionStorage.removeItem(checkoutStorageKey);
-  } catch {
-    // Storage-disabled browsers only have the in-memory copy.
-  }
+  clearTabItem(checkoutStorageKey);
 }
+
+// Only a lookup reference survives navigation. Payment and order status always come from the server.
+const paymentNumbers = new Map<number, string>();
+export function rememberPaymentNumber(orderId: number, number: string) {
+  paymentNumbers.set(orderId, number);
+  const owner = checkoutOwner();
+  if (owner) writeTabItem(`l3dp.h5.payment.${owner}.${orderId}`, number);
+}
+
+export function paymentNumber(orderId: number) {
+  const active = paymentNumbers.get(orderId);
+  if (active) return active;
+  const owner = checkoutOwner();
+  const stored = owner && readTabItem(`l3dp.h5.payment.${owner}.${orderId}`);
+  if (stored) paymentNumbers.set(orderId, stored);
+  return stored;
+}
+
 // Optional owner visibility is read from the host's public runtime-state projection.
 export const capabilities = reactive({ notices: false, loaded: false });
 let capabilitiesLoading = false;
@@ -131,13 +173,11 @@ export async function loadCapabilities() {
   }
 }
 export const wechat = /MicroMessenger/i.test(navigator.userAgent);
-export const pendingShopCode = ref(
-  new URL(location.href).searchParams.get("shopCode") ||
-    sessionStorage.getItem("l3dp.h5.shopCode") ||
-    "",
-);
-if (pendingShopCode.value)
-  sessionStorage.setItem("l3dp.h5.shopCode", pendingShopCode.value);
+const scanKey = "l3dp.h5.shopCode";
+let landingScan =
+  new URL(location.href).searchParams.get("shopCode") || readTabItem(scanKey);
+export const pendingShopCode = ref(landingScan);
+if (landingScan) writeTabItem(scanKey, landingScan);
 // Keep the remaining codes on this page if this browser refuses a storage write.
 let pendingScans: string[] = [];
 let scanStarted = false;
@@ -147,11 +187,10 @@ export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
   // Explicit login, logout and expiry start a new identity. Token renewal keeps the same login.
   forgetCheckout();
+  paymentNumbers.clear();
   // Leave verified retries with their owner. A pre-login scan still belongs to this login flow.
   if ((account.profile || scanStarted) && pendingShopCode.value) {
-    clearScanEntry(
-      sessionStorage.getItem("l3dp.h5.shopCode") || pendingShopCode.value,
-    );
+    clearScanEntry(landingScan || pendingShopCode.value);
     pendingShopCode.value = "";
     pendingScans = [];
   }
@@ -652,14 +691,16 @@ function clearShopCode(shopCode: string, bound = false) {
     pendingShopCode.value = codes[0] || "";
     pendingScans = codes.slice(1);
   }
-  const scan = bound && sessionStorage.getItem("l3dp.h5.shopCode");
+  const scan = bound && landingScan;
   clearScanEntry(scan || shopCode);
 }
 
 // Remove only the handled code, retaining unrelated query parameters, history state and fragment navigation.
 function clearScanEntry(shopCode: string) {
-  if (sessionStorage.getItem("l3dp.h5.shopCode") === shopCode)
-    sessionStorage.removeItem("l3dp.h5.shopCode");
+  if (landingScan === shopCode) {
+    landingScan = "";
+    clearTabItem(scanKey);
+  }
   const url = new URL(location.href);
   if (url.searchParams.get("shopCode") === shopCode) {
     url.searchParams.delete("shopCode");

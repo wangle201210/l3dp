@@ -56,20 +56,13 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 			return nil
 		}
 		var address *entity.Address
-		// Include only the buyer's removed entries so checkout can ask for a new address.
-		if err := dao.Address.Ctx(ctx).Unscoped().Where(do.Address{Id: in.AddressID, CustomerId: cid}).LockUpdate().Scan(&address); err != nil {
+		// Absent, deleted and other customers' addresses all require a new selection.
+		if err := dao.Address.Ctx(ctx).Where(do.Address{Id: in.AddressID, CustomerId: cid}).LockUpdate().Scan(&address); err != nil {
 			return domain.Database(err)
 		}
-		if address == nil {
-			return domain.NotFound()
-		}
-		if address.DeletedAt != nil {
-			return bizerr.NewCode(CodeAddressChanged)
-		}
-		if !domain.ValidSFAddress(address.ReceiverName, address.ReceiverPhone, address.Province, address.City, address.District, address.Address) {
-			return domain.Invalid()
-		}
-		if in.AddressDigest != domain.AddressDigest(address.ReceiverName, address.ReceiverPhone, address.Province, address.City, address.District, address.Address) {
+		if address == nil ||
+			!domain.ValidSFAddress(address.ReceiverName, address.ReceiverPhone, address.Province, address.City, address.District, address.Address) ||
+			in.AddressDigest != domain.AddressDigest(address.ReceiverName, address.ReceiverPhone, address.Province, address.City, address.District, address.Address) {
 			return bizerr.NewCode(CodeAddressChanged)
 		}
 		selected := make([]modeling.QuoteItemInput, 0, len(in.Items))

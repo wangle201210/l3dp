@@ -223,8 +223,10 @@ func loadShipment(ctx context.Context, id int64) (*entity.Shipment, error) {
 func (s *serviceImpl) queryShipment(ctx context.Context, row *entity.Shipment) (integration.ShipmentResult, error) {
 	result, err := s.remote.QueryShipment(ctx, row.RequestNo)
 	if err != nil {
+		// Factory handover records a local observation. Only verified carrier
+		// pickup or delivery prevents rechecking the original cancellation.
 		if result.CancellationCheck && result.Number == row.RequestNo && row.TrackingNo != "" &&
-			row.Status == string(domain.Ordered) && row.HandedOverAt == nil && row.PickedUpAt == nil && row.DeliveredAt == nil {
+			row.Status == string(domain.Ordered) && row.PickedUpAt == nil && row.DeliveredAt == nil {
 			return integration.ShipmentResult{Number: row.RequestNo, CancellationCheck: true}, err
 		}
 		if row.TrackingNo == "" && result.Number == row.RequestNo && result.State == string(domain.Ordered) && result.TrackingNo != "" {

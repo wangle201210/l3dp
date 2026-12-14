@@ -90,6 +90,7 @@ function createClient(
     storage = new Map([[sessionKey, JSON.stringify(originalSession)]]),
     userAgent = "H5 client test",
     storageBlocked = false,
+    blockedTabOperations = [],
     xhr,
   } = {},
 ) {
@@ -115,9 +116,21 @@ function createClient(
         return { reactive: (value) => value, ref: (value) => ({ value }) };
       },
       sessionStorage: {
-        getItem: (key) => pageStorage.get(key) ?? null,
-        setItem: (key, value) => pageStorage.set(key, String(value)),
-        removeItem: (key) => pageStorage.delete(key),
+        getItem: (key) => {
+          if (blockedTabOperations.includes("get"))
+            throw new DOMException("read denied", "SecurityError");
+          return pageStorage.get(key) ?? null;
+        },
+        setItem: (key, value) => {
+          if (blockedTabOperations.includes("set"))
+            throw new DOMException("quota", "QuotaExceededError");
+          pageStorage.set(key, String(value));
+        },
+        removeItem: (key) => {
+          if (blockedTabOperations.includes("remove"))
+            throw new DOMException("delete denied", "SecurityError");
+          pageStorage.delete(key);
+        },
       },
       localStorage: {
         getItem: (key) => {
@@ -874,6 +887,79 @@ test("invalid shop codes are removed without losing the login, account or dictio
       );
     });
   }
+});
+
+test("blocked tab storage preserves landing scans, checkout and payment references only for the active account", async (t) => {
+  for (const blockedTabOperations of [
+    ["get"],
+    ["set"],
+    ["remove"],
+    ["get", "set", "remove"],
+  ]) {
+    await t.test(blockedTabOperations.join("/"), async () => {
+      const scans = [];
+      let shopId = 0;
+      const transport = async (url, options) => {
+        if (url.endsWith("/user/profile")) return response({ id: 17 });
+        if (url.endsWith("/customer/registration"))
+          return response({ customerId: 9, registeredAt: 1, shopId });
+        if (url.endsWith("/customer/shop")) {
+          scans.push(JSON.parse(options.body).shopCode);
+          shopId = 72;
+          return response({ shopId, shopName: "测试门店" });
+        }
+        throw new Error(url);
+      };
+      const direct = createClient(transport, { blockedTabOperations });
+      await direct.client.loadAccount();
+      assert.equal(direct.client.shopBindingPending(), false);
+      const { client, location, pageStorage } = createClient(transport, {
+        blockedTabOperations,
+        href: "https://client.example/x/l3dp/h5?shopCode=valid-1#/quote",
+      });
+      assert.match(client.wechatAuthorizationURL(), /shopCode=valid-1/);
+      await client.loadAccount();
+      assert.deepEqual(scans, ["valid-1"]);
+      assert.equal(client.account.registration.shopId, 72);
+      assert.equal(client.pendingShopCode.value, "");
+      assert.equal(new URL(location.href).searchParams.has("shopCode"), false);
+      assert.ok(!pageStorage.get("l3dp.h5.shopCode"));
+      const checkout = { idempotencyKey: "original", items: [{}] };
+      client.rememberCheckout(checkout);
+      assert.equal(client.resumeCheckout(), checkout);
+      client.forgetCheckout("original");
+      assert.equal(client.resumeCheckout(), null);
+      client.rememberCheckout(checkout);
+      client.rememberPaymentNumber(1, "payment-A");
+      client.rememberPaymentNumber(2, "payment-B");
+      assert.equal(client.paymentNumber(1), "payment-A");
+      assert.equal(client.paymentNumber(2), "payment-B");
+      client.saveSession(null);
+      client.saveSession({
+        accessToken: "other",
+        refreshToken: "other-refresh",
+      });
+      client.account.profile = { id: 18 };
+      client.account.registration = { customerId: 10, registeredAt: 1 };
+      assert.equal(client.paymentNumber(1), "");
+      assert.equal(client.resumeCheckout(), null);
+    });
+  }
+});
+
+test("an inaccessible deletion cannot restore a settled checkout from a read-only tab", () => {
+  const blockedTabOperations = [];
+  const { client, pageStorage } = createClient(() => {}, {
+    blockedTabOperations,
+  });
+  client.account.profile = { id: 17 };
+  client.account.registration = { customerId: 9, registeredAt: 1 };
+  const body = { idempotencyKey: "original", items: [{}] };
+  client.rememberCheckout(body);
+  blockedTabOperations.push("set", "remove");
+  client.forgetCheckout("original");
+  assert.ok(pageStorage.get("l3dp.h5.pendingCheckout"));
+  assert.equal(client.resumeCheckout(), null);
 });
 
 test("transient shop failures retain attribution intent while dictionaries still load", async (t) => {

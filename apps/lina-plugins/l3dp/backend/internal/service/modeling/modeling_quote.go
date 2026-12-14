@@ -128,7 +128,12 @@ func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, expedi
 		return Quotation{}, domain.Database(err)
 	}
 	if len(materialRows) != len(materials) {
-		return Quotation{}, domain.NotFound()
+		// Report only IDs from this selection. Disabled, deleted and unknown
+		// materials are indistinguishable, including across catalog pages.
+		for _, row := range materialRows {
+			delete(materials, row.Id)
+		}
+		return Quotation{}, bizerr.NewCode(domain.CodeNotFound, bizerr.P("unavailableMaterialIds", slices.Sorted(maps.Keys(materials))))
 	}
 	byModel := make(map[int64]*entity.Model, len(modelRows))
 	for _, m := range modelRows {

@@ -54,6 +54,7 @@ import {
 } from "@ant-design/icons-vue";
 import {
   api,
+  type RequestError,
   errorText,
   forgetCheckout,
   go,
@@ -268,7 +269,7 @@ async function loadMaterialPage(page: number, draft: number[] = []) {
   catalogLoading.value = true;
   stopMaterialPrices();
   try {
-    const [result, currentPolicy] = await Promise.all([
+    let [result, currentPolicy] = await Promise.all([
       api<Page<Material>>(`materials?page=${page}&pageSize=100`, {
         signal: controller.signal,
       }),
@@ -277,6 +278,14 @@ async function loadMaterialPage(page: number, draft: number[] = []) {
         : api<Policy>("pricing", { signal: controller.signal }),
     ]);
     if (!alive || controller.signal.aborted) return;
+    // A deactivation may have removed the last page while the buyer was confirming.
+    if (page > 1 && !result.items?.length) {
+      page = 1;
+      result = await api<Page<Material>>("materials?page=1&pageSize=100", {
+        signal: controller.signal,
+      });
+      if (!alive || controller.signal.aborted) return;
+    }
     const retained = new Set([
       ...printItems.value.map((item) => item.materialId),
       ...draft,
@@ -645,7 +654,7 @@ async function loadModels(registered?: Model) {
   // Selections can change while the historical status request is in flight.
   showModels([...pinned().map((m) => updated.get(m.id) || m), ...recent]);
 }
-async function readModelStatuses(rows: Model[], sequence: number) {
+async function readModelStatuses(rows: Pick<Model, "id">[], sequence: number) {
   const updates = new Map<number, Model>();
   for (let offset = 0; offset < rows.length; offset += 100) {
     if (!alive || sequence !== modelRequest) break;
@@ -900,6 +909,66 @@ function backToStep(target: number) {
   error.value = "";
   step.value = target;
 }
+// A restored POST has selections, but no model list or prices. Only reuse the buyer's inputs.
+function restorePrintItems(saved: CheckoutRequest) {
+  const lines: Record<number, PrintSelection[]> = {};
+  const ids = new Set<number>();
+  for (const item of saved.items) {
+    if (!Number.isSafeInteger(item.modelId) || item.modelId <= 0) continue;
+    ids.add(item.modelId);
+    (lines[item.modelId] ??= []).push({
+      id: ++nextSelectionId,
+      materialId: item.materialId,
+      quantity: item.quantity,
+    });
+  }
+  selections.value = lines;
+  selected.value = [...ids];
+  posts.value = saved.items[0]?.postProcessCodes || [];
+  expedited.value = saved.expedited;
+  addressId.value = saved.addressId;
+  remark.value = saved.remark;
+}
+
+// Do not infer deactivation from a paged catalog. Only clear the exact IDs rejected by the server.
+async function refreshRejectedQuote(
+  saved: CheckoutRequest | null,
+  unavailable: number[],
+) {
+  quotation.value = null;
+  policy.value = null;
+  stopMaterialPrices();
+  if (saved) restorePrintItems(saved);
+  if (unavailable.length) {
+    const removed = new Set(unavailable);
+    for (const lines of Object.values(selections.value)) {
+      for (const item of lines) {
+        if (item.materialId && removed.has(item.materialId))
+          item.materialId = undefined;
+      }
+    }
+    materials.value = materials.value.filter((item) => !removed.has(item.id));
+    pinnedMaterials.value = pinnedMaterials.value.filter(
+      (item) => !removed.has(item.id),
+    );
+    showIndividual.value = true;
+  }
+  submitting.value = false;
+  if (saved) {
+    await initializeQuote();
+    if (
+      !alive ||
+      !selected.value.length ||
+      chosen.value.length !== selected.value.length ||
+      chosen.value.some((model) => model.status !== "ready")
+    )
+      return;
+    step.value = 1;
+    return;
+  }
+  step.value = 1;
+  await loadMaterialPage(materialPage.value);
+}
 async function place() {
   if (!alive || submitting.value) return;
   const revision = account.revision;
@@ -961,75 +1030,61 @@ async function place() {
     go(`orders/${order.id}`);
   } catch (e) {
     if (!alive || revision !== account.revision) return;
-    error.value = errorText(e);
-    // A local block sent nothing. Only an earlier ambiguous submission stays frozen.
-    if (e instanceof ShopBindingError && !uncertain.value)
-      fixedSubmission = null;
-    // A database or integration error may come from the read after commit, even on HTTP 200.
-    if (
-      e &&
-      typeof e === "object" &&
-      "status" in e &&
-      Number(e.status) > 0 &&
-      Number(e.status) < 500 &&
-      "errorCode" in e &&
+    let reason = errorText(e);
+    // A database or integration error may be from the read after commit, even on HTTP 200.
+    const failure = e as Partial<RequestError> | undefined;
+    const status = failure?.status ?? 0;
+    const code = status > 0 && status < 500 ? failure?.errorCode || "" : "";
+    const reprice = [
+      "L3DP_CONFLICT",
+      "L3DP_INVALID",
+      "L3DP_NOT_FOUND",
+      "L3DP_ZERO_QUOTE",
+      "L3DP_MODEL_TOO_SMALL",
+    ].includes(code);
+    const rejected =
+      reprice ||
       [
-        "L3DP_CONFLICT",
-        "L3DP_INVALID",
         "L3DP_ADDRESS_CHANGED",
-        "L3DP_ZERO_QUOTE",
-        "L3DP_MODEL_TOO_SMALL",
         "L3DP_MODEL_SOURCE_MISSING",
-        "L3DP_NOT_FOUND",
         "L3DP_REGISTRATION_REQUIRED",
-      ].includes(String(e.errorCode))
-    )
+      ].includes(code);
+    // A local block sent nothing. An earlier ambiguous submission stays frozen.
+    if (rejected || (e instanceof ShopBindingError && !uncertain.value)) {
+      const saved = restoredSubmission.value;
       fixedSubmission = null;
-    uncertain.value = !!fixedSubmission;
-    if (!uncertain.value) {
+      uncertain.value = false;
+      restoredSubmission.value = null;
       forgetCheckout(checkoutKey.value);
-      if (restoredSubmission.value) {
-        restoredSubmission.value = null;
+      if (reprice) {
+        const ids =
+          code === "L3DP_NOT_FOUND" &&
+          failure?.messageParams?.unavailableMaterialIds;
+        const removed = Array.isArray(ids)
+          ? ids.filter(Number.isSafeInteger)
+          : [];
+        if (removed.length)
+          reason = "部分材料已停用，请为保留的打印项重新选择材料。";
+        else if (code === "L3DP_CONFLICT")
+          reason = "报价或打印规格已变化，请重新确认材料与服务并获取报价。";
+        else if (code === "L3DP_INVALID" || code === "L3DP_NOT_FOUND")
+          reason += " 请重新检查材料与服务。";
+        await refreshRejectedQuote(saved, removed);
+      } else if (saved) {
         checkoutKey.value = key();
         submitting.value = false;
-        const reason = error.value;
         await initializeQuote();
-        if (!alive || revision !== account.revision) return;
-        error.value = reason;
+      } else if (code === "L3DP_ADDRESS_CHANGED") {
+        addresses.value = [];
+        addressId.value = undefined;
+        addressOpen.value = true;
+      } else if (code === "L3DP_MODEL_SOURCE_MISSING") {
+        quotation.value = null;
+        step.value = 0;
       }
-    }
-    if (
-      !uncertain.value &&
-      e &&
-      typeof e === "object" &&
-      "errorCode" in e &&
-      e.errorCode === "L3DP_ADDRESS_CHANGED" &&
-      quotation.value
-    ) {
-      addresses.value = [];
-      addressId.value = undefined;
-      addressOpen.value = true;
-    }
-    if (
-      !uncertain.value &&
-      e &&
-      typeof e === "object" &&
-      "errorCode" in e &&
-      e.errorCode === "L3DP_MODEL_SOURCE_MISSING"
-    ) {
-      quotation.value = null;
-      step.value = 0;
-    } else if (
-      !uncertain.value &&
-      e &&
-      typeof e === "object" &&
-      "errorCode" in e &&
-      e.errorCode === "L3DP_CONFLICT"
-    ) {
-      quotation.value = null;
-      if (step.value === 2) step.value = 1;
-      error.value = "报价或打印规格已变化，请重新确认材料与服务并获取报价。";
-    }
+    } else uncertain.value = true;
+    if (!alive || revision !== account.revision) return;
+    error.value = reason;
     message.error({ content: error.value, key: "l3dp-checkout-error" });
   } finally {
     submitting.value = false;
@@ -1072,6 +1127,19 @@ async function initializeQuote() {
   try {
     await loadMaterialPage(1);
     await reloadModels();
+    // On a rejected retry, selected historical models may not be among the latest 100.
+    const missing = selected.value.filter(
+      (id) => !models.value.some((model) => model.id === id),
+    );
+    if (missing.length && alive) {
+      const sequence = ++modelRequest;
+      const older = await readModelStatuses(
+        missing.map((id) => ({ id })),
+        sequence,
+      );
+      if (alive && sequence === modelRequest)
+        showModels([...older.values(), ...models.value]);
+    }
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -1484,6 +1552,7 @@ onUnmounted(() => {
                       <Form.Item label="打印材料">
                         <Select
                           v-model:value="selection.materialId"
+                          placeholder="请选择打印材料"
                           :disabled="catalogLoading"
                           :options="materialOptions(m.id, selection)"
                           option-label-prop="material"

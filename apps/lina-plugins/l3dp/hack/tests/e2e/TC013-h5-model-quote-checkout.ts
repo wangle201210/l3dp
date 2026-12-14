@@ -189,24 +189,47 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await ui.bounds();
       await ui.capture(fixture.image("quote-server-fees"));
       const orderEndpoint = "**/x/l3dp/api/v1/customer/orders";
-      // An explicit rejection must discard the old confirmation before a second submission.
-      await page.route(
-        orderEndpoint,
-        (route) =>
-          route.fulfill({
-            json: { code: 51, errorCode: "L3DP_CONFLICT", data: null },
-          }),
-        { times: 1 },
-      );
-      await ui.checkout(address.id);
-      await expect(ui.item("quote-step")).toContainText("2");
-      await expect(ui.item("quote-total")).toHaveCount(0);
-      await expect(ui.item("order-submit")).toHaveCount(0);
-      await expect(ui.item("checkout-error")).toContainText(
-        "报价或打印规格已变化",
-      );
-      await ui.next();
-      await expect(ui.item("quote-step")).toContainText("3");
+      // Simulate a rejection between confirmation and submission. Reloading the fixture
+      // catalog makes the material available again, but selection must remain explicit.
+      for (const [errorCode, reason] of [
+        ["L3DP_CONFLICT", "报价或打印规格已变化"],
+        ["L3DP_INVALID", "请重新检查材料与服务"],
+        ["L3DP_NOT_FOUND", "部分材料已停用"],
+      ] as const) {
+        await page.route(
+          orderEndpoint,
+          (route) =>
+            route.fulfill({
+              json: {
+                code: 51,
+                errorCode,
+                data: null,
+                messageParams:
+                  errorCode === "L3DP_NOT_FOUND"
+                    ? { unavailableMaterialIds: [material.id] }
+                    : {},
+              },
+            }),
+          { times: 1 },
+        );
+        await ui.checkout(address.id);
+        await expect(ui.item("quote-step")).toContainText("2");
+        await expect(ui.item("quote-total")).toHaveCount(0);
+        await expect(ui.item("order-submit")).toHaveCount(0);
+        await expect(ui.item("checkout-error")).toContainText(reason);
+        await expect(ui.item(`quantity-${model.id}`)).toHaveValue("2");
+        if (errorCode === "L3DP_NOT_FOUND") {
+          await expect(ui.item(`material-${model.id}`)).toContainText(
+            "请选择打印材料",
+          );
+          await expect(ui.item(`material-price-${model.id}`)).toHaveText(
+            "待报价",
+          );
+          await ui.selectMaterial(model.id, `H5真实计价材料${fixture.stamp}`);
+        }
+        await ui.next();
+        await expect(ui.item("quote-step")).toContainText("3");
+      }
       const submittedBodies: unknown[] = [];
       let firstRealOrderId = 0;
       await page.route(orderEndpoint, async (route) => {

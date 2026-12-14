@@ -799,6 +799,9 @@ test("back navigation and print edits are blocked while submitting or awaiting c
 test("stale recipients are blocked before checkout and equal-price conflicts permit a new quote", async () => {
   const address = { ...recipient, id: 8, address: "街".repeat(67) };
   const f = fixture(async (call) => {
+    if (call.url === "pricing") return { version: 1, postProcesses: [] };
+    if (call.url.startsWith("materials?"))
+      return { items: f.materials.value, total: 3 };
     if (call.url === "customer/addresses") return { items: [address] };
     if (call.url === "customer/orders")
       throw Object.assign(new Error("stale"), {
@@ -830,6 +833,150 @@ test("stale recipients are blocked before checkout and equal-price conflicts per
     f.calls.filter((call) => call.url === "customer/orders").length,
     1,
   );
+});
+
+test("checkout retires the confirmed total and reloads the policy once for each price failure", async (t) => {
+  for (const errorCode of [
+    "L3DP_INVALID",
+    "L3DP_ZERO_QUOTE",
+    "L3DP_MODEL_TOO_SMALL",
+    "L3DP_NOT_FOUND",
+    "L3DP_CONFLICT",
+  ]) {
+    await t.test(errorCode, async () => {
+      const client = login();
+      const f = fixture(
+        async (call) => {
+          if (call.url === "customer/addresses")
+            return { items: [{ ...recipient, id: 8 }] };
+          if (call.url === "customer/orders")
+            throw Object.assign(new Error("原始原因"), {
+              status: 200,
+              errorCode,
+            });
+          if (call.url === "pricing")
+            return { version: 2, postProcesses: [{ code: "keep" }] };
+          if (call.url.startsWith("materials?"))
+            return { items: f.materials.value, total: 3 };
+          return quotation(
+            call.inputs.map((i) =>
+              row(i.modelId, i.materialId, i.quantity, 100),
+            ),
+          );
+        },
+        true,
+        client,
+      );
+      f.setup();
+      f.posts.value = ["polish", "keep"];
+      f.expedited.value = true;
+      f.remark.value = "独立包装";
+      await f.next();
+      await f.place();
+      await f.place();
+      assert.equal(f.step.value, 1);
+      assert.equal(f.quotation.value, null);
+      assert.equal(f.printSubtotal.value, undefined);
+      assert.equal(f.uncertain.value, false);
+      assert.equal(client.resumeCheckout(), null);
+      assert.equal(f.policy.value.version, 2);
+      assert.deepEqual([...f.posts.value], ["keep"]);
+      assert.equal(f.expedited.value, true);
+      assert.equal(f.addressId.value, 8);
+      assert.equal(f.remark.value, "独立包装");
+      assert.match(
+        f.error.value,
+        errorCode === "L3DP_CONFLICT" ? /报价或打印规格已变化/ : /原始原因/,
+      );
+      for (const endpoint of ["customer/orders", "pricing", "materials?"])
+        assert.equal(
+          f.calls.filter((call) => call.url.startsWith(endpoint)).length,
+          1,
+        );
+    });
+  }
+});
+
+test("a deactivated material clears only the affected lines and never assumes a missing page means deactivation", async () => {
+  const last = { id: 101, version: 1, name: "跨页", processCode: "fdm" };
+  let active = true;
+  const f = fixture(async (call) => {
+    if (call.url === "customer/addresses")
+      return { items: [{ ...recipient, id: 8 }] };
+    if (call.url === "customer/orders") {
+      active = false;
+      throw Object.assign(new Error("未找到材料"), {
+        status: 409,
+        errorCode: "L3DP_NOT_FOUND",
+        messageParams: { unavailableMaterialIds: [101] },
+      });
+    }
+    if (call.url === "pricing") return { version: 1, postProcesses: [] };
+    if (call.url.startsWith("materials?")) {
+      if (call.params.get("page") === "2")
+        return { items: active ? [last] : [], total: active ? 101 : 100 };
+      return {
+        items: [{ id: 13, version: 1, name: "可替换材料", processCode: "fdm" }],
+        total: 100,
+      };
+    }
+    return quotation(
+      call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+    );
+  }, true);
+  f.setup();
+  await f.loadMaterialPage(2);
+  f.addMaterial(1);
+  f.selections[1][1].quantity = 7;
+  f.selections[2][0].materialId = 101;
+  await f.next();
+  await f.place();
+  assert.equal(f.materialPage.value, 1);
+  assert.equal(f.knownMaterials.value.has(101), false);
+  assert.equal(f.selections[1][0].materialId, 11);
+  assert.equal(f.selections[1][1].materialId, undefined);
+  assert.equal(f.selections[1][1].quantity, 7);
+  assert.equal(f.selections[2][0].materialId, undefined);
+  assert.equal(f.selections[2][0].quantity, 3);
+  assert.match(f.error.value, /材料已停用/);
+  await f.next();
+  assert.equal(f.step.value, 1);
+  assert.equal(
+    f.calls.filter((call) => call.url.startsWith("customer/quotation")).length,
+    1,
+  );
+  f.selections[1][1].materialId = 13;
+  f.selections[2][0].materialId = 13;
+  await f.next();
+  assert.equal(f.step.value, 2);
+  assert.equal(f.quotation.value.items.length, 3);
+});
+
+test("registration and unconfirmed responses never trigger repricing", async () => {
+  for (const [status, errorCode, uncertain] of [
+    [200, "L3DP_REGISTRATION_REQUIRED", false],
+    [500, "L3DP_INVALID", true],
+    [0, "L3DP_NOT_FOUND", true],
+    [200, "L3DP_UNAVAILABLE", true],
+  ]) {
+    const f = fixture(async (call) => {
+      if (call.url === "customer/addresses")
+        return { items: [{ ...recipient, id: 8 }] };
+      if (call.url === "customer/orders")
+        throw Object.assign(new Error("failure"), { status, errorCode });
+      return quotation(
+        call.inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100)),
+      );
+    }, true);
+    f.setup();
+    await f.next();
+    const confirmed = f.quotation.value;
+    await f.place();
+    assert.equal(f.step.value, 2);
+    assert.equal(f.uncertain.value, uncertain);
+    assert.equal(f.quotation.value, confirmed);
+    assert.equal(f.calls.length, 3);
+  }
 });
 
 test("missing originals return the customer to upload without freezing an unplaced order", async () => {
@@ -927,7 +1074,26 @@ test("session storage failure retains the in-memory retry until a new login", ()
 
 test("a confirmed conflict after reload releases only the rejected request and reloads the catalog", async () => {
   const client = login();
-  client.rememberCheckout({ idempotencyKey: "original", items: [{}] });
+  client.rememberCheckout({
+    idempotencyKey: "original",
+    addressId: 8,
+    remark: "保留原备注",
+    expedited: true,
+    items: [
+      {
+        modelId: 23,
+        materialId: 11,
+        quantity: 3,
+        postProcessCodes: ["removed"],
+      },
+      {
+        modelId: 23,
+        materialId: 101,
+        quantity: 4,
+        postProcessCodes: ["removed"],
+      },
+    ],
+  });
   const f = fixture(
     async (call) => {
       if (call.url === "customer/orders")
@@ -938,6 +1104,8 @@ test("a confirmed conflict after reload releases only the rejected request and r
       if (call.url === "pricing") return { version: 3, postProcesses: [] };
       if (call.url.startsWith("materials?"))
         return { items: [{ id: 101, name: "材料" }], total: 1 };
+      if (call.params.has("ids[]"))
+        return { items: [{ id: 23, status: "ready" }], total: 1 };
       return { items: [{ id: 7, status: "ready" }], total: 1 };
     },
     true,
@@ -952,6 +1120,13 @@ test("a confirmed conflict after reload releases only the rejected request and r
   assert.equal(f.quotation.value, null);
   assert.equal(f.policy.value.version, 3);
   assert.equal(f.selections[7][0].materialId, 101);
+  assert.equal(f.step.value, 1);
+  assert.equal(f.remark.value, "保留原备注");
+  assert.equal(f.posts.value.length, 0);
+  assert.equal(f.selections[23][0].materialId, 11);
+  assert.equal(f.selections[23][0].quantity, 3);
+  assert.equal(f.selections[23][1].quantity, 4);
+  assert.equal(f.printItems.value.length, 2);
   assert.match(f.error.value, /报价或打印规格已变化/);
 });
 

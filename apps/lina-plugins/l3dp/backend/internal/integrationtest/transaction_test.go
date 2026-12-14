@@ -245,11 +245,11 @@ func TestCustomerIsolation(t *testing.T) {
 			t.Fatalf("cross-customer list exposed the owner's order: %+v", list)
 		}
 		_, err = otherOrders.Place(f.ctx, f.selection("another-customer-using-owner-address"))
-		requireCode(t, err, domain.CodeNotFound)
+		requireCode(t, err, ordering.CodeAddressChanged)
 		ownerInput := f.selection("owner-using-other-address")
 		ownerInput.AddressID = f.otherAddressID
 		_, err = f.orders.Place(f.ctx, ownerInput)
-		requireCode(t, err, domain.CodeNotFound)
+		requireCode(t, err, ordering.CodeAddressChanged)
 		otherPayments, err := payservice.New(f.other, f.remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		_, err = otherPayments.Create(f.ctx, order.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})

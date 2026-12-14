@@ -923,6 +923,129 @@ test("H5 refreshes order facts after a rejected cancellation and retires the pre
   assert.equal(f.notices.length, 0);
 });
 
+test("H5 without session storage displays a validated QR and queries the active number across navigation", async () => {
+  const modules = (name) => {
+    const context = {
+      exports: {},
+      require: (key) => (key === "vue" ? clientRequire("vue") : {}),
+      URL,
+      URLSearchParams,
+      location: { href: "https://client.example/x/l3dp/h5" },
+      navigator: { userAgent: "test" },
+      get sessionStorage() {
+        throw new DOMException("denied", "SecurityError");
+      },
+    };
+    const source = readFileSync(
+      new URL(`../../frontend/client/${name}.ts`, import.meta.url),
+      "utf8",
+    );
+    vm.runInNewContext(
+      ts.transpileModule(source, {
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.CommonJS,
+        },
+      }).outputText,
+      context,
+    );
+    return context.exports;
+  };
+  const client = modules("client");
+  const payment = modules("payment");
+  client.saveSession({ accessToken: "first", refreshToken: "first-r" });
+  client.account.profile = { id: 17 };
+  client.account.registration = { registeredAt: 1, customerId: 9 };
+  const order = { id: 42, status: "pending_payment", totalAmountFen: 700 };
+  const created = {
+    orderId: 42,
+    paymentNo: "P42",
+    status: "waiting",
+    channel: "wx_native",
+    amountFen: 700,
+    sandbox: false,
+    codeUrl: "weixin://wxpay/bizpayurl?pr=mock",
+  };
+  const calls = [];
+  const delayed = deferred();
+  function open(create) {
+    const b = component(
+      "client/views/Orders.vue",
+      [
+        "detail",
+        "paymentCodeUrl",
+        "payWithWeChat",
+        "checkPayment",
+        "paymentError",
+        "payment",
+        "error",
+      ],
+      {
+        __props: { orderId: 42 },
+        "../payment": payment,
+        "../client": {
+          ...client,
+          api: async (path, options) => {
+            calls.push(path);
+            if (options?.method === "POST") return create();
+            if (path === "customer/payments/P42")
+              return { ...created, status: "unknown", codeUrl: "" };
+            if (path === "customer/payments/ALI42")
+              return {
+                ...created,
+                paymentNo: "ALI42",
+                channel: "ali_wap",
+                codeUrl: "",
+              };
+            if (path === "customer/orders/42") return { order };
+            throw new Error(path);
+          },
+        },
+      },
+    ).bindings;
+    b.detail.value = { order };
+    return b;
+  }
+  const first = open(() => created);
+  await first.payWithWeChat();
+  assert.equal(first.paymentCodeUrl.value, created.codeUrl);
+  assert.equal(first.paymentError.value, "");
+  const second = open(() => {
+    throw new client.RequestError(
+      "conflict",
+      200,
+      1,
+      "L3DP_PAYMENT_CHANNEL_CONFLICT",
+      { channel: "ali_wap", paymentNo: "ALI42" },
+    );
+  });
+  await second.checkPayment();
+  assert.equal(second.payment.value.status, "unknown");
+  assert.equal(second.detail.value.order.status, "pending_payment");
+  await second.payWithWeChat();
+  assert.match(second.paymentError.value, /请查询付款结果/);
+  await second.checkPayment();
+  assert.equal(second.payment.value.paymentNo, "ALI42");
+  assert.deepEqual(calls, [
+    "customer/orders/42/payment",
+    "customer/payments/P42",
+    "customer/orders/42",
+    "customer/orders/42/payment",
+    "customer/payments/ALI42",
+    "customer/orders/42",
+  ]);
+  const old = open(() => delayed.promise);
+  const late = old.payWithWeChat();
+  client.saveSession(null);
+  client.saveSession({ accessToken: "new", refreshToken: "new-r" });
+  client.account.profile = { id: 18 };
+  client.account.registration = { registeredAt: 1, customerId: 10 };
+  delayed.resolve(created);
+  await late;
+  assert.equal(client.paymentNumber(42), "");
+  assert.equal(old.paymentCodeUrl.value, "");
+});
+
 test("confirmed payment blocks another creation and cancellation while the order read is unavailable", async () => {
   const requests = [];
   const f = component(

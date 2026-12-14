@@ -133,20 +133,23 @@ func TestSFCancellationRecovery(t *testing.T) {
 		}
 		requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeUnavailable)
 		requireCode(t, svc.Cancel(f.ctx, row.Id), domain.CodeConflict)
+		requireCode(t, svc.Handover(f.ctx, row.Id), domain.CodeConflict)
 		assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: row.Id, SourceEventKey: "cancel_requested"}), 1)
+		// The factory can report handover after the cancellation lease expires, even
+		// when the carrier never collected the parcel. Keep verifying the original.
+		expire()
+		requireNoError(t, svc.Handover(f.ctx, row.Id))
 		restarted, err := logistics.New(f.actor, f.orders, remote)
 		requireNoError(t, err)
-		for range 2 {
-			expire()
-			if _, err = restarted.Retry(f.ctx, row.Id); err == nil {
-				t.Fatal("invalid cancellation receipt accepted")
-			}
-			assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Ordered, TrackingNo: tracking}), 1)
-		}
+		_, err = restarted.Retry(f.ctx, row.Id)
+		requireCode(t, err, domain.CodeConflict)
+		expire()
+		requireCode(t, restarted.Cancel(f.ctx, row.Id), domain.CodeUnavailable)
+		assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Ordered, TrackingNo: tracking}).WhereNotNull("handed_over_at"), 1)
 		expire()
 		requireNoError(t, restarted.ProcessPending(f.ctx, 1))
 		requireNoError(t, restarted.Cancel(f.ctx, row.Id))
-		assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Cancelled, TrackingNo: tracking}), 1)
+		assertRows(t, dao.Shipment.Ctx(f.ctx).Where(do.Shipment{Id: row.Id, Status: domain.Cancelled, TrackingNo: tracking}).WhereNotNull("handed_over_at"), 1)
 		if cancellations.Load() != 4 || f.order(t, row.OrderId).Status != string(domain.PendingShipment) {
 			t.Fatal("unexpected carrier attempts or commercial progress")
 		}

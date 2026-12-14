@@ -31,6 +31,7 @@ import {
   ReloadOutlined,
 } from "@ant-design/icons-vue";
 import {
+  account,
   api,
   date,
   dictionaries,
@@ -38,7 +39,9 @@ import {
   go,
   label,
   money,
+  paymentNumber,
   query,
+  rememberPaymentNumber,
   RequestError,
 } from "../client";
 import {
@@ -262,7 +265,7 @@ async function checkPayment() {
   error.value = "";
   paymentError.value = "";
   try {
-    const number = sessionStorage.getItem(`l3dp.h5.payment.${props.orderId}`);
+    const number = paymentNumber(props.orderId);
     if (number) {
       const latest = await api<Payment>(
         `customer/payments/${encodeURIComponent(number)}`,
@@ -321,6 +324,7 @@ async function payWithWeChat() {
   )
     return;
   const channel = "wx_native";
+  const revision = account.revision;
   if (lockedChannel.value && lockedChannel.value !== channel) {
     paymentError.value = channelNotice.value;
     return;
@@ -335,6 +339,7 @@ async function payWithWeChat() {
       `customer/orders/${order.value.id}/payment`,
       { method: "POST", body: { channel } },
     );
+    if (revision !== account.revision) return;
     validatePayment(
       created,
       order.value.id,
@@ -343,10 +348,7 @@ async function payWithWeChat() {
     );
     payment.value = created;
     serverChannel.value = null;
-    sessionStorage.setItem(
-      `l3dp.h5.payment.${order.value.id}`,
-      created.paymentNo,
-    );
+    rememberPaymentNumber(order.value.id, created.paymentNo);
     if (created.status === "success") {
       await load();
       if (order.value?.paidAt) {
@@ -361,6 +363,7 @@ async function payWithWeChat() {
     }
     paymentCodeUrl.value = paymentCredentialURL(created);
   } catch (e) {
+    if (revision !== account.revision) return;
     if (
       e instanceof RequestError &&
       e.errorCode === "L3DP_PAYMENT_CHANNEL_CONFLICT"
@@ -370,7 +373,7 @@ async function payWithWeChat() {
         serverChannel.value = current;
       const number = e.messageParams.paymentNo;
       if (typeof number === "string" && number.trim()) {
-        sessionStorage.setItem(`l3dp.h5.payment.${order.value.id}`, number);
+        rememberPaymentNumber(order.value.id, number);
         if (payment.value?.paymentNo !== number) payment.value = null;
       }
       paymentError.value =
@@ -409,7 +412,7 @@ onMounted(async () => {
   await load();
   if (
     props.orderId &&
-    sessionStorage.getItem(`l3dp.h5.payment.${props.orderId}`) &&
+    paymentNumber(props.orderId) &&
     order.value?.status === "pending_payment"
   )
     await checkPayment();
@@ -571,9 +574,7 @@ onMounted(async () => {
                 </span>
                 <span v-else-if="!receiptConfirmed">
                   请于
-                  {{
-                    date(order.paymentExpiresAt)
-                  }}
+                  {{ date(order.paymentExpiresAt) }}
                   前付款，付款后进入人工审图。
                 </span>
               </template>

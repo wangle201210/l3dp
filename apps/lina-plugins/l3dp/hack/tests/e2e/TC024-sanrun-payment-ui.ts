@@ -47,7 +47,7 @@ async function expectUnpaid(value: Awaited<ReturnType<typeof unpaidOrder>>) {
 }
 
 test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资金联调）", () => {
-  test("TC-24a~c: 仅主动发起微信扫码，校验金额和地址，二维码不推进订单，未知和关闭均只读查询", async ({
+  test("TC-24a~c: 禁用会话存储仍可微信扫码，校验金额和地址，二维码不推进订单，未知和关闭均只读查询", async ({
     page,
   }) => {
     test.setTimeout(120000);
@@ -56,6 +56,15 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
       const own = await unpaidOrder(fixture, "wxpay"),
         ui = new L3dpClientPage(page),
         createdChannels: string[] = [];
+      // Deny access before the H5 module loads, including the initial landing scan read.
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "sessionStorage", {
+          configurable: true,
+          get() {
+            throw new DOMException("Unavailable", "SecurityError");
+          },
+        });
+      });
       let projection: Payment = {
           ...own.payment,
           amountFen: own.payment.amountFen + 1,

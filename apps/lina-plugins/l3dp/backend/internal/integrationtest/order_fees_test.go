@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -43,6 +44,27 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		quote, err := models.Quote(f.ctx, quoteInputs, true)
 		requireNoError(t, err)
 		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}, UnitAmountFen: quote.Items[0].UnitAmountFen, GoodsAmountFen: quote.Items[0].GoodsAmountFen}}, AddressID: f.addressID, AddressDigest: f.addressDigest, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "fee-confirmation"}
+		// A disabled option invalidates the confirmed selection before the digest
+		// comparison. Never create an order or silently choose a different service.
+		policy.policy.PostProcesses[0].Enabled = false
+		_, err = orders.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeInvalid)
+		policy.policy.PostProcesses[0].Enabled = true
+		_, err = dao.Material.Ctx(f.ctx).WhereIn("id", f.materials).Data(do.Material{Status: domain.Disabled}).Update()
+		requireNoError(t, err)
+		_, err = orders.Place(f.ctx, input)
+		requireCode(t, err, domain.CodeNotFound)
+		msg, ok := bizerr.As(err)
+		if !ok {
+			t.Fatal("missing checkout error")
+		}
+		ids, ok := msg.Params()["unavailableMaterialIds"].([]int64)
+		if !ok || len(ids) != 1 || ids[0] != f.materials[0] {
+			t.Fatalf("expected only the submitted unavailable material, got %v", ids)
+		}
+		assertRows(t, dao.Order.Ctx(f.ctx).Where(do.Order{CustomerId: f.actor.customer}), 0)
+		_, err = dao.Material.Ctx(f.ctx).WhereIn("id", f.materials).Data(do.Material{Status: domain.Active}).Update()
+		requireNoError(t, err)
 		policy.policy.ShippingFeeFen = 51
 		_, err = orders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeConflict)
@@ -122,12 +144,16 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 func TestPlaceValidatesAddressAndRemark(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		in := f.selection("address-remark")
+		absent := in
+		absent.AddressID = 1 << 62
+		_, err := f.orders.Place(f.ctx, absent)
+		requireCode(t, err, ordering.CodeAddressChanged)
 		in.Remark = strings.Repeat("字", 1000)
 		address := strings.Repeat("院", 66) + "1号"
-		_, err := dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{Address: address}).Update()
+		_, err = dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{Address: address}).Update()
 		requireNoError(t, err)
 		_, err = f.orders.Place(f.ctx, in)
-		requireCode(t, err, domain.CodeInvalid)
+		requireCode(t, err, ordering.CodeAddressChanged)
 		_, err = dao.Address.Ctx(f.ctx).Where(do.Address{Id: f.addressID}).Data(do.Address{Address: strings.Repeat("院", 66) + "12"}).Update()
 		requireNoError(t, err)
 		_, err = f.orders.Place(f.ctx, in)
