@@ -11,7 +11,7 @@ import (
 )
 
 // Version identifies the SDK and measurement policy recorded in immutable order snapshots.
-const Version = "volume3d-edbff5d-v2"
+const Version = "volume3d-d44c01d-v2"
 
 // Format is the confirmed three-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string

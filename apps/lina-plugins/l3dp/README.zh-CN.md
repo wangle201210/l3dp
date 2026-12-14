@@ -48,7 +48,7 @@ make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 
 从`v0.14.0`起，付款期限固定为下单后72小时，原`orders.paymentTTL`配置不再生效。升级执行`013-l3dp-order-expiry.sql`后，每分钟核对到期订单，确认未付款并关闭活动支付后标记为“已失效”。已有待付款订单也从原下单时刻计算，原截止时间更早的仍保留。查单异常时停止接受新付款并继续核实。客户、商户和平台在“失效订单”页签查看各自权限范围内的订单。
 
-三种源格式均使用[进程内SDK适配器](backend/internal/service/modeling/internal/geometry/README.zh-CN.md)。插件直接将已核验的原件字节传给固定提交`edbff5dc8d7b98eadb28155c24d3f1e75db9639b`的`volume3D.Calculate`。主程序构建依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，仅生成一个`lina`应用可执行程序，原生库和许可说明随镜像打包。本地`macOS`开发应准备干净的固定SDK检出目录，通过临时`modfile`将SDK依赖指向该目录，不修改模块缓存。
+三种源格式均使用[进程内SDK适配器](backend/internal/service/modeling/internal/geometry/README.zh-CN.md)。插件直接将已核验的原件字节传给固定提交`d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343`的`volume3D.Calculate`。主程序构建依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，仅生成一个`lina`应用可执行程序，原生库和许可说明随镜像打包。本地`macOS`开发应准备干净的固定SDK检出目录，通过临时`modfile`将SDK依赖指向该目录，不修改模块缓存。
 
 `STL`明确按毫米，`STP/STEP`尊重源单位；并集体积表达实心几何，不等于切片填充、支撑耗材。原生SDK不能中断已开始的计算，模型服务在调用前及返回后检查取消和截止时间，丢弃过期结果，直到计算实际结束才释放单并发名额；原生库崩溃可能终止宿主进程。文件计算超时或非法度量继续采用文件失败预算，存储及SDK运行故障继续按平台退避处理。
 

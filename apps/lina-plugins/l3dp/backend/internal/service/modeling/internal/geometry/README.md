@@ -1,6 +1,6 @@
 # In-process geometry SDK
 
-The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`edbff5dc8d7b98eadb28155c24d3f1e75db9639b`](https://github.com/wangle201210/volume3D/tree/edbff5dc8d7b98eadb28155c24d3f1e75db9639b). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
+The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343`](https://github.com/wangle201210/volume3D/tree/d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
 
 ## Measurements and limits
 
@@ -8,7 +8,7 @@ The build requires `Go 1.26+`, mandatory `CGO`, `Gmsh 4.15.2` / `OpenCASCADE` an
 
 The single-source ceiling remains `100 MiB` (`104857600` bytes), with `500 MiB` (`524288000` bytes) per order counted across distinct models. The configured triangle budget remains independent. File calculation timeouts or invalid measurements use the existing two-second/five-second retries and three-file-failure limit. Storage and SDK runtime faults retain increasing minute-based platform backoff, capped at 15 minutes per interval; they do not consume file-failure attempts. Immediate dispatch and minute-based recovery remain owned by the modeling service and official scheduler.
 
-Only STL files with at most 500,000 original triangles are eligible for recovery after strict parsing fails. The SDK handles repeated or degenerate facets, small attached fragments, tiny triangular gaps and localized intersections in memory. The repaired mesh must pass the original solid checks before pricing. Valid inputs retain the existing triangle budget.
+Only STL files with at most 1,000,000 original triangles are eligible for recovery after strict parsing fails. The SDK handles repeated or degenerate facets, small attached fragments, tiny triangular gaps and localized intersections in memory. The repaired mesh must pass the original solid checks before pricing. Valid inputs retain the existing triangle budget.
 
 A successful repair sets `repaired=true` in private `base_metrics`. Volume and closure describe the measured solid. Dimensions, triangle count and digest refer to the original. Archives, previews and review downloads keep the uploaded bytes. Manufacturing still requires operator review. Existing failed models can be retried from the platform customer model list.
 
@@ -44,4 +44,4 @@ Database-dependent cases require a dedicated installed schema and use `L3DP_TEST
 
 Browser previews remain independent: authorized source files are decoded and displayed by browser Web Workers, with OpenCascade WebAssembly for STP/STEP. Preview meshes never supply quotation measurements, and the server does not generate a preview mesh or derived cache.
 
-The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/edbff5dc8d7b98eadb28155c24d3f1e75db9639b/THIRD_PARTY_NOTICES.md).
+The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343/THIRD_PARTY_NOTICES.md).
