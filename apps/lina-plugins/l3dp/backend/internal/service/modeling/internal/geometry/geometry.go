@@ -10,8 +10,8 @@ import (
 	volume3d "github.com/wangle201210/volume3D"
 )
 
-// Version pins the unchanged SDK measurement semantics recorded in immutable order snapshots.
-const Version = "volume3d-11a0b84-v1"
+// Version identifies the SDK and measurement policy recorded in immutable order snapshots.
+const Version = "volume3d-edbff5d-v2"
 
 // Format is the confirmed three-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string
@@ -22,7 +22,8 @@ const (
 	STEP Format = "step"
 )
 
-// Metrics keeps exact decimal strings at the monetary boundary and excludes private executable paths.
+// Metrics is the private base_metrics snapshot. Volume and closure describe the measured
+// solid, while dimensions and triangle count always describe the original source.
 type Metrics struct {
 	VolumeCM3    string    `json:"volumeCm3"`
 	DimensionsMM [3]string `json:"dimensionsMm"`
@@ -30,6 +31,7 @@ type Metrics struct {
 	UnitAssumed  bool      `json:"unitAssumed"`
 	Watertight   bool      `json:"watertight"`
 	Triangles    int       `json:"triangles"`
+	Repaired     bool      `json:"repaired,omitempty"`
 }
 
 // Config contains deployment-owned mesh resource limits.

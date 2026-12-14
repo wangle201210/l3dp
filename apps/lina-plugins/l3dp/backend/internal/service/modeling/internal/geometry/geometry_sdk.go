@@ -43,7 +43,7 @@ func executionContextError(err error) error {
 	return runtimeFailure(err)
 }
 
-// cadSetupFailure recognizes only the four pre-open failures in volume3D 11a0b84.
+// cadSetupFailure recognizes only the four pre-open failures in the pinned volume3D SDK.
 // That SDK wraps them and genuine file errors with the same ErrInvalidGeometry.
 // Match the structured CAD error and exact native operation, never user input.
 func cadSetupFailure(err error) bool {
@@ -74,7 +74,10 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	if err := ctx.Err(); err != nil {
 		return Metrics{}, executionContextError(err)
 	}
-	result, err := calculate(data, volume3d.Options{Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024})
+	result, err := calculate(data, volume3d.Options{
+		Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024,
+		RepairSTL: format == STL,
+	})
 	if err != nil && cadSetupFailure(err) {
 		return Metrics{}, runtimeFailure(err)
 	}
@@ -105,7 +108,10 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 			return Metrics{}, sourceFailure(gerror.New("geometry SDK returned an invalid measurement"))
 		}
 	}
-	out := Metrics{VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: format == STL, Watertight: true, Triangles: result.Triangles}
+	out := Metrics{
+		VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: format == STL,
+		Watertight: true, Triangles: result.Triangles, Repaired: result.Repaired,
+	}
 	for i, value := range result.DimensionsMM {
 		out.DimensionsMM[i] = decimal(value)
 	}

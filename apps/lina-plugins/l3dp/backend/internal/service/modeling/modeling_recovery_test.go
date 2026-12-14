@@ -388,8 +388,14 @@ func TestInvalidMeshDoesNotRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		row := recoveryModelRow(t, ctx, model.ID)
-		if row.ParseStatus != string(domain.Failed) || row.ParseError == "" || row.ParsedAt == nil {
+		if row.ParseStatus != string(domain.Failed) || row.ParseError == "" || row.ParsedAt == nil || row.BaseMetrics != "{}" {
 			t.Fatalf("invalid mesh was not terminal: %+v", row)
+		}
+		if _, err := svc.OpenPreview(ctx, model.ID, false); !bizerr.Is(err, domain.CodeConflict) {
+			t.Fatalf("failed mesh reached preview: %v", err)
+		}
+		if _, err := svc.QuoteForOrder(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: 1, Quantity: 1}}, false); !bizerr.Is(err, domain.CodeNotFound) {
+			t.Fatalf("failed mesh reached checkout: %v", err)
 		}
 		if err := svc.Process(ctx, model.ID); err != nil {
 			t.Fatal(err)

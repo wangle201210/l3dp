@@ -111,7 +111,9 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 	} else {
 		data.ParsedAt = &finished
-		encoded, err := json.Marshal(metricProjection(metrics))
+		// Keep repair provenance in the private snapshot. Model and order reads
+		// decode only the public Metrics fields, preserving their existing contracts.
+		encoded, err := json.Marshal(metrics)
 		if err != nil {
 			return domain.Database(err)
 		}

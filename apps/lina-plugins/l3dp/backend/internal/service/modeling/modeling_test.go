@@ -189,6 +189,21 @@ func (s *testStorage) Stat(_ context.Context, in storagecap.StatInput) (*storage
 	return &storagecap.StatOutput{Found: found, Object: &storagecap.Object{Path: in.Path, Size: int64(len(b))}}, nil
 }
 
+// BatchStat supplies checkout with metadata for exactly the objects archived by the fixture.
+func (s *testStorage) BatchStat(_ context.Context, in storagecap.BatchStatInput) (*storagecap.BatchStatOutput, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := &storagecap.BatchStatOutput{}
+	for _, path := range in.Paths {
+		if data, ok := s.data[path]; ok {
+			out.Objects = append(out.Objects, &storagecap.Object{Path: path, Size: int64(len(data))})
+		} else {
+			out.MissingPaths = append(out.MissingPaths, path)
+		}
+	}
+	return out, nil
+}
+
 func (s *testStorage) Get(_ context.Context, in storagecap.GetInput) (*storagecap.GetOutput, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -248,6 +263,9 @@ func TestModelLifecycle(t *testing.T) {
 			volume, valid := new(big.Rat).SetString(model.Metrics.VolumeCM3)
 			if err != nil || model.Status != string(domain.Ready) || !valid || volume.Cmp(big.NewRat(1, 1)) != 0 {
 				t.Fatalf("actual STL parsing: %+v %v", model, err)
+			}
+			if row := recoveryModelRow(t, ctx, model.ID); strings.Contains(row.BaseMetrics, `"repaired"`) {
+				t.Fatalf("valid STL acquired repair metadata: %s", row.BaseMetrics)
 			}
 			materialID, err := dao.Material.Ctx(ctx).Data(do.Material{Code: "modeling-test-material", Name: "PLA", DensityGCm3: "1.240000", PricePerGramFen: "20.000000", PricingParams: `{"weightFactor":"1"}`, Status: domain.Active}).InsertAndGetId()
 			if err != nil {

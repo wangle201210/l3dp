@@ -1,12 +1,16 @@
-// This file verifies the existing six-decimal gram quotation boundary without inventing a physical print-size policy.
+// This file verifies quotation precision and the separation of measured solids from archived model bytes.
 
 package modeling
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,8 +19,68 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 	"lina-plugin-l3dp/backend/internal/service/pricing"
 )
+
+// TestSTLRepairPreservesArchiveAndOrder exercises the real SDK, preview and checkout using a cube with one repeated facet.
+func TestSTLRepairPreservesArchiveAndOrder(t *testing.T) {
+	var (
+		first, _, _ = strings.Cut(cubeSTL, "endfacet\n")
+		source      = []byte(first + "endfacet\n" + strings.TrimPrefix(cubeSTL, "solid cube\n"))
+		hash        = sha256.Sum256(source)
+	)
+	withRecoveryModel(t, "duplicate.stl", source, Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+		before := recoveryModelRow(t, ctx, model.ID)
+		if err := svc.Process(ctx, model.ID); err != nil {
+			t.Fatal(err)
+		}
+		var (
+			row    = recoveryModelRow(t, ctx, model.ID)
+			want   = Metrics{VolumeCM3: "1", DimensionsMM: [3]string{"10", "10", "10"}, Unit: "mm", UnitAssumed: true, Watertight: true, Triangles: 13}
+			stored geometry.Metrics
+		)
+		if err := json.Unmarshal([]byte(row.BaseMetrics), &stored); err != nil || !stored.Repaired || row.ParseVersion != geometry.Version {
+			t.Fatalf("repair provenance missing: %+v %v", row, err)
+		}
+		ready, err := svc.Get(ctx, model.ID)
+		if err != nil || ready.Status != string(domain.Ready) || ready.Metrics != want || row.AttemptCount != 1 || row.SourceFailureCount != 0 {
+			t.Fatalf("repaired cube was not measured once: %+v %v", ready, err)
+		}
+		preview, err := svc.OpenPreview(ctx, model.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data := readPreview(t, preview); !bytes.Equal(data, source) || row.ArchiveStoragePath != before.ArchiveStoragePath || row.Sha256 != hex.EncodeToString(hash[:]) || storage.Service.(*testStorage).puts != 1 {
+			t.Fatal("measurement rewrote the archive or preview")
+		}
+
+		materialID, err := dao.Material.Ctx(ctx).Data(do.Material{Code: "repair-test-material", Name: "PLA", DensityGCm3: "1.24", PricePerGramFen: "20", PricingParams: `{"weightFactor":"1"}`, Status: domain.Active}).InsertAndGetId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 3}}
+		quote, err := svc.Quote(ctx, input, false)
+		if err != nil || quote.TotalAmountFen != 75 || quote.SourceSizeBytes != int64(len(source)) || quote.QuoteDigest == "" {
+			t.Fatalf("repaired cube changed the price or source quota: %+v %v", quote, err)
+		}
+		checkout, err := svc.QuoteForOrder(ctx, input, false)
+		if err != nil || checkout.QuoteDigest != quote.QuoteDigest || len(checkout.Items) != 1 {
+			t.Fatalf("checkout changed the quote: %+v %v", checkout, err)
+		}
+		var (
+			item  = checkout.Items[0]
+			spec  printSpec
+			price pricingSnapshot
+		)
+		if err := json.Unmarshal(item.PrintSpec, &spec); err != nil || spec.Metrics != want || spec.SHA256 != row.Sha256 || spec.ParseVersion != geometry.Version || bytes.Contains(item.PrintSpec, []byte(`"repaired"`)) {
+			t.Fatalf("print specification diverged from source and measurement: %s %v", item.PrintSpec, err)
+		}
+		if err := json.Unmarshal(item.PricingSnapshot, &price); err != nil || price.VolumeCM3 != want.VolumeCM3 || price.EstimatedWeightG != "1.240000" || price.GoodsAmountFen != 75 {
+			t.Fatalf("pricing diverged from measured cube: %s %v", item.PricingSnapshot, err)
+		}
+	})
+}
 
 // TestQuoteMinimumRepresentableWeight distinguishes precision rejection from invalid input and preserves half-up material fees.
 func TestQuoteMinimumRepresentableWeight(t *testing.T) {

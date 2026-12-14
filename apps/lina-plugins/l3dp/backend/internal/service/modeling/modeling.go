@@ -191,8 +191,3 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 		parseGeometry: geometry.Parse,
 	}, nil
 }
-
-// metricProjection avoids leaking the private geometry implementation through service contracts.
-func metricProjection(m geometry.Metrics) Metrics {
-	return Metrics{VolumeCM3: m.VolumeCM3, DimensionsMM: m.DimensionsMM, Unit: m.Unit, UnitAssumed: m.UnitAssumed, Watertight: m.Watertight, Triangles: m.Triangles}
-}

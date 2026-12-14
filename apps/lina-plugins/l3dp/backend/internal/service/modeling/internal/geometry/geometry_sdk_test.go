@@ -21,17 +21,23 @@ func measuredCube() volume3d.Result {
 	return volume3d.Result{Format: volume3d.FormatSTL, Backend: volume3d.BackendManifold, VolumeCM3: 1, DimensionsMM: [3]float64{10, 10, 10}, Triangles: 12}
 }
 
-// TestNativeCallKeepsSourceAndUnit verifies direct byte access and unchanged geometry options.
+// TestNativeCallKeepsSourceAndUnit verifies direct byte access and restricts mesh repair to STL.
 func TestNativeCallKeepsSourceAndUnit(t *testing.T) {
-	data := cubeSTL(true)
-	out, err := parseNative(t.Context(), STL, data, Config{MaxTriangles: 100}, func(input []byte, options volume3d.Options) (volume3d.Result, error) {
-		if &input[0] != &data[0] || options.Format != volume3d.FormatSTL || options.Unit != volume3d.UnitMillimeter || options.MaxBytes != 100*1024*1024 {
-			t.Fatal("native boundary copied the source or changed units/limits")
+	for _, format := range []Format{STL, STP, STEP} {
+		data := cubeSTL(true)
+		out, err := parseNative(t.Context(), format, data, Config{MaxTriangles: 100}, func(input []byte, options volume3d.Options) (volume3d.Result, error) {
+			if &input[0] != &data[0] || options.Format != volume3d.Format(format) || options.Unit != volume3d.UnitMillimeter || options.MaxBytes != 100*1024*1024 || options.RepairSTL != (format == STL) {
+				t.Fatalf("source or options changed for %s: %+v", format, options)
+			}
+			result := measuredCube()
+			if format != STL {
+				result.Format, result.Backend, result.Triangles = volume3d.FormatSTEP, volume3d.BackendOpenCASCADE, 0
+			}
+			return result, nil
+		})
+		if err != nil || out.VolumeCM3 != "1" || out.DimensionsMM != [3]string{"10", "10", "10"} || out.UnitAssumed != (format == STL) || !out.Watertight || out.Repaired {
+			t.Fatalf("native projection changed for %s: %+v %v", format, out, err)
 		}
-		return measuredCube(), nil
-	})
-	if err != nil || out.VolumeCM3 != "1" || out.DimensionsMM != [3]string{"10", "10", "10"} || !out.UnitAssumed || !out.Watertight {
-		t.Fatalf("native projection changed: %+v %v", out, err)
 	}
 }
 

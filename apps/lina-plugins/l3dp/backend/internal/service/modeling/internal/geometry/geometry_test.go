@@ -75,10 +75,28 @@ func TestParseMeshFormats(t *testing.T) {
 					t.Fatalf("dimensions %+v", out)
 				}
 			}
-			if !out.Watertight {
-				t.Fatal("closed solid was not marked watertight")
+			if !out.Watertight || out.Repaired {
+				t.Fatalf("a closed cube should pass without repair: %+v", out)
 			}
 		})
+	}
+}
+
+// TestSTLRepairKeepsSourceBudget measures a cube with one duplicate facet and checks the original face budget.
+func TestSTLRepairKeepsSourceBudget(t *testing.T) {
+	data := cubeSTL(true)
+	data = append(data, data[84:84+50]...)
+	binary.LittleEndian.PutUint32(data[80:], 13)
+	original := bytes.Clone(data)
+	out, err := Parse(t.Context(), STL, data, Config{MaxTriangles: 13})
+	if err != nil || !out.Repaired || !out.Watertight || out.VolumeCM3 != "1" || out.DimensionsMM != [3]string{"10", "10", "10"} || out.Triangles != 13 {
+		t.Fatalf("duplicate facet changed source metrics: %+v %v", out, err)
+	}
+	if out, err = Parse(t.Context(), STL, data, Config{MaxTriangles: 12}); err == nil || out != (Metrics{}) || IsRuntimeUnavailable(err) {
+		t.Fatalf("repair bypassed source budget: %+v %v", out, err)
+	}
+	if !bytes.Equal(data, original) {
+		t.Fatal("measurement changed the supplied source bytes")
 	}
 }
 
@@ -92,8 +110,8 @@ func TestParseRejectsInvalidGeometry(t *testing.T) {
 		data   []byte
 		config Config
 	}{{STL, data, Config{}}, {STL, cubeSTL(true), Config{MaxTriangles: 1}}, {STL, []byte("solid nan\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\n"), Config{}}} {
-		if _, err := Parse(t.Context(), tc.format, tc.data, tc.config); err == nil {
-			t.Fatalf("invalid %s model was accepted", tc.format)
+		if out, err := Parse(t.Context(), tc.format, tc.data, tc.config); err == nil || out != (Metrics{}) || IsRuntimeUnavailable(err) {
+			t.Fatalf("invalid %s model must fail without metrics: %+v %v", tc.format, out, err)
 		}
 	}
 	if _, err := Parse(t.Context(), STEP, []byte("ISO-10303-21;"), Config{}); err == nil {
