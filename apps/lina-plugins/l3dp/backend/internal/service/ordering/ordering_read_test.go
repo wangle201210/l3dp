@@ -17,6 +17,8 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/bizctxcap"
+	"lina-core/pkg/plugin/capability/capmodel"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -26,9 +28,22 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/payment"
 )
 
+// queryUsers records user batches so duplicate or out-of-scope lookups fail the list test.
+type queryUsers struct {
+	usercap.Service
+	batches [][]usercap.UserID
+}
+
+// BatchGet exposes a username distinct from both the nickname and customer ID.
+func (u *queryUsers) BatchGet(_ context.Context, ids []usercap.UserID) (*capmodel.BatchResult[*usercap.UserInfo, usercap.UserID], error) {
+	u.batches = append(u.batches, slices.Clone(ids))
+	return &capmodel.BatchResult[*usercap.UserInfo, usercap.UserID]{Items: map[usercap.UserID]*usercap.UserInfo{"882003": {Username: "order_owner", Nickname: "客户昵称"}}}, nil
+}
+
 // unreadFixture carries only current-test order IDs and published account contexts.
 type unreadFixture struct {
 	ctx           context.Context
+	users         *queryUsers
 	service       Service
 	activity      orderactivity.Service
 	operator      context.Context
@@ -78,11 +93,12 @@ func withUnreadFixture(t *testing.T, run func(*testing.T, unreadFixture)) {
 				t.Fatal(err)
 			}
 			activity := orderactivity.New()
-			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{})
+			users := &queryUsers{}
+			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, users)
 			if err != nil {
 				t.Fatal(err)
 			}
-			f := unreadFixture{ctx: ctx, service: svc, activity: activity}
+			f := unreadFixture{users: users, ctx: ctx, service: svc, activity: activity}
 			f.operator = bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 882001, DataScope: 1, Permissions: []string{"l3dp:orders:read"}})
 			f.otherOperator = bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 882002, DataScope: 1, Permissions: []string{"l3dp:orders:read"}})
 			f.owner = bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 882003, DataScope: 1})
@@ -137,6 +153,38 @@ func withUnreadFixture(t *testing.T, run func(*testing.T, unreadFixture)) {
 	if !errors.Is(err, rollback) {
 		t.Fatal(err)
 	}
+}
+
+// TestOrderCustomerUsername checks one host lookup per page and omission on non-platform routes.
+func TestOrderCustomerUsername(t *testing.T) {
+	withUnreadFixture(t, func(t *testing.T, f unreadFixture) {
+		q := Query{Page: 1, PageSize: 10}
+		page, err := f.service.List(f.operator, q, Platform)
+		if err != nil || len(page.Items) != 6 {
+			t.Fatalf("platform page: %d %v", len(page.Items), err)
+		}
+		for _, row := range page.Items {
+			if row.CustomerUsername != "order_owner" {
+				t.Fatalf("wrong username %q", row.CustomerUsername)
+			}
+		}
+		for _, actor := range []struct {
+			ctx  context.Context
+			view View
+		}{{f.merchant, Merchant}, {f.owner, Customer}} {
+			page, err = f.service.List(actor.ctx, q, actor.view)
+			if err != nil || len(page.Items) != 6 {
+				t.Fatalf("scoped page: %d %v", len(page.Items), err)
+			}
+			encoded, err := json.Marshal(page)
+			if err != nil || strings.Contains(string(encoded), "customerUsername") {
+				t.Fatalf("unexpected username in %v page: %v", actor.view, err)
+			}
+		}
+		if len(f.users.batches) != 1 || !slices.Equal(f.users.batches[0], []usercap.UserID{"882003"}) {
+			t.Fatalf("unexpected account batches: %v", f.users.batches)
+		}
+	})
 }
 
 // TestUnreadGlobalSortAndIsolation proves full-result pagination, independent accounts and side-effect-free GETs.
@@ -343,7 +391,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := orderactivity.New()
-	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{})
+	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +426,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 			return gerror.New("list did not establish a repeatable read-only snapshot")
 		}
 		return svc.MarkRead(operator, orderID, 2, Platform)
-	}}, queryModels{}, activity, struct{ payment.Service }{})
+	}}, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{})
 	if err != nil {
 		t.Fatal(err)
 	}

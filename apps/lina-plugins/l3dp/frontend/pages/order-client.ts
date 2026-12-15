@@ -19,6 +19,7 @@ export interface Order {
   id: number;
   orderNo: string;
   customerId: number;
+  customerUsername?: string;
   shopId: number;
   shopName: string;
   factoryId: number;

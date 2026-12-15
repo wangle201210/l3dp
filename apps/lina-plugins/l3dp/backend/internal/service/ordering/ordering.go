@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
@@ -69,6 +70,7 @@ type Order struct {
 	OrderNo                 string          `json:"orderNo" dc:"不可变订单业务单号" eg:"O20261130001"`
 	CustomerID              int64           `json:"customerId" dc:"订单所属客户主键" eg:"1"`
 	ShopID                  int64           `json:"shopId" dc:"永久归属商户主键，0表示无商户" eg:"1"`
+	CustomerUsername        string          `json:"customerUsername,omitempty" dc:"平台订单列表中可见的下单账号用户名，账号缺失或不可见时省略" eg:"lin01"`
 	ShopName                string          `json:"shopName" dc:"历史归属商户名称，无归属时为空" eg:"示例打印店"`
 	FactoryID               int64           `json:"factoryId" dc:"当前工厂主键，0表示未分配" eg:"1"`
 	FactoryName             string          `json:"factoryName" dc:"当前工厂名称，未分配时为空" eg:"示例工厂"`
@@ -201,14 +203,15 @@ type serviceImpl struct {
 	models   modeling.Service
 	activity orderactivity.Service
 	payments payment.Service
+	users    usercap.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New requires the shared business services constructed at plugin startup.
-func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service) (Service, error) {
-	if a == nil || m == nil || activity == nil || payments == nil {
-		return nil, gerror.New("ordering requires shared access, modeling, activity and payment services")
+func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service, users usercap.Service) (Service, error) {
+	if a == nil || m == nil || activity == nil || payments == nil || users == nil {
+		return nil, gerror.New("ordering requires shared access, modeling, activity, payment and user services")
 	}
-	return &serviceImpl{access: a, models: m, activity: activity, payments: payments}, nil
+	return &serviceImpl{access: a, models: m, activity: activity, payments: payments, users: users}, nil
 }

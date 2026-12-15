@@ -158,6 +158,15 @@ test.describe("TC-10 订单筛选、生产摘要与有界导出", () => {
           .filter({ visible: true }),
       ).toBeVisible();
       expect(firstQueries).toHaveLength(1);
+      await expect(
+        ui.panel
+          .getByText("下单用户 / 归属商户", { exact: true })
+          .filter({ visible: true }),
+      ).toBeVisible();
+      const ownerCell = ui.panel
+        .locator("td")
+        .filter({ hasText: `workbench_${stamp}`, visible: true });
+      await expect(ownerCell).toContainText("平台直客");
       expect(firstQueries[0]?.searchParams.get("status")).toBe("producing");
       expect(firstQueries[0]?.searchParams.get("keyword")).toBe(key);
       adminPage.off("request", countInitialQuery);

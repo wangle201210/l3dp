@@ -169,11 +169,10 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         field: "shopName",
-        title: "归属商户",
+        title: "下单用户 / 归属商户",
         minWidth: 140,
         visible: !props.merchant,
-        formatter: ({ cellValue }: { cellValue: string }) =>
-          cellValue || "平台直客",
+        slots: { default: "customerShop" },
       },
       {
         field: "status",
@@ -495,6 +494,14 @@ async function refreshIdlePage() {
           @click="exportCurrent"
           >导出筛选订单</Button
         >
+      </template>
+      <template #customerShop="{ row }">
+        <div class="truncate" :title="row.customerUsername">
+          {{ row.customerUsername || `客户 #${row.customerId}` }}
+        </div>
+        <div class="l3dp-cell-meta truncate" :title="row.shopName">
+          {{ row.shopName || "平台直客" }}
+        </div>
       </template>
       <template #production="{ row }">
         <div>{{ row.materialNames?.join(" / ") || "未记录材料" }}</div>

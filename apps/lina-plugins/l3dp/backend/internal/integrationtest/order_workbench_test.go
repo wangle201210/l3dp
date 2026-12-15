@@ -70,7 +70,7 @@ func (a exportAccess) Operator(ctx context.Context, key string) (string, error) 
 // TestOrderWorkbenchFilters keeps all scopes and shortcut buckets aligned while summaries use original price/material/process facts.
 func TestOrderWorkbenchFilters(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		orders, err := ordering.New(f.actor, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments)
+		orders, err := ordering.New(f.actor, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		first, err := orders.Place(f.ctx, f.selection("workbench-first"))
 		requireNoError(t, err)
@@ -97,6 +97,9 @@ func TestOrderWorkbenchFilters(t *testing.T) {
 			t.Fatalf("half-open millisecond/process filters failed: %+v", page)
 		}
 		row := page.Items[0]
+		if row.CustomerUsername != "" {
+			t.Fatal("missing host profile must leave the username unset")
+		}
 		if row.ItemCount != 2 || row.Quantity != 3 || row.EstimatedWeightG != "3.000000" || strings.Join(row.ProcessCodes, ",") != "fdm,sla" || strings.Join(row.MaterialNames, ",") != "PLA-original,Resin-original" {
 			t.Fatalf("immutable production summary: %+v", row)
 		}
@@ -118,7 +121,7 @@ func TestOrderWorkbenchFilters(t *testing.T) {
 		if page.Total != 0 || page.FilteredTotal != 0 {
 			t.Fatal("live material process leaked into snapshot filtering")
 		}
-		other, err := ordering.New(f.other, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments)
+		other, err := ordering.New(f.other, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		page, err = other.List(f.ctx, ordering.Query{Page: 1, PageSize: 20, CustomerID: f.actor.customer}, ordering.Customer)
 		requireNoError(t, err)
@@ -127,7 +130,7 @@ func TestOrderWorkbenchFilters(t *testing.T) {
 		}
 		wrongShop := f.actor
 		wrongShop.shop += 100000
-		merchant, err := ordering.New(wrongShop, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments)
+		merchant, err := ordering.New(wrongShop, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		page, err = merchant.List(f.ctx, ordering.Query{Page: 1, PageSize: 20, ShopID: f.actor.shop}, ordering.Merchant)
 		requireNoError(t, err)
@@ -156,7 +159,7 @@ func TestOrderWorkbenchFilters(t *testing.T) {
 // TestOrderExportScopesAndSanitizes proves export-specific authorization, exact snapshots and safe spreadsheet text without private contacts.
 func TestOrderExportScopesAndSanitizes(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		orders, err := ordering.New(f.actor, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments)
+		orders, err := ordering.New(f.actor, workbenchQuotes{f.quotes}, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		o, err := orders.Place(f.ctx, f.selection("export-row"))
 		requireNoError(t, err)
@@ -175,7 +178,7 @@ func TestOrderExportScopesAndSanitizes(t *testing.T) {
 		if strings.Contains(string(file.Bytes), "13800000001") || strings.Contains(string(file.Bytes), "客户地址1号") {
 			t.Fatal("export exposed private recipient contacts")
 		}
-		denied, err := ordering.New(exportAccess{transactionAccess: f.actor}, f.quotes, orderactivity.New(), f.payments)
+		denied, err := ordering.New(exportAccess{transactionAccess: f.actor}, f.quotes, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		_, err = denied.Export(f.ctx, ordering.Query{})
 		requireCode(t, err, domain.CodeDenied)

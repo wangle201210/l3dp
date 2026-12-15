@@ -20,6 +20,8 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/bizerr"
+	"lina-core/pkg/plugin/capability/capmodel"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -198,7 +200,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 	}
 	f.payments, err = payservice.New(f.actor, f.remote, orderactivity.New(), payservice.Config{})
 	requireNoError(t, err)
-	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments)
+	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments, transactionUsers{})
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)
@@ -297,4 +299,12 @@ type quoteZeroPricing struct{ pricing.Service }
 
 func (quoteZeroPricing) GetPublic(context.Context) (pricing.Policy, error) {
 	return pricing.Policy{}, nil
+}
+
+// transactionUsers models customers whose host profiles are not visible to the operator.
+type transactionUsers struct{ usercap.Service }
+
+// BatchGet omits unavailable users without disclosing their account data.
+func (transactionUsers) BatchGet(_ context.Context, ids []usercap.UserID) (*capmodel.BatchResult[*usercap.UserInfo, usercap.UserID], error) {
+	return &capmodel.BatchResult[*usercap.UserInfo, usercap.UserID]{MissingIDs: ids}, nil
 }

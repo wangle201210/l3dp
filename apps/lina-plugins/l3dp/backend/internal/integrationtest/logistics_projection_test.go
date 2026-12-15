@@ -87,7 +87,7 @@ func TestShipmentDiagnosticsArePlatformOnly(t *testing.T) {
 		if stored.LastError != diagnostic {
 			t.Fatal("customer projection changed diagnostic evidence")
 		}
-		otherOrders, err := ordering.New(f.other, f.quotes, orderactivity.New(), f.payments)
+		otherOrders, err := ordering.New(f.other, f.quotes, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		otherLogistics, err := logistics.New(f.other, otherOrders, f.remote)
 		requireNoError(t, err)

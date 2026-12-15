@@ -40,7 +40,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: modeling.MaxUploadBytes}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
-		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments)
+		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		metrics := `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`
 		// Five distinct 100 MiB snapshots reach the order ceiling; a sixth one-byte source must fail.
@@ -83,7 +83,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		input.QuoteDigest = quote.QuoteDigest
 		missing, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
-		blocked, err := ordering.New(f.actor, missing, orderactivity.New(), f.payments)
+		blocked, err := ordering.New(f.actor, missing, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		_, err = blocked.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeModelSourceMissing)
@@ -125,7 +125,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		requireNoError(t, err)
 		otherModels, err := modeling.New(f.other, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
 		requireNoError(t, err)
-		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments)
+		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments, transactionUsers{})
 		requireNoError(t, err)
 		repeated.AddressID = f.otherAddressID
 		repeated.AddressDigest = f.otherAddressDigest

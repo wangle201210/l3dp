@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -100,6 +101,43 @@ func names(ctx context.Context, rows []Order) ([]Order, error) {
 	return rows, nil
 }
 
+// customerUsernames resolves only the current platform page through the host's data scope.
+func (s *serviceImpl) customerUsernames(ctx context.Context, rows []Order) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	var (
+		ids       = make([]int64, len(rows))
+		customers []entity.Customer
+		cols      = dao.Customer.Columns()
+	)
+	for i, row := range rows {
+		ids[i] = row.CustomerID
+	}
+	if err := dao.Customer.Ctx(ctx).Fields(cols.Id, cols.HostUserId).WhereIn(cols.Id, ids).Scan(&customers); err != nil {
+		return domain.Database(err)
+	}
+	if len(customers) == 0 {
+		return nil
+	}
+	accounts := make(map[int64]usercap.UserID, len(customers))
+	users := make([]usercap.UserID, 0, len(customers))
+	for _, c := range customers {
+		accounts[c.Id] = usercap.UserID(c.HostUserId)
+		users = append(users, accounts[c.Id])
+	}
+	profiles, err := s.users.BatchGet(ctx, users)
+	if err != nil || profiles == nil {
+		return err
+	}
+	for i := range rows {
+		if profile := profiles.Items[accounts[rows[i].CustomerID]]; profile != nil {
+			rows[i].CustomerUsername = profile.Username
+		}
+	}
+	return nil
+}
+
 // List pushes all authorization, filtering, ordering and pagination into database queries.
 func (s *serviceImpl) List(ctx context.Context, q Query, view View) (Page, error) {
 	if view == Customer {
@@ -165,6 +203,11 @@ func (s *serviceImpl) list(ctx context.Context, q Query, view View) (Page, error
 	items, err = names(ctx, items)
 	if err != nil {
 		return Page{}, err
+	}
+	if view == Platform {
+		if err := s.customerUsernames(ctx, items); err != nil {
+			return Page{}, err
+		}
 	}
 	items, err = productionSummaries(ctx, items)
 	if err != nil {

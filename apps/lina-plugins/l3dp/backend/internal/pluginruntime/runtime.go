@@ -117,7 +117,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := ordering.New(a, m, activity, p)
+	o, err := ordering.New(a, m, activity, p, h.Users())
 	if err != nil {
 		return nil, err
 	}
