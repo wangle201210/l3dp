@@ -48,4 +48,8 @@ type Order struct {
 	PricingSnapshot         string     `json:"pricingSnapshot"         orm:"pricing_snapshot"          description:"下单时计价版本、所选加急及开机后处理运费的不可变计算依据"`
 	SettlementId            int64      `json:"settlementId"            orm:"settlement_id"             description:"已预留商户周结单；与结算明细同事务写入，金额仍以明细快照为准"`
 	CustomerActivityVersion int64      `json:"customerActivityVersion" orm:"customer_activity_version" description:"客户真实动作版本；独立于商业乐观锁，历史默认为0，不回填"`
+	Painting                bool       `json:"painting"                orm:"painting"                  description:"整单需要上色"`
+	PaintingFileIds         string     `json:"paintingFileIds"         orm:"painting_file_ids"         description:"本人上传的私有效果图标识数组，最多三张"`
+	PaintingAmountFen       int64      `json:"paintingAmountFen"       orm:"painting_amount_fen"       description:"整单上色费（分），不参与分佣"`
+	PaintingQuotedAt        *time.Time `json:"paintingQuotedAt"        orm:"painting_quoted_at"        description:"平台确认上色费时刻，作为上色订单付款期限起点"`
 }

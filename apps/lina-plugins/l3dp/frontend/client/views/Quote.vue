@@ -34,6 +34,7 @@ import {
   Typography,
   Tag,
   Upload,
+  type UploadFile,
   message,
 } from "ant-design-vue";
 import {
@@ -61,6 +62,8 @@ import {
   key,
   label,
   money,
+  paintingImageLimit,
+  paintingImageIssue,
   query,
   rememberCheckout,
   request,
@@ -117,6 +120,60 @@ const selected = ref<number[]>([]),
   expedited = ref(false),
   addressId = ref<number>(),
   remark = ref("");
+const painting = ref(false);
+const references = ref<UploadFile<string>[]>([]);
+const pendingReferences = computed(
+  () =>
+    painting.value && references.value.some((file) => file.status !== "done"),
+);
+const referenceController = new AbortController();
+function removeReference(file: UploadFile) {
+  if (uncertain.value || submitting.value || file.status === "uploading")
+    return false;
+  if (file.thumbUrl) URL.revokeObjectURL(file.thumbUrl);
+  references.value = references.value.filter((item) => item.uid !== file.uid);
+  return false;
+}
+async function uploadReference(file: File) {
+  if (!painting.value || submitting.value || uncertain.value) return false;
+  const issue = paintingImageIssue(file, references.value.length);
+  if (issue) {
+    message.error({ content: issue, key: "painting-image" });
+    return false;
+  }
+  // Reserve the slot synchronously so a multi-selection cannot exceed the limit.
+  const item = reactive<UploadFile<string>>({
+    uid: key(),
+    name: file.name,
+    status: "uploading",
+    percent: 0,
+  });
+  references.value.push(item);
+  const form = new FormData();
+  form.append("file", file);
+  const { signal } = referenceController;
+  try {
+    const result = await api<{ fileId: string }>("customer/painting-images", {
+      method: "POST",
+      body: form,
+      signal,
+      onUploadProgress: (value) => {
+        item.percent = value;
+      },
+    });
+    if (signal.aborted) return false;
+    if (!result?.fileId) throw new Error("未收到效果图编号，请重新上传");
+    item.response = result.fileId;
+    item.thumbUrl = URL.createObjectURL(file);
+    item.status = "done";
+  } catch (e) {
+    if (!signal.aborted) {
+      item.status = "error";
+      message.error("效果图上传失败，请移除后重试。" + errorText(e));
+    }
+  }
+  return false;
+}
 const selections = ref<Record<number, PrintSelection[]>>({});
 const batchOpen = ref(false);
 const materialPage = ref(1),
@@ -970,7 +1027,7 @@ async function refreshRejectedQuote(
   await loadMaterialPage(materialPage.value);
 }
 async function place() {
-  if (!alive || submitting.value) return;
+  if (!alive || submitting.value || pendingReferences.value) return;
   const revision = account.revision;
   if (!fixedSubmission) {
     if (!quotation.value || !address.value) return;
@@ -1004,6 +1061,12 @@ async function place() {
       rushAmountFen: quotation.value.rushAmountFen,
       totalAmountFen: quotation.value.totalAmountFen,
       expedited: expedited.value,
+      ...(painting.value
+        ? {
+            painting: true,
+            paintingFileIds: references.value.map((file) => file.response!),
+          }
+        : {}),
       remark: remark.value,
       idempotencyKey: checkoutKey.value,
     };
@@ -1026,7 +1089,11 @@ async function place() {
     forgetCheckout(fixedSubmission.idempotencyKey);
     fixedSubmission = null;
     uncertain.value = false;
-    message.success("订单已创建，请继续支付");
+    message.success(
+      order.status === "pending_painting"
+        ? "订单已创建，请添加专属客服微信"
+        : "订单已创建，请继续支付",
+    );
     go(`orders/${order.id}`);
   } catch (e) {
     if (!alive || revision !== account.revision) return;
@@ -1151,6 +1218,13 @@ onMounted(async () => {
   if (saved) {
     fixedSubmission = saved;
     restoredSubmission.value = saved;
+    painting.value = !!saved.painting;
+    references.value = (saved.paintingFileIds || []).map((id, i) => ({
+      uid: id,
+      name: `已上传效果图 ${i + 1}`,
+      status: "done",
+      response: id,
+    }));
     checkoutKey.value = saved.idempotencyKey;
     uncertain.value = true;
     loading.value = false;
@@ -1160,6 +1234,10 @@ onMounted(async () => {
 });
 onUnmounted(() => {
   alive = false;
+  referenceController.abort();
+  for (const file of references.value) {
+    if (file.thumbUrl) URL.revokeObjectURL(file.thumbUrl);
+  }
   uploadController?.abort();
   catalogController?.abort();
   clearTimeout(timer);
@@ -1180,7 +1258,8 @@ onUnmounted(() => {
           message="上次提交结果待确认。重试会沿用原订单信息，若已创建将直接打开原订单。"
         />
         <Typography.Text
-          >共 {{ restoredSubmission.items.length }} 个打印项 · 应付
+          >共 {{ restoredSubmission.items.length }} 个打印项 ·
+          {{ restoredSubmission.painting ? "不含上色费" : "应付" }}
           {{ money(restoredSubmission.totalAmountFen) }}</Typography.Text
         >
         <Alert
@@ -1766,6 +1845,67 @@ onUnmounted(() => {
                 :disabled="uncertain || submitting"
               />
             </Card>
+            <Card
+              size="small"
+              class="card-section"
+              data-testid="l3dp-h5-painting"
+            >
+              <Flex vertical gap="small">
+                <Flex
+                  justify="space-between"
+                  align="center"
+                  wrap="wrap"
+                  gap="small"
+                >
+                  <Checkbox
+                    v-model:checked="painting"
+                    :disabled="uncertain || submitting"
+                    data-testid="l3dp-h5-painting-toggle"
+                    >需要上色</Checkbox
+                  >
+                  <Tag color="blue">单独报价</Tag>
+                </Flex>
+                <template v-if="painting">
+                  <Alert
+                    type="info"
+                    show-icon
+                    message="下单后请添加专属客服微信"
+                    description="客服根据上色要求单独报价。平台将上色费加入本单后，即可一起支付。"
+                  />
+                  <Typography.Text type="secondary"
+                    >效果图（选填）· 最多3张 JPG 或
+                    PNG，每张不超过5MB</Typography.Text
+                  >
+                  <Upload
+                    accept=".png,.jpg,.jpeg"
+                    multiple
+                    list-type="picture"
+                    :file-list="references"
+                    :disabled="uncertain || submitting"
+                    :before-upload="uploadReference"
+                    :show-upload-list="{
+                      showPreviewIcon: false,
+                      showRemoveIcon: !uncertain && !submitting,
+                    }"
+                    @remove="removeReference"
+                    data-testid="l3dp-h5-painting-upload"
+                  >
+                    <Button
+                      v-if="references.length < paintingImageLimit"
+                      :disabled="uncertain || submitting"
+                      ><template #icon><PlusOutlined /></template>上传效果图（{{
+                        references.length
+                      }}/3）</Button
+                    >
+                  </Upload>
+                  <Typography.Text
+                    v-if="references.some((file) => file.status === 'error')"
+                    type="danger"
+                    >请移除上传失败的效果图后再下单。</Typography.Text
+                  >
+                </template>
+              </Flex>
+            </Card>
             <Card size="small" class="card-section checkout-summary">
               <Collapse
                 :default-active-key="[]"
@@ -1819,7 +1959,7 @@ onUnmounted(() => {
                 </CollapsePanel>
               </Collapse>
               <div class="fee-total">
-                <span>应付合计</span
+                <span>{{ painting ? "小计（不含上色费）" : "应付合计" }}</span
                 ><strong data-testid="l3dp-h5-quote-total">{{
                   money(quotation.totalAmountFen)
                 }}</strong>
@@ -1863,7 +2003,7 @@ onUnmounted(() => {
                 </template>
                 <template v-else-if="quotation">
                   <Statistic
-                    title="应付合计"
+                    :title="painting ? '小计（不含上色费）' : '应付合计'"
                     :value-style="{ color: 'var(--blue)' }"
                     :value="quotation.totalAmountFen / 100"
                     :precision="2"
@@ -1912,11 +2052,13 @@ onUnmounted(() => {
               type="primary"
               size="large"
               block
-              :disabled="!address"
+              :disabled="!address || pendingReferences"
               :loading="submitting"
               data-testid="l3dp-h5-order-submit"
               @click="place"
-              >提交订单，继续支付</Button
+              >{{
+                painting ? "提交订单，等待上色报价" : "提交订单，继续支付"
+              }}</Button
             >
           </Flex>
         </Card>

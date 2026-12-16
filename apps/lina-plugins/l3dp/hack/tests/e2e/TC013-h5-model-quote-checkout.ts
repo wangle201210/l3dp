@@ -188,6 +188,18 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         );
       await ui.bounds();
       await ui.capture(fixture.image("quote-server-fees"));
+      // Painting is opt-in and never changes the provisional print price.
+      await ui.item("painting-toggle").check();
+      await expect(ui.item("painting")).toContainText(
+        "下单后请添加专属客服微信",
+      );
+      await expect(ui.item("order-submit")).toContainText("等待上色报价");
+      await expect(ui.item("quote-total")).toHaveText(
+        `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
+      );
+      await ui.item("painting-toggle").uncheck();
+      await expect(ui.item("painting-upload")).toHaveCount(0);
+      await expect(ui.item("order-submit")).toContainText("继续支付");
       const orderEndpoint = "**/x/l3dp/api/v1/customer/orders";
       // Simulate a rejection between confirmation and submission. Reloading the fixture
       // catalog makes the material available again, but selection must remain explicit.
@@ -352,6 +364,8 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       expect(submittedBodies[0]).toMatchObject({
         quoteDigest: quote.quoteDigest,
       });
+      expect(submittedBodies[0]).not.toHaveProperty("paintingFileIds");
+      expect(submittedBodies[0]).not.toHaveProperty("painting", true);
       expect(submittedBodies[1]).toEqual(submittedBodies[0]);
       expect(submittedBodies[2]).toEqual(submittedBodies[0]);
       await page.unroute(orderEndpoint);

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"lina-plugin-l3dp/backend/internal/service/painting"
 	"os"
 	"slices"
 	"strconv"
@@ -200,7 +201,7 @@ func newTransactionFixture(t *testing.T, ctx context.Context, code string) *tran
 	}
 	f.payments, err = payservice.New(f.actor, f.remote, orderactivity.New(), payservice.Config{})
 	requireNoError(t, err)
-	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments, transactionUsers{})
+	f.orders, err = ordering.New(f.actor, f.quotes, orderactivity.New(), f.payments, transactionUsers{}, transactionPictures{})
 	requireNoError(t, err)
 	f.logistics, err = logistics.New(f.actor, f.orders, f.remote)
 	requireNoError(t, err)
@@ -308,3 +309,6 @@ type transactionUsers struct{ usercap.Service }
 func (transactionUsers) BatchGet(_ context.Context, ids []usercap.UserID) (*capmodel.BatchResult[*usercap.UserInfo, usercap.UserID], error) {
 	return &capmodel.BatchResult[*usercap.UserInfo, usercap.UserID]{MissingIDs: ids}, nil
 }
+
+// transactionPictures is only used for tests without uploaded files.
+type transactionPictures struct{ painting.Service }

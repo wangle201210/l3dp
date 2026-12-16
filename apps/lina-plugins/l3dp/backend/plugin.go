@@ -77,7 +77,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err != nil {
 		return err
 	}
-	orders, err := orderctrl.NewV1(app.Orders, app.Storage)
+	orders, err := orderctrl.NewV1(app.Orders, app.Storage, app.Painting)
 	if err != nil {
 		return err
 	}

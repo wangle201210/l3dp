@@ -25,6 +25,7 @@ interface Contact {
   hasQrcode: boolean;
   configured: boolean;
 }
+defineProps<{ paintingOrderNo?: string }>();
 const open = defineModel<boolean>("open", { required: true });
 const loading = ref(false),
   imageLoading = ref(false);
@@ -156,13 +157,23 @@ onBeforeUnmount(stop);
 <template>
   <Modal
     v-model:open="open"
-    title="专属客户经理"
+    :title="paintingOrderNo ? '添加专属客服微信' : '专属客户经理'"
     :footer="null"
     :width="480"
     :destroy-on-close="true"
   >
     <Spin :spinning="loading">
       <Flex vertical gap="middle" data-testid="l3dp-h5-account-manager">
+        <template v-if="paintingOrderNo">
+          <Typography.Text
+            >请将订单号发给客服，沟通上色要求。报价后可在本单支付。</Typography.Text
+          >
+          <Typography.Text
+            :copyable="{ text: paintingOrderNo }"
+            class="order-copy"
+            >{{ paintingOrderNo }}</Typography.Text
+          >
+        </template>
         <Typography.Text v-if="loading" type="secondary"
           >正在读取联系方式</Typography.Text
         >
@@ -187,7 +198,11 @@ onBeforeUnmount(stop);
               }}</Typography.Text></Flex
             >
           </Flex>
-          <Descriptions :column="1" size="small">
+          <Descriptions
+            v-if="!paintingOrderNo || !contact.hasQrcode"
+            :column="1"
+            size="small"
+          >
             <DescriptionsItem label="手机"
               ><Typography.Text
                 v-if="contact.phone"
@@ -209,6 +224,11 @@ onBeforeUnmount(stop);
               ><span v-else>暂未填写</span></DescriptionsItem
             >
           </Descriptions>
+          <Alert
+            v-if="paintingOrderNo && !contact.hasQrcode"
+            type="warning"
+            message="微信二维码暂未配置，请通过上方联系方式或订单内客服沟通。"
+          />
           <Flex v-if="contact.hasQrcode" vertical align="center" gap="small">
             <Typography.Text strong>
               <WechatOutlined /> 微信二维码

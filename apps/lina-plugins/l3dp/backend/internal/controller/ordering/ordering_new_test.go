@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/painting"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -22,6 +23,7 @@ type routeOrders struct {
 	service.Service
 	query     service.Query
 	decisions []bool
+	quotes    []int64
 }
 
 // Review records every decision reaching the owner, including unintended rejections.
@@ -45,7 +47,7 @@ type routeStorage struct{ storagecap.Service }
 func newOrderRouteServer(t *testing.T) (*ghttp.Server, *routeOrders) {
 	t.Helper()
 	owner := &routeOrders{}
-	controller, err := NewV1(owner, routeStorage{})
+	controller, err := NewV1(owner, routeStorage{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +123,24 @@ func TestOrderRouteBinding(t *testing.T) {
 	field, _ := reflect.TypeFor[v1.ExportReq]().FieldByName("Meta")
 	if field.Tag.Get("permission") != "l3dp:orders:export" {
 		t.Fatal("export route missing its own declared permission")
+	}
+}
+
+// QuotePainting records accepted amounts without requiring an external payment provider.
+func (s *routeOrders) QuotePainting(_ context.Context, _ int64, _ int, amount int64) error {
+	s.quotes = append(s.quotes, amount)
+	return nil
+}
+
+// TestPaintingQuoteRoute accepts the initial zero version and rejects malformed money.
+func TestPaintingQuoteRoute(t *testing.T) {
+	server, owner := newOrderRouteServer(t)
+	for _, body := range []string{`{"amountFen":400}`, `{"version":0,"amountFen":5.8}`, `{"version":0,"amountFen":-5}`, `{"version":0,"amountFen":2300}`} {
+		req := httptest.NewRequest("PUT", "/x/platform/orders/7/painting-quote", strings.NewReader(body)).WithContext(t.Context())
+		req.Header.Set("Content-Type", "application/json")
+		server.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if !reflect.DeepEqual(owner.quotes, []int64{2300}) {
+		t.Fatalf("accepted quotes %v", owner.quotes)
 	}
 }

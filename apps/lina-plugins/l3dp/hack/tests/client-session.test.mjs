@@ -1699,3 +1699,46 @@ test("H5 duplicate phone never logs into the existing account", async () => {
   );
   assert.deepEqual(calls, ["/api/v1/auth/register"]);
 });
+
+test("painting references accept JPEG/PNG up to 5 MiB and reject a fourth file", () => {
+  const { client } = createClient(() => {});
+  const image = { name: "效果.JPEG", size: 5 * 1024 * 1024 };
+  assert.equal(client.paintingImageIssue(image, 2), "");
+  assert.equal(client.paintingImageIssue({ ...image, name: "a.png" }, 0), "");
+  assert.match(
+    client.paintingImageIssue({ ...image, size: image.size + 1 }, 0),
+    /5MB/,
+  );
+  assert.match(client.paintingImageIssue({ ...image, size: 0 }, 0), /不能为空/);
+  assert.match(
+    client.paintingImageIssue({ ...image, name: "a.png.svg" }, 0),
+    /JPG/,
+  );
+  assert.match(client.paintingImageIssue(image, 3), /3张/);
+});
+
+test("pending checkout replays only the original owner's painting reference IDs across navigation", () => {
+  const { client, pageStorage } = createClient(() => {});
+  client.account.profile = { id: 7 };
+  client.account.registration = { customerId: 3, registeredAt: 1 };
+  const body = {
+    idempotencyKey: "paint-order",
+    items: [{ modelId: 3 }],
+    painting: true,
+    paintingFileIds: ["a".repeat(32), "b".repeat(32)],
+  };
+  client.rememberCheckout(body);
+  const next = createClient(() => {});
+  next.pageStorage.set(
+    "l3dp.h5.pendingCheckout",
+    pageStorage.get("l3dp.h5.pendingCheckout"),
+  );
+  next.client.account.profile = { id: 7 };
+  next.client.account.registration = { customerId: 4, registeredAt: 1 };
+  assert.equal(next.client.resumeCheckout(), null);
+  next.client.account.registration.customerId = 3;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(next.client.resumeCheckout())),
+    body,
+  );
+});

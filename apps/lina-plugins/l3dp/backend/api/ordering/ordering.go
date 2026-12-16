@@ -13,6 +13,10 @@ import (
 type IOrderingV1 interface {
 	Export(ctx context.Context, req *v1.ExportReq) (res *v1.ExportRes, err error)
 	ReviewModel(ctx context.Context, req *v1.ReviewModelReq) (res *v1.ReviewModelRes, err error)
+	PaintingUpload(ctx context.Context, req *v1.PaintingUploadReq) (res *v1.PaintingUploadRes, err error)
+	CustomerPainting(ctx context.Context, req *v1.CustomerPaintingReq) (res *v1.CustomerPaintingRes, err error)
+	PlatformPainting(ctx context.Context, req *v1.PlatformPaintingReq) (res *v1.PlatformPaintingRes, err error)
+	PaintingQuote(ctx context.Context, req *v1.PaintingQuoteReq) (res *v1.PaintingQuoteRes, err error)
 	PlatformUnread(ctx context.Context, req *v1.PlatformUnreadReq) (res *v1.PlatformUnreadRes, err error)
 	MerchantUnread(ctx context.Context, req *v1.MerchantUnreadReq) (res *v1.MerchantUnreadRes, err error)
 	PlatformRead(ctx context.Context, req *v1.PlatformReadReq) (res *v1.PlatformReadRes, err error)

@@ -51,4 +51,8 @@ type Order struct {
 	PricingSnapshot         any        // 下单时计价版本、所选加急及开机后处理运费的不可变计算依据
 	SettlementId            any        // 已预留商户周结单；与结算明细同事务写入，金额仍以明细快照为准
 	CustomerActivityVersion any        // 客户真实动作版本；独立于商业乐观锁，历史默认为0，不回填
+	Painting                any        // 整单需要上色
+	PaintingFileIds         any        // 本人上传的私有效果图标识数组，最多三张
+	PaintingAmountFen       any        // 整单上色费（分），不参与分佣
+	PaintingQuotedAt        *time.Time // 平台确认上色费时刻，作为上色订单付款期限起点
 }

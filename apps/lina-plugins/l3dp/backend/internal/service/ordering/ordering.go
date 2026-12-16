@@ -4,6 +4,7 @@ package ordering
 import (
 	"context"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/painting"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/usercap"
@@ -35,6 +36,8 @@ type ConfirmedItem struct {
 
 // PlaceInput freezes an owned address and a server-recomputed quotation under an idempotency key.
 type PlaceInput struct {
+	Painting          bool            `json:"painting,omitempty" dc:"是否需要整单上色，选择后等待平台确认上色费" eg:"true"`
+	PaintingFileIDs   []string        `json:"paintingFileIds,omitempty" dc:"本人上色效果图标识，选填，最多3张，未选择上色时必须为空" eg:"[]"`
 	QuoteDigest       string          `json:"quoteDigest" v:"required|length:64,64" dc:"按原顺序提交服务端报价摘要，规格、服务或金额变化须重新报价" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
 	Items             []ConfirmedItem `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
 	AddressID         int64           `json:"addressId" dc:"本人收货地址簿主键" eg:"1"`
@@ -42,7 +45,7 @@ type PlaceInput struct {
 	GoodsAmountFen    int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
 	ShippingAmountFen int64           `json:"shippingAmountFen" dc:"已确认运费，整数分；下单时与服务端重新报价一致" eg:"0"`
 	RushAmountFen     int64           `json:"rushAmountFen" dc:"已确认加急费，整数分；下单时与服务端重新报价一致" eg:"0"`
-	TotalAmountFen    int64           `json:"totalAmountFen" dc:"应付总金额，商品金额加服务端运费，整数分" eg:"120"`
+	TotalAmountFen    int64           `json:"totalAmountFen" dc:"订单金额，含运费、加急费及已确认的上色费，整数分" eg:"120"`
 	Expedited         bool            `json:"expedited" dc:"是否选择本单加急，费用只由当前策略计算" eg:"false"`
 	IdempotencyKey    string          `json:"idempotencyKey" dc:"请求幂等键，1至64字符；相同键必须提交相同内容" eg:"checkout-001"`
 	Remark            string          `json:"remark" v:"length:0,1000" dc:"客户备注，最多1000个字符；空字符串表示未填写" eg:"请妥善包装"`
@@ -64,6 +67,9 @@ type Query struct {
 
 // Order is a stable summary with millisecond timestamps and integer-fen values.
 type Order struct {
+	Painting                bool            `json:"painting" dc:"是否要求上色" eg:"true"`
+	PaintingAmountFen       int64           `json:"paintingAmountFen" dc:"确认的整单上色费，整数分，未报价或无上色为0" eg:"2500"`
+	PaintingImageCount      int             `json:"paintingImageCount" dc:"本人及平台可查看的效果图张数，商户始终为0" eg:"2"`
 	HasUnread               *bool           `json:"hasUnread,omitempty" dc:"仅后台返回：当前账号有未阅客户动作" eg:"true"`
 	CustomerActivityVersion *int64          `json:"customerActivityVersion,omitempty" dc:"仅后台返回：独立客户动作版本；标读时传实际展示的值" eg:"1"`
 	ID                      int64           `json:"id" dc:"业务记录主键" eg:"1"`
@@ -74,7 +80,7 @@ type Order struct {
 	ShopName                string          `json:"shopName" dc:"历史归属商户名称，无归属时为空" eg:"示例打印店"`
 	FactoryID               int64           `json:"factoryId" dc:"当前工厂主键，0表示未分配" eg:"1"`
 	FactoryName             string          `json:"factoryName" dc:"当前工厂名称，未分配时为空" eg:"示例工厂"`
-	Status                  string          `json:"status" dc:"订单状态：pending_payment待支付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、expired已失效、refunding退款中、refunded已退款" eg:"pending_review"`
+	Status                  string          `json:"status" dc:"订单状态：pending_painting待上色报价、pending_payment待支付、pending_review待审、pending_production待生产、producing生产中、pending_shipment待发货、shipped已发货、completed已完成、cancelled已取消、expired已失效、refunding退款中、refunded已退款" eg:"pending_review"`
 	ReviewStatus            string          `json:"reviewStatus" dc:"审图状态：pending待审核、approved通过、rejected不通过" eg:"pending"`
 	ReviewNote              string          `json:"reviewNote" dc:"平台人工审图意见，未审核时为空" eg:"可制作"`
 	GoodsAmountFen          int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
@@ -82,7 +88,7 @@ type Order struct {
 	ShippingAmountFen       int64           `json:"shippingAmountFen" dc:"服务端配置的运费，整数分" eg:"0"`
 	RushAmountFen           int64           `json:"rushAmountFen" dc:"下单时本单加急费，不计入商户分佣基数，整数分" eg:"0"`
 	FeesSnapshot            json.RawMessage `json:"feesSnapshot" dc:"下单费用、配置版本及加急选择快照，不随配置更新" eg:"{}"`
-	TotalAmountFen          int64           `json:"totalAmountFen" dc:"应付总金额，商品金额加服务端运费，整数分" eg:"120"`
+	TotalAmountFen          int64           `json:"totalAmountFen" dc:"订单金额，含运费、加急费及已确认的上色费，整数分" eg:"120"`
 	PaidAmountFen           int64           `json:"paidAmountFen" dc:"已确认实付总金额，整数分" eg:"120"`
 	CommissionRateBps       int             `json:"commissionRateBps" dc:"下单时分成比例快照，基点；1000表示10%" eg:"1000"`
 	CommissionAmountFen     int64           `json:"commissionAmountFen" dc:"商品实付按快照比例计算的佣金，整数分" eg:"12"`
@@ -173,6 +179,8 @@ type Service interface {
 	Unread(context.Context, View) (bool, error)
 	// MarkRead advances only the current operator account to an observed version on a visible order; future versions fail.
 	MarkRead(context.Context, int64, int64, View) error
+	// QuotePainting requires platform review permission and confirms one positive whole-order fee only on the current waiting version.
+	QuotePainting(ctx context.Context, id int64, version int, amountFen int64) error
 	// Place recomputes every confirmed line, freezes address/attribution, and converges exact request replay.
 	Place(context.Context, PlaceInput) (Order, error)
 	// List applies route-owned platform/customer/merchant scope before filters and pagination.
@@ -204,14 +212,15 @@ type serviceImpl struct {
 	activity orderactivity.Service
 	payments payment.Service
 	users    usercap.Service
+	pictures painting.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New requires the shared business services constructed at plugin startup.
-func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service, users usercap.Service) (Service, error) {
-	if a == nil || m == nil || activity == nil || payments == nil || users == nil {
-		return nil, gerror.New("ordering requires shared access, modeling, activity, payment and user services")
+func New(a access.Service, m modeling.Service, activity orderactivity.Service, payments payment.Service, users usercap.Service, pictures painting.Service) (Service, error) {
+	if a == nil || m == nil || activity == nil || payments == nil || users == nil || pictures == nil {
+		return nil, gerror.New("ordering requires shared access, modeling, activity, payment, user and painting services")
 	}
-	return &serviceImpl{access: a, models: m, activity: activity, payments: payments, users: users}, nil
+	return &serviceImpl{access: a, models: m, activity: activity, payments: payments, users: users, pictures: pictures}, nil
 }

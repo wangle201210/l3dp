@@ -5,6 +5,8 @@ package ordering
 import (
 	"context"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/pricing"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -302,7 +304,7 @@ func (s *serviceImpl) CancelUnpaid(ctx context.Context, id int64, view View) err
 		if r.Status == string(domain.Cancelled) {
 			return nil
 		}
-		if r.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(r.CreatedAt, r.PaymentExpiresAt).After(time.Now()) {
+		if r.Status != string(domain.PendingPainting) && (r.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(r.CreatedAt, r.PaintingQuotedAt, r.PaymentExpiresAt).After(time.Now())) {
 			return domain.Conflict()
 		}
 		n, err := dao.Payment.Ctx(ctx).Where(do.Payment{OrderId: id}).WhereIn("status", []domain.Status{domain.Created, domain.Waiting, domain.Unknown, domain.Success}).Count()
@@ -320,5 +322,31 @@ func (s *serviceImpl) CancelUnpaid(ctx context.Context, id int64, view View) err
 			return s.activity.Record(ctx, id)
 		}
 		return nil
+	})
+}
+
+// QuotePainting adds only the platform-approved fee. The original goods and commission basis stay frozen.
+func (s *serviceImpl) QuotePainting(ctx context.Context, id int64, version int, amountFen int64) error {
+	operator, err := s.access.Operator(ctx, "l3dp:orders:review")
+	if err != nil {
+		return err
+	}
+	if id <= 0 || version < 0 || amountFen <= 0 || amountFen > pricing.MaxFeeFen {
+		return domain.Invalid()
+	}
+	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		r, err := locked(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !r.Painting || r.Status != string(domain.PendingPainting) || r.Version != version || r.PaintingQuotedAt != nil || r.PaidAt != nil {
+			return domain.Conflict()
+		}
+		if r.TotalAmountFen > math.MaxInt64-amountFen {
+			return domain.Invalid()
+		}
+		now := time.Now().UTC()
+		expiry := now.Add(domain.PaymentWindow)
+		return update(ctx, r, do.Order{Status: domain.PendingPayment, PaintingAmountFen: amountFen, PaintingQuotedAt: &now, PaymentExpiresAt: &expiry, TotalAmountFen: r.TotalAmountFen + amountFen}, domain.EventPaintingQuoted, "", 0, operator)
 	})
 }

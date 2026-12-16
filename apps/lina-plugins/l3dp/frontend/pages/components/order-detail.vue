@@ -48,6 +48,7 @@ import OrderShipment from "./order-shipment.vue";
 import OrderReviewModal from "./order-review-modal.vue";
 import OrderFactoryModal from "./order-factory-modal.vue";
 import OrderRefund from "./order-refund.vue";
+import OrderPainting from "./order-painting.vue";
 
 const emit = defineEmits<{ reload: []; read: [] }>();
 const { hasAccessByCodes } = useAccess();
@@ -451,7 +452,13 @@ async function changed(id = activeOrderId) {
         >
           <div
             v-for="(entry, index) in [
-              { label: '订单应付', amount: detail.order.totalAmountFen },
+              {
+                label:
+                  detail.order.painting && !detail.order.paintingAmountFen
+                    ? '小计（不含上色费）'
+                    : '订单应付',
+                amount: detail.order.totalAmountFen,
+              },
               { label: '已支付', amount: detail.order.paidAmountFen },
               { label: '商品实付', amount: detail.order.paidGoodsAmountFen },
               {
@@ -508,6 +515,16 @@ async function changed(id = activeOrderId) {
               <DescriptionsItem label="商品费用合计"
                 >¥{{ fenToYuan(detail.order.goodsAmountFen) }}</DescriptionsItem
               >
+              <DescriptionsItem
+                v-if="detail.order.painting"
+                label="上色费（每单）"
+              >
+                {{
+                  detail.order.paintingAmountFen > 0
+                    ? `¥${fenToYuan(detail.order.paintingAmountFen)}`
+                    : "未报价"
+                }}
+              </DescriptionsItem>
             </Descriptions>
           </CollapsePanel>
         </Collapse>
@@ -516,6 +533,16 @@ async function changed(id = activeOrderId) {
           <span>加急费 ¥{{ fenToYuan(detail.order.rushAmountFen) }}</span>
         </div>
       </div>
+      <OrderPainting
+        v-if="
+          detail.order.painting &&
+          !merchant &&
+          hasAccessByCodes(['l3dp:orders:read'])
+        "
+        :key="`${detail.order.id}-${detail.order.version}`"
+        :order="detail.order"
+        @saved="changed"
+      />
       <div
         v-if="hasOrderActions"
         class="rounded-md bg-muted/40 px-3 py-2"

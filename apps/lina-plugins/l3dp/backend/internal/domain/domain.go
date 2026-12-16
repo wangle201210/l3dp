@@ -17,6 +17,7 @@ type Status string
 const (
 	Active            Status = "active"
 	Disabled          Status = "disabled"
+	PendingPainting   Status = "pending_painting"
 	PendingPayment    Status = "pending_payment"
 	PendingReview     Status = "pending_review"
 	PendingProduction Status = "pending_production"
@@ -47,11 +48,14 @@ const (
 	Paid              Status = "paid"
 )
 
-// PaymentWindow is measured from order creation, independently of payment attempts.
+// PaymentWindow is measured from order creation or the confirmed painting quote, independently of payment attempts.
 const PaymentWindow = 3 * 24 * time.Hour
 
 // PaymentDeadline caps outstanding orders at the current window without extending an earlier cutoff.
-func PaymentDeadline(created, deadline *time.Time) time.Time {
+func PaymentDeadline(created, quoted, deadline *time.Time) time.Time {
+	if quoted != nil {
+		created = quoted
+	}
 	if created == nil {
 		return time.Time{}
 	}

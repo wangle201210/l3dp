@@ -57,6 +57,8 @@ import type {
   PaymentChannel,
   Shipment,
 } from "../types";
+import CustomerManager from "./CustomerManager.vue";
+import PaintingImages from "./PaintingImages.vue";
 import { statusColors } from "../../shared/status-colors";
 const props = defineProps<{ orderId: number }>();
 const queryStart = location.hash.indexOf("?");
@@ -80,6 +82,7 @@ const page = ref(1),
   acting = ref(false),
   error = ref(""),
   paymentNotice = ref("");
+const managerOpen = ref(false);
 const paymentOpen = ref(false),
   payment = ref<Payment | null>(null),
   paymentError = ref(""),
@@ -186,7 +189,11 @@ async function load(target = page.value) {
 }
 async function action(type: "refund" | "complete" | "cancel") {
   if (!order.value || acting.value) return;
-  if (type === "cancel" && (receiptConfirmed.value || !canPay(order.value)))
+  if (
+    type === "cancel" &&
+    (receiptConfirmed.value ||
+      (order.value.status !== "pending_painting" && !canPay(order.value)))
+  )
     return;
   acting.value = true;
   error.value = "";
@@ -410,6 +417,7 @@ function openReview() {
 }
 onMounted(async () => {
   await load();
+  if (order.value?.status === "pending_painting") managerOpen.value = true;
   if (
     props.orderId &&
     paymentNumber(props.orderId) &&
@@ -509,6 +517,13 @@ onMounted(async () => {
                   </span>
                   <Flex align="center" gap="small" wrap="wrap">
                     <Tag color="cyan"><CarOutlined /> 顺丰配送</Tag>
+                    <Tag v-if="o.painting" color="blue"
+                      >上色{{
+                        o.paintingAmountFen
+                          ? " " + money(o.paintingAmountFen)
+                          : ""
+                      }}</Tag
+                    >
                     <span v-if="o.shopName" class="muted small">
                       {{ o.shopName }}
                     </span>
@@ -523,7 +538,9 @@ onMounted(async () => {
                 wrap="wrap"
               >
                 <Flex align="baseline" gap="small" wrap="wrap">
-                  <Typography.Text type="secondary">合计</Typography.Text>
+                  <Typography.Text type="secondary">{{
+                    o.status === "pending_painting" ? "未含上色费" : "合计"
+                  }}</Typography.Text>
                   <strong class="order-total">{{
                     money(o.totalAmountFen)
                   }}</strong>
@@ -565,7 +582,11 @@ onMounted(async () => {
                   money(order.totalAmountFen)
                 }}</strong>
               </Flex>
-              <template v-if="order.status === 'pending_payment'">
+              <span v-if="order.status === 'pending_painting'"
+                >当前小计不含上色费。请添加专属客服微信，确认报价后再支付。付款期限从报价后开始计算，共
+                3 天。</span
+              >
+              <template v-else-if="order.status === 'pending_payment'">
                 <span v-if="receiptConfirmed && !paymentNotice">
                   支付成功，正在同步订单状态，请勿重复付款。
                 </span>
@@ -579,7 +600,8 @@ onMounted(async () => {
                 </span>
               </template>
               <span v-else-if="order.status === 'expired'">
-                下单后 3 天内未付款，订单已失效。如需打印，请重新下单。
+                {{ order.painting ? "上色报价" : "下单" }}后 3
+                天内未付款，订单已失效。如需打印，请重新下单。
               </span>
               <span v-else-if="order.status === 'pending_review'">
                 已收到付款，平台正在核对模型是否可制作。
@@ -606,6 +628,21 @@ onMounted(async () => {
                 >{{ order.orderNo }} · {{ date(order.createdAt) }}</span
               >
               <Flex gap="small" wrap="wrap">
+                <template v-if="order.status === 'pending_painting'">
+                  <Button
+                    type="primary"
+                    @click="managerOpen = true"
+                    data-testid="l3dp-h5-painting-contact"
+                    >添加专属客服微信</Button
+                  >
+                  <Button
+                    :loading="loading"
+                    :disabled="acting"
+                    @click="load()"
+                    data-testid="l3dp-h5-painting-refresh"
+                    >刷新报价</Button
+                  >
+                </template>
                 <template v-if="order.status === 'pending_payment'"
                   ><Button
                     v-if="!pastDeadline && !receiptConfirmed"
@@ -619,12 +656,19 @@ onMounted(async () => {
                     data-testid="l3dp-h5-detail-payment-query"
                     @click="checkPayment"
                     >查询付款结果</Button
-                  ><Popconfirm
-                    v-if="!pastDeadline && !receiptConfirmed"
-                    title="取消这个未付款订单？"
-                    @confirm="action('cancel')"
-                    ><Button :disabled="acting">取消订单</Button></Popconfirm
                   ></template
+                ><Popconfirm
+                  v-if="
+                    order.status === 'pending_painting' ||
+                    (order.status === 'pending_payment' &&
+                      !pastDeadline &&
+                      !receiptConfirmed)
+                  "
+                  title="取消这个未付款订单？"
+                  @confirm="action('cancel')"
+                  ><Button :disabled="acting || loading"
+                    >取消订单</Button
+                  ></Popconfirm
                 ><Popconfirm
                   v-if="
                     order.status === 'pending_review' &&
@@ -656,6 +700,30 @@ onMounted(async () => {
                 >
               </Flex>
             </Flex>
+          </Card>
+          <Card
+            v-if="order.painting"
+            size="small"
+            title="上色服务"
+            data-testid="l3dp-h5-painting-detail"
+          >
+            <template #extra>
+              <Typography.Text strong>{{
+                order.paintingAmountFen
+                  ? "上色费 " + money(order.paintingAmountFen)
+                  : order.status === "pending_painting"
+                    ? "待报价"
+                    : "未报价"
+              }}</Typography.Text>
+            </template>
+            <PaintingImages
+              v-if="order.paintingImageCount"
+              :order-id="order.id"
+              :count="order.paintingImageCount"
+            />
+            <Typography.Text v-else type="secondary"
+              >未上传效果图</Typography.Text
+            >
           </Card>
           <Card size="small">
             <template #title><CodeSandboxOutlined /> 打印清单</template>
@@ -738,13 +806,31 @@ onMounted(async () => {
                     <span>加急费</span
                     ><strong>{{ money(order.rushAmountFen) }}</strong>
                   </Flex>
+                  <Flex
+                    v-if="order.painting"
+                    justify="space-between"
+                    gap="small"
+                  >
+                    <span>上色费</span>
+                    <strong>{{
+                      order.paintingAmountFen
+                        ? money(order.paintingAmountFen)
+                        : order.status === "pending_painting"
+                          ? "待报价"
+                          : "未报价"
+                    }}</strong>
+                  </Flex>
                 </Flex>
               </Collapse.Panel>
             </Collapse>
             <Divider />
             <Flex vertical gap="small">
               <Flex justify="space-between" gap="small">
-                <span>订单合计</span
+                <span>{{
+                  order.status === "pending_painting"
+                    ? "小计（不含上色费）"
+                    : "订单合计"
+                }}</span
                 ><strong
                   class="order-total"
                   data-testid="l3dp-h5-detail-total"
@@ -774,8 +860,13 @@ onMounted(async () => {
             </Timeline>
           </Card>
         </Flex>
-      </template> </Spin
-    ><Modal
+      </template>
+    </Spin>
+    <CustomerManager
+      v-model:open="managerOpen"
+      :painting-order-no="order?.orderNo"
+    />
+    <Modal
       v-model:open="paymentOpen"
       title="支付订单"
       :footer="null"

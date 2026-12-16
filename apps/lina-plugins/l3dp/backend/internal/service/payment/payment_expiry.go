@@ -19,7 +19,7 @@ import (
 // overdueOrders defines the same indexed cutoff for local expiry, remote closure and regular polling.
 func overdueOrders(ctx context.Context, now time.Time) *gdb.Model {
 	return dao.Order.Ctx(ctx).As("o").Fields("o.id").Where("o.status", domain.PendingPayment).
-		Where("(o.payment_expires_at <= ? OR o.created_at <= ?)", now, now.Add(-domain.PaymentWindow))
+		Where("(o.payment_expires_at <= ? OR COALESCE(o.painting_quoted_at, o.created_at) <= ?)", now, now.Add(-domain.PaymentWindow))
 }
 
 // ProcessExpired gives local-only orders a full batch before any gateway work.
@@ -89,7 +89,7 @@ func markExpired(ctx context.Context, id int64) error {
 		if order == nil {
 			return domain.NotFound()
 		}
-		deadline := domain.PaymentDeadline(order.CreatedAt, order.PaymentExpiresAt)
+		deadline := domain.PaymentDeadline(order.CreatedAt, order.PaintingQuotedAt, order.PaymentExpiresAt)
 		if order.Status != string(domain.PendingPayment) || order.PaidAt != nil || order.PaidAmountFen != 0 || deadline.After(utcNow()) {
 			return nil
 		}

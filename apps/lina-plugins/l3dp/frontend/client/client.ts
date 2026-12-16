@@ -122,6 +122,19 @@ function checkoutOwner() {
     : "";
 }
 
+// Reference images remain separate from model uploads and are never stored in the checkout retry payload.
+export const paintingImageLimit = 3;
+export function paintingImageIssue(
+  file: Pick<File, "name" | "size">,
+  count: number,
+) {
+  if (count >= paintingImageLimit) return "最多上传3张效果图";
+  if (!/\.(png|jpe?g)$/i.test(file.name)) return "请选择 JPG 或 PNG 效果图";
+  if (file.size <= 0 || file.size > 5 * 1024 * 1024)
+    return "效果图不能为空，且每张不能超过5MB";
+  return "";
+}
+
 export function rememberCheckout(body: CheckoutRequest) {
   const owner = checkoutOwner();
   if (!owner) throw new ShopBindingError("请重新登录确认下单账号。");

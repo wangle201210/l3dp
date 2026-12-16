@@ -146,11 +146,11 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			ids = append(ids, p.OrderId)
 		}
 		var orders []*entity.Order
-		if err := dao.Order.Ctx(ctx).Fields("id,created_at,payment_expires_at").WhereIn("id", ids).Where(do.Order{Status: domain.PendingPayment}).Scan(&orders); err != nil {
+		if err := dao.Order.Ctx(ctx).Fields("id,created_at,painting_quoted_at,payment_expires_at").WhereIn("id", ids).Where(do.Order{Status: domain.PendingPayment}).Scan(&orders); err != nil {
 			return domain.Database(err)
 		}
 		for _, order := range orders {
-			deadlines[order.Id] = domain.PaymentDeadline(order.CreatedAt, order.PaymentExpiresAt)
+			deadlines[order.Id] = domain.PaymentDeadline(order.CreatedAt, order.PaintingQuotedAt, order.PaymentExpiresAt)
 		}
 	}
 	for _, p := range payments {
@@ -221,13 +221,13 @@ func (s *serviceImpl) recoverMissingPayment(ctx context.Context, p *entity.Payme
 		return domain.Unavailable(nil)
 	}
 	var order *entity.Order
-	if err := dao.Order.Ctx(ctx).Fields("status,created_at,payment_expires_at").Where(do.Order{Id: p.OrderId}).Scan(&order); err != nil {
+	if err := dao.Order.Ctx(ctx).Fields("status,created_at,painting_quoted_at,payment_expires_at").Where(do.Order{Id: p.OrderId}).Scan(&order); err != nil {
 		return domain.Database(err)
 	}
 	if order == nil {
 		return domain.NotFound()
 	}
-	if order.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(order.CreatedAt, order.PaymentExpiresAt).After(utcNow()) {
+	if order.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(order.CreatedAt, order.PaintingQuotedAt, order.PaymentExpiresAt).After(utcNow()) {
 		_, err := closeMissingAttempt(ctx, p)
 		return err
 	}

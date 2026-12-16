@@ -95,6 +95,8 @@ export interface Quotation {
 }
 // Only the original order request can be replayed. No contact details or model files are needed.
 export interface CheckoutRequest {
+  painting?: boolean;
+  paintingFileIds?: string[];
   idempotencyKey: string;
   quoteDigest: string;
   addressId: number;
@@ -115,6 +117,9 @@ export interface CheckoutRequest {
   >;
 }
 export interface Order {
+  painting: boolean;
+  paintingAmountFen: number;
+  paintingImageCount: number;
   id: number;
   orderNo: string;
   shopName: string;

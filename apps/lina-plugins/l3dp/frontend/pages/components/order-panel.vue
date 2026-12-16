@@ -537,6 +537,13 @@ async function refreshIdlePage() {
       >
       <template #amount="{ row }"
         ><div class="l3dp-money">¥{{ fenToYuan(row.totalAmountFen) }}</div>
+        <div v-if="row.painting" class="l3dp-cell-meta">
+          {{
+            row.paintingAmountFen > 0
+              ? `含上色费 ¥${fenToYuan(row.paintingAmountFen)}`
+              : "未含上色费"
+          }}
+        </div>
       </template>
       <template #status="{ row }"
         ><DictTag

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"lina-plugin-l3dp/backend/internal/service/painting"
 	"os"
 	"slices"
 	"strconv"
@@ -94,7 +95,7 @@ func withUnreadFixture(t *testing.T, run func(*testing.T, unreadFixture)) {
 			}
 			activity := orderactivity.New()
 			users := &queryUsers{}
-			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, users)
+			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, users, struct{ painting.Service }{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -391,7 +392,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := orderactivity.New()
-	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{})
+	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +427,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 			return gerror.New("list did not establish a repeatable read-only snapshot")
 		}
 		return svc.MarkRead(operator, orderID, 2, Platform)
-	}}, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{})
+	}}, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}

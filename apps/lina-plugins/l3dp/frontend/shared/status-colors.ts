@@ -1,5 +1,6 @@
 // Ant preset colors are shared by H5 and the workspace. Host dictionary styles take priority.
 export const statusColors: Record<string, string> = {
+  pending_painting: "purple",
   pending_payment: "orange",
   pending_review: "blue",
   pending_production: "blue",

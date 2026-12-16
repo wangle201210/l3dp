@@ -76,7 +76,7 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 
 // ownedPayableOrder uses the same commercial checks for the preflight and the locked reservation.
 func ownedPayableOrder(ctx context.Context, cid, id int64, lock bool) (*entity.Order, error) {
-	q := dao.Order.Ctx(ctx).Fields("id,status,created_at,payment_expires_at,total_amount_fen").Where(do.Order{Id: id, CustomerId: cid})
+	q := dao.Order.Ctx(ctx).Fields("id,status,created_at,painting_quoted_at,payment_expires_at,total_amount_fen").Where(do.Order{Id: id, CustomerId: cid})
 	if lock {
 		q = q.LockUpdate()
 	}
@@ -87,7 +87,7 @@ func ownedPayableOrder(ctx context.Context, cid, id int64, lock bool) (*entity.O
 	if o == nil {
 		return nil, domain.NotFound()
 	}
-	if o.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(o.CreatedAt, o.PaymentExpiresAt).After(utcNow()) {
+	if o.Status != string(domain.PendingPayment) || !domain.PaymentDeadline(o.CreatedAt, o.PaintingQuotedAt, o.PaymentExpiresAt).After(utcNow()) {
 		return nil, domain.Conflict()
 	}
 	return o, nil
@@ -159,7 +159,7 @@ func creatingPayment(p *entity.Payment) bool {
 // payableOrder rechecks the deadline on both sides of the gateway call, including legacy orders.
 func payableOrder(ctx context.Context, id int64, now time.Time) *gdb.Model {
 	return dao.Order.Ctx(ctx).Fields("id").Where(do.Order{Id: id, Status: domain.PendingPayment}).
-		WhereGT("created_at", now.Add(-domain.PaymentWindow)).
+		Where("COALESCE(painting_quoted_at, created_at) > ?", now.Add(-domain.PaymentWindow)).
 		Where("(payment_expires_at IS NULL OR payment_expires_at > ?)", now)
 }
 

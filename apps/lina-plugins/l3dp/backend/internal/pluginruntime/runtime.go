@@ -4,6 +4,7 @@ package pluginruntime
 import (
 	"context"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
+	"lina-plugin-l3dp/backend/internal/service/painting"
 	"sync"
 	"time"
 
@@ -37,6 +38,7 @@ type Runtime struct {
 	Catalog   catalog.Service
 	Models    modeling.Service
 	Orders    ordering.Service
+	Painting  painting.Service
 	Finance   finance.Service
 	Payment   payment.Service
 	Logistics logistics.Service
@@ -117,7 +119,11 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := ordering.New(a, m, activity, p, h.Users())
+	pictures, err := painting.New(a, h.Storage())
+	if err != nil {
+		return nil, err
+	}
+	o, err := ordering.New(a, m, activity, p, h.Users(), pictures)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +155,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared = &Runtime{Manager: manager, Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
+	shared = &Runtime{Manager: manager, Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Painting: pictures, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
 	return shared, nil
 }
 

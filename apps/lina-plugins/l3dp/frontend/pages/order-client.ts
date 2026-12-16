@@ -27,6 +27,9 @@ export interface Order {
   status: string;
   reviewStatus: string;
   reviewNote: string;
+  painting: boolean;
+  paintingAmountFen: number;
+  paintingImageCount: number;
   goodsAmountFen: number;
   paidGoodsAmountFen: number;
   shippingAmountFen: number;
@@ -164,6 +167,29 @@ export const reviewOrder = (order: Order, approved: boolean, note: string) =>
     approved,
     note,
   });
+export const quotePainting = (order: Order, amountFen: number) =>
+  requestClient.put(printingApi(`platform/orders/${order.id}/painting-quote`), {
+    version: order.version,
+    amountFen,
+  });
+export async function getPaintingImage(
+  orderId: number,
+  index: number,
+  signal: AbortSignal,
+) {
+  const blob = await requestClient.download<Blob>(
+    printingApi(`platform/orders/${orderId}/painting-images/${index}`),
+    { signal, silentErrorMessage: true },
+  );
+  if (
+    !(blob instanceof Blob) ||
+    !["image/png", "image/jpeg"].includes(blob.type.split(";")[0] || "") ||
+    !blob.size ||
+    blob.size > 5 * 1024 * 1024
+  )
+    throw new Error("上色效果图读取失败");
+  return blob;
+}
 export const assignFactory = (order: Order, factoryId: number, note: string) =>
   requestClient.put(printingApi(`platform/orders/${order.id}/factory`), {
     version: order.version,

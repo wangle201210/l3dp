@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/painting"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,15 +27,10 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 	if err != nil {
 		return Order{}, err
 	}
-	if len(in.Items) == 0 || len(in.Items) > 100 || in.AddressID <= 0 || len(in.IdempotencyKey) == 0 || len(in.IdempotencyKey) > 64 || utf8.RuneCountInString(in.Remark) > 1000 {
-		return Order{}, domain.Invalid()
-	}
-	encoded, err := json.Marshal(in)
+	hash, err := s.placeHash(ctx, in)
 	if err != nil {
-		return Order{}, domain.Invalid()
+		return Order{}, err
 	}
-	digest := sha256.Sum256(encoded)
-	hash := hex.EncodeToString(digest[:])
 	var id int64
 	err = dao.Customer.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var customer *entity.Customer
@@ -104,9 +100,21 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		if err != nil {
 			return err
 		}
-		data := do.Order{OrderNo: number, CustomerId: cid, ShopId: shopID, Status: domain.PendingPayment, ReviewStatus: domain.ReviewPending, ReceiverSnapshot: string(receiver), GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, PricingSnapshot: string(quote.PricingSnapshot), TotalAmountFen: quote.TotalAmountFen, CommissionRateBps: rate, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Remark: strings.TrimSpace(in.Remark)}
-		expiry := time.Now().UTC().Add(domain.PaymentWindow)
-		data.PaymentExpiresAt = &expiry
+		status := domain.PendingPayment
+		if in.Painting {
+			status = domain.PendingPainting
+		}
+		data := do.Order{Painting: in.Painting, OrderNo: number, CustomerId: cid, ShopId: shopID, Status: status, ReviewStatus: domain.ReviewPending, ReceiverSnapshot: string(receiver), GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, PricingSnapshot: string(quote.PricingSnapshot), TotalAmountFen: quote.TotalAmountFen, CommissionRateBps: rate, IdempotencyKey: in.IdempotencyKey, RequestHash: hash, Remark: strings.TrimSpace(in.Remark)}
+		if !in.Painting {
+			expiry := time.Now().UTC().Add(domain.PaymentWindow)
+			data.PaymentExpiresAt = &expiry
+		} else if len(in.PaintingFileIDs) > 0 {
+			ids, err := json.Marshal(in.PaintingFileIDs)
+			if err != nil {
+				return domain.Invalid()
+			}
+			data.PaintingFileIds = string(ids)
+		}
 		id, err = dao.Order.Ctx(ctx).Data(data).InsertAndGetId()
 		if err != nil {
 			return domain.Database(err)
@@ -122,7 +130,7 @@ func (s *serviceImpl) Place(ctx context.Context, in PlaceInput) (Order, error) {
 		if _, err = dao.OrderItem.Ctx(ctx).Data(batch).Insert(); err != nil {
 			return domain.Database(err)
 		}
-		event := do.OrderEvent{OrderId: id, EventKey: "created", EventType: domain.EventCreated, ToStatus: domain.PendingPayment, Note: in.Remark}
+		event := do.OrderEvent{OrderId: id, EventKey: "created", EventType: domain.EventCreated, ToStatus: status, Note: in.Remark}
 		if err = appendEvent(ctx, event, cid, ""); err != nil {
 			return err
 		}
@@ -189,4 +197,25 @@ func appendEvent(ctx context.Context, event do.OrderEvent, customerID int64, ope
 		return domain.Database(err)
 	}
 	return nil
+}
+
+// placeHash verifies the bounded submission and private references before taking the customer lock.
+func (s *serviceImpl) placeHash(ctx context.Context, in PlaceInput) (string, error) {
+	if len(in.Items) == 0 || len(in.Items) > 100 || in.AddressID <= 0 || len(in.IdempotencyKey) == 0 || len(in.IdempotencyKey) > 64 || utf8.RuneCountInString(in.Remark) > 1000 {
+		return "", domain.Invalid()
+	}
+	if len(in.PaintingFileIDs) > 0 {
+		if !in.Painting || len(in.PaintingFileIDs) > painting.MaxImages {
+			return "", domain.Invalid()
+		}
+		if err := s.pictures.Validate(ctx, in.PaintingFileIDs); err != nil {
+			return "", err
+		}
+	}
+	encoded, err := json.Marshal(in)
+	if err != nil {
+		return "", domain.Invalid()
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:]), nil
 }
