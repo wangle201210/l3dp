@@ -42,6 +42,9 @@ import {
   go,
   loadAccount,
   loadCapabilities,
+  mobilePattern,
+  phoneLogin,
+  profileNickname,
   ready,
   request,
   saveSession,
@@ -84,7 +87,7 @@ const authOpen = ref(false),
   pageError = ref(""),
   agreed = ref(false);
 const credentials = reactive({
-  username: "",
+  phone: "",
   password: "",
   email: "",
   nickname: "",
@@ -111,26 +114,16 @@ function changed() {
   void nextTick(() => scrollArea.value?.scrollTo({ top: 0 }));
 }
 async function login() {
+  if (busy.value) return;
   authError.value = "";
   busy.value = true;
   try {
-    if (registering.value)
-      await request(
-        "/api/v1/auth/register",
-        { method: "POST", body: credentials },
-        false,
-      );
-    const result = await request<Session>(
-      "/api/v1/auth/login",
-      {
-        method: "POST",
-        body: {
-          username: credentials.username,
-          password: credentials.password,
-          clientType: "mobile",
-        },
-      },
-      false,
+    const result = await phoneLogin(
+      credentials.phone,
+      credentials.password,
+      registering.value
+        ? { email: credentials.email, nickname: credentials.nickname }
+        : undefined,
     );
     if (!result.accessToken)
       throw new Error("当前账号需要选择租户，请使用本平台账号登录。");
@@ -291,9 +284,7 @@ onUnmounted(() => {
           shape="circle"
           class="header-account avatar-blue"
           aria-label="我的账号"
-          :title="
-            account.profile?.nickname || account.profile?.username || '我的账号'
-          "
+          :title="profileNickname(account.profile) || '我的账号'"
           @click="go('mine')"
           ><template #icon><UserOutlined /></template
         ></Button>
@@ -351,7 +342,7 @@ onUnmounted(() => {
                 data-testid="l3dp-h5-open-login"
                 @click="authOpen = true"
                 >{{
-                  wechat && !accountLogin ? "微信登录" : "账号登录 / 注册"
+                  wechat && !accountLogin ? "微信登录" : "手机号登录 / 注册"
                 }}</Button
               ></template
             >
@@ -457,6 +448,7 @@ onUnmounted(() => {
         :footer="null"
         :width="420"
         :destroy-on-close="true"
+        @after-close="switchLoginMode(!wechat)"
       >
         <Flex vertical gap="middle"
           ><Alert
@@ -477,16 +469,22 @@ onUnmounted(() => {
               block
               data-testid="l3dp-h5-login-account-mode"
               @click="switchLoginMode(true)"
-              >使用账号登录</Button
+              >使用手机号登录</Button
             ></template
           >
           <Form v-else layout="vertical" :model="credentials" @finish="login"
             ><Form.Item
-              label="账号"
-              name="username"
-              :rules="[{ required: true, message: '请输入账号' }]"
+              label="手机号"
+              name="phone"
+              :rules="[
+                { required: true, message: '请输入手机号' },
+                { pattern: mobilePattern, message: '请输入正确的11位手机号' },
+              ]"
               ><Input
-                v-model:value="credentials.username"
+                v-model:value="credentials.phone"
+                type="tel"
+                inputmode="numeric"
+                placeholder="请输入11位手机号"
                 autocomplete="username"
                 data-testid="l3dp-h5-login-username" /></Form.Item
             ><Form.Item
@@ -495,6 +493,7 @@ onUnmounted(() => {
               :rules="[{ required: true, message: '请输入密码' }]"
               ><Input.Password
                 v-model:value="credentials.password"
+                :placeholder="registering ? '请设置6至32位密码' : '请输入密码'"
                 :autocomplete="
                   registering ? 'new-password' : 'current-password'
                 "
@@ -503,6 +502,7 @@ onUnmounted(() => {
               ><Form.Item
                 label="邮箱"
                 name="email"
+                extra="用于找回密码"
                 :rules="[
                   { required: true, type: 'email', message: '请输入有效邮箱' },
                 ]"
@@ -513,6 +513,8 @@ onUnmounted(() => {
               ><Form.Item label="昵称（选填）"
                 ><Input
                   v-model:value="credentials.nickname"
+                  placeholder="怎么称呼你？"
+                  autocomplete="nickname"
                   :maxlength="64" /></Form.Item></template
             ><Button
               type="primary"

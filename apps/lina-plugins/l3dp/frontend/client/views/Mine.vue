@@ -38,6 +38,7 @@ import {
   errorText,
   go,
   label,
+  profileNickname,
   request,
 } from "../client";
 import type { Notice, OrderPage } from "../types";
@@ -46,7 +47,7 @@ import CustomerManager from "./CustomerManager.vue";
 const props = defineProps<{ view: string }>();
 defineEmits<{ logout: [] }>();
 const managerOpen = ref(false);
-const nickname = ref(account.profile?.nickname || ""),
+const nickname = ref(profileNickname(account.profile)),
   saving = ref(false),
   error = ref(""),
   loading = ref(false),
@@ -188,7 +189,7 @@ onMounted(async () => {
           ><Form.Item
             label="昵称（选填）"
             name="nickname"
-            extra="联系电话在收货地址中填写"
+            extra="修改昵称不会更改登录手机号"
             ><Input
               v-model:value="nickname"
               :maxlength="64"
@@ -223,11 +224,7 @@ onMounted(async () => {
         </Avatar>
         <Flex vertical class="mine-identity-copy">
           <h2>
-            {{
-              account.profile?.nickname ||
-              account.profile?.username ||
-              "打印用户"
-            }}
+            {{ profileNickname(account.profile) || "打印用户" }}
           </h2>
           <Flex
             gap="small"

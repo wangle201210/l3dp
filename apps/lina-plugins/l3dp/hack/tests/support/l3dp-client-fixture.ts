@@ -56,7 +56,7 @@ export class ClientFixture {
     return path.join(this.output, `${this.stamp}-h5-${name}.png`);
   }
   async actor(suffix: string) {
-    const username = `h5_${suffix}_${this.stamp}`,
+    const username = `139${String(this.stamp + this.userIds.length).slice(-8)}`,
       password = "E2eClient123";
     const user = await clientSuccess<{ id: number }>(
       this.admin.post("user", {

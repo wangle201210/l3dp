@@ -2,6 +2,44 @@ import { reactive, ref } from "vue";
 import { previewTooLargeMessage } from "../shared/model-preview-file";
 import type { CheckoutRequest, Profile, Registration, Session } from "./types";
 
+// H5 uses the host's unique username for password login. Delivery contacts are independent.
+export const mobilePattern = /^1[3-9]\d{9}$/;
+
+export function profileNickname(profile: Profile | null) {
+  const nickname = profile?.nickname?.trim();
+  if (nickname && nickname !== profile?.username) return nickname;
+  const username = profile?.username || "";
+  return mobilePattern.test(username) ? "" : username;
+}
+
+export async function phoneLogin(
+  phone: string,
+  password: string,
+  registration?: { email: string; nickname: string },
+) {
+  if (!mobilePattern.test(phone)) throw new Error("请输入正确的11位手机号");
+  const credentials = { username: phone, password };
+  if (registration) {
+    await request(
+      "/api/v1/auth/register",
+      {
+        method: "POST",
+        body: {
+          ...credentials,
+          email: registration.email.trim(),
+          nickname: registration.nickname.trim() || `用户${phone.slice(-4)}`,
+        },
+      },
+      false,
+    );
+  }
+  return request<Session>(
+    "/api/v1/auth/login",
+    { method: "POST", body: { ...credentials, clientType: "mobile" } },
+    false,
+  );
+}
+
 const sessionKey = "l3dp.h5.session";
 // This temporary queue belongs to one host login until its profile identifies the customer.
 type StoredSession = Session & { unverifiedScans?: string[] };
@@ -224,6 +262,9 @@ export class RequestError extends Error {
 }
 // This Chinese-only client projects the printing owner's stable business codes without adding a translation subsystem.
 const printingErrors: Record<string, string> = {
+  AUTH_INVALID_CREDENTIALS: "手机号或密码错误。",
+  AUTH_REGISTER_USERNAME_EXISTS: "该手机号已注册，请直接登录。",
+  AUTH_REGISTER_EMAIL_EXISTS: "该邮箱已被使用，请更换邮箱。",
   L3DP_INVALID: "提交内容有误，请检查后重试。",
   L3DP_DENIED: "无权访问此资源。",
   L3DP_NOT_FOUND: "未找到可访问的记录，请刷新后重试。",

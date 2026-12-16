@@ -22,6 +22,8 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       const ui = new L3dpClientPage(page, config.baseURL);
       await page.setViewportSize({ width: 390, height: 844 });
       await ui.goto("home", first.code);
+      await ui.login("old_account", "WrongPassword123", false);
+      await expect(page.getByText("请输入正确的11位手机号")).toBeVisible();
       await ui.login(actor.username, "WrongPassword123", false);
       await expect(ui.item("login-error")).toBeVisible();
       await ui.capture(fixture.image("account-invalid"));
@@ -136,7 +138,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await expect(
         page.getByRole("button", { name: "登录 / 注册", exact: true }),
       ).toBeVisible();
-      const username = `h5_signup_${fixture.stamp}`;
+      const username = `138${String(fixture.stamp).slice(-8)}`;
       const registering = page.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === "/api/v1/auth/register" &&
@@ -196,7 +198,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await expect(
         page.getByRole("button", { name: "微信授权登录", exact: true }),
       ).toBeVisible();
-      await expect(ui.item("login-account-mode")).toHaveText("使用账号登录");
+      await expect(ui.item("login-account-mode")).toHaveText("使用手机号登录");
       await expect(ui.item("login-username")).toBeHidden();
       await ui.capture(fixture.image("wechat-default-login"));
 
@@ -224,7 +226,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await ui.login(actor.username, "WrongPassword123", false);
       expect((await (await failedLogin).json()).code).not.toBe(0);
       await expect(ui.item("login-error")).toBeVisible();
-      await expect(ui.item("login-error")).toContainText("用户名或密码错误");
+      await expect(ui.item("login-error")).toContainText("手机号或密码错误");
       await ui.capture(fixture.image("wechat-account-invalid"));
       await ui.useWechatLogin();
       await expect(ui.item("login-error")).toBeHidden();

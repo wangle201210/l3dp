@@ -830,3 +830,9 @@ SDK无取消接口，采用同步调用和前后上下文检查，超时不发�
 - 平台订单列表按权限分页后，按客户主键一次查询本页至多100个客户的账号映射，复用启动期宿主提供的`h.Users()`，经`ordering.New`注入，调用一次`usercap.BatchGet`获取可见用户名。无账号时展示客户编号。商户及客户接口不返回该字段，导出、订单归属和收货人不变。
 - 依据根及插件`AGENTS.md`和`.agents/rules/`下的`openspec.md`、`documentation.md`、`architecture.md`、`data-permission.md`、`plugin.md`、`api-contract.md`、`backend-go.md`、`frontend-ui.md`、`testing.md`、`i18n.md`审查。未改宿主、数据库结构、缓存或跨平台工具。插件采用中文单语言，`make i18n.check`的消息及前端键检查通过，全文扫描仍报1225项，新增一项为中文字段说明。
 - 订单服务、路由、插件入口及订单筛选和导出定向测试、插件`make lint`、管理端和`TC010`类型检查通过。检查了`TC010`同格用户名与平台直客断言，按用户要求未执行端到端套件。浏览器单独渲染表格插槽，验证两种列宽、长名称及客户编号回退。
+
+## FB-114 H5手机号登录
+
+- H5密码表单限定11位中国大陆手机号，作为宿主`username`传给原有注册和登录接口。复用`uk_sys_user_username`保证登录名唯一，保留邮箱找回密码。昵称可选，默认使用“用户”加号码末四位，收货电话单独维护。未增加短信验证。保留微信授权，未迁移或清理测试账号。平台订单原有用户名列对新账号显示登录手机号。
+- 按根和插件`AGENTS.md`及`.agents/rules/`下的`openspec.md`、`documentation.md`、`architecture.md`、`plugin.md`、`data-permission.md`、`api-contract.md`、`frontend-ui.md`、`testing.md`和`i18n.md`审查。复用既有接口，未修改宿主、数据权限、缓存、依赖注入、工具或数据库。手机号格式限制仅在H5客户端生效。
+- 客户端94项测试、H5及`TC012`类型检查通过。模拟接口下以320和390像素宽度检查登录、错误提示、重复注册和微信切换，未跑完整端到端套件。单语言插件的消息和前端键检查通过，`make i18n.check`全文扫描仍报1225项，与上次相同。

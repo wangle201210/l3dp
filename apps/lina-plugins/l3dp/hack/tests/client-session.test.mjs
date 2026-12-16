@@ -1617,3 +1617,85 @@ test("payment URL validation rejects arbitrary redirects, HTML and application s
       /沙箱／测试支付/,
     );
 });
+
+test("H5 rejects old usernames and malformed mobiles before contacting the host", async () => {
+  let calls = 0;
+  const { client } = createClient(async () => {
+    calls++;
+    return response({});
+  });
+  for (const phone of [
+    "",
+    "nickname",
+    "12345678901",
+    "1380013800",
+    "138001380001",
+    " 13800138000",
+  ]) {
+    await assert.rejects(client.phoneLogin(phone, "password"), /手机号/);
+    await assert.rejects(
+      client.phoneLogin(phone, "password", {
+        email: "owner@example.test",
+        nickname: "nickname",
+      }),
+      /手机号/,
+    );
+  }
+  assert.equal(calls, 0);
+});
+
+test("H5 uses the unique mobile login name and sends recovery email and nickname only on registration", async () => {
+  const calls = [];
+  const { client } = createClient(async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return response(url.endsWith("register") ? { userId: 1 } : originalSession);
+  });
+  const phone = "13800138000",
+    password = "test-password";
+  const result = await client.phoneLogin(phone, password, {
+    email: "owner@example.test",
+    nickname: "  old_name  ",
+  });
+  assert.equal(result.accessToken, originalSession.accessToken);
+  assert.deepEqual(calls, [
+    [
+      "/api/v1/auth/register",
+      {
+        username: phone,
+        password,
+        email: "owner@example.test",
+        nickname: "old_name",
+      },
+    ],
+    ["/api/v1/auth/login", { username: phone, password, clientType: "mobile" }],
+  ]);
+  await client.phoneLogin(phone, password, {
+    email: "owner@example.test",
+    nickname: "",
+  });
+  assert.equal(calls[2][1].nickname, "用户8000");
+  assert.equal(
+    client.profileNickname({ username: phone, nickname: phone }),
+    "",
+  );
+  assert.equal(
+    client.profileNickname({ username: phone, nickname: "old_name" }),
+    "old_name",
+  );
+});
+
+test("H5 duplicate phone never logs into the existing account", async () => {
+  const calls = [];
+  const { client } = createClient(async (url) => {
+    calls.push(url);
+    return response(null, 409, { errorCode: "AUTH_REGISTER_USERNAME_EXISTS" });
+  });
+  await assert.rejects(
+    client.phoneLogin("13800138000", "test-password", {
+      email: "new@example.test",
+      nickname: "customer",
+    }),
+    /手机号已注册/,
+  );
+  assert.deepEqual(calls, ["/api/v1/auth/register"]);
+});
