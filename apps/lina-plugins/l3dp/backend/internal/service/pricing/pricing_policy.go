@@ -32,14 +32,19 @@ func (s *serviceImpl) load(ctx context.Context) (Policy, error) {
 		return Policy{}, domain.Unavailable(nil)
 	}
 	row := result.Items[policyKey]
+	// Decode over defaults so existing explicitly configured prices, including zero, win.
+	policy := Policy{
+		ShippingFeeFen: 800, StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, StandardExtraFeeFen: 200,
+		ExpressFirstFeeFen: 1200, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, ExpressExtraFeeFen: 300,
+		PackagingWeightG: 200, PostProcesses: []PostProcess{},
+	}
 	if row == nil {
-		return Policy{PostProcesses: []PostProcess{}}, nil
+		return policy, nil
 	}
 	trimmed := strings.TrimSpace(row.Value)
 	if len(row.Value) > maxPolicyBytes || len(trimmed) < 2 || trimmed[0] != '{' || !json.Valid([]byte(row.Value)) {
 		return Policy{}, domain.Unavailable(nil)
 	}
-	var policy Policy
 	decoder := json.NewDecoder(strings.NewReader(row.Value))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&policy); err != nil {

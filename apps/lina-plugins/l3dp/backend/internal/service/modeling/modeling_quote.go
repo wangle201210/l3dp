@@ -67,6 +67,7 @@ type postProcessSnapshot struct {
 
 // orderPricingSnapshot is a whole-quote audit value produced from one versioned policy read.
 type orderPricingSnapshot struct {
+	pricing.ShippingSnapshot
 	PolicyVersion          int64 `json:"policyVersion"`
 	Expedited              bool  `json:"expedited"`
 	MaterialGoodsAmountFen int64 `json:"materialGoodsAmountFen"`
@@ -79,17 +80,17 @@ type orderPricingSnapshot struct {
 }
 
 // Quote keeps live material switching free of storage I/O.
-func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput, expedited bool) (Quotation, error) {
-	return s.quote(ctx, inputs, expedited, false)
+func (s *serviceImpl) Quote(ctx context.Context, inputs []QuoteItemInput, expedited bool, product domain.ShippingProduct) (Quotation, error) {
+	return s.quote(ctx, inputs, product, expedited, false)
 }
 
 // QuoteForOrder checks availability only on new orders. Original-key retries resolve before this call.
-func (s *serviceImpl) QuoteForOrder(ctx context.Context, inputs []QuoteItemInput, expedited bool) (Quotation, error) {
-	return s.quote(ctx, inputs, expedited, true)
+func (s *serviceImpl) QuoteForOrder(ctx context.Context, inputs []QuoteItemInput, expedited bool, product domain.ShippingProduct) (Quotation, error) {
+	return s.quote(ctx, inputs, product, expedited, true)
 }
 
 // quote permits at most 100 lines, checks ownership in SQL and retains caller order.
-func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, expedited, checkout bool) (Quotation, error) {
+func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, product domain.ShippingProduct, expedited, checkout bool) (Quotation, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
 		return Quotation{}, err
@@ -162,10 +163,10 @@ func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, expedi
 		return Quotation{}, err
 	}
 	feeInputs := make([]pricing.LineInput, 0, len(inputs))
-	for _, in := range inputs {
-		feeInputs = append(feeInputs, pricing.LineInput{Quantity: in.Quantity, PostProcessCodes: in.PostProcessCodes})
+	for i, in := range inputs {
+		feeInputs = append(feeInputs, pricing.LineInput{EstimatedWeightG: out.Items[i].EstimatedWeightG, Quantity: in.Quantity, PostProcessCodes: in.PostProcessCodes})
 	}
-	fees, err := pricing.Calculate(policy, pricing.CalculationInput{Lines: feeInputs, Expedited: expedited})
+	fees, err := pricing.Calculate(policy, pricing.CalculationInput{ShippingProduct: product, Lines: feeInputs, Expedited: expedited})
 	if err != nil {
 		return Quotation{}, err
 	}
@@ -265,7 +266,7 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 	if out.TotalAmountFen == 0 {
 		return Quotation{}, bizerr.NewCode(domain.CodeZeroQuote)
 	}
-	snapshot, err := json.Marshal(orderPricingSnapshot{PolicyVersion: fees.PolicyVersion, Expedited: expedited, MaterialGoodsAmountFen: materialGoods, StartFeeFen: fees.StartFeeFen, PostProcessFen: fees.PostProcessFen, ShippingAmountFen: fees.ShippingFeeFen, RushAmountFen: fees.ExpeditedFeeFen, GoodsAmountFen: out.GoodsAmountFen, TotalAmountFen: out.TotalAmountFen})
+	snapshot, err := json.Marshal(orderPricingSnapshot{ShippingSnapshot: fees.Shipping, PolicyVersion: fees.PolicyVersion, Expedited: expedited, MaterialGoodsAmountFen: materialGoods, StartFeeFen: fees.StartFeeFen, PostProcessFen: fees.PostProcessFen, ShippingAmountFen: fees.ShippingFeeFen, RushAmountFen: fees.ExpeditedFeeFen, GoodsAmountFen: out.GoodsAmountFen, TotalAmountFen: out.TotalAmountFen})
 	if err != nil {
 		return Quotation{}, domain.Invalid()
 	}

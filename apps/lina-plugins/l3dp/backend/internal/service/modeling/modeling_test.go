@@ -272,7 +272,7 @@ func TestModelLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			input := []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 3}}
-			quote, err := svc.Quote(ctx, input, false)
+			quote, err := svc.Quote(ctx, input, false, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -283,7 +283,7 @@ func TestModelLifecycle(t *testing.T) {
 			if _, err = dao.Material.Ctx(ctx).Where(do.Material{Id: materialID}).Data(do.Material{PricePerGramFen: "40.000000"}).Update(); err != nil {
 				t.Fatal(err)
 			}
-			newer, err := svc.Quote(ctx, input, false)
+			newer, err := svc.Quote(ctx, input, false, "")
 			if err != nil || newer.GoodsAmountFen != 150 || string(quote.Items[0].PricingSnapshot) != oldSnapshot {
 				t.Fatal("repricing changed returned snapshot or used stale prices", err)
 			}
@@ -310,13 +310,13 @@ func TestModelLifecycle(t *testing.T) {
 			if _, err := svc.List(ctx, 1, 100, oversized...); err == nil {
 				t.Fatal("oversized model filter accepted")
 			}
-			if _, err = svc.Quote(other, input, false); err == nil {
+			if _, err = svc.Quote(other, input, false, ""); err == nil {
 				t.Fatal("cross-customer model was quoted")
 			}
 			if _, err = dao.Material.Ctx(ctx).Where(do.Material{Id: materialID}).Data(do.Material{Status: domain.Disabled}).Update(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = svc.Quote(ctx, input, false); err == nil {
+			if _, err = svc.Quote(ctx, input, false, ""); err == nil {
 				t.Fatal("disabled material was quoted")
 			}
 			page, err := svc.List(ctx, 1, 1)
@@ -365,4 +365,9 @@ type testPricing struct {
 	policy pricing.Policy
 }
 
-func (p testPricing) GetPublic(context.Context) (pricing.Policy, error) { return p.policy, nil }
+func (p testPricing) GetPublic(context.Context) (pricing.Policy, error) {
+	if p.policy.StandardFirstWeightG == 0 {
+		return pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000}, nil
+	}
+	return p.policy, nil
+}

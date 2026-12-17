@@ -37,7 +37,7 @@ func TestRetiredFormatsRejectAcrossModelBoundaries(t *testing.T) {
 				if _, err := svc.Get(ctx, id); !bizerr.Is(err, domain.CodeNotFound) {
 					t.Fatalf("removed model remained directly readable: %v", err)
 				}
-				if _, err := svc.Quote(ctx, inputs, false); !bizerr.Is(err, domain.CodeInvalid) {
+				if _, err := svc.Quote(ctx, inputs, false, ""); !bizerr.Is(err, domain.CodeInvalid) {
 					t.Fatalf("historical ready model enabled removed format quotation: %v", err)
 				}
 				if _, err := svc.OpenPreview(ctx, id, false); !bizerr.Is(err, domain.CodeInvalid) {

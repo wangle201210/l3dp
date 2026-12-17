@@ -107,7 +107,7 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			withQuotaModels(t, scenario.sizes, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
-				quote, err := svc.Quote(ctx, inputs, false)
+				quote, err := svc.Quote(ctx, inputs, false, "")
 				if scenario.valid {
 					if err != nil || quote.SourceSizeBytes != scenario.total {
 						t.Fatalf("exact limit rejected or miscounted: %+v %v", quote, err)
@@ -116,7 +116,7 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 					t.Fatalf("one extra byte was not rejected: %+v %v", quote, err)
 				}
 				other := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: 987654321, DataScope: 4})
-				if _, err = svc.Quote(other, inputs, false); !bizerr.Is(err, domain.CodeNotFound) {
+				if _, err = svc.Quote(other, inputs, false, ""); !bizerr.Is(err, domain.CodeNotFound) {
 					t.Fatalf("size quotation exposed another customer's models: %v", err)
 				}
 			})
@@ -128,11 +128,11 @@ func TestModelSourceQuotaBoundary(t *testing.T) {
 func TestDuplicateSelectionsRequireQuantity(t *testing.T) {
 	withQuotaModels(t, []int64{MaxUploadBytes}, func(t *testing.T, ctx context.Context, svc Service, inputs []QuoteItemInput) {
 		inputs[0].Quantity = 10000
-		quote, err := svc.Quote(ctx, inputs, false)
+		quote, err := svc.Quote(ctx, inputs, false, "")
 		if err != nil || quote.SourceSizeBytes != MaxUploadBytes || len(quote.Items) != 1 || quote.GoodsAmountFen != 10000 {
 			t.Fatalf("printing quantity multiplied source bytes: %+v %v", quote, err)
 		}
-		if _, err := svc.Quote(ctx, append(inputs, inputs[0]), false); !bizerr.Is(err, domain.CodeInvalid) {
+		if _, err := svc.Quote(ctx, append(inputs, inputs[0]), false, ""); !bizerr.Is(err, domain.CodeInvalid) {
 			t.Fatalf("duplicate model and material bypassed the quantity limit: %v", err)
 		}
 	})

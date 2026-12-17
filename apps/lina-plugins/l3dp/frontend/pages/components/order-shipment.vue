@@ -31,6 +31,8 @@ import ShipmentCreateModal from "./shipment-create-modal.vue";
 const props = defineProps<{
   orderId: number;
   orderStatus: string;
+  shippingProduct?: string;
+  shippingWeightG?: number;
   merchant: boolean;
 }>();
 const emit = defineEmits<{ reload: [] }>();
@@ -87,7 +89,11 @@ async function refresh() {
     emit("reload");
 }
 function create() {
-  createApi.setData({ orderId: props.orderId });
+  createApi.setData({
+    orderId: props.orderId,
+    shippingProduct: props.shippingProduct,
+    shippingWeightG: props.shippingWeightG,
+  });
   createApi.open();
 }
 async function saved() {

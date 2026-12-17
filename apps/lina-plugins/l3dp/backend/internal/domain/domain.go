@@ -130,3 +130,11 @@ func PositiveDecimal(value string) (*big.Rat, error) {
 	}
 	return n, nil
 }
+
+// ShippingProduct uses the l3dp_sf_product dictionary codes shared by checkout and SF booking.
+type ShippingProduct string
+
+const (
+	SFStandard ShippingProduct = "2"
+	SFExpress  ShippingProduct = "1"
+)

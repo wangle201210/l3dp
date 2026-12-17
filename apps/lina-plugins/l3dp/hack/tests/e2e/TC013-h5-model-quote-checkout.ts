@@ -142,7 +142,15 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item("quote-step")).toContainText("2");
       await ui.selectMaterial(model.id, `H5真实计价材料${fixture.stamp}`);
       await ui.quantity(model.id, 2);
+      const delivery = ui.item("shipping-product");
+      await expect(
+        delivery.getByRole("radio", { name: "顺丰标快" }),
+      ).toBeChecked();
+      await delivery.getByText("顺丰特快").click();
       await ui.item("expedited").check();
+      await expect(
+        delivery.getByRole("radio", { name: "顺丰特快" }),
+      ).toBeChecked();
       const pricing = await clientSuccess<{
         postProcesses: Array<{ code: string; enabled: boolean }>;
       }>(actor.api.get(clientPath("pricing")));
@@ -163,6 +171,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
             "materialIds[]": String(material.id),
             "quantities[]": "2",
             expedited: "true",
+            shippingProduct: "1",
             ...(process ? { "postProcessCodes[]": process.code } : {}),
           },
         }),
@@ -363,6 +372,8 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       expect(submittedBodies).toHaveLength(3);
       expect(submittedBodies[0]).toMatchObject({
         quoteDigest: quote.quoteDigest,
+        shippingProduct: "1",
+        expedited: true,
       });
       expect(submittedBodies[0]).not.toHaveProperty("paintingFileIds");
       expect(submittedBodies[0]).not.toHaveProperty("painting", true);
@@ -378,6 +389,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       expect(order.status).toBe("pending_payment");
       expect(order.totalAmountFen).toBe(quote.totalAmountFen);
       await expect(ui.item("detail-status")).toHaveText("待支付");
+      await expect(ui.item("order-shipping")).toHaveText("顺丰特快");
       await expect(ui.item("page-orders")).toContainText(
         `h5-cube-${fixture.stamp}.stl`,
       );
@@ -417,6 +429,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item("payment-error")).toBeVisible();
       await expect(ui.item("payment-error")).toBeInViewport();
       await expect(ui.item("detail-status")).toHaveText("待支付");
+      await expect(ui.item("order-shipping")).toHaveText("顺丰特快");
       const stillUnpaid = await clientSuccess<{
         order: { status: string; paidAmountFen: number };
       }>(actor.api.get(clientPath(`customer/orders/${order.id}`)));

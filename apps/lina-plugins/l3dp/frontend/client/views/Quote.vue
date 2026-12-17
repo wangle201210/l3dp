@@ -61,6 +61,7 @@ import {
   go,
   key,
   label,
+  shippingLabel,
   money,
   paintingImageLimit,
   paintingImageIssue,
@@ -93,6 +94,7 @@ import type {
   Policy,
   Quotation,
   QuoteItem,
+  ShippingProduct,
 } from "../types";
 import {
   indexMaterialPrices,
@@ -118,6 +120,7 @@ const models = ref<Model[]>([]),
 const selected = ref<number[]>([]),
   posts = ref<string[]>([]),
   expedited = ref(false),
+  shippingProduct = ref<ShippingProduct>("2"),
   addressId = ref<number>(),
   remark = ref("");
 const painting = ref(false);
@@ -192,6 +195,8 @@ let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
 const livePrices = ref<Record<string, QuoteItem>>({}),
   optionPrices = ref<Record<string, QuoteItem>>({});
+const shippingPreview =
+  ref<Pick<Quotation, "shippingAmountFen" | "pricingSnapshot">>();
 const pricesLoading = ref(false),
   optionLoading = ref(false),
   priceError = ref("");
@@ -311,6 +316,7 @@ function stopMaterialPrices() {
   calculating.value = false;
   selectedPriceController = undefined;
   optionsPriceController = undefined;
+  shippingPreview.value = undefined;
   livePrices.value = {};
   optionPrices.value = {};
   pricesLoading.value = false;
@@ -380,6 +386,8 @@ async function loadMaterialPage(page: number, draft: number[] = []) {
 // A new policy or material revision invalidates the complete displayed batch,
 // including rows outside the current page. Never mix prices from different reads.
 function checkQuote(result: Quotation, inputs: MaterialQuoteSelection[]) {
+  if (result.pricingSnapshot.shippingProduct !== shippingProduct.value)
+    throw new Error("配送方式与报价不一致，请重新获取报价。");
   const prices = indexMaterialPrices(result, inputs);
   const version = result.pricingSnapshot.policyVersion;
   if (
@@ -432,11 +440,16 @@ async function fetchMaterialPrices(
       quantities: inputs.map((input) => input.quantity),
       postProcessCodes: [...posts.value],
       expedited: expedited.value,
+      shippingProduct: shippingProduct.value,
     })}`,
     { signal },
   );
-  if (signal.aborted) return {};
-  return checkQuote(result, inputs);
+  if (signal.aborted) return;
+  return {
+    prices: checkQuote(result, inputs),
+    shippingAmountFen: result.shippingAmountFen,
+    pricingSnapshot: result.pricingSnapshot,
+  };
 }
 async function refreshSelectedPrices(observed = priceGeneration) {
   if (
@@ -475,9 +488,16 @@ async function refreshSelectedPrices(observed = priceGeneration) {
       alive &&
       step.value === 1 &&
       observed === priceGeneration &&
-      !controller.signal.aborted
-    )
-      livePrices.value = result;
+      !controller.signal.aborted &&
+      result
+    ) {
+      livePrices.value = result.prices;
+      // Only the whole selection includes the right weight. Option batches are hypothetical.
+      shippingPreview.value = {
+        shippingAmountFen: result.shippingAmountFen,
+        pricingSnapshot: result.pricingSnapshot,
+      };
+    }
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
       rejectPrices(cause);
@@ -527,9 +547,10 @@ async function refreshOptionPrices(
       step.value === 1 &&
       observed === priceGeneration &&
       expandedMaterialItem.value === selectionId &&
-      !controller.signal.aborted
+      !controller.signal.aborted &&
+      result
     )
-      optionPrices.value = result;
+      optionPrices.value = result.prices;
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
       rejectPrices(cause);
@@ -919,6 +940,7 @@ async function next() {
         quantities: inputs.map((item) => item.quantity),
         postProcessCodes: posts.value,
         expedited: expedited.value,
+        shippingProduct: shippingProduct.value,
       })}`,
       { signal: controller.signal },
     );
@@ -983,6 +1005,7 @@ function restorePrintItems(saved: CheckoutRequest) {
   selected.value = [...ids];
   posts.value = saved.items[0]?.postProcessCodes || [];
   expedited.value = saved.expedited;
+  shippingProduct.value = saved.shippingProduct || "2";
   addressId.value = saved.addressId;
   remark.value = saved.remark;
 }
@@ -1061,6 +1084,7 @@ async function place() {
       rushAmountFen: quotation.value.rushAmountFen,
       totalAmountFen: quotation.value.totalAmountFen,
       expedited: expedited.value,
+      shippingProduct: quotation.value.pricingSnapshot.shippingProduct,
       ...(painting.value
         ? {
             painting: true,
@@ -1158,7 +1182,12 @@ async function place() {
   }
 }
 watch(
-  [() => selected.value.map((id) => selections.value[id]), posts, expedited],
+  [
+    () => selected.value.map((id) => selections.value[id]),
+    posts,
+    expedited,
+    shippingProduct,
+  ],
   () => {
     if (submitting.value || uncertain.value || fixedSubmission) return;
     quotation.value = null;
@@ -1259,6 +1288,7 @@ onUnmounted(() => {
         />
         <Typography.Text
           >共 {{ restoredSubmission.items.length }} 个打印项 ·
+          {{ shippingLabel(restoredSubmission.shippingProduct) }} ·
           {{ restoredSubmission.painting ? "不含上色费" : "应付" }}
           {{ money(restoredSubmission.totalAmountFen) }}</Typography.Text
         >
@@ -1757,10 +1787,45 @@ onUnmounted(() => {
                 >加急制作</Checkbox
               ><strong>{{ money(policy?.expeditedFeeFen) }} / 单</strong>
             </div>
-            <p class="muted small quote-note">
-              每件开机 {{ money(policy?.startFeePerPieceFen) }} · 顺丰配送
-              {{ money(policy?.shippingFeeFen) }} / 单
-            </p>
+            <Typography.Text type="secondary"
+              >每件开机 {{ money(policy.startFeePerPieceFen) }}</Typography.Text
+            >
+          </Card>
+          <Card size="small" class="card-section" title="配送方式">
+            <template #extra>
+              <Typography.Text strong data-testid="l3dp-h5-shipping-price">
+                {{
+                  shippingPreview
+                    ? "运费 " + money(shippingPreview.shippingAmountFen)
+                    : pricesLoading
+                      ? "计价中…"
+                      : "待报价"
+                }}
+              </Typography.Text>
+            </template>
+            <Flex vertical gap="small">
+              <Radio.Group
+                v-model:value="shippingProduct"
+                option-type="button"
+                button-style="solid"
+                :disabled="calculating || submitting || uncertain"
+                data-testid="l3dp-h5-shipping-product"
+                :options="
+                  ['2', '1'].map((value) => ({
+                    value,
+                    label: shippingLabel(value),
+                  }))
+                "
+              />
+              <Typography.Text v-if="shippingPreview" type="secondary">
+                预计寄件
+                {{ shippingPreview.pricingSnapshot.shippingWeightG }} g（含包装
+                {{ shippingPreview.pricingSnapshot.packagingWeightG }} g）
+              </Typography.Text>
+              <Typography.Text type="secondary">
+                从顺丰揽收起计时，送达时间以顺丰为准。
+              </Typography.Text>
+            </Flex>
           </Card>
         </template>
         <template v-else-if="quotation">
@@ -1834,7 +1899,9 @@ onUnmounted(() => {
                 ></Empty
               >
               <p class="muted small quote-note">
-                顺丰配送 · 平台安排从工厂取件，寄送至以上地址
+                {{ shippingLabel(quotation.pricingSnapshot.shippingProduct) }} ·
+                {{ money(quotation.shippingAmountFen) }} · 预计寄件
+                {{ quotation.pricingSnapshot.shippingWeightG }} g（含包装）
               </p>
               <label class="field-label">订单备注（选填）</label
               ><Input.TextArea
@@ -1945,13 +2012,18 @@ onUnmounted(() => {
                     }}</strong>
                   </div>
                   <div class="fee-row">
-                    <span>顺丰配送</span
+                    <span
+                      >{{
+                        shippingLabel(
+                          quotation.pricingSnapshot.shippingProduct,
+                        )
+                      }}运费</span
                     ><strong data-testid="l3dp-h5-quote-shipping">{{
                       money(quotation.shippingAmountFen)
                     }}</strong>
                   </div>
                   <div class="fee-row">
-                    <span>加急费</span
+                    <span>制作加急费</span
                     ><strong data-testid="l3dp-h5-quote-rush">{{
                       money(quotation.rushAmountFen)
                     }}</strong>

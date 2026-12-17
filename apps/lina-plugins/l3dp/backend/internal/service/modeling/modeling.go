@@ -9,6 +9,7 @@ import (
 	"io"
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/storagecap"
+	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 	"lina-plugin-l3dp/backend/internal/service/pricing"
@@ -146,9 +147,9 @@ type Service interface {
 	// ProcessPending processes at most 50 records within four minutes; only file failures exhaust the budget, while platform outages keep backing off.
 	ProcessPending(ctx context.Context, limit int) error
 	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
-	Quote(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)
+	Quote(ctx context.Context, items []QuoteItemInput, expedited bool, product domain.ShippingProduct) (Quotation, error)
 	// QuoteForOrder additionally checks the distinct private sources once before a new commercial order.
-	QuoteForOrder(ctx context.Context, items []QuoteItemInput, expedited bool) (Quotation, error)
+	QuoteForOrder(ctx context.Context, items []QuoteItemInput, expedited bool, product domain.ShippingProduct) (Quotation, error)
 }
 
 // serviceImpl shares host capabilities and owns only bounded local execution budgets; durable work remains in the model table.

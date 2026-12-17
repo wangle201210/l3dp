@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import type { PostProcess, PricingPolicy } from "../pricing-client";
+import type {
+  PostProcess,
+  PricingPolicy,
+  ShippingRates,
+} from "../pricing-client";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
@@ -21,6 +25,7 @@ import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { fenToYuan } from "../catalog-client";
 import { getPricing, updatePricing, yuanToFen } from "../pricing-client";
 import PricingPostModal from "./pricing-post-modal.vue";
+import PricingShippingModal from "./pricing-shipping-modal.vue";
 const { hasAccessByCodes } = useAccess();
 const canWrite = computed(() => hasAccessByCodes(["l3dp:pricing:write"]));
 const loading = ref(true),
@@ -31,6 +36,17 @@ const posts = ref<PostProcess[]>([]);
 const [Editor, editorApi] = useVbenModal({
   connectedComponent: PricingPostModal,
 });
+const [ShippingEditor, shippingApi] = useVbenModal({
+  connectedComponent: PricingShippingModal,
+});
+function editShipping() {
+  if (!canWrite.value || !policy.value || loading.value || saving.value) return;
+  shippingApi.setData(policy.value);
+  shippingApi.open();
+}
+function applyShipping(rates: ShippingRates) {
+  if (policy.value) Object.assign(policy.value, rates);
+}
 const rule = z
   .string()
   .refine(
@@ -39,18 +55,12 @@ const rule = z
   );
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
-  wrapperClass: "grid-cols-1 gap-x-6 xl:grid-cols-3",
+  wrapperClass: "grid-cols-1 gap-x-6 lg:grid-cols-2",
   commonConfig: { labelWidth: 144, componentProps: { class: "w-full" } },
   schema: [
     {
       fieldName: "start",
       label: "每件开机费（元）",
-      component: "Input",
-      rules: rule,
-    },
-    {
-      fieldName: "shipping",
-      label: "每单运费（元）",
       component: "Input",
       rules: rule,
     },
@@ -111,7 +121,6 @@ async function load() {
     await nextTick();
     await formApi.setValues({
       start: fenToYuan(policy.value.startFeePerPieceFen),
-      shipping: fenToYuan(policy.value.shippingFeeFen),
       expedited: fenToYuan(policy.value.expeditedFeeFen),
     });
     syncGrid();
@@ -141,19 +150,16 @@ async function save() {
   if (!result.valid) return;
   const values = await formApi.getValues<{
     start: string;
-    shipping: string;
     expedited: string;
   }>();
   const start = yuanToFen(values.start),
-    shipping = yuanToFen(values.shipping),
     expedited = yuanToFen(values.expedited);
-  if (start === null || shipping === null || expedited === null) return;
+  if (start === null || expedited === null) return;
   saving.value = true;
   try {
     policy.value = await updatePricing({
-      version: policy.value.version,
+      ...policy.value,
       startFeePerPieceFen: start,
-      shippingFeeFen: shipping,
       expeditedFeeFen: expedited,
       postProcesses: posts.value,
     });
@@ -196,22 +202,55 @@ onMounted(load);
         <Descriptions
           v-if="!canWrite && policy"
           size="small"
-          :column="{ xs: 1, sm: 3 }"
+          :column="{ xs: 1, sm: 2 }"
           class="mb-5"
         >
           <DescriptionsItem label="每件开机费"
             >¥{{ fenToYuan(policy.startFeePerPieceFen) }}</DescriptionsItem
           >
-          <DescriptionsItem label="每单运费"
-            >¥{{ fenToYuan(policy.shippingFeeFen) }}</DescriptionsItem
-          >
           <DescriptionsItem label="每单加急费"
             >¥{{ fenToYuan(policy.expeditedFeeFen) }}</DescriptionsItem
           >
         </Descriptions>
-        <p class="mb-5 text-xs text-muted-foreground">
-          开机与后处理按件计费；运费、加急按单计费且不计佣。0表示不收费。
-        </p>
+        <div
+          v-if="policy"
+          class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2"
+          data-testid="l3dp-shipping-summary"
+        >
+          <span
+            ><Tag color="blue">顺丰标快</Tag>
+            <span
+              >首重 {{ policy.standardFirstWeightG }}g ¥{{
+                fenToYuan(policy.shippingFeeFen)
+              }}，续重 ¥{{ fenToYuan(policy.standardExtraFeeFen) }}/{{
+                policy.standardExtraWeightG
+              }}g</span
+            ></span
+          >
+          <span
+            ><Tag color="cyan">顺丰特快</Tag>
+            <span
+              >首重 {{ policy.expressFirstWeightG }}g ¥{{
+                fenToYuan(policy.expressFirstFeeFen)
+              }}，续重 ¥{{ fenToYuan(policy.expressExtraFeeFen) }}/{{
+                policy.expressExtraWeightG
+              }}g</span
+            ></span
+          >
+          <span class="text-muted-foreground"
+            >每单包装 {{ policy.packagingWeightG }}g</span
+          >
+          <Button
+            v-if="canWrite"
+            type="primary"
+            ghost
+            size="small"
+            :disabled="saving || failed"
+            @click="editShipping"
+            data-testid="l3dp-shipping-edit"
+            >设置运费</Button
+          >
+        </div>
         <Grid
           class="l3dp-pricing-grid"
           table-title="后处理服务"
@@ -248,7 +287,7 @@ onMounted(load);
           data-testid="l3dp-pricing-footer"
         >
           <span class="text-xs text-muted-foreground"
-            >修改仅影响新报价，已有订单保持原价</span
+            >开机与后处理按件收费，运费和制作加急费按单收取且不计佣。修改仅影响新报价。</span
           ><Button
             v-if="canWrite"
             type="primary"
@@ -261,6 +300,7 @@ onMounted(load);
         </div>
       </Spin>
       <Editor @saved="savePost" />
+      <ShippingEditor @applied="applyShipping" />
     </Flex>
   </div>
 </template>

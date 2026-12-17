@@ -16,10 +16,18 @@ var codePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // Validate rejects malformed fee policies, duplicate codes and money outside explicit technical limits.
 func Validate(p Policy) error {
+	for _, weight := range []int64{p.StandardFirstWeightG, p.StandardExtraWeightG, p.ExpressFirstWeightG, p.ExpressExtraWeightG} {
+		if weight < 1 || weight > 1_000_000 {
+			return domain.Invalid()
+		}
+	}
+	if p.PackagingWeightG < 0 || p.PackagingWeightG > 1_000_000 {
+		return domain.Invalid()
+	}
 	if p.Version < 0 || len(p.PostProcesses) > MaxPostProcesses {
 		return domain.Invalid()
 	}
-	for _, fee := range []int64{p.StartFeePerPieceFen, p.ShippingFeeFen, p.ExpeditedFeeFen} {
+	for _, fee := range []int64{p.StartFeePerPieceFen, p.ShippingFeeFen, p.StandardExtraFeeFen, p.ExpressFirstFeeFen, p.ExpressExtraFeeFen, p.ExpeditedFeeFen} {
 		if fee < 0 || fee > MaxFeeFen {
 			return domain.Invalid()
 		}
@@ -59,12 +67,16 @@ func Calculate(p Policy, in CalculationInput) (Calculation, error) {
 			options[option.Code] = option
 		}
 	}
-	out := Calculation{PolicyVersion: p.Version, Lines: make([]LineFees, 0, len(in.Lines)), ShippingFeeFen: p.ShippingFeeFen}
+	shipping, fee, err := calculateShipping(p, in)
+	if err != nil {
+		return Calculation{}, err
+	}
+	out := Calculation{PolicyVersion: p.Version, Lines: make([]LineFees, 0, len(in.Lines)), ShippingFeeFen: fee, Shipping: shipping}
 	if in.Expedited {
 		out.ExpeditedFeeFen = p.ExpeditedFeeFen
 	}
 	for _, line := range in.Lines {
-		if line.Quantity < 1 || line.Quantity > MaxQuantity || len(line.PostProcessCodes) > MaxPostProcesses {
+		if len(line.PostProcessCodes) > MaxPostProcesses {
 			return Calculation{}, domain.Invalid()
 		}
 		fees := LineFees{StartFeeFen: p.StartFeePerPieceFen * int64(line.Quantity), PostProcesses: []SelectedProcess{}}

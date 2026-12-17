@@ -4,6 +4,10 @@ import { printingApi } from "./catalog-client";
 
 // Frozen checkout charges are displayed from the order, never from current configuration.
 export interface OrderFeesSnapshot {
+  shippingProduct?: string;
+  shippingWeightG?: number;
+  packagingWeightG?: number;
+  shippingExtraUnits?: number;
   policyVersion: number;
   expedited: boolean;
   materialGoodsAmountFen: number;

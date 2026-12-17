@@ -33,7 +33,7 @@ func (p *feePolicy) GetPublic(context.Context) (pricing.Policy, error) { return 
 // TestPlaceFeeConfirmationAndCommission uses real model quotation, order/payment owners and real DB snapshots throughout.
 func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		policy := &feePolicy{policy: pricing.Policy{Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
+		policy := &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: 1024}, policy, modeling.Config{})
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
@@ -41,9 +41,15 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, transactionUsers{}, transactionPictures{})
 		requireNoError(t, err)
 		quoteInputs := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}}}
-		quote, err := models.Quote(f.ctx, quoteInputs, true)
+		quote, err := models.Quote(f.ctx, quoteInputs, true, "")
 		requireNoError(t, err)
 		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, Items: []ordering.ConfirmedItem{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}, UnitAmountFen: quote.Items[0].UnitAmountFen, GoodsAmountFen: quote.Items[0].GoodsAmountFen}}, AddressID: f.addressID, AddressDigest: f.addressDigest, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "fee-confirmation"}
+		// Equal delivery prices cannot authorize a different carrier product.
+		policy.policy.ExpressFirstFeeFen = policy.policy.ShippingFeeFen
+		changed := input
+		changed.ShippingProduct = domain.SFExpress
+		_, err = orders.Place(f.ctx, changed)
+		requireCode(t, err, domain.CodeConflict)
 		// A disabled option invalidates the confirmed selection before the digest
 		// comparison. Never create an order or silently choose a different service.
 		policy.policy.PostProcesses[0].Enabled = false
@@ -82,7 +88,7 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		requireNoError(t, err)
 		_, err = orders.Place(f.ctx, input)
 		requireCode(t, err, domain.CodeConflict)
-		updated, err := models.Quote(f.ctx, quoteInputs, true)
+		updated, err := models.Quote(f.ctx, quoteInputs, true, "")
 		requireNoError(t, err)
 		if quote.TotalAmountFen != updated.TotalAmountFen || quote.QuoteDigest == updated.QuoteDigest {
 			t.Fatal("equal-price change did not invalidate the confirmed specification")
@@ -190,7 +196,7 @@ func TestPlaceValidatesAddressAndRemark(t *testing.T) {
 // TestZeroPayableQuote rejects only the final zero total without inflating rounded material charges.
 func TestZeroPayableQuote(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		policy := &feePolicy{}
+		policy := &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000}}
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, policy, modeling.Config{})
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).Where(do.Model{Id: f.models[0]}).Data(do.Model{BaseMetrics: `{"volumeCm3":"0.01","unit":"mm","watertight":true}`}).Update()
@@ -198,13 +204,13 @@ func TestZeroPayableQuote(t *testing.T) {
 		_, err = dao.Material.Ctx(f.ctx).Where(do.Material{Id: f.materials[0]}).Data(do.Material{PricePerGramFen: "20", DensityGCm3: "1"}).Update()
 		requireNoError(t, err)
 		input := []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 100}}
-		quote, err := models.Quote(f.ctx, input, false)
+		quote, err := models.Quote(f.ctx, input, false, "")
 		requireCode(t, err, domain.CodeZeroQuote)
 		if quote.QuoteDigest != "" || len(quote.Items) > 0 {
 			t.Fatal("zero quote returned checkout credentials")
 		}
 		policy.policy.ShippingFeeFen = 800
-		quote, err = models.Quote(f.ctx, input, false)
+		quote, err = models.Quote(f.ctx, input, false, "")
 		requireNoError(t, err)
 		if quote.TotalAmountFen != 800 || quote.GoodsAmountFen != 0 {
 			t.Fatal("positive checkout incorrectly gained a minimum charge")
@@ -239,7 +245,7 @@ func TestQuoteMaximumPersistedWeight(t *testing.T) {
 				PricingParams: catalog.PricingParams{WeightFactor: scenario.factor},
 			})
 			requireNoError(t, err)
-			quote, err := models.Quote(f.ctx, []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: material, Quantity: 1}}, false)
+			quote, err := models.Quote(f.ctx, []modeling.QuoteItemInput{{ModelID: f.models[0], MaterialID: material, Quantity: 1}}, false, "")
 			if scenario.weight == "" {
 				requireCode(t, err, domain.CodeInvalid)
 				if quote.QuoteDigest != "" || len(quote.Items) != 0 {
@@ -266,7 +272,7 @@ func TestQuoteMaximumPersistedWeight(t *testing.T) {
 func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		var (
-			policy = &feePolicy{policy: pricing.Policy{Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
+			policy = &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
 			inputs = []modeling.QuoteItemInput{
 				{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}},
 				{ModelID: f.models[0], MaterialID: f.materials[1], Quantity: 3, PostProcessCodes: []string{"polish"}},
@@ -282,7 +288,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		requireNoError(t, err)
 		orders, err := ordering.New(f.actor, models, orderactivity.New(), f.payments, transactionUsers{}, transactionPictures{})
 		requireNoError(t, err)
-		quote, err := models.Quote(f.ctx, inputs, true)
+		quote, err := models.Quote(f.ctx, inputs, true, "")
 		requireNoError(t, err)
 		if quote.SourceSizeBytes != modeling.MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 14150 || quote.ShippingAmountFen != 50 || quote.RushAmountFen != 100 || quote.TotalAmountFen != 14300 {
 			t.Fatalf("one model's materials multiplied source bytes or whole-order fees: %+v", quote)
@@ -325,7 +331,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		requireNoError(t, err)
 		otherOrders, err := ordering.New(f.other, otherModels, orderactivity.New(), f.payments, transactionUsers{}, transactionPictures{})
 		requireNoError(t, err)
-		_, err = otherModels.Quote(f.ctx, inputs, true)
+		_, err = otherModels.Quote(f.ctx, inputs, true, "")
 		requireCode(t, err, domain.CodeNotFound)
 		_, err = otherOrders.Get(f.ctx, placed.ID, ordering.Customer)
 		requireCode(t, err, domain.CodeNotFound)

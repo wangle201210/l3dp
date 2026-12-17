@@ -60,7 +60,7 @@ type transactionQuotes struct {
 	sourceSizes map[int64]int64
 }
 
-func (q *transactionQuotes) QuoteForOrder(_ context.Context, input []modeling.QuoteItemInput, _ bool) (modeling.Quotation, error) {
+func (q *transactionQuotes) QuoteForOrder(_ context.Context, input []modeling.QuoteItemInput, _ bool, _ domain.ShippingProduct) (modeling.Quotation, error) {
 	result := modeling.Quotation{QuoteDigest: strings.Repeat("a", 64), Items: make([]modeling.QuoteItem, 0, len(input))}
 	seen := make(map[int64]bool, len(input))
 	for _, item := range input {
@@ -299,7 +299,7 @@ func routeResult(shipment logistics.Shipment, state domain.Status, at time.Time)
 type quoteZeroPricing struct{ pricing.Service }
 
 func (quoteZeroPricing) GetPublic(context.Context) (pricing.Policy, error) {
-	return pricing.Policy{}, nil
+	return pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000}, nil
 }
 
 // transactionUsers models customers whose host profiles are not visible to the operator.

@@ -32,8 +32,8 @@ func integrationPayment(number string, amount int64) integration.PaymentResult {
 	return integration.PaymentResult{Number: number, AmountFen: amount, State: string(domain.Success), TransactionID: "gateway-" + number, PaidAt: time.Now().UTC()}
 }
 
-func (q workbenchQuotes) QuoteForOrder(ctx context.Context, in []modeling.QuoteItemInput, expedited bool) (modeling.Quotation, error) {
-	out, err := q.transactionQuotes.QuoteForOrder(ctx, in, expedited)
+func (q workbenchQuotes) QuoteForOrder(ctx context.Context, in []modeling.QuoteItemInput, expedited bool, product domain.ShippingProduct) (modeling.Quotation, error) {
+	out, err := q.transactionQuotes.QuoteForOrder(ctx, in, expedited, product)
 	if err != nil {
 		return out, err
 	}

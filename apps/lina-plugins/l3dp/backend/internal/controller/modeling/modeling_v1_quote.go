@@ -20,7 +20,7 @@ func (c *ControllerV1) Quote(ctx context.Context, req *v1.QuoteReq) (*v1.QuoteRe
 	for i := range inputs {
 		inputs[i] = service.QuoteItemInput{ModelID: req.ModelIDs[i], MaterialID: req.MaterialIDs[i], Quantity: req.Quantities[i], PostProcessCodes: req.PostProcessCodes}
 	}
-	out, err := c.service.Quote(ctx, inputs, req.Expedited)
+	out, err := c.service.Quote(ctx, inputs, req.Expedited, req.ShippingProduct)
 	if err != nil {
 		return nil, err
 	}

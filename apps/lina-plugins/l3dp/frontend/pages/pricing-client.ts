@@ -7,10 +7,20 @@ export interface PostProcess {
   unitAmountFen: number;
   enabled: boolean;
 }
-export interface PricingPolicy {
+export interface ShippingRates {
+  shippingFeeFen: number;
+  standardFirstWeightG: number;
+  standardExtraWeightG: number;
+  standardExtraFeeFen: number;
+  expressFirstWeightG: number;
+  expressFirstFeeFen: number;
+  expressExtraWeightG: number;
+  expressExtraFeeFen: number;
+  packagingWeightG: number;
+}
+export interface PricingPolicy extends ShippingRates {
   version: number;
   startFeePerPieceFen: number;
-  shippingFeeFen: number;
   expeditedFeeFen: number;
   postProcesses: PostProcess[];
 }

@@ -60,11 +60,11 @@ func TestSTLRepairPreservesArchiveAndOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		input := []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 3}}
-		quote, err := svc.Quote(ctx, input, false)
+		quote, err := svc.Quote(ctx, input, false, "")
 		if err != nil || quote.TotalAmountFen != 75 || quote.SourceSizeBytes != int64(len(source)) || quote.QuoteDigest == "" {
 			t.Fatalf("repaired cube changed the price or source quota: %+v %v", quote, err)
 		}
-		checkout, err := svc.QuoteForOrder(ctx, input, false)
+		checkout, err := svc.QuoteForOrder(ctx, input, false, "")
 		if err != nil || checkout.QuoteDigest != quote.QuoteDigest || len(checkout.Items) != 1 {
 			t.Fatalf("checkout changed the quote: %+v %v", checkout, err)
 		}
@@ -139,8 +139,8 @@ func TestTinyReadyModelReturnsPrecisionError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc.(*serviceImpl).pricing = testPricing{policy: pricing.Policy{Version: 9, StartFeePerPieceFen: 300, ShippingFeeFen: 800, ExpeditedFeeFen: 1500}}
-		quote, err := svc.Quote(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 2}}, true)
+		svc.(*serviceImpl).pricing = testPricing{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 9, StartFeePerPieceFen: 300, ShippingFeeFen: 800, ExpeditedFeeFen: 1500}}
+		quote, err := svc.Quote(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 2}}, true, "")
 		if !bizerr.Is(err, domain.CodeModelTooSmall) || len(quote.Items) != 0 || quote.TotalAmountFen != 0 {
 			t.Fatalf("precision rejection used a generic error or exposed a partial quote: %+v %v", quote, err)
 		}

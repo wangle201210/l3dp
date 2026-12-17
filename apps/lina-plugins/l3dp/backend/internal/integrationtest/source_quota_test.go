@@ -78,7 +78,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		for _, line := range input.Items {
 			selections = append(selections, modeling.QuoteItemInput{ModelID: line.ModelID, MaterialID: line.MaterialID, Quantity: line.Quantity})
 		}
-		quote, err := models.Quote(f.ctx, selections, false)
+		quote, err := models.Quote(f.ctx, selections, false, "")
 		requireNoError(t, err)
 		input.QuoteDigest = quote.QuoteDigest
 		missing, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{}, quoteZeroPricing{}, modeling.Config{})
@@ -118,7 +118,7 @@ func TestOrderDistinctSourceQuota(t *testing.T) {
 		quote, err = models.Quote(f.ctx, []modeling.QuoteItemInput{
 			{ModelID: modelIDs[0], MaterialID: f.materials[0], Quantity: 10000},
 			{ModelID: modelIDs[0], MaterialID: f.materials[1], Quantity: 10000},
-		}, false)
+		}, false, "")
 		requireNoError(t, err)
 		repeated.QuoteDigest = quote.QuoteDigest
 		_, err = orders.Place(f.ctx, repeated)

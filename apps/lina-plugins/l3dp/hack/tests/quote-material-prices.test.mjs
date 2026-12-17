@@ -89,7 +89,12 @@ const row = (modelId, materialId, quantity, goodsAmountFen) => ({
 function quotation(items) {
   return {
     quoteDigest: "ab".repeat(32),
-    pricingSnapshot: { policyVersion: 1 },
+    pricingSnapshot: {
+      policyVersion: 1,
+      shippingProduct: "2",
+      shippingWeightG: 1100,
+      packagingWeightG: 200,
+    },
     items,
     totalAmountFen: 999999999,
     goodsAmountFen: 999999000,
@@ -156,6 +161,8 @@ function fixture(respond, reactive = false, client = login()) {
     "showIndividual",
     "posts",
     "expedited",
+    "shippingProduct",
+    "shippingPreview",
     "materialDropdown",
     "refreshSelectedPrices",
     "scheduleMaterialPrices",
@@ -1078,6 +1085,7 @@ test("a confirmed conflict after reload releases only the rejected request and r
     idempotencyKey: "original",
     addressId: 8,
     remark: "保留原备注",
+    shippingProduct: "1",
     expedited: true,
     items: [
       {
@@ -1122,6 +1130,7 @@ test("a confirmed conflict after reload releases only the rejected request and r
   assert.equal(f.selections[7][0].materialId, 101);
   assert.equal(f.step.value, 1);
   assert.equal(f.remark.value, "保留原备注");
+  assert.equal(f.shippingProduct.value, "1");
   assert.equal(f.posts.value.length, 0);
   assert.equal(f.selections[23][0].materialId, 11);
   assert.equal(f.selections[23][0].quantity, 3);
@@ -1434,4 +1443,56 @@ test("invalid quantities and more than 100 print items cannot reach final quotat
   await f.next();
   assert.match(f.error.value, /100项/);
   assert.equal(f.calls.length, 0);
+});
+
+test("delivery changes invalidate freight, discard stale batches and preserve production urgency", async () => {
+  const late = deferred();
+  const f = fixture(async ({ url, inputs, params }, n) => {
+    if (n === 1) return late.promise;
+    if (url === "customer/addresses")
+      return { items: [{ ...recipient, id: 8, isDefault: true }] };
+    if (url === "customer/orders") return { id: 300 };
+    const quote = quotation(
+      inputs.map((item) =>
+        row(item.modelId, item.materialId, item.quantity, 100 * item.quantity),
+      ),
+    );
+    quote.pricingSnapshot.shippingProduct = params.get("shippingProduct");
+    quote.shippingAmountFen = inputs.length === 2 ? 1500 : 9000;
+    return quote;
+  }, true);
+  f.setup();
+  f.expedited.value = true;
+  await f.debounce();
+  assert.equal(f.calls[0].params.get("shippingProduct"), "2");
+  f.shippingProduct.value = "1";
+  assert.equal(f.calls[0].signal.aborted, true);
+  assert.equal(f.shippingPreview.value, undefined);
+  await f.debounce();
+  assert.equal(f.shippingPreview.value.shippingAmountFen, 1500);
+  late.resolve(quotation([row(1, 11, 2, 100), row(2, 12, 3, 200)]));
+  await settle();
+  assert.equal(f.shippingPreview.value.shippingAmountFen, 1500);
+  f.materialDropdown(1, 101, true);
+  await settle();
+  assert.equal(f.shippingPreview.value.shippingAmountFen, 1500);
+  await f.next();
+  assert.equal(f.step.value, 2);
+  await f.place();
+  const order = f.calls.find((c) => c.url === "customer/orders");
+  assert.equal(order.body.shippingProduct, "1");
+  assert.equal(order.body.shippingAmountFen, 1500);
+  assert.equal(order.body.expedited, true);
+});
+
+test("a different quoted delivery product blocks confirmation", async () => {
+  const f = fixture(async ({ inputs }) =>
+    quotation(inputs.map((i) => row(i.modelId, i.materialId, i.quantity, 100))),
+  );
+  f.setup();
+  f.shippingProduct.value = "1";
+  await f.next();
+  assert.equal(f.step.value, 1);
+  assert.equal(f.quotation.value, null);
+  assert.match(f.priceError.value, /配送方式/);
 });

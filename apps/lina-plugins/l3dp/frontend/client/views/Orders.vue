@@ -38,6 +38,7 @@ import {
   errorText,
   go,
   label,
+  shippingLabel,
   money,
   paymentNumber,
   query,
@@ -516,7 +517,10 @@ onMounted(async () => {
                     {{ Number(o.estimatedWeightG).toFixed(2) }} g
                   </span>
                   <Flex align="center" gap="small" wrap="wrap">
-                    <Tag color="cyan"><CarOutlined /> 顺丰配送</Tag>
+                    <Tag color="cyan"
+                      ><CarOutlined />
+                      {{ shippingLabel(o.feesSnapshot?.shippingProduct) }}</Tag
+                    >
                     <Tag v-if="o.painting" color="blue"
                       >上色{{
                         o.paintingAmountFen
@@ -760,6 +764,11 @@ onMounted(async () => {
           </Card>
           <Card size="small">
             <template #title><CarOutlined /> 配送信息</template>
+            <template #extra
+              ><Tag color="cyan" data-testid="l3dp-h5-order-shipping">{{
+                shippingLabel(order.feesSnapshot?.shippingProduct)
+              }}</Tag></template
+            >
             <Flex vertical gap="small">
               <strong
                 >{{ order.receiver.name }} {{ order.receiver.phone }}</strong
@@ -768,6 +777,13 @@ onMounted(async () => {
                 {{ order.receiver.province }} {{ order.receiver.city }}
                 {{ order.receiver.district }} {{ order.receiver.address }}
               </span>
+              <Typography.Text
+                v-if="order.feesSnapshot?.shippingWeightG"
+                type="secondary"
+              >
+                预计寄件 {{ order.feesSnapshot.shippingWeightG }} g（含包装
+                {{ order.feesSnapshot.packagingWeightG }} g）
+              </Typography.Text>
               <Flex v-if="shipment?.shipment?.trackingNo" vertical gap="middle"
                 ><div data-testid="l3dp-h5-shipment-summary">
                   <Flex gap="small" align="center" wrap="wrap">
@@ -803,7 +819,7 @@ onMounted(async () => {
                     ><strong>{{ money(order.shippingAmountFen) }}</strong>
                   </Flex>
                   <Flex justify="space-between" gap="small">
-                    <span>加急费</span
+                    <span>制作加急费</span
                     ><strong>{{ money(order.rushAmountFen) }}</strong>
                   </Flex>
                   <Flex

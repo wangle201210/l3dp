@@ -58,7 +58,6 @@ export interface Model {
 export interface Policy {
   version: number;
   startFeePerPieceFen: number;
-  shippingFeeFen: number;
   expeditedFeeFen: number;
   postProcesses: Array<{ code: string; name: string; unitAmountFen: number }>;
 }
@@ -78,6 +77,13 @@ export interface QuoteItem {
     postProcesses: Array<{ code: string; name: string }>;
   };
 }
+export type ShippingProduct = "2" | "1";
+interface ShippingSnapshot {
+  shippingProduct: ShippingProduct;
+  packagingWeightG: number;
+  shippingWeightG: number;
+  shippingExtraUnits: number;
+}
 export interface Quotation {
   quoteDigest: string;
   items: QuoteItem[];
@@ -86,7 +92,7 @@ export interface Quotation {
   rushAmountFen: number;
   totalAmountFen: number;
   sourceSizeBytes: number;
-  pricingSnapshot: {
+  pricingSnapshot: ShippingSnapshot & {
     policyVersion: number;
     startFeeFen?: number;
     postProcessFen?: number;
@@ -102,6 +108,7 @@ export interface CheckoutRequest {
   addressId: number;
   addressDigest: string;
   expedited: boolean;
+  shippingProduct: ShippingProduct;
   remark: string;
   goodsAmountFen: number;
   shippingAmountFen: number;
@@ -151,7 +158,11 @@ export interface Order {
     district: string;
     address: string;
   };
-  feesSnapshot: { startFeeFen?: number; postProcessFen?: number };
+  feesSnapshot: Partial<ShippingSnapshot> & {
+    expedited?: boolean;
+    startFeeFen?: number;
+    postProcessFen?: number;
+  };
 }
 export interface OrderDetail {
   order: Order;

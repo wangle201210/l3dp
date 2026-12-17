@@ -4,6 +4,7 @@ package ordering
 import (
 	"context"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/service/painting"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -36,19 +37,20 @@ type ConfirmedItem struct {
 
 // PlaceInput freezes an owned address and a server-recomputed quotation under an idempotency key.
 type PlaceInput struct {
-	Painting          bool            `json:"painting,omitempty" dc:"是否需要整单上色，选择后等待平台确认上色费" eg:"true"`
-	PaintingFileIDs   []string        `json:"paintingFileIds,omitempty" dc:"本人上色效果图标识，选填，最多3张，未选择上色时必须为空" eg:"[]"`
-	QuoteDigest       string          `json:"quoteDigest" v:"required|length:64,64" dc:"按原顺序提交服务端报价摘要，规格、服务或金额变化须重新报价" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
-	Items             []ConfirmedItem `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
-	AddressID         int64           `json:"addressId" dc:"本人收货地址簿主键" eg:"1"`
-	AddressDigest     string          `json:"addressDigest" dc:"必填，客户确认的收货地址所返回的digest，信息变化须重新确认" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
-	GoodsAmountFen    int64           `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
-	ShippingAmountFen int64           `json:"shippingAmountFen" dc:"已确认运费，整数分；下单时与服务端重新报价一致" eg:"0"`
-	RushAmountFen     int64           `json:"rushAmountFen" dc:"已确认加急费，整数分；下单时与服务端重新报价一致" eg:"0"`
-	TotalAmountFen    int64           `json:"totalAmountFen" dc:"订单金额，含运费、加急费及已确认的上色费，整数分" eg:"120"`
-	Expedited         bool            `json:"expedited" dc:"是否选择本单加急，费用只由当前策略计算" eg:"false"`
-	IdempotencyKey    string          `json:"idempotencyKey" dc:"请求幂等键，1至64字符；相同键必须提交相同内容" eg:"checkout-001"`
-	Remark            string          `json:"remark" v:"length:0,1000" dc:"客户备注，最多1000个字符；空字符串表示未填写" eg:"请妥善包装"`
+	ShippingProduct   domain.ShippingProduct `json:"shippingProduct,omitempty" v:"in:1,2" dc:"顺丰产品，2标快、1特快，省略默认标快" eg:"2"`
+	Painting          bool                   `json:"painting,omitempty" dc:"是否需要整单上色，选择后等待平台确认上色费" eg:"true"`
+	PaintingFileIDs   []string               `json:"paintingFileIds,omitempty" dc:"本人上色效果图标识，选填，最多3张，未选择上色时必须为空" eg:"[]"`
+	QuoteDigest       string                 `json:"quoteDigest" v:"required|length:64,64" dc:"按原顺序提交服务端报价摘要，规格、服务或金额变化须重新报价" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
+	Items             []ConfirmedItem        `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
+	AddressID         int64                  `json:"addressId" dc:"本人收货地址簿主键" eg:"1"`
+	AddressDigest     string                 `json:"addressDigest" dc:"必填，客户确认的收货地址所返回的digest，信息变化须重新确认" eg:"b7ff466aabbcebdd122523c9ef15668ea7387f54bfc1cc04ebe94df6a1ee7075"`
+	GoodsAmountFen    int64                  `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
+	ShippingAmountFen int64                  `json:"shippingAmountFen" dc:"已确认运费，整数分；下单时与服务端重新报价一致" eg:"0"`
+	RushAmountFen     int64                  `json:"rushAmountFen" dc:"已确认加急费，整数分；下单时与服务端重新报价一致" eg:"0"`
+	TotalAmountFen    int64                  `json:"totalAmountFen" dc:"订单金额，含运费、加急费及已确认的上色费，整数分" eg:"120"`
+	Expedited         bool                   `json:"expedited" dc:"是否选择本单加急，费用只由当前策略计算" eg:"false"`
+	IdempotencyKey    string                 `json:"idempotencyKey" dc:"请求幂等键，1至64字符；相同键必须提交相同内容" eg:"checkout-001"`
+	Remark            string                 `json:"remark" v:"length:0,1000" dc:"客户备注，最多1000个字符；空字符串表示未填写" eg:"请妥善包装"`
 }
 
 // Query supplies bounded commercial filters; authorization always overrides caller shop/customer scope.

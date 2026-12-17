@@ -13,10 +13,31 @@ export class L3dpPricingPage {
     await nav.goto("pricing");
     await nav.concise("pricing");
   }
-  async fees(start: string, shipping: string, expedited: string) {
+  async fees(start: string, expedited: string) {
     await this.panel.getByLabel("每件开机费（元）").fill(start);
-    await this.panel.getByLabel("每单运费（元）").fill(shipping);
     await this.panel.getByLabel("每单加急费（元）").fill(expedited);
+  }
+  get shipping() {
+    return this.page.getByRole("dialog", { name: "顺丰配送计价", exact: true });
+  }
+  async openShipping() {
+    await this.panel.getByTestId("l3dp-shipping-edit").click();
+    await waitForDialogReady(this.shipping);
+  }
+  async applyRates(shipping: string, extraWeight: string) {
+    for (const [label, value] of [
+      ["标快首重（克）", "1000"],
+      ["标快首重费（元）", shipping],
+      ["标快续重单位（克）", extraWeight],
+      ["标快续重费（元）", "2.01"],
+      ["特快首重（克）", "1100"],
+      ["特快首重费（元）", "12.99"],
+      ["特快续重单位（克）", "500"],
+      ["特快续重费（元）", "3.10"],
+      ["包装预留（克）", "150"],
+    ] as const)
+      await this.shipping.getByLabel(label).fill(value);
+    await this.shipping.getByRole("button", { name: "应用到计价规则" }).click();
   }
   async layout(write: boolean) {
     const measure = () =>

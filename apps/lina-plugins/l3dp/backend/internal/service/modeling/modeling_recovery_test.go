@@ -394,7 +394,7 @@ func TestInvalidMeshDoesNotRetry(t *testing.T) {
 		if _, err := svc.OpenPreview(ctx, model.ID, false); !bizerr.Is(err, domain.CodeConflict) {
 			t.Fatalf("failed mesh reached preview: %v", err)
 		}
-		if _, err := svc.QuoteForOrder(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: 1, Quantity: 1}}, false); !bizerr.Is(err, domain.CodeNotFound) {
+		if _, err := svc.QuoteForOrder(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: 1, Quantity: 1}}, false, ""); !bizerr.Is(err, domain.CodeNotFound) {
 			t.Fatalf("failed mesh reached checkout: %v", err)
 		}
 		if err := svc.Process(ctx, model.ID); err != nil {

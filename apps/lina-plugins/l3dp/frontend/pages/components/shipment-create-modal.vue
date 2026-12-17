@@ -2,17 +2,18 @@
 import "../dialog.css";
 import { ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
-import { Alert, message } from "ant-design-vue";
+import { Alert, Flex, message } from "ant-design-vue";
 import { useVbenForm, z } from "#/adapter/form";
 import { useDictStore } from "#/store/dict";
 import { createShipment } from "../logistics-client";
 
 const emit = defineEmits<{ saved: [] }>();
 const orderId = ref(0);
+const selectedProduct = ref<string>();
 const dictStore = useDictStore();
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
-  commonConfig: { labelWidth: 110, componentProps: { class: "w-full" } },
+  commonConfig: { labelWidth: 144, componentProps: { class: "w-full" } },
   schema: [
     {
       fieldName: "product",
@@ -69,13 +70,32 @@ const [Modal, modalApi] = useVbenModal({
   confirmText: "提交寄件预约",
   onOpenChange: async (open: boolean) => {
     if (!open) return;
-    orderId.value = modalApi.getData<{ orderId: number }>().orderId;
+    const data = modalApi.getData<{
+      orderId: number;
+      shippingProduct?: string;
+      shippingWeightG?: number;
+    }>();
+    orderId.value = data.orderId;
+    selectedProduct.value = data.shippingProduct;
     await formApi.resetForm();
     const products = await dictStore.getDictOptionsAsync("l3dp_sf_product");
-    formApi.updateSchema([
-      { fieldName: "product", componentProps: { options: products } },
+    await formApi.updateSchema([
+      {
+        fieldName: "product",
+        componentProps: {
+          options: products,
+          disabled: !!data.shippingProduct,
+          allowClear: !data.shippingProduct,
+        },
+      },
     ]);
-    await formApi.setValues({ cargoName: "3D打印件" });
+    await formApi.setValues({
+      cargoName: "3D打印件",
+      product: data.shippingProduct,
+      weightKg: data.shippingWeightG
+        ? String(data.shippingWeightG / 1000)
+        : undefined,
+    });
   },
   onConfirm: async () => {
     const { valid } = await formApi.validate();
@@ -89,7 +109,7 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock(true);
     try {
       const shipment = await createShipment(orderId.value, {
-        product: values.product,
+        product: selectedProduct.value || values.product,
         package: {
           weightKg: values.weightKg,
           parcelQty: 1,
@@ -135,12 +155,18 @@ const [Modal, modalApi] = useVbenModal({
       <h3 class="l3dp-dialog-heading">寄件预约信息</h3>
       <span class="text-xs text-muted-foreground">订单 #{{ orderId }}</span>
     </div>
-    <Alert
-      class="mb-6 rounded-lg"
-      type="info"
-      show-icon
-      message="平台统一向顺丰预约，寄件地址使用承接工厂资料，收件地址使用订单快照。运单由顺丰返回。"
-    />
-    <Form />
+    <Flex vertical gap="middle">
+      <Alert
+        type="info"
+        show-icon
+        message="平台统一向顺丰预约，寄件地址使用承接工厂资料，收件地址使用订单快照。运单由顺丰返回。"
+        :description="
+          selectedProduct
+            ? '已锁定客户选择的配送方式，请按实际打包重量核对或修改包裹重量。'
+            : undefined
+        "
+      />
+      <Form />
+    </Flex>
   </Modal>
 </template>

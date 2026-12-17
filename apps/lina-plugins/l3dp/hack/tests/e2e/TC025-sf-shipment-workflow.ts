@@ -405,6 +405,10 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
         ui.section.getByRole("button", { name: "预约取件", exact: true }),
       ).toHaveCount(0);
       await capture("cancel-refused-no-rebook");
+      // The first booking covered a legacy order. Exercise a locked checkout snapshot on rebooking.
+      execPgSQL(
+        `UPDATE plugin_l3dp_order SET pricing_snapshot = pricing_snapshot || '{"shippingProduct":"2","shippingWeightG":345}'::jsonb WHERE id=${orderId} AND customer_id=${customerId}`,
+      );
       cancellationConfirmed = true;
       await ui.cancel(true);
       await expect(
@@ -448,7 +452,10 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
       ).toBe("pending_shipment");
       await capture("cancelled-rebook-enabled");
       await ui.openAppointment();
-      await ui.product("顺丰标快");
+      await expect(ui.form.locator(".ant-select-disabled")).toContainText(
+        "顺丰标快",
+      );
+      await expect(ui.form.getByLabel("包裹重量（kg）")).toHaveValue("0.345");
       await ui.field("包裹重量（kg）", "0.25");
       await ui.field("托寄物名称", "件".repeat(42) + "AB");
       await ui.pickup(pickupText);
@@ -463,12 +470,17 @@ test.describe("TC-25 顺丰预约表单与物流界面契约（不调用承运�
         ui.section.getByRole("button", { name: "核对受理 / 重试" }),
       ).toHaveCount(0);
       expect(submitted).toHaveLength(2);
+      expect(submitted[1]?.product).toBe("2");
+      expect(submitted[1]?.package.weightKg).toBe("0.25");
       expect(submitted[1]?.package.cargoName).toBe("件".repeat(42) + "AB");
       expect(unexpected).toEqual([]);
       await capture("unserviceable-rebook-enabled");
       checkSubmissionFailure = true;
       await ui.openAppointment();
-      await ui.product("顺丰标快");
+      await expect(ui.form.locator(".ant-select-disabled")).toContainText(
+        "顺丰标快",
+      );
+      await expect(ui.form.getByLabel("包裹重量（kg）")).toHaveValue("0.345");
       await ui.field("包裹重量（kg）", "0.5");
       await ui.field("托寄物名称", "保留原始输入");
       await ui.pickup(pickupText);

@@ -786,6 +786,7 @@ export async function loadDictionaries() {
       "l3dp_ticket_status",
       "l3dp_order_event",
       "l3dp_shipment_status",
+      "l3dp_sf_product",
     ].map(async (type) => {
       const result = await request<{
         list: Array<{ value: string; label: string }>;
@@ -800,6 +801,14 @@ export const label = (type: string, value: string) =>
   dictionaries[`l3dp_${type === "model_status" ? "parse_status" : type}`]?.[
     value
   ] || value;
+// Historical orders received a fixed shipping fee without a selected SF service.
+export function shippingLabel(product?: string) {
+  if (!product) return "顺丰配送";
+  return (
+    dictionaries.l3dp_sf_product?.[product] ||
+    (product === "1" ? "顺丰特快" : product === "2" ? "顺丰标快" : "顺丰配送")
+  );
+}
 export const money = (fen = 0) => `¥${(fen / 100).toFixed(2)}`;
 // Material prices are exact decimal fen per gram, distinct from integer-fen order totals.
 export function unitPrice(fen: string) {

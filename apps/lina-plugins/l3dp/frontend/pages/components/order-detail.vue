@@ -103,6 +103,7 @@ watch(
   { flush: "sync" },
 );
 const statuses = ref<Array<{ value: string; label: string }>>([]);
+const products = ref<Array<{ value: string; label: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
 const eventTypes = ref<Array<{ value: string; label: string }>>([]);
 const hasOrderActions = computed(() => {
@@ -213,13 +214,15 @@ const [Modal, modalApi] = useVbenModal({
     detail.value = null;
     modalApi.setState({ loading: true });
     try {
-      const [states, events] = await Promise.all([
+      const [states, events, sfProducts] = await Promise.all([
         useDictStore().getDictOptionsAsync("l3dp_order_status"),
         useDictStore().getDictOptionsAsync("l3dp_order_event"),
+        useDictStore().getDictOptionsAsync("l3dp_sf_product"),
       ]);
       if (!current(data.id, generation)) return;
       statuses.value = states;
       eventTypes.value = events;
+      products.value = sfProducts;
       await refresh(data.id, generation);
     } catch {
       if (current(data.id, generation))
@@ -430,8 +433,17 @@ async function changed(id = activeOrderId) {
               :fallback="detail.order.status"
             />
             <Tag v-if="detail.order.feesSnapshot?.expedited" color="orange"
-              >加急</Tag
+              >加急制作</Tag
             >
+            <Tag color="blue" v-if="detail.order.feesSnapshot?.shippingProduct">
+              {{
+                products.find(
+                  (product) =>
+                    product.value ===
+                    detail?.order.feesSnapshot.shippingProduct,
+                )?.label || detail.order.feesSnapshot.shippingProduct
+              }}
+            </Tag>
           </div>
           <div
             class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground"
@@ -506,6 +518,16 @@ async function changed(id = activeOrderId) {
                   fenToYuan(detail.order.shippingAmountFen)
                 }}</DescriptionsItem
               >
+              <DescriptionsItem
+                v-if="detail.order.feesSnapshot.shippingWeightG"
+                label="寄件估重"
+              >
+                {{ detail.order.feesSnapshot.shippingWeightG }} g
+                <span class="text-muted-foreground"
+                  >（含包装
+                  {{ detail.order.feesSnapshot.packagingWeightG }} g）</span
+                >
+              </DescriptionsItem>
               <DescriptionsItem label="加急费（每单）">
                 ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
                 {{
@@ -741,6 +763,8 @@ async function changed(id = activeOrderId) {
         :key="`${detail.order.id}-${detail.order.deliveredAt}`"
         :order-id="detail.order.id"
         :order-status="detail.order.status"
+        :shipping-product="detail.order.feesSnapshot?.shippingProduct"
+        :shipping-weight-g="detail.order.feesSnapshot?.shippingWeightG"
         :merchant="merchant"
         @reload="changed(detail.order.id)"
       />

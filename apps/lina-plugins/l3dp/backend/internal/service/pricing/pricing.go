@@ -3,6 +3,7 @@ package pricing
 
 import (
 	"context"
+	"lina-plugin-l3dp/backend/internal/domain"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 
@@ -29,23 +30,33 @@ type PostProcess struct {
 
 // Policy is the single atomic configuration document read once for a whole quotation.
 type Policy struct {
-	StartFeePerPieceFen int64         `json:"startFeePerPieceFen" dc:"每件开机费，整数分，0至1000000000，默认0" eg:"0"`
-	ShippingFeeFen      int64         `json:"shippingFeeFen" dc:"每单运费，整数分，0至1000000000，默认0" eg:"0"`
-	ExpeditedFeeFen     int64         `json:"expeditedFeeFen" dc:"选择加急时每单加急费，整数分，0至1000000000，默认0" eg:"0"`
-	PostProcesses       []PostProcess `json:"postProcesses" dc:"可配置后处理，最多50种，默认空；公开接口仅返回启用项" eg:"[]"`
-	Version             int64         `json:"version" dc:"策略条件更新版本；初始为0，更新须提交读取版本，成功加1" eg:"0"`
+	StandardFirstWeightG int64         `json:"standardFirstWeightG" dc:"标快首重克数，1至1000000" eg:"1000"`
+	StandardExtraWeightG int64         `json:"standardExtraWeightG" dc:"标快每个续重单位克数，1至1000000" eg:"1000"`
+	StandardExtraFeeFen  int64         `json:"standardExtraFeeFen" dc:"标快每单位续重费，整数分，0至1000000000" eg:"200"`
+	ExpressFirstWeightG  int64         `json:"expressFirstWeightG" dc:"特快首重克数，1至1000000" eg:"1000"`
+	ExpressFirstFeeFen   int64         `json:"expressFirstFeeFen" dc:"特快首重费，整数分，0至1000000000" eg:"1200"`
+	ExpressExtraWeightG  int64         `json:"expressExtraWeightG" dc:"特快每个续重单位克数，1至1000000" eg:"1000"`
+	ExpressExtraFeeFen   int64         `json:"expressExtraFeeFen" dc:"特快每单位续重费，整数分，0至1000000000" eg:"300"`
+	PackagingWeightG     int64         `json:"packagingWeightG" dc:"整单包装预留克数，0至1000000" eg:"200"`
+	StartFeePerPieceFen  int64         `json:"startFeePerPieceFen" dc:"每件开机费，整数分，0至1000000000，默认0" eg:"0"`
+	ShippingFeeFen       int64         `json:"shippingFeeFen" dc:"标快首重费，整数分，0至1000000000" eg:"800"`
+	ExpeditedFeeFen      int64         `json:"expeditedFeeFen" dc:"选择加急时每单加急费，整数分，0至1000000000，默认0" eg:"0"`
+	PostProcesses        []PostProcess `json:"postProcesses" dc:"可配置后处理，最多50种，默认空；公开接口仅返回启用项" eg:"[]"`
+	Version              int64         `json:"version" dc:"策略条件更新版本；初始为0，更新须提交读取版本，成功加1" eg:"0"`
 }
 
 // LineInput describes one line's quantity and chosen optional per-piece services.
 type LineInput struct {
+	EstimatedWeightG string   `json:"estimatedWeightG" dc:"服务端单件预计克重，正十进制数" eg:"25.01"`
 	Quantity         int      `json:"quantity" dc:"本行打印件数，1至10000" eg:"1"`
 	PostProcessCodes []string `json:"postProcessCodes" dc:"本行选择的启用后处理代码，不允许重复" eg:"[]"`
 }
 
 // CalculationInput describes a bounded whole-order choice, without accepting client prices.
 type CalculationInput struct {
-	Lines     []LineInput `json:"lines" dc:"最多100行打印需求" eg:"[]"`
-	Expedited bool        `json:"expedited" dc:"是否选择每单加急服务" eg:"false"`
+	ShippingProduct domain.ShippingProduct `json:"shippingProduct" dc:"2标快或1特快，默认标快" eg:"2"`
+	Lines           []LineInput            `json:"lines" dc:"最多100行打印需求" eg:"[]"`
+	Expedited       bool                   `json:"expedited" dc:"是否选择每单加急服务" eg:"false"`
 }
 
 // SelectedProcess freezes the code, name and exact fee used for one quote line.
@@ -65,6 +76,7 @@ type LineFees struct {
 
 // Calculation is a fee-only snapshot; the caller adds geometry/material goods and retains these exact facts.
 type Calculation struct {
+	Shipping        ShippingSnapshot
 	PolicyVersion   int64      `json:"policyVersion" dc:"本次整单采用的唯一策略版本" eg:"0"`
 	Lines           []LineFees `json:"lines" dc:"与输入顺序一致的逐行费用" eg:"[]"`
 	StartFeeFen     int64      `json:"startFeeFen" dc:"整单按件开机费合计，整数分" eg:"0"`

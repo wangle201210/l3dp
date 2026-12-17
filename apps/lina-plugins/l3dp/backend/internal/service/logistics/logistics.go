@@ -14,7 +14,7 @@ import (
 
 // Request accepts package facts and a contracted carrier product, never an arbitrary waybill or recipient.
 type Request struct {
-	Product     string          `json:"product" dc:"顺丰合同产品expressType，数字字符串，须由平台配置约定" eg:"1"`
+	Product     string          `json:"product" dc:"下单已选顺丰产品时可省略，提交时必须一致（2标快、1特快）。无产品快照的历史订单须填写合同产品编码" eg:"2"`
 	Package     json.RawMessage `json:"package" dc:"单件包裹申报：weightKg为正数千克字符串，最多3位小数；parcelQty固定1；cargoName为非空货物名称，UTF-8不超过128字节" eg:"{\"weightKg\":\"0.125\",\"parcelQty\":1,\"cargoName\":\"打印模型\"}"`
 	PickupStart int64           `json:"pickupStart" v:"required|min:1" dc:"必填预约取件开始时间，Unix timestamp in milliseconds；必须大于0" eg:"1795996800000"`
 	PickupEnd   int64           `json:"pickupEnd" dc:"预约取件结束时间，Unix timestamp in milliseconds；0表示不指定" eg:"1796000400000"`
@@ -50,7 +50,8 @@ type Detail struct {
 
 // Service owns commercial correlation while cryptographic and carrier-specific protocol work remains in integration.
 type Service interface {
-	// Create freezes the authorized order's sender/receiver. Only identical booking terms reuse a live request.
+	// Create freezes the authorized order's sender/receiver and respects its purchased delivery product.
+	// Only identical booking terms reuse a live request.
 	// Changed terms require confirmed cancellation first and return a conflict without contacting SF.
 	Create(context.Context, int64, Request) (Shipment, error)
 	// Get returns only a route-authorized order's latest shipment and routes.

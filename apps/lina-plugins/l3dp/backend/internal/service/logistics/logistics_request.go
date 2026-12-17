@@ -22,14 +22,36 @@ func projection(r *entity.Shipment) Shipment {
 	return Shipment{ID: r.Id, OrderID: r.OrderId, RequestNo: r.RequestNo, Product: r.CarrierProduct, TrackingNo: r.TrackingNo, Status: r.Status, LastError: r.LastError, PickedUpAt: domain.Milli(r.PickedUpAt), DeliveredAt: domain.Milli(r.DeliveredAt), HandedOverAt: domain.Milli(r.HandedOverAt), Version: r.Version}
 }
 
+// bookingProduct permits manual selection only when the order predates customer-selected shipping.
+// An explicit invalid snapshot field must never silently re-enable manual selection.
+func bookingProduct(snapshot, requested string) (string, error) {
+	var terms *struct {
+		Product json.RawMessage `json:"shippingProduct"`
+	}
+	if json.Unmarshal([]byte(snapshot), &terms) != nil || terms == nil {
+		return "", domain.Invalid()
+	}
+	if terms.Product == nil {
+		code, err := strconv.Atoi(requested)
+		if err != nil || code < 1 || code > 99999 {
+			return "", domain.Invalid()
+		}
+		return requested, nil
+	}
+	var product domain.ShippingProduct
+	if json.Unmarshal(terms.Product, &product) != nil || (product != domain.SFStandard && product != domain.SFExpress) {
+		return "", domain.Invalid()
+	}
+	if requested != "" && requested != string(product) {
+		return "", domain.Conflict()
+	}
+	return string(product), nil
+}
+
 // Create claims a single active shipment; platform inputs cannot supply a factory, recipient or waybill number.
 func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Shipment, error) {
 	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
 		return Shipment{}, err
-	}
-	product, err := strconv.Atoi(in.Product)
-	if err != nil || product < 1 || product > 99999 {
-		return Shipment{}, domain.Invalid()
 	}
 	if err := integration.ValidateSFParcel(in.Package); err != nil {
 		return Shipment{}, err
@@ -38,7 +60,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		return Shipment{}, domain.Invalid()
 	}
 	var row *entity.Shipment
-	err = dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+	err := dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var o *entity.Order
 		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: orderID}).LockUpdate().Scan(&o); err != nil {
 			return domain.Database(err)
@@ -49,14 +71,17 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 {
 			return domain.Conflict()
 		}
+		product, err := bookingProduct(o.PricingSnapshot, in.Product)
+		if err != nil {
+			return err
+		}
 		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
 			return domain.Database(err)
 		}
 		if row != nil {
 			// A timeout may leave the original booking live. Never submit its frozen details
 			// on behalf of an edited request, even if SF has yet to accept the original.
-			frozenProduct, err := strconv.Atoi(row.CarrierProduct)
-			if err != nil || frozenProduct != product || domain.Milli(row.PickupStartAt) != in.PickupStart ||
+			if row.CarrierProduct != product || domain.Milli(row.PickupStartAt) != in.PickupStart ||
 				domain.Milli(row.PickupEndAt) != in.PickupEnd || !integration.SameSFParcel([]byte(row.PackageSnapshot), in.Package) {
 				return domain.Conflict()
 			}
@@ -91,11 +116,11 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if err != nil {
 			return err
 		}
-		id, err := dao.Shipment.Ctx(ctx).Data(do.Shipment{OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: in.Product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: domain.Created}).InsertAndGetId()
+		id, err := dao.Shipment.Ctx(ctx).Data(do.Shipment{OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: domain.Created}).InsertAndGetId()
 		if err != nil {
 			return domain.Database(err)
 		}
-		row = &entity.Shipment{Id: id, OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: in.Product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: string(domain.Created)}
+		row = &entity.Shipment{Id: id, OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: string(domain.Created)}
 		return nil
 	})
 	if err != nil {
@@ -194,6 +219,14 @@ func claimDispatch(ctx context.Context, expected *entity.Shipment) (bool, error)
 		}
 		if row.Version != expected.Version || order.Status != string(domain.PendingShipment) || row.PickedUpAt != nil || row.TrackingNo != "" || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
 			return nil
+		}
+		// Automatic recovery and explicit retries both dispatch the original booking.
+		product, err := bookingProduct(order.PricingSnapshot, row.CarrierProduct)
+		if err != nil {
+			return err
+		}
+		if product != expected.CarrierProduct || product != row.CarrierProduct {
+			return domain.Conflict()
 		}
 		data := do.Shipment{Status: domain.Unknown, Version: gdb.Raw("version + 1")}
 		reserveAttempt(&data)

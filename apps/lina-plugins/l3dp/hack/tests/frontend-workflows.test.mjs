@@ -1381,6 +1381,7 @@ test("a slow notice page cannot overwrite a later page or advance the pager afte
     {
       "../client": {
         account: {},
+        profileNickname: () => "",
         errorText: (e) => e.message,
         request: async (url) => {
           if (url.includes("pageNum=2&")) return pending.promise;

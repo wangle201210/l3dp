@@ -14,11 +14,19 @@ import (
 
 // policyBody distinguishes explicit zero amounts and disabled services from missing or null fields.
 type policyBody struct {
-	Version             *int64 `json:"version"`
-	StartFeePerPieceFen *int64 `json:"startFeePerPieceFen"`
-	ShippingFeeFen      *int64 `json:"shippingFeeFen"`
-	ExpeditedFeeFen     *int64 `json:"expeditedFeeFen"`
-	PostProcesses       []struct {
+	StandardFirstWeightG *int64 `json:"standardFirstWeightG"`
+	StandardExtraWeightG *int64 `json:"standardExtraWeightG"`
+	StandardExtraFeeFen  *int64 `json:"standardExtraFeeFen"`
+	ExpressFirstWeightG  *int64 `json:"expressFirstWeightG"`
+	ExpressFirstFeeFen   *int64 `json:"expressFirstFeeFen"`
+	ExpressExtraWeightG  *int64 `json:"expressExtraWeightG"`
+	ExpressExtraFeeFen   *int64 `json:"expressExtraFeeFen"`
+	PackagingWeightG     *int64 `json:"packagingWeightG"`
+	Version              *int64 `json:"version"`
+	StartFeePerPieceFen  *int64 `json:"startFeePerPieceFen"`
+	ShippingFeeFen       *int64 `json:"shippingFeeFen"`
+	ExpeditedFeeFen      *int64 `json:"expeditedFeeFen"`
+	PostProcesses        []struct {
 		Code          string `json:"code"`
 		Name          string `json:"name"`
 		UnitAmountFen *int64 `json:"unitAmountFen"`
@@ -28,7 +36,14 @@ type policyBody struct {
 
 // matches checks the complete JSON against GoFrame's projection before any coerced value can be saved.
 func (b *policyBody) matches(p pricing.Policy) bool {
-	if b.Version == nil || *b.Version != p.Version ||
+	if b.StandardFirstWeightG == nil || *b.StandardFirstWeightG != p.StandardFirstWeightG ||
+		b.StandardExtraWeightG == nil || *b.StandardExtraWeightG != p.StandardExtraWeightG ||
+		b.StandardExtraFeeFen == nil || *b.StandardExtraFeeFen != p.StandardExtraFeeFen ||
+		b.ExpressFirstWeightG == nil || *b.ExpressFirstWeightG != p.ExpressFirstWeightG ||
+		b.ExpressFirstFeeFen == nil || *b.ExpressFirstFeeFen != p.ExpressFirstFeeFen ||
+		b.ExpressExtraWeightG == nil || *b.ExpressExtraWeightG != p.ExpressExtraWeightG ||
+		b.ExpressExtraFeeFen == nil || *b.ExpressExtraFeeFen != p.ExpressExtraFeeFen ||
+		b.PackagingWeightG == nil || *b.PackagingWeightG != p.PackagingWeightG || b.Version == nil || *b.Version != p.Version ||
 		b.StartFeePerPieceFen == nil || *b.StartFeePerPieceFen != p.StartFeePerPieceFen ||
 		b.ShippingFeeFen == nil || *b.ShippingFeeFen != p.ShippingFeeFen ||
 		b.ExpeditedFeeFen == nil || *b.ExpeditedFeeFen != p.ExpeditedFeeFen ||

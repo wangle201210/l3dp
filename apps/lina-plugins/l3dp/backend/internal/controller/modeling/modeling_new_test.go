@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/domain"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -22,6 +23,7 @@ type routeModels struct {
 	modelIDs  []int64
 	inputs    []service.QuoteItemInput
 	expedited bool
+	product   domain.ShippingProduct
 	calls     int
 }
 
@@ -30,8 +32,8 @@ func (s *routeModels) List(_ context.Context, _, _ int, ids ...int64) (service.P
 	return service.Page{}, nil
 }
 
-func (s *routeModels) Quote(_ context.Context, inputs []service.QuoteItemInput, expedited bool) (service.Quotation, error) {
-	s.inputs, s.expedited = inputs, expedited
+func (s *routeModels) Quote(_ context.Context, inputs []service.QuoteItemInput, expedited bool, product domain.ShippingProduct) (service.Quotation, error) {
+	s.inputs, s.expedited, s.product = inputs, expedited, product
 	s.calls++
 	return service.Quotation{Items: []service.QuoteItem{}, GoodsAmountFen: 100, ShippingAmountFen: 20, RushAmountFen: 30, TotalAmountFen: 150, PricingSnapshot: json.RawMessage(`{"policyVersion":1}`)}, nil
 }
@@ -67,13 +69,13 @@ func TestQuoteRouteBinding(t *testing.T) {
 		}
 	})
 	response := httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/quotation?modelIds[]=1&modelIds[]=2&materialIds[]=3&materialIds[]=4&quantities[]=2&quantities[]=5&postProcessCodes[]=polish&postProcessCodes[]=paint&expedited=true", nil).WithContext(t.Context()))
+	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/quotation?modelIds[]=1&modelIds[]=2&materialIds[]=3&materialIds[]=4&quantities[]=2&quantities[]=5&postProcessCodes[]=polish&postProcessCodes[]=paint&expedited=true&shippingProduct=1", nil).WithContext(t.Context()))
 	want := []service.QuoteItemInput{{ModelID: 1, MaterialID: 3, Quantity: 2, PostProcessCodes: []string{"polish", "paint"}}, {ModelID: 2, MaterialID: 4, Quantity: 5, PostProcessCodes: []string{"polish", "paint"}}}
 	var result service.Quotation
 	if err = json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if response.Code != 200 || owner.calls != 1 || !owner.expedited || !reflect.DeepEqual(owner.inputs, want) || result.TotalAmountFen != 150 || result.RushAmountFen != 30 {
+	if response.Code != 200 || owner.calls != 1 || !owner.expedited || owner.product != domain.SFExpress || !reflect.DeepEqual(owner.inputs, want) || result.TotalAmountFen != 150 || result.RushAmountFen != 30 {
 		t.Fatalf("quotation GET contract: %d %+v %+v %s", response.Code, owner, result, response.Body.String())
 	}
 	response = httptest.NewRecorder()

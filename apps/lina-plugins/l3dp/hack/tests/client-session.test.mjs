@@ -870,7 +870,7 @@ test("invalid shop codes are removed without losing the login, account or dictio
       assert.equal(client.session.value.accessToken, "original");
       assert.equal(client.account.profile.username, "customer");
       assert.equal(client.account.registration.customerId, 7);
-      assert.equal(Object.keys(client.dictionaries).length, 6);
+      assert.equal(Object.keys(client.dictionaries).length, 7);
       assert.equal(client.dictionaries.l3dp_parse_status.ready, "解析完成");
       assert.equal(client.pendingShopCode.value, "");
       assert.equal(storage.has("l3dp.h5.shopCode"), false);
@@ -996,7 +996,7 @@ test("transient shop failures retain attribution intent while dictionaries still
         },
       );
       await assert.rejects(client.ready());
-      assert.equal(Object.keys(client.dictionaries).length, 6);
+      assert.equal(Object.keys(client.dictionaries).length, 7);
       assert.equal(client.pendingShopCode.value, "valid-code");
       assert.equal(storage.get("l3dp.h5.shopCode"), "valid-code");
       assert.equal(
@@ -1399,7 +1399,7 @@ test("malformed shop codes are discarded locally before API validation can block
       assert.equal(client.pendingShopCode.value, "");
       assert.equal(storage.has("l3dp.h5.shopCode"), false);
       assert.equal(new URL(location.href).searchParams.has("shopCode"), false);
-      assert.equal(Object.keys(client.dictionaries).length, 6);
+      assert.equal(Object.keys(client.dictionaries).length, 7);
     });
   }
 });
@@ -1723,6 +1723,7 @@ test("pending checkout replays only the original owner's painting reference IDs 
   client.account.registration = { customerId: 3, registeredAt: 1 };
   const body = {
     idempotencyKey: "paint-order",
+    shippingProduct: "1",
     items: [{ modelId: 3 }],
     painting: true,
     paintingFileIds: ["a".repeat(32), "b".repeat(32)],

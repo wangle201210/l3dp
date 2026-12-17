@@ -18,6 +18,14 @@ interface Policy {
   version: number;
   startFeePerPieceFen: number;
   shippingFeeFen: number;
+  standardFirstWeightG: number;
+  standardExtraWeightG: number;
+  standardExtraFeeFen: number;
+  expressFirstWeightG: number;
+  expressFirstFeeFen: number;
+  expressExtraWeightG: number;
+  expressExtraFeeFen: number;
+  packagingWeightG: number;
   expeditedFeeFen: number;
   postProcesses: Array<{
     code: string;
@@ -145,11 +153,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         await adminPage.setViewportSize({ width, height: 960 });
         await ui.goto();
         await visual.pageBounds(ui.panel);
-        for (const label of [
-          "每件开机费（元）",
-          "每单运费（元）",
-          "每单加急费（元）",
-        ]) {
+        for (const label of ["每件开机费（元）", "每单加急费（元）"]) {
           const lines = await ui.panel.getByLabel(label).evaluate((element) => {
             const labels = (element as HTMLInputElement).labels;
             if (!labels?.[0]) return -1;
@@ -188,10 +192,12 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       );
       await adminPage.setViewportSize({ width: 1440, height: 960 });
       await ui.goto();
-      await ui.fees("1.25", "7.999", "3.99");
-      await ui.save();
+      await ui.fees("1.25", "3.99");
+      await ui.openShipping();
+      await ui.applyRates("7.999", "0");
+      await expect(ui.shipping.getByText("限1至1000000整数克")).toBeVisible();
       await expect(
-        ui.panel.getByText("请输入0至10000000元，最多2位小数", { exact: true }),
+        ui.shipping.getByText("0至1000万元，最多2位小数", { exact: true }),
       ).toBeVisible();
       expect((await success<Policy>(admin.get(pricingPath))).version).toBe(
         original.version,
@@ -201,7 +207,14 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         fullPage: false,
         animations: "disabled",
       });
-      await ui.fees("1.25", "7.99", "3.99");
+      await ui.applyRates("7.99", "250");
+      await expect(ui.shipping).toBeHidden();
+      await expect(ui.panel.getByTestId("l3dp-shipping-summary")).toContainText(
+        "¥7.99",
+      );
+      expect((await success<Policy>(admin.get(pricingPath))).version).toBe(
+        original.version,
+      );
       await ui.addPostProcess(postCode, `验收精细打磨${stamp}`, "3.50");
       policyMayHaveChanged = true;
       const [savedResponse] = await Promise.all([
@@ -217,6 +230,14 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       expect(configured).toMatchObject({
         startFeePerPieceFen: 125,
         shippingFeeFen: 799,
+        standardFirstWeightG: 1000,
+        standardExtraWeightG: 250,
+        standardExtraFeeFen: 201,
+        expressFirstWeightG: 1100,
+        expressFirstFeeFen: 1299,
+        expressExtraWeightG: 500,
+        expressExtraFeeFen: 310,
+        packagingWeightG: 150,
         expeditedFeeFen: 399,
         version: original.version + 1,
       });
@@ -304,6 +325,12 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         readonly.panel.getByTestId("l3dp-pricing-post-add"),
       ).toHaveCount(0);
       await expect(readonly.panel.getByLabel("每件开机费（元）")).toBeHidden();
+      await expect(
+        readonly.panel.getByTestId("l3dp-shipping-edit"),
+      ).toHaveCount(0);
+      await expect(
+        readonly.panel.getByTestId("l3dp-shipping-summary"),
+      ).toContainText("¥12.99");
       await expect(
         readonly.panel
           .locator(".ant-descriptions")
