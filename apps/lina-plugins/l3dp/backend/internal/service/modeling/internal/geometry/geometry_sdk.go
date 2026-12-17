@@ -74,10 +74,12 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	if err := ctx.Err(); err != nil {
 		return Metrics{}, executionContextError(err)
 	}
+	fastCAD := (format == STP || format == STEP) && !config.StrictCAD
 	result, err := calculate(data, volume3d.Options{
 		Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024,
 		RepairSTL: format == STL,
 		FastSTL:   format == STL && !config.StrictSTL,
+		FastCAD:   fastCAD,
 	})
 	if err != nil && cadSetupFailure(err) {
 		return Metrics{}, runtimeFailure(err)
@@ -114,7 +116,7 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	out := Metrics{
 		VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: format == STL,
 		Watertight: true, Triangles: result.Triangles, Repaired: result.Repaired,
-		FastSTL: result.Backend == volume3d.BackendSignedVolume,
+		Fast: fastCAD || result.Backend == volume3d.BackendSignedVolume,
 	}
 	for i, value := range result.DimensionsMM {
 		out.DimensionsMM[i] = decimal(value)

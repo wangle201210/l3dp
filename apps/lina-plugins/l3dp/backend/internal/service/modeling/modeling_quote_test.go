@@ -150,18 +150,27 @@ func TestTinyReadyModelReturnsPrecisionError(t *testing.T) {
 	})
 }
 
-// TestSTLMeasurementMode checks the actual stored measurement path from the plugin config.
-func TestSTLMeasurementMode(t *testing.T) {
+// TestMeasurementMode checks the actual stored measurement path from the plugin config.
+func TestMeasurementMode(t *testing.T) {
+	cad, err := os.ReadFile(filepath.Join("internal", "geometry", "testdata", "cube.step"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name    string
+		source  []byte
 		config  Config
 		version string
 	}{
-		{"default", Config{}, geometry.Version + "-fast"},
-		{"strict", Config{StrictSTL: true}, geometry.Version},
+		{"default.stl", []byte(cubeSTL), Config{}, geometry.Version + "-fast"},
+		{"strict.stl", []byte(cubeSTL), Config{StrictSTL: true}, geometry.Version},
+		{"default.stp", cad, Config{}, geometry.Version + "-fast"},
+		{"default.step", cad, Config{StrictSTL: true}, geometry.Version + "-fast"},
+		{"strict.step", cad, Config{StrictCAD: true}, geometry.Version},
+		{"strict.stp", cad, Config{StrictCAD: true}, geometry.Version},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withRecoveryModel(t, "source.stl", []byte(cubeSTL), tc.config, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+			withRecoveryModel(t, tc.name, tc.source, tc.config, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
 				if err := svc.Process(ctx, model.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -178,7 +187,11 @@ func TestSTLMeasurementMode(t *testing.T) {
 					t.Fatalf("invalid quote: %+v %v", checkout, err)
 				}
 				var spec printSpec
-				if err := json.Unmarshal(checkout.Items[0].PrintSpec, &spec); err != nil || spec.ParseVersion != tc.version || spec.Metrics.VolumeCM3 != "1" {
+				var stored geometry.Metrics
+				if err := json.Unmarshal([]byte(row.BaseMetrics), &stored); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(checkout.Items[0].PrintSpec, &spec); err != nil || spec.ParseVersion != tc.version || spec.Metrics.VolumeCM3 != stored.VolumeCM3 {
 					t.Fatalf("wrong measurement path: %+v %v", spec, err)
 				}
 			})

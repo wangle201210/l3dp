@@ -39,6 +39,8 @@ integration:
 model:
   # Set true to check STL self-intersections before pricing. CAD always uses OpenCASCADE.
   strictSTL: false
+  # STP/STEP default to summing individual solids, including overlaps. Set true for Boolean union.
+  strictCAD: false
   maxBytes: 104857600
   maxTriangles: 2000000
   # A soft deadline around synchronous native SDK execution; an active calculation keeps its concurrency permit until completion.

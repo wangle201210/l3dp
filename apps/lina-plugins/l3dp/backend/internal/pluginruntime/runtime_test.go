@@ -28,13 +28,16 @@ func (modelSettings) Duration(_ context.Context, _ string, fallback time.Duratio
 // TestModelModeConfig checks absent and explicit booleans during initialization.
 func TestModelModeConfig(t *testing.T) {
 	for _, tc := range []struct {
-		section *gvar.Var
-		strict  bool
+		section  *gvar.Var
+		stl, cad bool
 	}{
-		{nil, false}, {gvar.New(map[string]bool{"strictSTL": false}), false}, {gvar.New(map[string]bool{"strictSTL": true}), true},
+		{nil, false, false},
+		{gvar.New(map[string]bool{"strictSTL": true, "strictCAD": false}), true, false},
+		{gvar.New(map[string]bool{"strictSTL": false, "strictCAD": true}), false, true},
+		{gvar.New(map[string]bool{"strictSTL": true, "strictCAD": true}), true, true},
 	} {
 		cfg, err := readModel(t.Context(), modelSettings{section: tc.section})
-		if err != nil || cfg.StrictSTL != tc.strict {
+		if err != nil || cfg.StrictSTL != tc.stl || cfg.StrictCAD != tc.cad {
 			t.Fatalf("model config: %+v %v", cfg, err)
 		}
 	}
