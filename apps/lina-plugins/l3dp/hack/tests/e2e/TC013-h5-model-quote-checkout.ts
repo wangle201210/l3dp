@@ -145,12 +145,53 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const delivery = ui.item("shipping-product");
       const parcel = ui.item("shipping-weight");
       await expect(parcel).toHaveText(/预计寄件\s*\d+\s*g（含包装\s*\d+\s*g）/);
-      const parcelText = await parcel.innerText();
+      const subtotal = ui.item("print-subtotal");
+      await expect(subtotal).toContainText("¥");
+      await expect(subtotal.locator("[aria-busy]")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
       await expect(
         delivery.getByRole("radio", { name: "顺丰标快" }),
       ).toBeChecked();
-      await delivery.getByText("顺丰特快").click();
-      await expect(parcel).toHaveText(parcelText);
+      const parcelText = await parcel.innerText();
+      const previous = await subtotal.innerText();
+      let resumeDelivery!: () => void;
+      const deliveryGate = new Promise<void>((resolve) => {
+        resumeDelivery = resolve;
+      });
+      const expressQuote = (url: URL) =>
+        url.pathname === clientPath("customer/quotation") &&
+        url.searchParams.get("shippingProduct") === "1";
+      await page.route(
+        expressQuote,
+        async (route) => {
+          await deliveryGate;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      try {
+        const started = page.waitForRequest((r) =>
+          expressQuote(new URL(r.url())),
+        );
+        await delivery.getByText("顺丰特快").click();
+        await started;
+        await expect(subtotal.locator("[aria-busy]")).toHaveAttribute(
+          "aria-busy",
+          "true",
+        );
+        expect(await subtotal.innerText()).toBe(previous);
+        expect(await parcel.innerText()).toBe(parcelText);
+        expect(await ui.item("shipping-price").innerText()).toContain("¥");
+        await ui.capture(fixture.image("delivery-price-pending"));
+      } finally {
+        resumeDelivery();
+      }
+      await expect(subtotal.locator("[aria-busy]")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
       await ui.item("expedited").check();
       await expect(parcel).toHaveText(parcelText);
       await expect(

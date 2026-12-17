@@ -162,7 +162,7 @@ function fixture(respond, reactive = false, client = login()) {
     "posts",
     "expedited",
     "shippingProduct",
-    "shippingWeightG",
+    "previewPending",
     "orderPreview",
     "postAmounts",
     "materialDropdown",
@@ -1299,15 +1299,15 @@ test("new prices, failed candidates and final quote errors retire the displayed 
   f.materialDropdown(1, 101, true);
   assert.equal(
     f.printSubtotal.value,
-    undefined,
-    "hide earlier totals while waiting",
+    200,
+    "opening alternatives must not blank confirmed selection prices",
   );
   await settle();
   assert.match(f.priceError.value, /变化/);
   assert.equal(f.printSubtotal.value, undefined);
   assert.equal(
-    f.materialOptions(1, f.selections[1][0])[0].options[0].price,
-    "待报价",
+    f.materialOptions(1, f.selections[1][0])[0].options[0].amountFen,
+    undefined,
   );
   await f.refreshSelectedPrices();
   assert.equal(f.printSubtotal.value, 400);
@@ -1487,8 +1487,11 @@ test("delivery changes invalidate freight, discard stale batches and preserve pr
   assert.equal(order.body.expedited, true);
 });
 
-test("service and delivery changes keep parcel weight while changed quantities and materials invalidate it", async () => {
-  const f = fixture(async ({ inputs, params }) => {
+test("pending preview preserves only the display while invalidating all order data", async () => {
+  const late = deferred();
+  const f = fixture(async ({ inputs, params }, n) => {
+    if (n === 2) return late.promise;
+    if (n === 4) throw new Error("报价失败");
     const quote = quotation(
       inputs.map((i) =>
         row(i.modelId, i.materialId, i.quantity, i.quantity * 100),
@@ -1501,19 +1504,27 @@ test("service and delivery changes keep parcel weight while changed quantities a
   }, true);
   f.setup();
   await f.debounce();
-  assert.equal(f.shippingWeightG.value, 700);
+  assert.equal(f.orderPreview.value.pricingSnapshot.shippingWeightG, 700);
   f.shippingProduct.value = "1";
   f.expedited.value = true;
   f.posts.value = ["polish"];
   assert.equal(f.orderPreview.value, undefined);
-  assert.equal(f.shippingWeightG.value, 700);
+  assert.equal(f.previewPending.value, true);
   await f.debounce();
+  assert.equal(f.previewPending.value, true);
   f.selections[1][0].quantity = 4;
-  assert.equal(f.shippingWeightG.value, undefined);
+  assert.equal(f.quotation.value, null);
   await f.debounce();
-  assert.equal(f.shippingWeightG.value, 900);
+  assert.equal(f.previewPending.value, false);
+  assert.equal(f.orderPreview.value.pricingSnapshot.shippingWeightG, 900);
+  late.resolve(quotation([]));
+  await settle();
+  assert.equal(f.orderPreview.value.pricingSnapshot.shippingWeightG, 900);
   f.selections[1][0].materialId = 13;
-  assert.equal(f.shippingWeightG.value, undefined);
+  await f.debounce();
+  assert.equal(f.previewPending.value, false);
+  assert.equal(f.orderPreview.value, undefined);
+  assert.match(f.priceError.value, /报价失败/);
 });
 
 test("a different quoted delivery product blocks confirmation", async () => {

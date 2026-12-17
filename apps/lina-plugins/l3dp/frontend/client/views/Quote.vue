@@ -81,6 +81,7 @@ import {
 } from "../../shared/model-preview-file";
 import AddressBook from "./AddressBook.vue";
 import BatchMaterialDrawer from "./BatchMaterialDrawer.vue";
+import QuoteNumber from "./QuoteNumber.vue";
 import type { PrintSelection } from "./quote-batch-materials";
 import { shippingAddressIssue } from "../../shared/shipping-address";
 import type {
@@ -195,8 +196,6 @@ let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
 const livePrices = ref<Record<string, QuoteItem>>({}),
   optionPrices = ref<Record<string, QuoteItem>>({});
-// Delivery and service choices change fees, but not the parcel's physical weight.
-const shippingWeightG = ref<number>();
 const orderPreview =
   ref<
     Pick<
@@ -237,8 +236,7 @@ const printSubtotal = computed(() => {
   return total;
 });
 function selectedPrice(modelId: number, selection: PrintSelection) {
-  if (optionLoading.value || pricesLoading.value || priceError.value)
-    return undefined;
+  if (priceError.value) return undefined;
   const item =
     livePrices.value[materialPriceKey(modelId, selection.materialId || 0)];
   return item?.quantity === selection.quantity ? item : undefined;
@@ -287,7 +285,7 @@ function materialOptions(modelId: number, selection: PrintSelection) {
         value: number;
         label: string;
         material: string;
-        price: string;
+        amountFen?: number;
       }>;
     }
   >();
@@ -319,7 +317,7 @@ function materialOptions(modelId: number, selection: PrintSelection) {
       value: item.id,
       label: `${material} · ${amount}`,
       material,
-      price: amount,
+      amountFen: price?.goodsAmountFen,
     });
     groups.set(item.processCode, group);
   }
@@ -515,7 +513,6 @@ async function refreshSelectedPrices(observed = priceGeneration) {
       livePrices.value = result.prices;
       // Only the whole selection includes the right weight. Option batches are hypothetical.
       orderPreview.value = result;
-      shippingWeightG.value = result.pricingSnapshot.shippingWeightG;
     }
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
@@ -597,7 +594,10 @@ function scheduleMaterialPrices() {
   priceError.value = "";
   if (!alive || step.value !== 1) return;
   const observed = priceGeneration;
+  pricesLoading.value = true;
   priceTimer = setTimeout(() => {
+    // Keep the displayed amount while the user clears and retypes a quantity.
+    pricesLoading.value = false;
     void refreshSelectedPrices(observed);
     const expanded = printItems.value.find(
       (item) => item.id === expandedMaterialItem.value,
@@ -641,6 +641,12 @@ const printItems = computed(() =>
       modelId: model.id,
     })),
   ),
+);
+// Only hold an existing number during an actual refresh, including the debounce interval.
+const previewPending = computed(
+  () =>
+    !priceError.value &&
+    (pricesLoading.value || calculating.value || catalogLoading.value),
 );
 const bytes = computed(() =>
   chosen.value.reduce((sum, m) => sum + m.sizeBytes, 0),
@@ -1234,13 +1240,6 @@ watch(
   { flush: "sync" },
 );
 onDeactivated(stopMaterialPrices);
-watch(
-  [printItems, policy, () => account.revision],
-  () => {
-    shippingWeightG.value = undefined;
-  },
-  { flush: "sync" },
-);
 watch(step, () => quoteRoot.value?.scrollIntoView({ block: "start" }), {
   flush: "post",
 });
@@ -1597,11 +1596,12 @@ onUnmounted(() => {
                 </Typography.Text>
               </Typography.Text>
               <Typography.Text strong class="print-price">
-                {{
-                  printSubtotal === undefined
-                    ? "待报价"
-                    : money(group.amountFen)
-                }}
+                <QuoteNumber
+                  :value="
+                    printSubtotal === undefined ? undefined : group.amountFen
+                  "
+                  :pending="previewPending"
+                />
               </Typography.Text>
             </Flex>
             <Button
@@ -1707,14 +1707,21 @@ onUnmounted(() => {
                           "
                         >
                           <template
-                            #option="{ label: optionLabel, material, price }"
+                            #option="{
+                              label: optionLabel,
+                              material,
+                              amountFen,
+                            }"
                           >
                             <span v-if="!material">{{ optionLabel }}</span>
                             <Flex v-else vertical class="quote-heading">
                               <span>{{ material }}</span>
-                              <Typography.Text strong class="print-price">{{
-                                price
-                              }}</Typography.Text>
+                              <Typography.Text strong class="print-price">
+                                <QuoteNumber
+                                  :value="amountFen"
+                                  :pending="previewPending || optionLoading"
+                                />
+                              </Typography.Text>
                             </Flex>
                           </template>
                         </Select>
@@ -1756,11 +1763,10 @@ onUnmounted(() => {
                         : `l3dp-h5-material-price-item-${selection.id}`
                     "
                   >
-                    {{
-                      selectedPrice(m.id, selection)
-                        ? money(selectedPrice(m.id, selection)!.goodsAmountFen)
-                        : "待报价"
-                    }}
+                    <QuoteNumber
+                      :value="selectedPrice(m.id, selection)?.goodsAmountFen"
+                      :pending="previewPending"
+                    />
                   </Typography.Text>
                 </Flex>
               </Flex>
@@ -1784,11 +1790,12 @@ onUnmounted(() => {
             <Flex vertical gap="middle">
               <Flex align="center" justify="space-between" gap="small">
                 <Typography.Text>基础打印费（含开机费）</Typography.Text>
-                <strong data-testid="l3dp-h5-preview-base">{{
-                  orderPreview
-                    ? money(orderPreview.pricingSnapshot.basePrintingFen)
-                    : "待报价"
-                }}</strong>
+                <strong data-testid="l3dp-h5-preview-base">
+                  <QuoteNumber
+                    :value="orderPreview?.pricingSnapshot.basePrintingFen"
+                    :pending="previewPending"
+                  />
+                </strong>
               </Flex>
               <Flex
                 v-for="p in policy.postProcesses"
@@ -1813,12 +1820,12 @@ onUnmounted(() => {
                 <strong
                   v-if="posts.includes(p.code)"
                   :data-testid="`l3dp-h5-preview-post-${p.code}`"
-                  >{{
-                    postAmounts.has(p.code)
-                      ? money(postAmounts.get(p.code))
-                      : "待报价"
-                  }}</strong
                 >
+                  <QuoteNumber
+                    :value="postAmounts.get(p.code)"
+                    :pending="previewPending"
+                  />
+                </strong>
               </Flex>
               <Flex
                 align="center"
@@ -1831,9 +1838,12 @@ onUnmounted(() => {
                   data-testid="l3dp-h5-expedited"
                   >加急制作（{{ percent(policy.expeditedRateBps) }}）</Checkbox
                 >
-                <strong v-if="expedited" data-testid="l3dp-h5-preview-rush">{{
-                  orderPreview ? money(orderPreview.rushAmountFen) : "待报价"
-                }}</strong>
+                <strong v-if="expedited" data-testid="l3dp-h5-preview-rush">
+                  <QuoteNumber
+                    :value="orderPreview?.rushAmountFen"
+                    :pending="previewPending"
+                  />
+                </strong>
               </Flex>
               <Typography.Text type="secondary">
                 <span
@@ -1849,7 +1859,10 @@ onUnmounted(() => {
             <template #extra>
               <Typography.Text strong data-testid="l3dp-h5-shipping-price">
                 运费
-                {{ orderPreview ? money(orderPreview.shippingAmountFen) : "—" }}
+                <QuoteNumber
+                  :value="orderPreview?.shippingAmountFen"
+                  :pending="previewPending"
+                />
               </Typography.Text>
             </template>
             <Flex vertical gap="small">
@@ -1870,8 +1883,13 @@ onUnmounted(() => {
                 type="secondary"
                 data-testid="l3dp-h5-shipping-weight"
               >
-                预计寄件 {{ shippingWeightG ?? "—" }} g（含包装
-                {{ policy?.packagingWeightG ?? "—" }} g）
+                预计寄件
+                <QuoteNumber
+                  grams
+                  :value="orderPreview?.pricingSnapshot.shippingWeightG"
+                  :pending="previewPending"
+                />
+                g（含包装 {{ policy?.packagingWeightG ?? "—" }} g）
               </Typography.Text>
               <Typography.Text type="secondary">
                 从顺丰揽收起计时，送达时间以顺丰为准。
@@ -2128,13 +2146,14 @@ onUnmounted(() => {
                 <template v-else-if="step === 1">
                   <Typography.Text strong data-testid="l3dp-h5-print-subtotal"
                     >预计合计
-                    {{
-                      orderPreview ? money(orderPreview.totalAmountFen) : "—"
-                    }}</Typography.Text
-                  >
-                  <Typography.Text type="secondary"
-                    >含已选服务及运费</Typography.Text
-                  >
+                    <QuoteNumber
+                      :value="orderPreview?.totalAmountFen"
+                      :pending="previewPending"
+                    />
+                  </Typography.Text>
+                  <Typography.Text type="secondary">
+                    {{ previewPending ? "报价更新中…" : "含已选服务及运费" }}
+                  </Typography.Text>
                 </template>
                 <template v-else-if="quotation">
                   <Statistic
