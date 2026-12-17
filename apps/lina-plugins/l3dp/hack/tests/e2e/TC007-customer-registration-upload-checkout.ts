@@ -70,7 +70,7 @@ async function denied(response: Promise<APIResponse>) {
 }
 
 test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单", () => {
-  test("TC-7a~i: 确认注册、本人上传、附件隔离及删原件后归档审图", async () => {
+  test("TC-7a~i: 确认注册、本人上传、附件隔离及单份归档审图", async () => {
     test.setTimeout(180000);
     const archiveRoot = process.env.E2E_L3DP_STORAGE_ROOT;
     expect(
@@ -348,8 +348,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         "普通客户上传本人STL",
       );
       expect(typeof uploaded.fileId).toBe("string");
-      expect(uploaded.fileId).toMatch(/^[1-9]\d*$/);
-      uploadedFileIDs.push(String(uploaded.fileId));
+      expect(uploaded.fileId).toMatch(/^model-\d{14}[0-9a-f]{16}$/);
       expect(uploaded.filename).toBe(`cube-${stamp}.stl`);
       expect(uploaded.sizeBytes).toBe(source.length);
       await denied(
@@ -628,14 +627,9 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
       expect(wrongItemError.code).not.toBe(0);
       expect(wrongItemError.errorCode).toBe("L3DP_NOT_FOUND");
 
-      await success(
-        admin.delete(`file?ids%5B%5D=${encodeURIComponent(uploaded.fileId)}`),
-        "通过官方文件中心删除原文件",
-      );
-      uploadedFileIDs.splice(uploadedFileIDs.indexOf(uploaded.fileId), 1);
       expect(
         queryPgScalar(
-          `SELECT count(*) FROM sys_file WHERE id=${Number(uploaded.fileId)} AND deleted_at IS NULL`,
+          `SELECT count(*) FROM sys_file WHERE original='cube-${stamp}.stl'`,
         ),
       ).toBe("0");
       const reviewSource = await admin.get(
@@ -649,7 +643,7 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
         "application/octet-stream",
       );
       expect(await reviewSource.body()).toEqual(source);
-      const quoteAfterOriginalDeletion = await success<Quotation>(
+      const archiveQuote = await success<Quotation>(
         customerA.get(pluginApiPath("l3dp", "customer/quotation"), {
           params: {
             "modelIds[]": String(modelId),
@@ -657,9 +651,9 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
             "quantities[]": "1",
           },
         }),
-        "删除原文件后依然可使用归档模型报价",
+        "仅使用私有归档模型报价",
       );
-      expect(quoteAfterOriginalDeletion).toEqual(quotation);
+      expect(archiveQuote).toEqual(quotation);
 
       await writeFile(
         path.join(artifactRoot, `${stamp}-customer-registration-api.json`),
@@ -696,9 +690,9 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
             adminQRCodePNGGenerated: true,
             merchantQRCodeMatches: true,
             wrongReviewItemError: wrongItemError.errorCode,
-            originalDeletedBeforeReviewDownload: true,
+            noHostUploadCopy: true,
             archivedDownloadMatchesUploaded: true,
-            quotationAfterOriginalDeletion: quoteAfterOriginalDeletion,
+            archiveQuote,
             externalPaymentCalled: false,
             largeFileAllocated: false,
           },

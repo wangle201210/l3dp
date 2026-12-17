@@ -130,7 +130,7 @@ func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error)
 	err = dao.ServiceTicket.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		if in.OrderID > 0 {
 			var order *entity.Order
-			if err := dao.Order.Ctx(ctx).Where(do.Order{Id: in.OrderID, CustomerId: customer}).Scan(&order); err != nil {
+			if err := dao.Order.Ctx(ctx).Where(do.Order{Id: in.OrderID, CustomerId: customer}).LockUpdate().Scan(&order); err != nil {
 				return domain.Database(err)
 			}
 			if order == nil {

@@ -6,10 +6,10 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 )
 
-// RegisterReq refers only to an existing official host file, never arbitrary object paths.
+// RegisterReq refers to an owned model or existing host file, never arbitrary object paths.
 type RegisterReq struct {
-	g.Meta `path:"/customer/models" method:"post" tags:"打印模型" summary:"登记上传模型" dc:"读取本人可见的官方文件，保存可复用原件并登记真实几何解析任务。"`
-	FileID string `json:"fileId" v:"required|length:1,64" dc:"官方文件中心已上传文件的域标识" eg:"1"`
+	g.Meta `path:"/customer/models" method:"post" tags:"打印模型" summary:"登记上传模型" dc:"读取本人已上传的模型，或从本人可见的文件中心文件登记。"`
+	FileID string `json:"fileId" v:"required|length:1,64" dc:"本人上传返回的模型文件标识或本人文件中心标识" eg:"1"`
 }
 
 // RegisterRes contains the idempotently registered customer model.

@@ -24,6 +24,8 @@ const MaxUploadBytes int64 = 100 * 1024 * 1024
 
 // Config contains deployment-owned resource budgets for the linked volume3D SDK.
 type Config struct {
+	// RetentionDays is the inactivity window for private model archives. Zero defaults to 30 days.
+	RetentionDays int
 	// StrictSTL requires intersection checks even for a single closed shell.
 	StrictSTL bool
 	// StrictCAD unions STP/STEP solids before calculating volume.
@@ -47,8 +49,8 @@ type Metrics struct {
 // Model exposes customer-owned geometry and parsing state without object paths or other customers' identity.
 type Model struct {
 	ID        int64   `json:"id" dc:"模型主键" eg:"1"`
-	FileID    string  `json:"fileId" dc:"官方文件中心引用" eg:"1"`
-	Filename  string  `json:"filename" dc:"登记时官方原始文件名的快照；旧记录可为空，展示回退模型编号" eg:"gear.stl"`
+	FileID    string  `json:"fileId" dc:"本人模型文件标识" eg:"1"`
+	Filename  string  `json:"filename" dc:"登记时原始文件名的快照；旧记录可为空，展示回退模型编号" eg:"gear.stl"`
 	SizeBytes int64   `json:"sizeBytes" dc:"注册时服务端实际读取的原始模型字节数；新登记最多104857600，历史记录保留原快照" eg:"1024"`
 	Extension string  `json:"extension" dc:"stl、stp或step" eg:"stl"`
 	Status    string  `json:"status" dc:"pending待解析、processing解析中、ready可报价、failed失败" eg:"ready"`
@@ -58,10 +60,10 @@ type Model struct {
 	ParsedAt  int64   `json:"parsedAt" dc:"解析完成时刻，Unix timestamp in milliseconds；未完成为0" eg:"1796040000000"`
 }
 
-// UploadedFile is an official file-center reference, with its source size counted on the server while streaming.
+// UploadedFile identifies a private model archive and its server-verified size.
 type UploadedFile struct {
-	FileID    string `json:"fileId" dc:"本人官方文件中心引用，后续传模型登记接口" eg:"1"`
-	Filename  string `json:"filename" dc:"文件中心确认的原始文件名，仅支持stl、stp、step" eg:"model.stl"`
+	FileID    string `json:"fileId" dc:"本人模型文件标识，后续传模型登记接口" eg:"1"`
+	Filename  string `json:"filename" dc:"上传的原始文件名，仅支持stl、stp、step" eg:"model.stl"`
 	SizeBytes int64  `json:"sizeBytes" dc:"服务端实际读取的文件字节数，单文件最多104857600" eg:"1024"`
 }
 
@@ -130,7 +132,7 @@ type Preview struct {
 
 // Service keeps customer visibility on all public reads and preserves model sources independently of host file deletion.
 type Service interface {
-	// Upload requires a registered customer and streams one supported source into official Files with an unrelaxable 100 MiB ceiling; size=0 means unknown.
+	// Upload requires a registered customer and archives one supported source through host Storage with an unrelaxable 100 MiB ceiling; size=0 means unknown.
 	Upload(ctx context.Context, filename string, reader io.Reader, size int64) (UploadedFile, error)
 	// Register validates and archives an owned file and immediately submits due models after standalone writes; caller-owned transactions defer to recovery.
 	Register(ctx context.Context, fileID string) (Model, error)
@@ -150,6 +152,8 @@ type Service interface {
 	Process(ctx context.Context, id int64) error
 	// ProcessPending processes at most 50 records within four minutes; only file failures exhaust the budget, while platform outages keep backing off.
 	ProcessPending(ctx context.Context, limit int) error
+	// CleanupExpired is a host-only scheduled operation. It removes inactive archives in bounded batches and preserves order history.
+	CleanupExpired(ctx context.Context) error
 	// Quote batches owned models and active materials, calculates exact commodity fen and returns immutable snapshot values without creating a quotation entity.
 	Quote(ctx context.Context, items []QuoteItemInput, expedited bool, product domain.ShippingProduct) (Quotation, error)
 	// QuoteForOrder additionally checks the distinct private sources once before a new commercial order.
@@ -180,6 +184,12 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, p pricing.Se
 	}
 	if c.MaxBytes <= 0 {
 		c.MaxBytes = MaxUploadBytes
+	}
+	if c.RetentionDays < 0 || c.RetentionDays > 365000 {
+		return nil, gerror.New("invalid model retention period")
+	}
+	if c.RetentionDays == 0 {
+		c.RetentionDays = 30
 	}
 	if c.MaxBytes > MaxUploadBytes {
 		return nil, gerror.New("single model source budget must not exceed 100 MiB")

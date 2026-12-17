@@ -756,6 +756,14 @@ def verify(db, files):
             ), "Active upload missing or outside storage root"
     model_count = 0
     for m in DATA["plugin_l3dp_model"]:
+        if m["archive_storage_path"] is None:
+            assert m["archived_at"] is None, "Retired model still has an archive date"
+            continue
+        if str(m.get("source_file_id", "")).startswith("model-"):
+            prefix = f"models/{m['customer_id']}/{m['sha256']}/source."
+            assert m["archive_storage_path"] in {
+                prefix + ext for ext in ("stl", "stp", "step", "obj", "3mf")
+            }, "Private archive outside model owner"
         root = (files / "plugins/.capability-storage/plugins/l3dp/platform").resolve()
         path = (root / m["archive_storage_path"]).resolve()
         assert (
@@ -767,7 +775,7 @@ def verify(db, files):
     assert (
         query(
             db,
-            "SELECT count(*) FROM plugin_l3dp_model m JOIN plugin_l3dp_customer c ON c.id=m.customer_id LEFT JOIN sys_file f ON f.id::text=m.source_file_id WHERE f.id IS NULL OR f.created_by::text<>c.host_user_id",
+            "SELECT count(*) FROM plugin_l3dp_model m JOIN plugin_l3dp_customer c ON c.id=m.customer_id LEFT JOIN sys_file f ON f.id::text=m.source_file_id WHERE m.source_file_id !~ '^model-[0-9]{14}[a-f0-9]{16}$' AND (f.id IS NULL OR f.created_by::text<>c.host_user_id)",
         )
         == 0
     ), "Model owner/file mismatch"

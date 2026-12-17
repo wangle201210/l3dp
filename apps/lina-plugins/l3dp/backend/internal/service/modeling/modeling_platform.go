@@ -30,7 +30,7 @@ func (s *serviceImpl) ListForCustomer(ctx context.Context, customerID int64, pag
 		return PlatformPage{}, domain.NotFound()
 	}
 	var rows []*entity.Model
-	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: customerID}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
+	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: customerID}).WhereNotNull("archived_at").WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
 	total, err := m.Count()
 	if err != nil {
 		return PlatformPage{}, domain.Database(err)
@@ -59,7 +59,7 @@ func (s *serviceImpl) Reparse(ctx context.Context, id int64, version int) error 
 	}
 	err := dao.Model.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var row *entity.Model
-		if err := dao.Model.Ctx(ctx).Where(do.Model{Id: id}).LockUpdate().Scan(&row); err != nil {
+		if err := dao.Model.Ctx(ctx).Where(do.Model{Id: id}).WhereNotNull("archived_at").LockUpdate().Scan(&row); err != nil {
 			return domain.Database(err)
 		}
 		if row == nil {

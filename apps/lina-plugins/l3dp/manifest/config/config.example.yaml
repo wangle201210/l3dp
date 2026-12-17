@@ -37,6 +37,8 @@ integration:
 
 # The plugin-scoped host Config API reads these paths directly.
 model:
+  # Retention in days for inactive model files. Paid orders in progress and unclosed tickets protect the files.
+  retentionDays: 30
   # Set true to check STL self-intersections before pricing. CAD always uses OpenCASCADE.
   strictSTL: false
   # STP/STEP default to summing individual solids, including overlaps. Set true for Boolean union.

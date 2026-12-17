@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"math"
 	"os"
 	"slices"
@@ -20,7 +19,6 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/bizctxcap"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -160,25 +158,9 @@ func (a uploadQuotaAccess) RegisteredCustomer(context.Context) (int64, error) {
 	return 1, nil
 }
 
-// uploadQuotaFiles consumes the same stream as the official spooling owner and writes no metadata after a read error.
-type uploadQuotaFiles struct {
-	filecap.Service
-	called int
-	stored int
-}
-
-func (f *uploadQuotaFiles) Upload(_ context.Context, in filecap.UploadInput) (*filecap.FileInfo, error) {
-	f.called++
-	if _, err := io.Copy(io.Discard, in.Reader); err != nil {
-		return nil, err
-	}
-	f.stored++
-	return &filecap.FileInfo{ID: "official-file", Name: in.Filename, SizeBytes: 999999}, nil
-}
-
 // TestUploadQuotaAndRegistration validates early declared-size rejection and actual-stream enforcement with tiny configured budgets.
 func TestUploadQuotaAndRegistration(t *testing.T) {
-	files := &uploadQuotaFiles{}
+	files := removedFiles{}
 	storage := &testStorage{data: make(map[string][]byte)}
 	svc, err := New(uploadQuotaAccess{registered: true}, files, storage, testPricing{}, Config{})
 	if err != nil {
@@ -190,32 +172,32 @@ func TestUploadQuotaAndRegistration(t *testing.T) {
 	if _, err = New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{MaxBytes: MaxUploadBytes + 1}); err == nil {
 		t.Fatal("deployment configuration relaxed the business hard ceiling")
 	}
-	uploaded, err := svc.Upload(t.Context(), "part.stl", strings.NewReader("real bytes"), MaxUploadBytes)
-	if err != nil || uploaded.SizeBytes != int64(len("real bytes")) || uploaded.FileID != "official-file" {
-		t.Fatalf("upload size trusted metadata instead of counting bytes: %+v %v", uploaded, err)
-	}
-	if _, err = svc.Upload(t.Context(), "part.stl", strings.NewReader("small"), MaxUploadBytes+1); !bizerr.Is(err, domain.CodeInvalid) || files.called != 1 {
+	if _, err = svc.Upload(t.Context(), "part.stl", strings.NewReader("small"), MaxUploadBytes+1); !bizerr.Is(err, domain.CodeInvalid) || storage.puts != 0 {
 		t.Fatal("oversized declared upload reached official storage")
 	}
-	if _, err = svc.Upload(t.Context(), "part.matpart", strings.NewReader("small"), 5); !bizerr.Is(err, domain.CodeInvalid) || files.called != 1 {
+	if _, err = svc.Upload(t.Context(), "part.matpart", strings.NewReader("small"), 5); !bizerr.Is(err, domain.CodeInvalid) || storage.puts != 0 {
 		t.Fatal("unsupported format reached official storage")
 	}
 	limited, err := New(uploadQuotaAccess{registered: true}, files, storage, testPricing{}, Config{MaxBytes: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = limited.Upload(t.Context(), "part.stl", bytes.NewReader([]byte("12345")), 1); !bizerr.Is(err, domain.CodeInvalid) || files.stored != 1 {
+	if _, err = limited.Upload(t.Context(), "part.stl", bytes.NewReader([]byte("12345")), 1); !bizerr.Is(err, domain.CodeInvalid) || storage.puts != 0 {
 		t.Fatal("misdeclared source bypassed actual-stream enforcement")
 	}
-	if _, err = limited.Upload(t.Context(), "part.stl", bytes.NewReader([]byte("1234")), 4); err != nil || files.stored != 2 {
-		t.Fatalf("exact configured stream boundary was rejected: %v", err)
-	}
+	withRecoveryModel(t, "source.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, _ Model) {
+		svc.(*serviceImpl).config.MaxBytes = 4
+		uploaded, err := svc.Upload(ctx, "part.stl", bytes.NewReader([]byte("1234")), 1)
+		if err != nil || uploaded.SizeBytes != 4 || !strings.HasPrefix(uploaded.FileID, privateFilePrefix) || storage.Service.(*testStorage).puts != 2 {
+			t.Fatalf("exact configured stream boundary failed: %+v %v", uploaded, err)
+		}
+	})
 	unregistered, err := New(uploadQuotaAccess{}, files, storage, testPricing{}, Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := files.called
-	if _, err = unregistered.Upload(t.Context(), "part.stl", strings.NewReader("small"), 5); !bizerr.Is(err, domain.CodeRegistrationRequired) || files.called != before {
+	before := storage.puts
+	if _, err = unregistered.Upload(t.Context(), "part.stl", strings.NewReader("small"), 5); !bizerr.Is(err, domain.CodeRegistrationRequired) || storage.puts != before {
 		t.Fatal("unregistered account uploaded a model")
 	}
 	if _, err = unregistered.Register(t.Context(), "any-file"); !bizerr.Is(err, domain.CodeRegistrationRequired) {

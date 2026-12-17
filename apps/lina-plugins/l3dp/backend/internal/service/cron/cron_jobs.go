@@ -11,6 +11,9 @@ import (
 
 // Start delegates lifecycle and concurrency policy to the official host scheduler.
 func (s *serviceImpl) Start(ctx context.Context) error {
+	if err := s.jobs.AddWithMetadata(ctx, "0 0 * * * *", "l3dp-model-retention", "Model file retention", "Remove inactive private model files after checking payments and tickets", s.models.CleanupExpired); err != nil {
+		return err
+	}
 	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-model-recovery", "Model parsing recovery", "Retry pending model parsing with independent execution and bounded attempts", s.recoverModels); err != nil {
 		return err
 	}

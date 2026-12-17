@@ -232,6 +232,8 @@ export class ClientFixture {
       );
     }
     for (const file of this.files) {
+      // Private model uploads are cleaned up by archive key below.
+      if (/^model-\d{14}[0-9a-f]{16}$/.test(file)) continue;
       expect(/^\d+$/.test(file)).toBe(true);
       await clientSuccess(this.admin.delete(`file?ids%5B%5D=${file}`));
     }

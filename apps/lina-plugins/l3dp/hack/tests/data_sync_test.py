@@ -362,6 +362,29 @@ class DataSyncChecks(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("optimization", result.stderr)
 
+    def test_private_and_retired_model_archives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            digest = hashlib.sha256(b"original").hexdigest()
+            key = f"models/31/{digest}/source.stl"
+            path = root / "plugins/.capability-storage/plugins/l3dp/platform" / key
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"original")
+            model = dict(customer_id=31, source_file_id="model-" + "1"*30,
+                         sha256=digest, archive_storage_path=key)
+            retired = dict(archive_storage_path=None, archived_at=None)
+            data = {"sys_file": [], "plugin_l3dp_model": [model, retired]}
+            verify = load_function("server_restore.py", "verify", DATA=data,
+                                   ORDER=[], query=lambda *_: 0)
+            self.assertEqual(verify("isolated", root)["modelArchiveHashesVerified"], 1)
+            model["customer_id"] = 32
+            with self.assertRaises(AssertionError):
+                verify("isolated", root)
+            model["customer_id"] = 31
+            path.write_bytes(b"changed")
+            with self.assertRaises(AssertionError):
+                verify("isolated", root)
+
     def test_record_paths_cannot_read_outside_the_staged_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

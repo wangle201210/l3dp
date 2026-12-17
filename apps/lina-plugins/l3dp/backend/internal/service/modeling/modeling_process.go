@@ -44,7 +44,7 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 	if err := dao.Model.Ctx(ctx).Where(do.Model{Id: id}).Scan(&row); err != nil {
 		return domain.Database(err)
 	}
-	if row == nil {
+	if row == nil || row.ArchivedAt == nil {
 		return domain.NotFound()
 	}
 	if !geometry.ValidFormat(row.Extension) {
@@ -218,7 +218,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 	ctx, cancel := context.WithTimeout(ctx, recoveryBatchTimeout)
 	defer cancel()
 	var rows []*entity.Model
-	if err := dao.Model.Ctx(ctx).WhereIn("parse_status", []domain.Status{domain.ReviewPending, domain.Processing}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP}).WhereLTE("next_action_at", time.Now().UTC()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
+	if err := dao.Model.Ctx(ctx).WhereNotNull("archived_at").WhereIn("parse_status", []domain.Status{domain.ReviewPending, domain.Processing}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP}).WhereLTE("next_action_at", time.Now().UTC()).OrderAsc("next_action_at").OrderAsc("id").Limit(limit).Scan(&rows); err != nil {
 		return domain.Database(err)
 	}
 	var failures []error

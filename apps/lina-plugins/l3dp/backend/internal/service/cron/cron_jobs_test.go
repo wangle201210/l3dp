@@ -25,7 +25,11 @@ type testRegistrar struct {
 }
 
 func (j testRegistrar) AddWithMetadata(_ context.Context, pattern, name, _, _ string, handler pluginhost.JobHandler) error {
-	if pattern != "# */1 * * * *" || j.handlers[name] != nil {
+	expected := "# */1 * * * *"
+	if name == "l3dp-model-retention" {
+		expected = "0 0 * * * *"
+	}
+	if pattern != expected || j.handlers[name] != nil {
 		return gerror.New("invalid or duplicate native job registration")
 	}
 	j.handlers[name] = handler
@@ -79,7 +83,7 @@ func TestRecoveryRegistration(t *testing.T) {
 	if err := svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.handlers) != 5 || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil || jobs.handlers["l3dp-order-expiry"] == nil {
+	if len(jobs.handlers) != 6 || jobs.handlers["l3dp-model-retention"] == nil || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil || jobs.handlers["l3dp-order-expiry"] == nil {
 		t.Fatal("native scheduler jobs were not registered")
 	}
 	if err := jobs.handlers["l3dp-model-recovery"](t.Context()); !errors.Is(err, failure) {

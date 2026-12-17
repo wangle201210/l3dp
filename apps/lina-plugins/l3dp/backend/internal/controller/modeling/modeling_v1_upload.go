@@ -1,4 +1,4 @@
-// This file streams one registered customer's multipart model to the official file-center adapter.
+// This file streams one registered customer's multipart model to private plugin storage.
 
 package modeling
 

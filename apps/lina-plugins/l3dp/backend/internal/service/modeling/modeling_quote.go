@@ -117,7 +117,11 @@ func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, produc
 		materials[in.MaterialID] = struct{}{}
 	}
 	var modelRows []*entity.Model
-	if err = dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid, ParseStatus: domain.Ready}).WhereIn("id", slices.Sorted(maps.Keys(models))).Scan(&modelRows); err != nil {
+	sources := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid, ParseStatus: domain.Ready}).WhereNotNull("archived_at").WhereIn("id", slices.Sorted(maps.Keys(models)))
+	if checkout {
+		sources = sources.OrderAsc("id").LockUpdate()
+	}
+	if err = sources.Scan(&modelRows); err != nil {
 		return Quotation{}, domain.Database(err)
 	}
 	if len(modelRows) != len(models) {

@@ -42,3 +42,11 @@ func TestModelModeConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestModelRetentionConfig checks the deployment key separately from the SDK budgets.
+func TestModelRetentionConfig(t *testing.T) {
+	cfg, err := readModel(t.Context(), modelSettings{section: gvar.New(map[string]int{"retentionDays": 7})})
+	if err != nil || cfg.RetentionDays != 7 {
+		t.Fatalf("retention: %+v %v", cfg, err)
+	}
+}

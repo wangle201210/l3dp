@@ -48,7 +48,7 @@ func readSource(r io.ReadCloser, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// Register opens a host-visible file before creating any customer-domain reference or storage object.
+// Register resolves a private upload by its owner or imports an independently owned host file.
 func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error) {
 	cid, err := s.access.RegisteredCustomer(ctx)
 	if err != nil {
@@ -56,6 +56,16 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 	}
 	if strings.TrimSpace(fileID) == "" || len(fileID) > 64 {
 		return Model{}, domain.Invalid()
+	}
+	if strings.HasPrefix(fileID, privateFilePrefix) {
+		var row *entity.Model
+		if err := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid, SourceFileId: fileID}).WhereNotNull("archived_at").Scan(&row); err != nil {
+			return Model{}, domain.Database(err)
+		}
+		if row == nil {
+			return Model{}, domain.NotFound()
+		}
+		return modelProjection(row)
 	}
 	source, err := s.files.OpenMine(ctx, filecap.FileID(fileID))
 	if err != nil {
@@ -73,38 +83,67 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 	if !geometry.ValidFormat(extension) {
 		return Model{}, domain.Invalid()
 	}
+	return s.registerSource(ctx, cid, fileID, filename, extension, data)
+}
+
+// registerSource serializes uploads with checkout and retention. The customer lock
+// also covers first uploads where there is no model row to lock yet.
+func (s *serviceImpl) registerSource(ctx context.Context, cid int64, fileID, filename, extension string, data []byte) (Model, error) {
 	digest := sha256.Sum256(data)
 	hash := hex.EncodeToString(digest[:])
-	var existing *entity.Model
-	if err = dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid, Sha256: hash}).Scan(&existing); err != nil {
-		return Model{}, domain.Database(err)
-	}
-	if existing != nil {
-		// A deduplicated row can outlive the object. Avoid downloading a healthy
-		// archive on each upload. Format corrections verify the content below.
-		if existing.ParseStatus != string(domain.Failed) || existing.Extension == extension {
-			if err = s.restoreArchive(ctx, existing, data, digest); err != nil {
-				return Model{}, err
+	var result *entity.Model
+	err := dao.Model.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var owner *entity.Customer
+		if err := dao.Customer.Ctx(ctx).Fields("id").Where(do.Customer{Id: cid}).LockUpdate().Scan(&owner); err != nil {
+			return domain.Database(err)
+		}
+		if owner == nil {
+			return domain.NotFound()
+		}
+		var row *entity.Model
+		key := do.Model{CustomerId: cid, Sha256: hash}
+		if err := dao.Model.Ctx(ctx).Where(key).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		now := time.Now().UTC()
+		switch {
+		case row == nil:
+			path := fmt.Sprintf("models/%d/%s/source.%s", cid, hash, extension)
+			if _, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Sha256: hash, Extension: extension, ArchiveStoragePath: path, ArchivedAt: &now}).Insert(); err != nil {
+				return domain.Database(err)
+			}
+			if err := s.ensureModelArchive(ctx, path, data, digest); err != nil {
+				return err
+			}
+		case row.ArchivedAt == nil || (row.ParseStatus == string(domain.Failed) && row.Extension != extension):
+			if err := s.recoverFailedRegistration(ctx, row, fileID, filename, extension, data, digest); err != nil {
+				return err
+			}
+		default:
+			if err := s.restoreArchive(ctx, row, data, digest); err != nil {
+				return err
+			}
+			// Renew only when bytes are actually supplied. Re-reading the private reference never renews.
+			update := do.Model{ArchivedAt: &now}
+			if strings.HasPrefix(fileID, privateFilePrefix) && !strings.HasPrefix(row.SourceFileId, privateFilePrefix) {
+				update.SourceFileId = fileID
+			}
+			if _, err := dao.Model.Ctx(ctx).Where(key).Data(update).Update(); err != nil {
+				return domain.Database(err)
 			}
 		}
-		return s.recoverFailedRegistration(ctx, existing, fileID, filename, extension, data, digest)
-	}
-	archivePath := fmt.Sprintf("models/%d/%s/source.%s", cid, hash, extension)
-	if err = s.ensureModelArchive(ctx, archivePath, data, digest); err != nil {
+		if err := dao.Model.Ctx(ctx).Where(key).Scan(&result); err != nil {
+			return domain.Database(err)
+		}
+		if result == nil || result.ArchivedAt == nil {
+			return domain.Conflict()
+		}
+		return nil
+	})
+	if err != nil {
 		return Model{}, err
 	}
-	now := time.Now().UTC()
-	if _, err = dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Sha256: hash, Extension: extension, ArchiveStoragePath: archivePath, ArchivedAt: &now}).OnConflict(dao.Model.Columns().CustomerId, dao.Model.Columns().Sha256).InsertIgnore(); err != nil {
-		return Model{}, domain.Database(err)
-	}
-	if err = dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid, Sha256: hash}).Scan(&existing); err != nil {
-		return Model{}, domain.Database(err)
-	}
-	if existing == nil {
-		return Model{}, domain.NotFound()
-	}
-	// A competing first upload may already have failed under a different extension.
-	return s.recoverFailedRegistration(ctx, existing, fileID, filename, extension, data, digest)
+	return s.registeredModel(ctx, result)
 }
 
 // restoreArchive repairs missing bytes only after matching the owner's archived digest.
@@ -160,22 +199,17 @@ func (s *serviceImpl) ensureModelArchive(ctx context.Context, archivePath string
 	return nil
 }
 
-// recoverFailedRegistration permits explicit format correction only after terminal failure.
-// The content is unchanged, so the original private object remains valid regardless of its path suffix.
-// A versioned write prevents competing uploads or late parser results from replacing a newer claim.
-func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, filename, extension string, data []byte, digest [sha256.Size]byte) (Model, error) {
-	if row.ParseStatus != string(domain.Failed) || row.Extension == extension {
-		return s.registeredModel(ctx, row)
-	}
+// recoverFailedRegistration restores a retired archive or corrects a failed extension under the model lock.
+func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, filename, extension string, data []byte, digest [sha256.Size]byte) error {
 	archivePath := row.ArchiveStoragePath
 	if archivePath == "" {
 		archivePath = fmt.Sprintf("models/%d/%s/source.%s", row.CustomerId, row.Sha256, extension)
 	}
 	if err := s.ensureModelArchive(ctx, archivePath, data, digest); err != nil {
-		return Model{}, err
+		return err
 	}
 	now := time.Now().UTC()
-	if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId, Sha256: row.Sha256, ParseStatus: domain.Failed, Extension: row.Extension, Version: row.Version}).Data(correctedModelData{
+	if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId, Sha256: row.Sha256, ParseStatus: row.ParseStatus, Extension: row.Extension, Version: row.Version}).Data(correctedModelData{
 		Model: do.Model{
 			SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Extension: extension,
 			ArchiveStoragePath: archivePath, ArchivedAt: &now,
@@ -184,16 +218,9 @@ func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity
 		},
 		ParsedAt: gdb.Raw("NULL"), LastAttemptAt: gdb.Raw("NULL"),
 	}).Update(); err != nil {
-		return Model{}, domain.Database(err)
+		return domain.Database(err)
 	}
-	var current *entity.Model
-	if err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId}).Scan(&current); err != nil {
-		return Model{}, domain.Database(err)
-	}
-	if current == nil {
-		return Model{}, domain.NotFound()
-	}
-	return s.registeredModel(ctx, current)
+	return nil
 }
 
 // modelProjection uses decimal geometry and Unix milliseconds while keeping archive paths private.
@@ -212,7 +239,7 @@ func (s *serviceImpl) Get(ctx context.Context, id int64) (Model, error) {
 		return Model{}, err
 	}
 	var row *entity.Model
-	if err = dao.Model.Ctx(ctx).Where(do.Model{Id: id, CustomerId: cid}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP}).Scan(&row); err != nil {
+	if err = dao.Model.Ctx(ctx).Where(do.Model{Id: id, CustomerId: cid}).WhereNotNull("archived_at").WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP}).Scan(&row); err != nil {
 		return Model{}, domain.Database(err)
 	}
 	if row == nil {
@@ -231,7 +258,7 @@ func (s *serviceImpl) List(ctx context.Context, page, pageSize int, ids ...int64
 		return Page{}, domain.Invalid()
 	}
 	var rows []*entity.Model
-	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid}).WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
+	m := dao.Model.Ctx(ctx).Where(do.Model{CustomerId: cid}).WhereNotNull("archived_at").WhereIn("extension", []geometry.Format{geometry.STL, geometry.STP, geometry.STEP})
 	if len(ids) > 0 {
 		for _, id := range ids {
 			if id <= 0 {

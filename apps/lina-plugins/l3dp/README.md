@@ -42,7 +42,9 @@ make lint dir=apps/lina-plugins/l3dp plugins=1
 make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 ```
 
-The model adapter enforces `100 MiB` (`104857600` bytes) per file and keeps `500 MiB` (`524288000` bytes) for distinct sources in one order. Repeated selections and print quantities do not multiply source bytes. The host file-center parameter `sys.upload.maxSize` must allow the required upload size; the business adapter still cannot exceed 100 MiB. Other plugins retain their general attachment policy.
+The model adapter enforces `100 MiB` (`104857600` bytes) per file and keeps `500 MiB` (`524288000` bytes) for distinct sources in one order. Repeated selections and print quantities do not multiply source bytes. Models use the host's private plugin storage. Other plugins retain their attachment policy.
+
+`model.retentionDays` defaults to 30. Restart the backend after changing it. The hourly job removes inactive files in batches, counting from the later of the last upload and the most recent completed order. Previews and unpaid orders do not renew retention. Unquoted orders are cancelled. Payable orders go through payment expiry and reconciliation before removal on a later scan. Paid fulfillment, pending refunds, active parsing and unclosed linked tickets protect files. Order snapshots and historical file-center copies remain intact. Customers can upload retired models again.
 
 Copy `manifest/config/config.example.yaml` to its ignored `config.yaml` and supply deployment credentials there. Never commit real secrets, payment keys or `SF` credentials. Edit commercial charges through the versioned pricing page.
 
@@ -74,7 +76,7 @@ The actual official `SF` sandbox was validated on `2026-12-03` for creation, ori
 
 Signed cloud-print PDF pushes are accepted at `POST /x/l3dp/api/v1/callbacks/sf-waybills`. The callback correlates an existing waybill, persists privately with shared locking and immutable replay checks, then returns SF's string-valued acknowledgement. Platform order-read APIs provide bounded metadata and attachment downloads; no document table, customer download permission or automatic shipping transition is added. Actual SF sandbox pushes through the configured public callback and private downloads were verified on `2026-12-03`; production activation and a product entry for active PDF generation remain pending.
 
-The file owner publishes `OpenMine` and `EnsureMineVisible`. Customer upload reuses the host upload capability; model registration requires exact uploader and tenant ownership. Customer conversations accept text only; the active conversation refreshes every five seconds and stops when closed or left. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
+The file owner publishes `OpenMine` and `EnsureMineVisible`. New uploads keep one customer-scoped private archive. Host file imports still require uploader and tenant ownership. Customer conversations accept text only; the active conversation refreshes every five seconds and stops when closed or left. These operations grant no management role. Announcement attachment IDs do not grant ordinary readers download permission.
 
 The current workspace uses real business queues and the official personal inbox. Automated payment/refund/shipment/settlement/support notifications are not implemented: `notifycap.Send` requires a current user and does not provide system-publisher/idempotent-delivery semantics. That gap is recorded in the [reuse audit](../../../官方能力复用核对.md); no fake messages, extra inbox, outbox, delivery markers or notification cron were added.
 
