@@ -149,3 +149,39 @@ func TestTinyReadyModelReturnsPrecisionError(t *testing.T) {
 		}
 	})
 }
+
+// TestSTLMeasurementMode checks the actual stored measurement path from the plugin config.
+func TestSTLMeasurementMode(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		config  Config
+		version string
+	}{
+		{"default", Config{}, geometry.Version + "-fast"},
+		{"strict", Config{StrictSTL: true}, geometry.Version},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withRecoveryModel(t, "source.stl", []byte(cubeSTL), tc.config, func(t *testing.T, ctx context.Context, svc Service, _ *recoveryModelStorage, model Model) {
+				if err := svc.Process(ctx, model.ID); err != nil {
+					t.Fatal(err)
+				}
+				row := recoveryModelRow(t, ctx, model.ID)
+				if row.ParseStatus != string(domain.Ready) || row.ParseVersion != tc.version {
+					t.Fatalf("unexpected result: %s %s", row.ParseStatus, row.ParseVersion)
+				}
+				material, err := dao.Material.Ctx(ctx).Data(do.Material{Code: "mode-test-material", Name: "PLA", DensityGCm3: "1.24", PricePerGramFen: "20", PricingParams: `{"weightFactor":"1"}`, Status: domain.Active}).InsertAndGetId()
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkout, err := svc.QuoteForOrder(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: material, Quantity: 3}}, false, "")
+				if err != nil || len(checkout.Items) != 1 || checkout.TotalAmountFen != 75 {
+					t.Fatalf("invalid quote: %+v %v", checkout, err)
+				}
+				var spec printSpec
+				if err := json.Unmarshal(checkout.Items[0].PrintSpec, &spec); err != nil || spec.ParseVersion != tc.version || spec.Metrics.VolumeCM3 != "1" {
+					t.Fatalf("wrong measurement path: %+v %v", spec, err)
+				}
+			})
+		})
+	}
+}

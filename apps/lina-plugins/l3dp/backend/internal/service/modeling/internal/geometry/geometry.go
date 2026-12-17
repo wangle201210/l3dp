@@ -11,7 +11,7 @@ import (
 )
 
 // Version identifies the SDK and measurement policy recorded in immutable order snapshots.
-const Version = "volume3d-0c355da-v2"
+const Version = "volume3d-2590e4d-v2"
 
 // Format is the confirmed three-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string
@@ -32,11 +32,14 @@ type Metrics struct {
 	Watertight   bool      `json:"watertight"`
 	Triangles    int       `json:"triangles"`
 	Repaired     bool      `json:"repaired,omitempty"`
+	// FastSTL identifies actual signed-volume results, including when strict fallback was possible.
+	FastSTL bool `json:"-"`
 }
 
 // Config contains deployment-owned mesh resource limits.
 type Config struct {
 	MaxTriangles int
+	StrictSTL    bool
 }
 
 // Parse measures one bounded source with the same SDK for all three formats.

@@ -37,6 +37,8 @@ integration:
 
 # The plugin-scoped host Config API reads these paths directly.
 model:
+  # Set true to check STL self-intersections before pricing. CAD always uses OpenCASCADE.
+  strictSTL: false
   maxBytes: 104857600
   maxTriangles: 2000000
   # A soft deadline around synchronous native SDK execution; an active calculation keeps its concurrency permit until completion.

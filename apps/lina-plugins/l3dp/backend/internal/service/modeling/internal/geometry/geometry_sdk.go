@@ -77,6 +77,7 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	result, err := calculate(data, volume3d.Options{
 		Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024,
 		RepairSTL: format == STL,
+		FastSTL:   format == STL && !config.StrictSTL,
 	})
 	if err != nil && cadSetupFailure(err) {
 		return Metrics{}, runtimeFailure(err)
@@ -96,6 +97,8 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	expectedBackend := volume3d.BackendManifold
 	if format == STP || format == STEP {
 		expectedBackend = volume3d.BackendOpenCASCADE
+	} else if format == STL && !config.StrictSTL && result.Backend == volume3d.BackendSignedVolume && !result.Repaired {
+		expectedBackend = volume3d.BackendSignedVolume
 	}
 	if result.Backend != expectedBackend {
 		return Metrics{}, runtimeFailure(gerror.New("geometry SDK returned an unexpected backend"))
@@ -111,6 +114,7 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	out := Metrics{
 		VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: format == STL,
 		Watertight: true, Triangles: result.Triangles, Repaired: result.Repaired,
+		FastSTL: result.Backend == volume3d.BackendSignedVolume,
 	}
 	for i, value := range result.DimensionsMM {
 		out.DimensionsMM[i] = decimal(value)

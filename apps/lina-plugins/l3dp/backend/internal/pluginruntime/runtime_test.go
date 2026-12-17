@@ -1,0 +1,41 @@
+// Verify model configuration through the same GoFrame scan used by the host adapter.
+package pluginruntime
+
+import (
+	"context"
+	"github.com/gogf/gf/v2/container/gvar"
+	"lina-core/pkg/plugin/capability/plugincap"
+	"testing"
+	"time"
+)
+
+// modelSettings supplies only the model section used by readModel.
+type modelSettings struct {
+	plugincap.ConfigService
+	section *gvar.Var
+}
+
+func (s modelSettings) Scan(_ context.Context, key string, target any) error {
+	if key != "model" || s.section == nil {
+		return nil
+	}
+	return s.section.Scan(target)
+}
+func (modelSettings) Duration(_ context.Context, _ string, fallback time.Duration) (time.Duration, error) {
+	return fallback, nil
+}
+
+// TestModelModeConfig checks absent and explicit booleans during initialization.
+func TestModelModeConfig(t *testing.T) {
+	for _, tc := range []struct {
+		section *gvar.Var
+		strict  bool
+	}{
+		{nil, false}, {gvar.New(map[string]bool{"strictSTL": false}), false}, {gvar.New(map[string]bool{"strictSTL": true}), true},
+	} {
+		cfg, err := readModel(t.Context(), modelSettings{section: tc.section})
+		if err != nil || cfg.StrictSTL != tc.strict {
+			t.Fatalf("model config: %+v %v", cfg, err)
+		}
+	}
+}

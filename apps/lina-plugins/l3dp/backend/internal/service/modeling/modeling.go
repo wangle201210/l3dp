@@ -24,6 +24,8 @@ const MaxUploadBytes int64 = 100 * 1024 * 1024
 
 // Config contains deployment-owned resource budgets for the linked volume3D SDK.
 type Config struct {
+	// StrictSTL requires intersection checks even for a single closed shell.
+	StrictSTL    bool
 	MaxBytes     int64
 	MaxTriangles int
 	// ParseTimeout is checked around synchronous SDK execution; native calculations cannot be forcibly interrupted.

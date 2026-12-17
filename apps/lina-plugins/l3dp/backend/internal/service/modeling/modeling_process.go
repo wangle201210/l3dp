@@ -111,6 +111,9 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 	} else {
 		data.ParsedAt = &finished
+		if metrics.FastSTL {
+			data.ParseVersion = geometry.Version + "-fast"
+		}
 		// Keep repair provenance in the private snapshot. Model and order reads
 		// decode only the public Metrics fields, preserving their existing contracts.
 		encoded, err := json.Marshal(metrics)
@@ -195,7 +198,7 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 	defer cancelParse()
 	// The SDK call stays synchronous: cancellation can reject a completed result but cannot stop native code.
 	// Process retains parsePermit until this call returns, including after the soft deadline has elapsed.
-	metrics, err := s.parseGeometry(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles})
+	metrics, err := s.parseGeometry(parseCtx, geometry.Format(row.Extension), data, geometry.Config{MaxTriangles: s.config.MaxTriangles, StrictSTL: s.config.StrictSTL})
 	if parseCtx.Err() != nil && !errors.Is(context.Cause(parseCtx), errFileTimeout) {
 		// A scheduler deadline or cancellation before the file deadline is a platform interruption.
 		return geometry.Metrics{}, domain.Unavailable(parseCtx.Err())
