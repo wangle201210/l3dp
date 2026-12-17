@@ -25,6 +25,7 @@ import {
   EnvironmentOutlined,
   CustomerServiceOutlined,
   NotificationOutlined,
+  LogoutOutlined,
   RightOutlined,
   ShopOutlined,
   CloudUploadOutlined,
@@ -176,14 +177,9 @@ onMounted(async () => {
       ><iframe :srcdoc="html" sandbox="" title="公告正文" class="notice-body"
     /></Modal>
   </Flex>
-  <Flex
-    v-else-if="view === 'profile'"
-    vertical
-    gap="middle"
-    data-testid="l3dp-h5-page-profile"
-  >
+  <Flex v-else-if="view === 'profile'" vertical gap="middle">
     <Alert v-if="error" :message="error" type="error" show-icon />
-    <Card size="small" class="card-section">
+    <Card size="small" class="card-section" data-testid="l3dp-h5-page-profile">
       <Flex vertical gap="middle">
         <Form layout="vertical" :model="{ nickname }" @finish="saveProfile"
           ><Form.Item
@@ -341,6 +337,10 @@ onMounted(async () => {
           </List.Item>
         </List>
       </Card>
+      <Button danger block data-testid="l3dp-h5-logout" @click="$emit('logout')">
+        <template #icon><LogoutOutlined /></template>
+        退出登录
+      </Button>
       <CustomerManager v-model:open="managerOpen" />
     </Flex>
   </div>

@@ -12,7 +12,7 @@ import {
 } from "../support/l3dp-client-fixture";
 
 test.describe("TC-29 H5个人资料与精确状态入口", () => {
-  test("TC-29a~e: 概览只作入口、资料独立保存刷新、四卡首请求精确筛选及非法值回全部", async ({
+  test("TC-29a~e: 概览直接退出、资料独立保存刷新、四卡首请求精确筛选及非法值回全部", async ({
     page,
   }) => {
     test.setTimeout(120000);
@@ -104,7 +104,7 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       await ui.nav("mine");
       await expect(ui.item("profile-nickname")).toHaveCount(0);
       await expect(ui.item("profile-save")).toHaveCount(0);
-      await expect(ui.item("logout")).toHaveCount(0);
+      await expect(ui.item("logout")).toHaveText("退出登录");
       await expect(ui.item("nav-profile")).toBeVisible();
       await expect(page.locator(".bottom-nav a")).toHaveCount(4);
       await ui.capture(fixture.image("mine-independent-overview"));
@@ -135,6 +135,7 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       ).toBe(foreignProfile.nickname);
       await ui.reloadPage("profile");
       await expect(ui.item("profile-nickname")).toHaveValue(nickname);
+      await expect(ui.item("logout")).toBeVisible();
       await ui.capture(fixture.image("profile-independent-refreshed"));
       await ui.backToMine();
       await expect(
@@ -268,8 +269,12 @@ test.describe("TC-29 H5个人资料与精确状态入口", () => {
       await expect(ui.item("page-orders")).not.toContainText("发货后在此显示");
       await ui.capture(fixture.image("order-expired"));
       await ui.nav("mine");
-      await ui.nav("profile");
       await ui.logout();
+      await ui.reloadPage("home");
+      await expect(
+        page.getByRole("button", { name: "登录 / 注册", exact: true }),
+      ).toBeVisible();
+      await ui.capture(fixture.image("mine-logout-refreshed"));
       completed = true;
     } finally {
       await fixture.dispose();
