@@ -162,6 +162,7 @@ function fixture(respond, reactive = false, client = login()) {
     "posts",
     "expedited",
     "shippingProduct",
+    "shippingWeightG",
     "orderPreview",
     "postAmounts",
     "materialDropdown",
@@ -1484,6 +1485,35 @@ test("delivery changes invalidate freight, discard stale batches and preserve pr
   assert.equal(order.body.shippingProduct, "1");
   assert.equal(order.body.shippingAmountFen, 1500);
   assert.equal(order.body.expedited, true);
+});
+
+test("service and delivery changes keep parcel weight while changed quantities and materials invalidate it", async () => {
+  const f = fixture(async ({ inputs, params }) => {
+    const quote = quotation(
+      inputs.map((i) =>
+        row(i.modelId, i.materialId, i.quantity, i.quantity * 100),
+      ),
+    );
+    quote.pricingSnapshot.shippingProduct = params.get("shippingProduct");
+    quote.pricingSnapshot.shippingWeightG =
+      200 + inputs.reduce((sum, input) => sum + input.quantity * 100, 0);
+    return quote;
+  }, true);
+  f.setup();
+  await f.debounce();
+  assert.equal(f.shippingWeightG.value, 700);
+  f.shippingProduct.value = "1";
+  f.expedited.value = true;
+  f.posts.value = ["polish"];
+  assert.equal(f.orderPreview.value, undefined);
+  assert.equal(f.shippingWeightG.value, 700);
+  await f.debounce();
+  f.selections[1][0].quantity = 4;
+  assert.equal(f.shippingWeightG.value, undefined);
+  await f.debounce();
+  assert.equal(f.shippingWeightG.value, 900);
+  f.selections[1][0].materialId = 13;
+  assert.equal(f.shippingWeightG.value, undefined);
 });
 
 test("a different quoted delivery product blocks confirmation", async () => {

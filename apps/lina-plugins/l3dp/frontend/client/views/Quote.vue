@@ -195,6 +195,8 @@ let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
 const livePrices = ref<Record<string, QuoteItem>>({}),
   optionPrices = ref<Record<string, QuoteItem>>({});
+// Delivery and service choices change fees, but not the parcel's physical weight.
+const shippingWeightG = ref<number>();
 const orderPreview =
   ref<
     Pick<
@@ -513,6 +515,7 @@ async function refreshSelectedPrices(observed = priceGeneration) {
       livePrices.value = result.prices;
       // Only the whole selection includes the right weight. Option batches are hypothetical.
       orderPreview.value = result;
+      shippingWeightG.value = result.pricingSnapshot.shippingWeightG;
     }
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
@@ -1231,6 +1234,13 @@ watch(
   { flush: "sync" },
 );
 onDeactivated(stopMaterialPrices);
+watch(
+  [printItems, policy, () => account.revision],
+  () => {
+    shippingWeightG.value = undefined;
+  },
+  { flush: "sync" },
+);
 watch(step, () => quoteRoot.value?.scrollIntoView({ block: "start" }), {
   flush: "post",
 });
@@ -1838,13 +1848,8 @@ onUnmounted(() => {
           <Card size="small" class="card-section" title="配送方式">
             <template #extra>
               <Typography.Text strong data-testid="l3dp-h5-shipping-price">
-                {{
-                  orderPreview
-                    ? "运费 " + money(orderPreview.shippingAmountFen)
-                    : pricesLoading
-                      ? "计价中…"
-                      : "待报价"
-                }}
+                运费
+                {{ orderPreview ? money(orderPreview.shippingAmountFen) : "—" }}
               </Typography.Text>
             </template>
             <Flex vertical gap="small">
@@ -1861,10 +1866,12 @@ onUnmounted(() => {
                   }))
                 "
               />
-              <Typography.Text v-if="orderPreview" type="secondary">
-                预计寄件
-                {{ orderPreview.pricingSnapshot.shippingWeightG }} g（含包装
-                {{ orderPreview.pricingSnapshot.packagingWeightG }} g）
+              <Typography.Text
+                type="secondary"
+                data-testid="l3dp-h5-shipping-weight"
+              >
+                预计寄件 {{ shippingWeightG ?? "—" }} g（含包装
+                {{ policy?.packagingWeightG ?? "—" }} g）
               </Typography.Text>
               <Typography.Text type="secondary">
                 从顺丰揽收起计时，送达时间以顺丰为准。
@@ -2119,15 +2126,10 @@ onUnmounted(() => {
                   >
                 </template>
                 <template v-else-if="step === 1">
-                  <Typography.Text
-                    strong
-                    data-testid="l3dp-h5-print-subtotal"
-                    >{{
-                      orderPreview
-                        ? `预计合计 ${money(orderPreview.totalAmountFen)}`
-                        : pricesLoading
-                          ? "正在获取打印价"
-                          : "确认后获取报价"
+                  <Typography.Text strong data-testid="l3dp-h5-print-subtotal"
+                    >预计合计
+                    {{
+                      orderPreview ? money(orderPreview.totalAmountFen) : "—"
                     }}</Typography.Text
                   >
                   <Typography.Text type="secondary"

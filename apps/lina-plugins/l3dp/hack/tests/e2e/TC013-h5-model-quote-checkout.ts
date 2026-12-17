@@ -143,11 +143,16 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await ui.selectMaterial(model.id, `H5真实计价材料${fixture.stamp}`);
       await ui.quantity(model.id, 2);
       const delivery = ui.item("shipping-product");
+      const parcel = ui.item("shipping-weight");
+      await expect(parcel).toHaveText(/预计寄件\s*\d+\s*g（含包装\s*\d+\s*g）/);
+      const parcelText = await parcel.innerText();
       await expect(
         delivery.getByRole("radio", { name: "顺丰标快" }),
       ).toBeChecked();
       await delivery.getByText("顺丰特快").click();
+      await expect(parcel).toHaveText(parcelText);
       await ui.item("expedited").check();
+      await expect(parcel).toHaveText(parcelText);
       await expect(
         delivery.getByRole("radio", { name: "顺丰特快" }),
       ).toBeChecked();

@@ -57,6 +57,7 @@ export interface Model {
 }
 export interface Policy {
   version: number;
+  packagingWeightG: number;
   startFeePerPieceFen: number;
   minimumMaterialFen: number;
   expeditedRateBps: number;
