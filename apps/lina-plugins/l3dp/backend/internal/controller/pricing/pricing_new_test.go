@@ -87,15 +87,15 @@ func TestRouteBinding(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("PUT", "/x/l3dp/api/v1/platform/pricing", strings.NewReader(`{"version":2,"startFeePerPieceFen":35,"shippingFeeFen":20,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedFeeFen":0,"postProcesses":[{"code":"polish","name":"打磨","unitAmountFen":45,"enabled":true}]}`)).WithContext(t.Context())
+	req := httptest.NewRequest("PUT", "/x/l3dp/api/v1/platform/pricing", strings.NewReader(`{"version":2,"minimumMaterialFen":0,"startFeePerPieceFen":35,"shippingFeeFen":20,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedRateBps":0,"postProcesses":[{"code":"polish","name":"打磨","rateBps":45,"enabled":true}]}`)).WithContext(t.Context())
 	req.Header.Set("Content-Type", "application/json")
 	server.ServeHTTP(rec, req)
 	var out service.Policy
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 || out.Version != 3 || svc.updated.StartFeePerPieceFen != 35 || len(svc.updated.PostProcesses) != 1 || svc.updated.PostProcesses[0].UnitAmountFen != 45 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 || out.Version != 3 || svc.updated.StartFeePerPieceFen != 35 || len(svc.updated.PostProcesses) != 1 || svc.updated.PostProcesses[0].RateBps != 45 {
 		t.Fatalf("conditional policy lost typed fields: %d %s %v", rec.Code, rec.Body.String(), err)
 	}
 	// Check actual HTTP binding, including the zeroes that a permissive conversion would invent.
-	const complete = `{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedFeeFen":0,"postProcesses":[{"code":"polish","name":"打磨","unitAmountFen":0,"enabled":false}]}`
+	const complete = `{"version":0,"minimumMaterialFen":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedRateBps":0,"postProcesses":[{"code":"polish","name":"打磨","rateBps":0,"enabled":false}]}`
 	update := func(body string, valid bool) {
 		t.Helper()
 		svc.updated.Version = -1
@@ -114,8 +114,8 @@ func TestRouteBinding(t *testing.T) {
 	update(complete, true)
 	update(strings.Replace(complete, `"packagingWeightG":200,`, "", 1), false)
 	update(strings.Replace(complete, `"expressExtraFeeFen":300`, `"expressExtraFeeFen":300.5`, 1), false)
-	update(`{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedFeeFen":0,"postProcesses":[]}`, true)
-	for _, field := range []string{"version", "startFeePerPieceFen", "shippingFeeFen", "expeditedFeeFen", "unitAmountFen"} {
+	update(`{"version":0,"minimumMaterialFen":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedRateBps":0,"postProcesses":[]}`, true)
+	for _, field := range []string{"version", "minimumMaterialFen", "startFeePerPieceFen", "shippingFeeFen", "expeditedRateBps", "rateBps"} {
 		prefix := `"` + field + `":`
 		update(strings.Replace(complete, prefix+"0,", "", 1), false)
 		for _, bad := range []string{"null", "true", "123.9", "-0.5", `"broken"`, `"0"`, "9223372036854775808"} {
@@ -124,6 +124,6 @@ func TestRouteBinding(t *testing.T) {
 	}
 	update(strings.Replace(complete, `,"enabled":false`, "", 1), false)
 	update(strings.Replace(complete, "false", `"false"`, 1), false)
-	update(`{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedFeeFen":0}`, false)
-	update(`{"version":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedFeeFen":0,"postProcesses":null}`, false)
+	update(`{"version":0,"minimumMaterialFen":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedRateBps":0}`, false)
+	update(`{"version":0,"minimumMaterialFen":0,"startFeePerPieceFen":0,"shippingFeeFen":0,"standardFirstWeightG":1000,"standardExtraWeightG":1000,"standardExtraFeeFen":200,"expressFirstWeightG":1000,"expressFirstFeeFen":1200,"expressExtraWeightG":1000,"expressExtraFeeFen":300,"packagingWeightG":200,"expeditedRateBps":0,"postProcesses":null}`, false)
 }

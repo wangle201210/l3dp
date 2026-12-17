@@ -494,13 +494,16 @@ test.describe("TC-7 l3dp 客户确认注册、本人上传与真实报价下单"
       );
       expect(quotation.items).toHaveLength(1);
       const activePricing = await success<{
+        minimumMaterialFen: number;
         startFeePerPieceFen: number;
         shippingFeeFen: number;
       }>(
         customerA.get(pluginApiPath("l3dp", "pricing")),
         "读取当前实际开机和运费规则",
       );
-      const expectedGoods = 25 + activePricing.startFeePerPieceFen;
+      const expectedGoods =
+        Math.max(25, activePricing.minimumMaterialFen) +
+        activePricing.startFeePerPieceFen;
       expect(quotation.items[0]).toMatchObject({
         modelId,
         materialId,

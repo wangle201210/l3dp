@@ -4,7 +4,7 @@ import { printingApi } from "./catalog-client";
 export interface PostProcess {
   code: string;
   name: string;
-  unitAmountFen: number;
+  rateBps: number;
   enabled: boolean;
 }
 export interface ShippingRates {
@@ -21,7 +21,8 @@ export interface ShippingRates {
 export interface PricingPolicy extends ShippingRates {
   version: number;
   startFeePerPieceFen: number;
-  expeditedFeeFen: number;
+  minimumMaterialFen: number;
+  expeditedRateBps: number;
   postProcesses: PostProcess[];
 }
 export const getPricing = () =>
@@ -35,4 +36,12 @@ export function yuanToFen(value: string): number | null {
   const [whole, fraction = ""] = value.split(".");
   const fen = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, "0"));
   return fen <= 1000000000n ? Number(fen) : null;
+}
+
+// Parse percentages as integer basis points without rounding user input.
+export function percentToBps(value: string): number | null {
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value)) return null;
+  const [whole, fraction = ""] = value.split(".");
+  const bps = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return bps <= 10000 ? bps : null;
 }

@@ -4,8 +4,7 @@ import type { PostProcess } from "../pricing-client";
 import { ref } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenForm, z } from "#/adapter/form";
-import { fenToYuan } from "../catalog-client";
-import { yuanToFen } from "../pricing-client";
+import { percentToBps } from "../pricing-client";
 const emit = defineEmits<{ saved: [PostProcess] }>();
 const current = ref<PostProcess>();
 let codes: string[] = [];
@@ -33,15 +32,14 @@ const [Form, formApi] = useVbenForm({
       rules: z.string().min(1, "请填写服务名称").max(64, "最多64个字符"),
     },
     {
-      fieldName: "price",
-      label: "每件费用（元）",
+      fieldName: "rate",
+      label: "费率（%）",
+      componentProps: { inputmode: "decimal", placeholder: "例如 5 表示 5%" },
       component: "Input",
       rules: z
         .string()
-        .refine(
-          (value) => yuanToFen(value) !== null,
-          "请输入0至10000000元，最多2位小数",
-        ),
+        .refine((value) => !/[.]\d{3}/.test(value), "最多两位小数")
+        .refine((value) => percentToBps(value) !== null, "限0至100%"),
     },
     {
       fieldName: "enabled",
@@ -70,7 +68,7 @@ const [Modal, modalApi] = useVbenModal({
     await formApi.setValues({
       code: data.record?.code || "",
       name: data.record?.name || "",
-      price: fenToYuan(data.record?.unitAmountFen || 0),
+      rate: String((data.record?.rateBps ?? 0) / 100),
       enabled: data.record?.enabled ?? true,
     });
   },
@@ -81,15 +79,15 @@ async function save() {
   const values = await formApi.getValues<{
     code: string;
     name: string;
-    price: string;
+    rate: string;
     enabled: boolean;
   }>();
-  const fen = yuanToFen(values.price);
-  if (fen === null) return;
+  const rateBps = percentToBps(values.rate);
+  if (rateBps === null) return;
   emit("saved", {
     code: values.code,
     name: values.name.trim(),
-    unitAmountFen: fen,
+    rateBps,
     enabled: values.enabled,
   });
   modalApi.close();
@@ -103,7 +101,7 @@ async function save() {
     footer-class="border-t border-border px-6 py-3"
     ><Form />
     <p class="mt-3 text-xs leading-6 text-muted-foreground">
-      按每件打印计费；修改或停用只影响后续报价。保存主页面后统一生效。
+      按整单基础打印费计算，向上取整至 0.5 元。保存计价规则后生效。
     </p></Modal
   >
 </template>

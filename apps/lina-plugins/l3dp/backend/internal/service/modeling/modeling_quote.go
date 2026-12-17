@@ -41,42 +41,45 @@ type printSpec struct {
 	Metrics       Metrics `json:"metrics"`
 }
 type pricingSnapshot struct {
-	VolumeCM3             string                `json:"volumeCm3"`
-	Density               string                `json:"densityGCm3"`
-	WeightFactor          string                `json:"weightFactor"`
-	EstimatedWeightG      string                `json:"estimatedWeightG"`
-	PricePerGramFen       string                `json:"pricePerGramFen"`
-	UnitAmountFen         int64                 `json:"unitAmountFen"`
-	Quantity              int                   `json:"quantity"`
-	GoodsAmountFen        int64                 `json:"goodsAmountFen"`
-	Rounding              string                `json:"rounding"`
-	PolicyVersion         int64                 `json:"policyVersion"`
-	MaterialUnitAmountFen int64                 `json:"materialUnitAmountFen"`
-	StartFeeFen           int64                 `json:"startFeeFen"`
-	PostProcessFen        int64                 `json:"postProcessFen"`
-	PostProcesses         []postProcessSnapshot `json:"postProcesses"`
+	MinimumMaterialFen    int64  `json:"minimumMaterialFen"`
+	VolumeCM3             string `json:"volumeCm3"`
+	Density               string `json:"densityGCm3"`
+	WeightFactor          string `json:"weightFactor"`
+	EstimatedWeightG      string `json:"estimatedWeightG"`
+	PricePerGramFen       string `json:"pricePerGramFen"`
+	UnitAmountFen         int64  `json:"unitAmountFen"`
+	Quantity              int    `json:"quantity"`
+	GoodsAmountFen        int64  `json:"goodsAmountFen"`
+	Rounding              string `json:"rounding"`
+	PolicyVersion         int64  `json:"policyVersion"`
+	MaterialUnitAmountFen int64  `json:"materialUnitAmountFen"`
+	StartFeeFen           int64  `json:"startFeeFen"`
+
+	PostProcesses []postProcessSnapshot `json:"postProcesses"`
 }
 
-// postProcessSnapshot freezes public service labels and exact per-piece and line charges.
+// postProcessSnapshot identifies the requested work without repeating an order charge on every item.
 type postProcessSnapshot struct {
-	Code          string `json:"code"`
-	Name          string `json:"name"`
-	UnitAmountFen int64  `json:"unitAmountFen"`
-	AmountFen     int64  `json:"amountFen"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	RateBps int64  `json:"rateBps"`
 }
 
 // orderPricingSnapshot is a whole-quote audit value produced from one versioned policy read.
 type orderPricingSnapshot struct {
 	pricing.ShippingSnapshot
-	PolicyVersion          int64 `json:"policyVersion"`
-	Expedited              bool  `json:"expedited"`
-	MaterialGoodsAmountFen int64 `json:"materialGoodsAmountFen"`
-	StartFeeFen            int64 `json:"startFeeFen"`
-	PostProcessFen         int64 `json:"postProcessFen"`
-	ShippingAmountFen      int64 `json:"shippingAmountFen"`
-	RushAmountFen          int64 `json:"rushAmountFen"`
-	GoodsAmountFen         int64 `json:"goodsAmountFen"`
-	TotalAmountFen         int64 `json:"totalAmountFen"`
+	BasePrintingFen        int64                     `json:"basePrintingFen"`
+	ExpeditedRateBps       int64                     `json:"expeditedRateBps"`
+	PostProcesses          []pricing.SelectedProcess `json:"postProcesses"`
+	PolicyVersion          int64                     `json:"policyVersion"`
+	Expedited              bool                      `json:"expedited"`
+	MaterialGoodsAmountFen int64                     `json:"materialGoodsAmountFen"`
+	StartFeeFen            int64                     `json:"startFeeFen"`
+	PostProcessFen         int64                     `json:"postProcessFen"`
+	ShippingAmountFen      int64                     `json:"shippingAmountFen"`
+	RushAmountFen          int64                     `json:"rushAmountFen"`
+	GoodsAmountFen         int64                     `json:"goodsAmountFen"`
+	TotalAmountFen         int64                     `json:"totalAmountFen"`
 }
 
 // Quote keeps live material switching free of storage I/O.
@@ -144,10 +147,14 @@ func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, produc
 	for _, m := range materialRows {
 		byMaterial[m.Id] = m
 	}
+	policy, err := s.pricing.GetPublic(ctx)
+	if err != nil {
+		return Quotation{}, err
+	}
 	out := Quotation{Items: make([]QuoteItem, 0, len(inputs)), SourceSizeBytes: sourceBytes}
 	sum := new(big.Int)
 	for _, in := range inputs {
-		item, err := quoteLine(in, byModel[in.ModelID], byMaterial[in.MaterialID])
+		item, err := quoteLine(in, byModel[in.ModelID], byMaterial[in.MaterialID], policy.MinimumMaterialFen)
 		if err != nil {
 			return Quotation{}, err
 		}
@@ -158,15 +165,11 @@ func (s *serviceImpl) quote(ctx context.Context, inputs []QuoteItemInput, produc
 		}
 	}
 	out.GoodsAmountFen = sum.Int64()
-	policy, err := s.pricing.GetPublic(ctx)
-	if err != nil {
-		return Quotation{}, err
-	}
 	feeInputs := make([]pricing.LineInput, 0, len(inputs))
 	for i, in := range inputs {
 		feeInputs = append(feeInputs, pricing.LineInput{EstimatedWeightG: out.Items[i].EstimatedWeightG, Quantity: in.Quantity, PostProcessCodes: in.PostProcessCodes})
 	}
-	fees, err := pricing.Calculate(policy, pricing.CalculationInput{ShippingProduct: product, Lines: feeInputs, Expedited: expedited})
+	fees, err := pricing.Calculate(policy, pricing.CalculationInput{MaterialGoodsAmountFen: out.GoodsAmountFen, ShippingProduct: product, Lines: feeInputs, Expedited: expedited})
 	if err != nil {
 		return Quotation{}, err
 	}
@@ -217,7 +220,7 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 		if item.Quantity <= 0 {
 			return Quotation{}, domain.Invalid()
 		}
-		unitFees := new(big.Int).Add(big.NewInt(line.StartFeeFen), big.NewInt(line.PostProcessFen))
+		unitFees := big.NewInt(line.StartFeeFen)
 		divisor := big.NewInt(int64(item.Quantity))
 		if unitFees.Sign() < 0 || new(big.Int).Mod(unitFees, divisor).Sign() != 0 {
 			return Quotation{}, domain.Invalid()
@@ -235,10 +238,10 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 		snapshot.PolicyVersion = fees.PolicyVersion
 		snapshot.MaterialUnitAmountFen = item.UnitAmountFen
 		snapshot.StartFeeFen = line.StartFeeFen
-		snapshot.PostProcessFen = line.PostProcessFen
-		snapshot.PostProcesses = make([]postProcessSnapshot, 0, len(line.PostProcesses))
-		for _, process := range line.PostProcesses {
-			snapshot.PostProcesses = append(snapshot.PostProcesses, postProcessSnapshot{Code: process.Code, Name: process.Name, UnitAmountFen: process.UnitAmountFen, AmountFen: process.AmountFen})
+
+		snapshot.PostProcesses = make([]postProcessSnapshot, 0, len(fees.PostProcesses))
+		for _, process := range fees.PostProcesses {
+			snapshot.PostProcesses = append(snapshot.PostProcesses, postProcessSnapshot{Code: process.Code, Name: process.Name, RateBps: process.RateBps})
 		}
 		item.UnitAmountFen = unit.Int64()
 		item.GoodsAmountFen = total.Int64()
@@ -251,6 +254,10 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 		}
 		goods.Add(goods, total)
 	}
+	if !goods.IsInt64() || goods.Int64() != fees.BasePrintingFen {
+		return Quotation{}, domain.Invalid()
+	}
+	goods.Add(goods, big.NewInt(fees.PostProcessFen))
 	if !goods.IsInt64() {
 		return Quotation{}, domain.Invalid()
 	}
@@ -266,7 +273,7 @@ func applyFees(out Quotation, fees pricing.Calculation, expedited bool) (Quotati
 	if out.TotalAmountFen == 0 {
 		return Quotation{}, bizerr.NewCode(domain.CodeZeroQuote)
 	}
-	snapshot, err := json.Marshal(orderPricingSnapshot{ShippingSnapshot: fees.Shipping, PolicyVersion: fees.PolicyVersion, Expedited: expedited, MaterialGoodsAmountFen: materialGoods, StartFeeFen: fees.StartFeeFen, PostProcessFen: fees.PostProcessFen, ShippingAmountFen: fees.ShippingFeeFen, RushAmountFen: fees.ExpeditedFeeFen, GoodsAmountFen: out.GoodsAmountFen, TotalAmountFen: out.TotalAmountFen})
+	snapshot, err := json.Marshal(orderPricingSnapshot{BasePrintingFen: fees.BasePrintingFen, ExpeditedRateBps: fees.ExpeditedRateBps, PostProcesses: fees.PostProcesses, ShippingSnapshot: fees.Shipping, PolicyVersion: fees.PolicyVersion, Expedited: expedited, MaterialGoodsAmountFen: materialGoods, StartFeeFen: fees.StartFeeFen, PostProcessFen: fees.PostProcessFen, ShippingAmountFen: fees.ShippingFeeFen, RushAmountFen: fees.ExpeditedFeeFen, GoodsAmountFen: out.GoodsAmountFen, TotalAmountFen: out.TotalAmountFen})
 	if err != nil {
 		return Quotation{}, domain.Invalid()
 	}
@@ -295,7 +302,7 @@ func sourceSizeBytes(models []*entity.Model) (int64, error) {
 }
 
 // quoteLine rounds single-part weight to6 decimal grams, then computes integer fen with half-up rounding.
-func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material) (QuoteItem, error) {
+func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material, minimumMaterialFen int64) (QuoteItem, error) {
 	if !geometry.ValidFormat(model.Extension) {
 		return QuoteItem{}, domain.Invalid()
 	}
@@ -349,6 +356,8 @@ func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material
 	if err != nil {
 		return QuoteItem{}, err
 	}
+	// Apply the floor to one piece before multiplying by quantity or adding setup.
+	unit = max(unit, minimumMaterialFen)
 	total := new(big.Int).Mul(big.NewInt(unit), big.NewInt(int64(in.Quantity)))
 	if !total.IsInt64() {
 		return QuoteItem{}, domain.Invalid()
@@ -362,7 +371,7 @@ func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material
 	if err != nil {
 		return QuoteItem{}, domain.Database(err)
 	}
-	item.PricingSnapshot, err = json.Marshal(pricingSnapshot{VolumeCM3: metrics.VolumeCM3, Density: material.DensityGCm3, WeightFactor: params.WeightFactor, EstimatedWeightG: weightText, PricePerGramFen: material.PricePerGramFen, UnitAmountFen: unit, Quantity: in.Quantity, GoodsAmountFen: item.GoodsAmountFen, Rounding: "half_up_fen"})
+	item.PricingSnapshot, err = json.Marshal(pricingSnapshot{MinimumMaterialFen: minimumMaterialFen, VolumeCM3: metrics.VolumeCM3, Density: material.DensityGCm3, WeightFactor: params.WeightFactor, EstimatedWeightG: weightText, PricePerGramFen: material.PricePerGramFen, UnitAmountFen: unit, Quantity: in.Quantity, GoodsAmountFen: item.GoodsAmountFen, Rounding: "half_up_fen"})
 	if err != nil {
 		return QuoteItem{}, domain.Database(err)
 	}

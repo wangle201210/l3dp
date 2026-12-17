@@ -58,8 +58,21 @@ export interface Model {
 export interface Policy {
   version: number;
   startFeePerPieceFen: number;
-  expeditedFeeFen: number;
-  postProcesses: Array<{ code: string; name: string; unitAmountFen: number }>;
+  minimumMaterialFen: number;
+  expeditedRateBps: number;
+  postProcesses: Array<{ code: string; name: string; rateBps: number }>;
+}
+interface ServiceSnapshot {
+  basePrintingFen: number;
+  expedited: boolean;
+  expeditedRateBps: number;
+  postProcessFen: number;
+  postProcesses: Array<{
+    code: string;
+    name: string;
+    rateBps: number;
+    amountFen: number;
+  }>;
 }
 export interface QuoteItem {
   modelId: number;
@@ -92,12 +105,12 @@ export interface Quotation {
   rushAmountFen: number;
   totalAmountFen: number;
   sourceSizeBytes: number;
-  pricingSnapshot: ShippingSnapshot & {
-    policyVersion: number;
-    startFeeFen?: number;
-    postProcessFen?: number;
-    materialGoodsAmountFen?: number;
-  };
+  pricingSnapshot: ShippingSnapshot &
+    ServiceSnapshot & {
+      policyVersion: number;
+      startFeeFen?: number;
+      materialGoodsAmountFen?: number;
+    };
 }
 // Only the original order request can be replayed. No contact details or model files are needed.
 export interface CheckoutRequest {
@@ -158,10 +171,8 @@ export interface Order {
     district: string;
     address: string;
   };
-  feesSnapshot: Partial<ShippingSnapshot> & {
-    expedited?: boolean;
+  feesSnapshot: Partial<ShippingSnapshot & ServiceSnapshot> & {
     startFeeFen?: number;
-    postProcessFen?: number;
   };
 }
 export interface OrderDetail {

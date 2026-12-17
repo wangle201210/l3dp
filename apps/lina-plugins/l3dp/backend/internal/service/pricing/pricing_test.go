@@ -143,7 +143,7 @@ func TestPolicyGovernance(t *testing.T) {
 	admin := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 740001, DataScope: 1, Permissions: []string{"l3dp:pricing:read", "l3dp:pricing:write"}})
 	public := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 740002})
 	initial, err := svc.GetPublic(public)
-	if err != nil || initial.Version != 0 || initial.StartFeePerPieceFen != 0 || initial.ShippingFeeFen != 800 || initial.ExpressFirstFeeFen != 1200 || initial.PackagingWeightG != 200 || initial.ExpeditedFeeFen != 0 || len(initial.PostProcesses) != 0 || rows.reads != 1 {
+	if err != nil || initial.Version != 0 || initial.MinimumMaterialFen != 100 || initial.StartFeePerPieceFen != 0 || initial.ShippingFeeFen != 800 || initial.ExpressFirstFeeFen != 1200 || initial.PackagingWeightG != 200 || initial.ExpeditedRateBps != 2000 || len(initial.PostProcesses) != 2 || rows.reads != 1 {
 		t.Fatalf("wrong defaults %+v %v", initial, err)
 	}
 	if _, err := svc.Get(public); !bizerr.Is(err, domain.CodeDenied) {
@@ -162,7 +162,7 @@ func TestPolicyGovernance(t *testing.T) {
 	if _, err := svc.GetPublic(t.Context()); !bizerr.Is(err, domain.CodeDenied) {
 		t.Fatal("anonymous pricing read allowed", err)
 	}
-	in := Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, StartFeePerPieceFen: 100, ShippingFeeFen: 200, ExpeditedFeeFen: 300, PostProcesses: []PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 50, Enabled: true}, {Code: "disabled", Name: "停用项", Enabled: false}}}
+	in := Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, StartFeePerPieceFen: 100, ShippingFeeFen: 200, ExpeditedRateBps: 2000, PostProcesses: []PostProcess{{Code: "polish", Name: "打磨", RateBps: 500, Enabled: true}, {Code: "disabled", Name: "停用项", Enabled: false}}}
 	saved, err := svc.Update(admin, in)
 	if err != nil || saved.Version != 1 || rows.writes != 1 || rows.manageable || rows.invalidKey || locks.invalid || locks.held {
 		t.Fatalf("owner persistence contract violated %+v %v rows=%+v", saved, err, rows)
@@ -208,9 +208,9 @@ func TestPolicyGovernance(t *testing.T) {
 		t.Fatal("write failure leaked lock or fabricated success", err)
 	}
 	rows.failWrite = false
-	rows.value = `{"shippingFeeFen":0,"version":5}`
+	rows.value = `{"shippingFeeFen":0,"version":5,"startFeePerPieceFen":300,"expeditedFeeFen":1500,"postProcesses":[{"code":"demo_paint","name":"基础上色","unitAmountFen":800,"enabled":true}]}`
 	migrated, err := svc.Get(admin)
-	if err != nil || migrated.ShippingFeeFen != 0 || migrated.StandardExtraFeeFen != 200 || migrated.ExpressFirstFeeFen != 1200 || migrated.Version != 5 {
+	if err != nil || migrated.ShippingFeeFen != 0 || migrated.StandardExtraFeeFen != 200 || migrated.ExpressFirstFeeFen != 1200 || migrated.Version != 5 || migrated.StartFeePerPieceFen != 300 || migrated.MinimumMaterialFen != 100 || migrated.ExpeditedRateBps != 2000 || len(migrated.PostProcesses) != 2 || migrated.PostProcesses[0].RateBps != 500 || migrated.PostProcesses[1].RateBps != 1000 {
 		t.Fatalf("stored prices changed: %+v %v", migrated, err)
 	}
 	rows.value = `{"shippingFeeFen":-1}`
@@ -229,9 +229,9 @@ func TestPolicyGovernance(t *testing.T) {
 
 // TestExactCalculation proves a whole quotation computes against one supplied policy snapshot without configuration reads.
 func TestExactCalculation(t *testing.T) {
-	policy := Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 7, StartFeePerPieceFen: 100, ShippingFeeFen: 200, ExpeditedFeeFen: 300, PostProcesses: []PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 50, Enabled: true}, {Code: "dye", Name: "染色", UnitAmountFen: 30, Enabled: true}, {Code: "off", Name: "停用", Enabled: false}}}
-	result, err := Calculate(policy, CalculationInput{Expedited: true, Lines: []LineInput{{EstimatedWeightG: "1", Quantity: 2, PostProcessCodes: []string{"polish"}}, {EstimatedWeightG: "1", Quantity: 3, PostProcessCodes: []string{"dye"}}}})
-	if err != nil || result.PolicyVersion != 7 || result.StartFeeFen != 500 || result.PostProcessFen != 190 || result.ShippingFeeFen != 200 || result.ExpeditedFeeFen != 300 || result.TotalFeeFen != 1190 || len(result.Lines) != 2 || result.Lines[0].PostProcesses[0].AmountFen != 100 {
+	policy := Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 7, StartFeePerPieceFen: 100, ShippingFeeFen: 200, ExpeditedRateBps: 2000, PostProcesses: []PostProcess{{Code: "polish", Name: "打磨", RateBps: 500, Enabled: true}, {Code: "dye", Name: "染色", RateBps: 1000, Enabled: true}, {Code: "off", Name: "停用", Enabled: false}}}
+	result, err := Calculate(policy, CalculationInput{MaterialGoodsAmountFen: 1700, Expedited: true, Lines: []LineInput{{EstimatedWeightG: "1", Quantity: 2, PostProcessCodes: []string{"polish", "dye"}}, {EstimatedWeightG: "1", Quantity: 3, PostProcessCodes: []string{"polish", "dye"}}}})
+	if err != nil || result.PolicyVersion != 7 || result.StartFeeFen != 500 || result.BasePrintingFen != 2200 || result.PostProcessFen != 400 || result.ShippingFeeFen != 200 || result.ExpeditedFeeFen != 450 || result.TotalFeeFen != 1550 || len(result.Lines) != 2 || len(result.PostProcesses) != 2 || result.PostProcesses[0].AmountFen != 150 || result.PostProcesses[1].AmountFen != 250 {
 		t.Fatalf("wrong exact fee breakdown %+v %v", result, err)
 	}
 	raw, err := json.Marshal(policy)
@@ -250,7 +250,7 @@ func TestExactCalculation(t *testing.T) {
 			t.Fatalf("invalid selection accepted %+v %v", line, err)
 		}
 	}
-	for _, bad := range []Policy{{ShippingFeeFen: -1}, {StartFeePerPieceFen: MaxFeeFen + 1}, {Version: -1}, {PostProcesses: []PostProcess{{Code: "same", Name: "A"}, {Code: "same", Name: "B"}}}, {PostProcesses: []PostProcess{{Code: "bad code", Name: "A"}}}, {PostProcesses: []PostProcess{{Code: "ok", Name: " "}}}} {
+	for _, bad := range []Policy{{MinimumMaterialFen: -1}, {MinimumMaterialFen: MaxFeeFen + 1}, {ExpeditedRateBps: 10001}, {PostProcesses: []PostProcess{{Code: "polish", Name: "P", RateBps: -1}}}, {ShippingFeeFen: -1}, {StartFeePerPieceFen: MaxFeeFen + 1}, {Version: -1}, {PostProcesses: []PostProcess{{Code: "same", Name: "A"}, {Code: "same", Name: "B"}}}, {PostProcesses: []PostProcess{{Code: "bad code", Name: "A"}}}, {PostProcesses: []PostProcess{{Code: "ok", Name: " "}}}} {
 		bad.StandardFirstWeightG, bad.StandardExtraWeightG, bad.ExpressFirstWeightG, bad.ExpressExtraWeightG = 1000, 1000, 1000, 1000
 		if err := Validate(bad); !bizerr.Is(err, domain.CodeInvalid) {
 			t.Fatalf("invalid policy accepted %+v %v", bad, err)
@@ -267,5 +267,20 @@ func TestExactCalculation(t *testing.T) {
 	}
 	if _, err := add(math.MaxInt64, 1); err == nil {
 		t.Fatal("money overflow wrapped")
+	}
+}
+
+// TestPercentageSteps checks sub-fen remainders, exact steps and overflow without floating point.
+func TestPercentageSteps(t *testing.T) {
+	for _, tc := range []struct{ base, rate, want int64 }{
+		{0, 2000, 0}, {1, 1, 50}, {1000, 500, 50}, {1001, 500, 100}, {2200, 500, 150}, {2200, 1000, 250}, {2200, 2000, 450}, {2500, 2000, 500}, {math.MaxInt64, 0, 0},
+	} {
+		got, err := roundedCharge(tc.base, tc.rate)
+		if err != nil || got != tc.want {
+			t.Fatalf("%+v: got %d %v", tc, got, err)
+		}
+	}
+	if _, err := roundedCharge(math.MaxInt64, 10000); err == nil {
+		t.Fatal("rounding overflow accepted")
 	}
 }

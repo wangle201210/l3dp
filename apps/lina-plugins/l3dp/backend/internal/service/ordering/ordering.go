@@ -32,7 +32,7 @@ type ConfirmedItem struct {
 	Quantity         int      `json:"quantity" dc:"打印数量，1至10000" eg:"1"`
 	UnitAmountFen    int64    `json:"unitAmountFen" dc:"模型单件报价，整数分" eg:"120"`
 	GoodsAmountFen   int64    `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
-	PostProcessCodes []string `json:"postProcessCodes" dc:"该模型选中后处理代码，省略为空；服务器按启用策略重算" eg:"[\"polish\"]"`
+	PostProcessCodes []string `json:"postProcessCodes" dc:"整单后处理代码，每行选择必须一致，省略为空" eg:"[\"polish\"]"`
 }
 
 // PlaceInput freezes an owned address and a server-recomputed quotation under an idempotency key.
@@ -116,7 +116,7 @@ type Order struct {
 // Item is an immutable commercial line; it contains no private storage paths.
 type Item struct {
 	ModelFilename    string                    `json:"modelFilename,omitempty" dc:"仅本人订单明细返回关联模型的原文件名，旧模型没有文件名时省略" eg:"支架.stl"`
-	PostProcesses    []pricing.SelectedProcess `json:"postProcesses" dc:"成交时该打印项所选的后处理及其费用，未选时为空数组" eg:"[]"`
+	PostProcesses    []pricing.SelectedProcess `json:"postProcesses" dc:"成交时选中的后处理，费用见整单快照，历史按件订单保留行费用" eg:"[]"`
 	ID               int64                     `json:"id" dc:"业务记录主键" eg:"1"`
 	ModelID          int64                     `json:"modelId" dc:"本人模型主键" eg:"1"`
 	MaterialID       int64                     `json:"materialId" dc:"材料主键" eg:"1"`

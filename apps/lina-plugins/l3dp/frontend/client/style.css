@@ -341,18 +341,6 @@ a:focus-visible {
   font-size: 13px;
   color: #5d6d83;
 }
-.service-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 20px 0;
-  border-top: 1px solid var(--line);
-}
-.service-line strong {
-  font-weight: 500;
-  font-size: 13px;
-}
 .checkout-grid,
 .detail-grid {
   display: grid;

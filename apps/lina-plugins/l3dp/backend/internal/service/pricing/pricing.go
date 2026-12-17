@@ -20,16 +20,17 @@ const (
 	MaxQuantity      int   = 10000
 )
 
-// PostProcess is one optional per-piece service; code is stored in quote/order snapshots.
+// PostProcess is one optional order-wide service; code is stored in quote/order snapshots.
 type PostProcess struct {
-	Code          string `json:"code" dc:"后处理代码，1至32位小写字母数字、下划线或连字符，字母数字开头" eg:"polish"`
-	Name          string `json:"name" dc:"后处理名称，1至64个字符" eg:"打磨"`
-	UnitAmountFen int64  `json:"unitAmountFen" dc:"每件后处理费用，整数分，0至1000000000；不预设实际收费" eg:"0"`
-	Enabled       bool   `json:"enabled" dc:"是否可供新订单选择；停用不修改已有订单快照" eg:"true"`
+	Code    string `json:"code" dc:"后处理代码，1至32位小写字母数字、下划线或连字符，字母数字开头" eg:"polish"`
+	Name    string `json:"name" dc:"后处理名称，1至64个字符" eg:"打磨"`
+	RateBps int64  `json:"rateBps" dc:"整单后处理费率，0至10000基点，500表示5%" eg:"500"`
+	Enabled bool   `json:"enabled" dc:"是否可供新订单选择；停用不修改已有订单快照" eg:"true"`
 }
 
 // Policy is the single atomic configuration document read once for a whole quotation.
 type Policy struct {
+	MinimumMaterialFen   int64         `json:"minimumMaterialFen" dc:"每件最低材料费，整数分，0至1000000000，默认100，0关闭" eg:"100"`
 	StandardFirstWeightG int64         `json:"standardFirstWeightG" dc:"标快首重克数，1至1000000" eg:"1000"`
 	StandardExtraWeightG int64         `json:"standardExtraWeightG" dc:"标快每个续重单位克数，1至1000000" eg:"1000"`
 	StandardExtraFeeFen  int64         `json:"standardExtraFeeFen" dc:"标快每单位续重费，整数分，0至1000000000" eg:"200"`
@@ -40,7 +41,7 @@ type Policy struct {
 	PackagingWeightG     int64         `json:"packagingWeightG" dc:"整单包装预留克数，0至1000000" eg:"200"`
 	StartFeePerPieceFen  int64         `json:"startFeePerPieceFen" dc:"每件开机费，整数分，0至1000000000，默认0" eg:"0"`
 	ShippingFeeFen       int64         `json:"shippingFeeFen" dc:"标快首重费，整数分，0至1000000000" eg:"800"`
-	ExpeditedFeeFen      int64         `json:"expeditedFeeFen" dc:"选择加急时每单加急费，整数分，0至1000000000，默认0" eg:"0"`
+	ExpeditedRateBps     int64         `json:"expeditedRateBps" dc:"整单加急制作费率，0至10000基点，默认2000即20%" eg:"2000"`
 	PostProcesses        []PostProcess `json:"postProcesses" dc:"可配置后处理，最多50种，默认空；公开接口仅返回启用项" eg:"[]"`
 	Version              int64         `json:"version" dc:"策略条件更新版本；初始为0，更新须提交读取版本，成功加1" eg:"0"`
 }
@@ -54,36 +55,39 @@ type LineInput struct {
 
 // CalculationInput describes a bounded whole-order choice, without accepting client prices.
 type CalculationInput struct {
-	ShippingProduct domain.ShippingProduct `json:"shippingProduct" dc:"2标快或1特快，默认标快" eg:"2"`
-	Lines           []LineInput            `json:"lines" dc:"最多100行打印需求" eg:"[]"`
-	Expedited       bool                   `json:"expedited" dc:"是否选择每单加急服务" eg:"false"`
+	MaterialGoodsAmountFen int64                  `json:"materialGoodsAmountFen" dc:"整单材料金额，分" eg:"1600"`
+	ShippingProduct        domain.ShippingProduct `json:"shippingProduct" dc:"2标快或1特快，默认标快" eg:"2"`
+	Lines                  []LineInput            `json:"lines" dc:"最多100行打印需求" eg:"[]"`
+	Expedited              bool                   `json:"expedited" dc:"是否选择每单加急服务" eg:"false"`
 }
 
-// SelectedProcess freezes the code, name and exact fee used for one quote line.
+// SelectedProcess retains historical fixed charges and the selected order-wide rate.
 type SelectedProcess struct {
 	Code          string `json:"code" dc:"选中后处理代码快照" eg:"polish"`
 	Name          string `json:"name" dc:"选中后处理名称快照" eg:"打磨"`
-	UnitAmountFen int64  `json:"unitAmountFen" dc:"每件后处理费快照，整数分" eg:"0"`
-	AmountFen     int64  `json:"amountFen" dc:"按本行数量计算的后处理费，整数分" eg:"0"`
+	RateBps       int64  `json:"rateBps" dc:"整单服务费率基点" eg:"500"`
+	UnitAmountFen int64  `json:"unitAmountFen,omitempty" dc:"历史订单按件收费单价，分" eg:"0"`
+	AmountFen     int64  `json:"amountFen" dc:"整单后处理费，历史按件计价订单为行金额，整数分" eg:"0"`
 }
 
-// LineFees separates quantity-adjusted opening and post-processing charges for one line.
+// LineFees contains only fees that can be represented exactly per piece.
 type LineFees struct {
-	StartFeeFen    int64             `json:"startFeeFen" dc:"本行按件开机费合计，整数分" eg:"0"`
-	PostProcessFen int64             `json:"postProcessFen" dc:"本行后处理费合计，整数分" eg:"0"`
-	PostProcesses  []SelectedProcess `json:"postProcesses" dc:"本行选中后处理及计价快照" eg:"[]"`
+	StartFeeFen int64
 }
 
 // Calculation is a fee-only snapshot; the caller adds geometry/material goods and retains these exact facts.
 type Calculation struct {
-	Shipping        ShippingSnapshot
-	PolicyVersion   int64      `json:"policyVersion" dc:"本次整单采用的唯一策略版本" eg:"0"`
-	Lines           []LineFees `json:"lines" dc:"与输入顺序一致的逐行费用" eg:"[]"`
-	StartFeeFen     int64      `json:"startFeeFen" dc:"整单按件开机费合计，整数分" eg:"0"`
-	PostProcessFen  int64      `json:"postProcessFen" dc:"整单后处理费合计，整数分" eg:"0"`
-	ShippingFeeFen  int64      `json:"shippingFeeFen" dc:"每单运费，整数分，只计一次" eg:"0"`
-	ExpeditedFeeFen int64      `json:"expeditedFeeFen" dc:"每单加急费，整数分，只计一次" eg:"0"`
-	TotalFeeFen     int64      `json:"totalFeeFen" dc:"所有附加费用合计，整数分，不包含基础耗材商品价" eg:"0"`
+	BasePrintingFen  int64
+	ExpeditedRateBps int64
+	PostProcesses    []SelectedProcess
+	Shipping         ShippingSnapshot
+	PolicyVersion    int64      `json:"policyVersion" dc:"本次整单采用的唯一策略版本" eg:"0"`
+	Lines            []LineFees `json:"lines" dc:"与输入顺序一致的逐行费用" eg:"[]"`
+	StartFeeFen      int64      `json:"startFeeFen" dc:"整单按件开机费合计，整数分" eg:"0"`
+	PostProcessFen   int64      `json:"postProcessFen" dc:"整单后处理费合计，整数分" eg:"0"`
+	ShippingFeeFen   int64      `json:"shippingFeeFen" dc:"每单运费，整数分，只计一次" eg:"0"`
+	ExpeditedFeeFen  int64      `json:"expeditedFeeFen" dc:"每单加急费，整数分，只计一次" eg:"0"`
+	TotalFeeFen      int64      `json:"totalFeeFen" dc:"所有附加费用合计，整数分，不包含基础耗材商品价" eg:"0"`
 }
 
 // Service reads policy through official sys_config and serializes version-checked writes through the host lock owner.

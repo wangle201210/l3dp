@@ -103,7 +103,7 @@ func TestQuoteMinimumRepresentableWeight(t *testing.T) {
 			now := time.Now().UTC()
 			model := &entity.Model{Id: 1, Extension: "stl", ArchiveStoragePath: "owned/source", ArchivedAt: &now, BaseMetrics: string(raw)}
 			material := &entity.Material{Id: 1, DensityGCm3: "1", PricePerGramFen: "500000", PricingParams: `{"weightFactor":"1"}`}
-			item, err := quoteLine(QuoteItemInput{ModelID: 1, MaterialID: 1, Quantity: 2}, model, material)
+			item, err := quoteLine(QuoteItemInput{ModelID: 1, MaterialID: 1, Quantity: 2}, model, material, 0)
 			if scenario.weight == "" {
 				if !bizerr.Is(err, domain.CodeModelTooSmall) || bizerr.Is(err, domain.CodeInvalid) {
 					t.Fatalf("positive weight below precision must have an actionable typed error: %+v %v", item, err)
@@ -139,7 +139,7 @@ func TestTinyReadyModelReturnsPrecisionError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc.(*serviceImpl).pricing = testPricing{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 9, StartFeePerPieceFen: 300, ShippingFeeFen: 800, ExpeditedFeeFen: 1500}}
+		svc.(*serviceImpl).pricing = testPricing{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 9, StartFeePerPieceFen: 300, ShippingFeeFen: 800, ExpeditedRateBps: 2000}}
 		quote, err := svc.Quote(ctx, []QuoteItemInput{{ModelID: model.ID, MaterialID: materialID, Quantity: 2}}, true, "")
 		if !bizerr.Is(err, domain.CodeModelTooSmall) || len(quote.Items) != 0 || quote.TotalAmountFen != 0 {
 			t.Fatalf("precision rejection used a generic error or exposed a partial quote: %+v %v", quote, err)

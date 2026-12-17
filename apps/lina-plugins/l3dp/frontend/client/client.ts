@@ -809,6 +809,8 @@ export function shippingLabel(product?: string) {
     (product === "1" ? "顺丰特快" : product === "2" ? "顺丰标快" : "顺丰配送")
   );
 }
+// Only format policy rates. All rounded charge amounts come from the order snapshot.
+export const percent = (bps: number) => `${bps / 100}%`;
 export const money = (fen = 0) => `¥${(fen / 100).toFixed(2)}`;
 // Material prices are exact decimal fen per gram, distinct from integer-fen order totals.
 export function unitPrice(fen: string) {

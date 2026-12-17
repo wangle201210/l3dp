@@ -14,6 +14,7 @@ import (
 
 // policyBody distinguishes explicit zero amounts and disabled services from missing or null fields.
 type policyBody struct {
+	MinimumMaterialFen   *int64 `json:"minimumMaterialFen"`
 	StandardFirstWeightG *int64 `json:"standardFirstWeightG"`
 	StandardExtraWeightG *int64 `json:"standardExtraWeightG"`
 	StandardExtraFeeFen  *int64 `json:"standardExtraFeeFen"`
@@ -25,35 +26,46 @@ type policyBody struct {
 	Version              *int64 `json:"version"`
 	StartFeePerPieceFen  *int64 `json:"startFeePerPieceFen"`
 	ShippingFeeFen       *int64 `json:"shippingFeeFen"`
-	ExpeditedFeeFen      *int64 `json:"expeditedFeeFen"`
+	ExpeditedRateBps     *int64 `json:"expeditedRateBps"`
 	PostProcesses        []struct {
-		Code          string `json:"code"`
-		Name          string `json:"name"`
-		UnitAmountFen *int64 `json:"unitAmountFen"`
-		Enabled       *bool  `json:"enabled"`
+		Code    string `json:"code"`
+		Name    string `json:"name"`
+		RateBps *int64 `json:"rateBps"`
+		Enabled *bool  `json:"enabled"`
 	} `json:"postProcesses"`
 }
 
 // matches checks the complete JSON against GoFrame's projection before any coerced value can be saved.
 func (b *policyBody) matches(p pricing.Policy) bool {
-	if b.StandardFirstWeightG == nil || *b.StandardFirstWeightG != p.StandardFirstWeightG ||
-		b.StandardExtraWeightG == nil || *b.StandardExtraWeightG != p.StandardExtraWeightG ||
-		b.StandardExtraFeeFen == nil || *b.StandardExtraFeeFen != p.StandardExtraFeeFen ||
-		b.ExpressFirstWeightG == nil || *b.ExpressFirstWeightG != p.ExpressFirstWeightG ||
-		b.ExpressFirstFeeFen == nil || *b.ExpressFirstFeeFen != p.ExpressFirstFeeFen ||
-		b.ExpressExtraWeightG == nil || *b.ExpressExtraWeightG != p.ExpressExtraWeightG ||
-		b.ExpressExtraFeeFen == nil || *b.ExpressExtraFeeFen != p.ExpressExtraFeeFen ||
-		b.PackagingWeightG == nil || *b.PackagingWeightG != p.PackagingWeightG || b.Version == nil || *b.Version != p.Version ||
-		b.StartFeePerPieceFen == nil || *b.StartFeePerPieceFen != p.StartFeePerPieceFen ||
-		b.ShippingFeeFen == nil || *b.ShippingFeeFen != p.ShippingFeeFen ||
-		b.ExpeditedFeeFen == nil || *b.ExpeditedFeeFen != p.ExpeditedFeeFen ||
-		b.PostProcesses == nil || len(b.PostProcesses) != len(p.PostProcesses) {
+	for _, pair := range []struct {
+		raw   *int64
+		bound int64
+	}{
+		{b.MinimumMaterialFen, p.MinimumMaterialFen},
+		{b.StandardFirstWeightG, p.StandardFirstWeightG},
+		{b.StandardExtraWeightG, p.StandardExtraWeightG},
+		{b.StandardExtraFeeFen, p.StandardExtraFeeFen},
+		{b.ExpressFirstWeightG, p.ExpressFirstWeightG},
+		{b.ExpressFirstFeeFen, p.ExpressFirstFeeFen},
+		{b.ExpressExtraWeightG, p.ExpressExtraWeightG},
+		{b.ExpressExtraFeeFen, p.ExpressExtraFeeFen},
+		{b.PackagingWeightG, p.PackagingWeightG},
+		{b.Version, p.Version},
+		{b.StartFeePerPieceFen, p.StartFeePerPieceFen},
+		{b.ShippingFeeFen, p.ShippingFeeFen},
+		{b.ExpeditedRateBps, p.ExpeditedRateBps},
+	} {
+		if pair.raw == nil || *pair.raw != pair.bound {
+			return false
+		}
+	}
+	if b.PostProcesses == nil || len(b.PostProcesses) != len(p.PostProcesses) {
 		return false
 	}
 	for i, item := range b.PostProcesses {
 		option := p.PostProcesses[i]
 		if item.Code != option.Code || item.Name != option.Name ||
-			item.UnitAmountFen == nil || *item.UnitAmountFen != option.UnitAmountFen ||
+			item.RateBps == nil || *item.RateBps != option.RateBps ||
 			item.Enabled == nil || *item.Enabled != option.Enabled {
 			return false
 		}

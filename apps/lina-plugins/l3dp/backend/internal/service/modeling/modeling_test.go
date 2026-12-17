@@ -341,17 +341,17 @@ func TestQuoteRoundingAndRejection(t *testing.T) {
 	}
 	model := &entity.Model{Id: 1, Extension: "stl", ArchiveStoragePath: "models/1/source", ArchivedAt: &now, BaseMetrics: string(raw)}
 	material := &entity.Material{Id: 1, DensityGCm3: "1", PricePerGramFen: "0.5", PricingParams: `{"weightFactor":"1"}`}
-	item, err := quoteLine(QuoteItemInput{ModelID: 1, MaterialID: 1, Quantity: 3}, model, material)
+	item, err := quoteLine(QuoteItemInput{ModelID: 1, MaterialID: 1, Quantity: 3}, model, material, 0)
 	if err != nil || item.UnitAmountFen != 1 || item.GoodsAmountFen != 3 {
 		t.Fatalf("half-up quote %+v %v", item, err)
 	}
 	material.PricePerGramFen = "99999999999999999999"
-	if _, err = quoteLine(QuoteItemInput{Quantity: 10000}, model, material); err == nil {
+	if _, err = quoteLine(QuoteItemInput{Quantity: 10000}, model, material, 0); err == nil {
 		t.Fatal("monetary overflow accepted")
 	}
 	material.PricePerGramFen = "1"
 	model.ArchiveStoragePath = ""
-	if _, err = quoteLine(QuoteItemInput{Quantity: 1}, model, material); err == nil {
+	if _, err = quoteLine(QuoteItemInput{Quantity: 1}, model, material, 0); err == nil {
 		t.Fatal("unarchived model accepted")
 	}
 	if _, err = readSource(io.NopCloser(strings.NewReader("over budget")), 2); err == nil {

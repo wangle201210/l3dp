@@ -181,7 +181,7 @@ const [Items, itemsApi] = useVbenVxeGrid({
       },
       {
         field: "goodsAmountFen",
-        title: "商品小计",
+        title: "小计",
         width: 116,
         align: "right",
         slots: { default: "amount" },
@@ -508,7 +508,22 @@ async function changed(id = activeOrderId) {
                   fenToYuan(detail.order.feesSnapshot.startFeeFen)
                 }}</DescriptionsItem
               >
-              <DescriptionsItem label="后处理费用（按件）"
+              <DescriptionsItem
+                v-if="detail.order.feesSnapshot.basePrintingFen !== undefined"
+                label="基础打印费"
+              >
+                ¥{{ fenToYuan(detail.order.feesSnapshot.basePrintingFen) }}
+              </DescriptionsItem>
+              <DescriptionsItem
+                v-for="process in detail.order.feesSnapshot.postProcesses"
+                :key="process.code"
+                :label="process.name + '（' + process.rateBps / 100 + '%）'"
+              >
+                ¥{{ fenToYuan(process.amountFen) }}
+              </DescriptionsItem>
+              <DescriptionsItem
+                v-if="detail.order.feesSnapshot.basePrintingFen === undefined"
+                label="后处理费用（按件）"
                 >¥{{
                   fenToYuan(detail.order.feesSnapshot.postProcessFen)
                 }}</DescriptionsItem
@@ -528,7 +543,16 @@ async function changed(id = activeOrderId) {
                   {{ detail.order.feesSnapshot.packagingWeightG }} g）</span
                 >
               </DescriptionsItem>
-              <DescriptionsItem label="加急费（每单）">
+              <DescriptionsItem
+                :label="
+                  detail.order.feesSnapshot.expedited &&
+                  detail.order.feesSnapshot.expeditedRateBps !== undefined
+                    ? '加急费（' +
+                      detail.order.feesSnapshot.expeditedRateBps / 100 +
+                      '%）'
+                    : '加急费（每单）'
+                "
+              >
                 ¥{{ fenToYuan(detail.order.rushAmountFen) }} ·
                 {{
                   detail.order.feesSnapshot.expedited ? "已选加急" : "未选加急"
@@ -639,6 +663,9 @@ async function changed(id = activeOrderId) {
             <IconifyIcon icon="lucide:box" class="text-primary" />打印清单
           </h3>
           <span class="text-sm text-muted-foreground"
+            ><template
+              v-if="detail.order.feesSnapshot?.basePrintingFen !== undefined"
+              >小计仅含材料费和开机费 · </template
             >共 {{ detail.items.length }} 项 ·
             {{ detail.order.quantity }} 件</span
           >

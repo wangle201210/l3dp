@@ -33,7 +33,7 @@ func (p *feePolicy) GetPublic(context.Context) (pricing.Policy, error) { return 
 // TestPlaceFeeConfirmationAndCommission uses real model quotation, order/payment owners and real DB snapshots throughout.
 func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		policy := &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
+		policy := &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedRateBps: 2000, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", RateBps: 500, Enabled: true}}}}
 		models, err := modeling.New(f.actor, quotaReadFiles{}, quotaReadStorage{size: 1024}, policy, modeling.Config{})
 		requireNoError(t, err)
 		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{BaseMetrics: `{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}`}).Update()
@@ -110,15 +110,15 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		}
 		placed, err := orders.Place(f.ctx, input)
 		requireNoError(t, err)
-		if placed.GoodsAmountFen != 2060 || placed.ShippingAmountFen != 50 || placed.RushAmountFen != 100 || placed.TotalAmountFen != 2210 || !json.Valid(placed.FeesSnapshot) {
+		if placed.GoodsAmountFen != 2170 || placed.ShippingAmountFen != 50 || placed.RushAmountFen != 450 || placed.TotalAmountFen != 2670 || !json.Valid(placed.FeesSnapshot) {
 			t.Fatalf("fees not frozen in commercial order: %+v", placed)
 		}
 		payment, err := f.payments.Create(f.ctx, placed.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
 		requireNoError(t, err)
-		requireNoError(t, f.payments.ApplyPayment(f.ctx, integrationPayment(payment.Number, 2210)))
+		requireNoError(t, f.payments.ApplyPayment(f.ctx, integrationPayment(payment.Number, 2670)))
 		current, err := orders.Get(f.ctx, placed.ID, ordering.Customer)
 		requireNoError(t, err)
-		if current.Order.PaidGoodsAmountFen != 2060 || current.Order.CommissionAmountFen != 206 {
+		if current.Order.PaidGoodsAmountFen != 2170 || current.Order.CommissionAmountFen != 217 {
 			t.Fatalf("shipping or rush entered commission basis: %+v", current.Order)
 		}
 		snapshot := string(current.Order.FeesSnapshot)
@@ -132,14 +132,14 @@ func TestPlaceFeeConfirmationAndCommission(t *testing.T) {
 		}
 		current, err = orders.Get(f.ctx, placed.ID, ordering.Customer)
 		requireNoError(t, err)
-		if string(current.Order.FeesSnapshot) != snapshot || current.Items[0].UnitAmountFen != 1030 {
+		if string(current.Order.FeesSnapshot) != snapshot || current.Items[0].UnitAmountFen != 1010 {
 			t.Fatal("live fee policy changed a commercial snapshot")
 		}
 		for _, view := range []ordering.View{ordering.Platform, ordering.Customer, ordering.Merchant} {
 			detail, err := orders.Get(f.ctx, placed.ID, view)
 			requireNoError(t, err)
 			services := detail.Items[0].PostProcesses
-			if len(services) != 1 || services[0].Code != "polish" || services[0].Name != "打磨" || services[0].AmountFen != 40 {
+			if len(services) != 1 || services[0].Code != "polish" || services[0].Name != "打磨" || services[0].RateBps != 500 {
 				t.Fatalf("%s lost the purchased service: %+v", view, services)
 			}
 		}
@@ -272,7 +272,7 @@ func TestQuoteMaximumPersistedWeight(t *testing.T) {
 func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		var (
-			policy = &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedFeeFen: 100, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", UnitAmountFen: 20, Enabled: true}}}}
+			policy = &feePolicy{policy: pricing.Policy{StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, Version: 3, StartFeePerPieceFen: 10, ShippingFeeFen: 50, ExpeditedRateBps: 2000, PostProcesses: []pricing.PostProcess{{Code: "polish", Name: "打磨", RateBps: 500, Enabled: true}}}}
 			inputs = []modeling.QuoteItemInput{
 				{ModelID: f.models[0], MaterialID: f.materials[0], Quantity: 2, PostProcessCodes: []string{"polish"}},
 				{ModelID: f.models[0], MaterialID: f.materials[1], Quantity: 3, PostProcessCodes: []string{"polish"}},
@@ -290,7 +290,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		requireNoError(t, err)
 		quote, err := models.Quote(f.ctx, inputs, true, "")
 		requireNoError(t, err)
-		if quote.SourceSizeBytes != modeling.MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 14150 || quote.ShippingAmountFen != 50 || quote.RushAmountFen != 100 || quote.TotalAmountFen != 14300 {
+		if quote.SourceSizeBytes != modeling.MaxUploadBytes || len(quote.Items) != 2 || quote.GoodsAmountFen != 14800 || quote.ShippingAmountFen != 50 || quote.RushAmountFen != 2850 || quote.TotalAmountFen != 17700 {
 			t.Fatalf("one model's materials multiplied source bytes or whole-order fees: %+v", quote)
 		}
 		input := ordering.PlaceInput{QuoteDigest: quote.QuoteDigest, AddressID: f.addressID, AddressDigest: f.addressDigest, Expedited: true, GoodsAmountFen: quote.GoodsAmountFen, ShippingAmountFen: quote.ShippingAmountFen, RushAmountFen: quote.RushAmountFen, TotalAmountFen: quote.TotalAmountFen, IdempotencyKey: "one-model-multiple-materials"}
@@ -309,7 +309,7 @@ func TestPlaceOneModelWithMultipleMaterials(t *testing.T) {
 		for _, view := range []ordering.View{ordering.Customer, ordering.Merchant, ordering.Platform} {
 			detail, err := orders.Get(f.ctx, placed.ID, view)
 			requireNoError(t, err)
-			if len(detail.Items) != 2 || detail.Items[0].ID == detail.Items[1].ID || detail.Order.ItemCount != 2 || detail.Order.Quantity != 5 || detail.Order.EstimatedWeightG != "8.000000" || detail.Order.GoodsAmountFen != 14150 || detail.Order.TotalAmountFen != 14300 {
+			if len(detail.Items) != 2 || detail.Items[0].ID == detail.Items[1].ID || detail.Order.ItemCount != 2 || detail.Order.Quantity != 5 || detail.Order.EstimatedWeightG != "8.000000" || detail.Order.GoodsAmountFen != 14800 || detail.Order.TotalAmountFen != 17700 {
 				t.Fatalf("%s detail lost independent material lines or production totals: %+v", view, detail)
 			}
 			for i, line := range detail.Items {

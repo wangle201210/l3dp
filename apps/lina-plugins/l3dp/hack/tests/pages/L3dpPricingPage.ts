@@ -13,9 +13,10 @@ export class L3dpPricingPage {
     await nav.goto("pricing");
     await nav.concise("pricing");
   }
-  async fees(start: string, expedited: string) {
+  async fees(minimum: string, start: string, expedited: string) {
+    await this.panel.getByLabel("单件最低材料费（元）").fill(minimum);
     await this.panel.getByLabel("每件开机费（元）").fill(start);
-    await this.panel.getByLabel("每单加急费（元）").fill(expedited);
+    await this.panel.getByLabel("加急费率（%）").fill(expedited);
   }
   get shipping() {
     return this.page.getByRole("dialog", { name: "顺丰配送计价", exact: true });
@@ -245,7 +246,7 @@ export class L3dpPricingPage {
   async save() {
     await this.panel.getByTestId("l3dp-pricing-save").click();
   }
-  async addPostProcess(code: string, name: string, price: string) {
+  async addPostProcess(code: string, name: string, rate: string) {
     await this.panel.getByTestId("l3dp-pricing-post-add").click();
     const dialog = await waitForDialogReady(
       this.page.getByRole("dialog").last(),
@@ -256,7 +257,7 @@ export class L3dpPricingPage {
     );
     await stable.getByLabel("服务代码").fill(code);
     await stable.getByLabel("服务名称").fill(name);
-    await stable.getByLabel("每件费用（元）").fill(price);
+    await stable.getByLabel("费率（%）").fill(rate);
     await stable.getByRole("button", { name: /确\s*认/, exact: true }).click();
     await expect(stable).toBeHidden();
   }

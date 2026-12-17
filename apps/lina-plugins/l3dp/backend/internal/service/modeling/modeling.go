@@ -81,7 +81,7 @@ type QuoteItem struct {
 	MaterialID       int64           `json:"materialId" dc:"材料主键" eg:"1"`
 	Quantity         int             `json:"quantity" dc:"打印数量" eg:"1"`
 	EstimatedWeightG string          `json:"estimatedWeightG" dc:"单件耗材估重，十进制克" eg:"1.240000"`
-	UnitAmountFen    int64           `json:"unitAmountFen" dc:"单件材料、开机及选中后处理费用合计，整数分" eg:"25"`
+	UnitAmountFen    int64           `json:"unitAmountFen" dc:"单件材料和开机费用合计，整数分" eg:"25"`
 	GoodsAmountFen   int64           `json:"goodsAmountFen" dc:"该明细商品金额，整数分" eg:"25"`
 	MaterialSnapshot json.RawMessage `json:"materialSnapshot" dc:"成交所需材料参数快照" eg:"{}"`
 	PrintSpec        json.RawMessage `json:"printSpec" dc:"最终尺寸和体积快照" eg:"{}"`

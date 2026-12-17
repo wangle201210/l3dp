@@ -23,7 +23,12 @@ import {
 import { useVbenForm, z } from "#/adapter/form";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { fenToYuan } from "../catalog-client";
-import { getPricing, updatePricing, yuanToFen } from "../pricing-client";
+import {
+  getPricing,
+  percentToBps,
+  updatePricing,
+  yuanToFen,
+} from "../pricing-client";
 import PricingPostModal from "./pricing-post-modal.vue";
 import PricingShippingModal from "./pricing-shipping-modal.vue";
 const { hasAccessByCodes } = useAccess();
@@ -49,15 +54,20 @@ function applyShipping(rates: ShippingRates) {
 }
 const rule = z
   .string()
-  .refine(
-    (value) => yuanToFen(value) !== null,
-    "请输入0至10000000元，最多2位小数",
-  );
+  .refine((value) => !/[.]\d{3}/.test(value), "最多两位小数")
+  .refine((value) => yuanToFen(value) !== null, "限0至1000万元");
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
-  wrapperClass: "grid-cols-1 gap-x-6 lg:grid-cols-2",
-  commonConfig: { labelWidth: 144, componentProps: { class: "w-full" } },
+  wrapperClass: "grid-cols-1 gap-x-6 md:grid-cols-2 xl:grid-cols-3",
+  commonConfig: { labelWidth: 168, componentProps: { class: "w-full" } },
   schema: [
+    {
+      fieldName: "minimum",
+      label: "单件最低材料费（元）",
+      component: "Input",
+      componentProps: { inputmode: "decimal", placeholder: "0 表示不设最低价" },
+      rules: rule,
+    },
     {
       fieldName: "start",
       label: "每件开机费（元）",
@@ -66,9 +76,13 @@ const [Form, formApi] = useVbenForm({
     },
     {
       fieldName: "expedited",
-      label: "每单加急费（元）",
+      label: "加急费率（%）",
       component: "Input",
-      rules: rule,
+      componentProps: { inputmode: "decimal", placeholder: "例如 20 表示 20%" },
+      rules: z
+        .string()
+        .refine((value) => !/[.]\d{3}/.test(value), "最多两位小数")
+        .refine((value) => percentToBps(value) !== null, "限0至100%"),
     },
   ],
 });
@@ -83,12 +97,12 @@ const [Grid, gridApi] = useVbenVxeGrid({
       { field: "name", title: "后处理服务", minWidth: 150 },
       { field: "code", title: "服务代码", minWidth: 140 },
       {
-        field: "unitAmountFen",
-        title: "每件费用（元）",
+        field: "rateBps",
+        title: "收费比例",
         width: 150,
         align: "right",
         formatter: ({ cellValue }: { cellValue: number }) =>
-          `¥${fenToYuan(cellValue)}`,
+          `${cellValue / 100}%`,
       },
       {
         field: "enabled",
@@ -120,8 +134,9 @@ async function load() {
     posts.value = policy.value.postProcesses.map((item) => ({ ...item }));
     await nextTick();
     await formApi.setValues({
+      minimum: fenToYuan(policy.value.minimumMaterialFen),
       start: fenToYuan(policy.value.startFeePerPieceFen),
-      expedited: fenToYuan(policy.value.expeditedFeeFen),
+      expedited: String(policy.value.expeditedRateBps / 100),
     });
     syncGrid();
   } catch {
@@ -149,18 +164,21 @@ async function save() {
   const result = await formApi.validate();
   if (!result.valid) return;
   const values = await formApi.getValues<{
+    minimum: string;
     start: string;
     expedited: string;
   }>();
-  const start = yuanToFen(values.start),
-    expedited = yuanToFen(values.expedited);
-  if (start === null || expedited === null) return;
+  const minimum = yuanToFen(values.minimum),
+    start = yuanToFen(values.start),
+    expedited = percentToBps(values.expedited);
+  if (minimum === null || start === null || expedited === null) return;
   saving.value = true;
   try {
     policy.value = await updatePricing({
       ...policy.value,
+      minimumMaterialFen: minimum,
       startFeePerPieceFen: start,
-      expeditedFeeFen: expedited,
+      expeditedRateBps: expedited,
       postProcesses: posts.value,
     });
     message.success("计价规则已保存，仅影响后续报价和新订单");
@@ -202,14 +220,17 @@ onMounted(load);
         <Descriptions
           v-if="!canWrite && policy"
           size="small"
-          :column="{ xs: 1, sm: 2 }"
+          :column="{ xs: 1, sm: 2, xl: 3 }"
           class="mb-5"
         >
+          <DescriptionsItem label="单件最低材料费"
+            >¥{{ fenToYuan(policy.minimumMaterialFen) }}</DescriptionsItem
+          >
           <DescriptionsItem label="每件开机费"
             >¥{{ fenToYuan(policy.startFeePerPieceFen) }}</DescriptionsItem
           >
-          <DescriptionsItem label="每单加急费"
-            >¥{{ fenToYuan(policy.expeditedFeeFen) }}</DescriptionsItem
+          <DescriptionsItem label="加急费率"
+            >{{ policy.expeditedRateBps / 100 }}%</DescriptionsItem
           >
         </Descriptions>
         <div
@@ -287,7 +308,8 @@ onMounted(load);
           data-testid="l3dp-pricing-footer"
         >
           <span class="text-xs text-muted-foreground"
-            >开机与后处理按件收费，运费和制作加急费按单收取且不计佣。修改仅影响新报价。</span
+            >加急和各项后处理均按整单材料费与开机费之和计费，每项向上取整至 0.5
+            元。修改仅影响新报价。</span
           ><Button
             v-if="canWrite"
             type="primary"

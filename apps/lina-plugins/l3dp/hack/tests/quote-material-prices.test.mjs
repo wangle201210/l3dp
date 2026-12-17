@@ -162,7 +162,8 @@ function fixture(respond, reactive = false, client = login()) {
     "posts",
     "expedited",
     "shippingProduct",
-    "shippingPreview",
+    "orderPreview",
+    "postAmounts",
     "materialDropdown",
     "refreshSelectedPrices",
     "scheduleMaterialPrices",
@@ -1467,15 +1468,15 @@ test("delivery changes invalidate freight, discard stale batches and preserve pr
   assert.equal(f.calls[0].params.get("shippingProduct"), "2");
   f.shippingProduct.value = "1";
   assert.equal(f.calls[0].signal.aborted, true);
-  assert.equal(f.shippingPreview.value, undefined);
+  assert.equal(f.orderPreview.value, undefined);
   await f.debounce();
-  assert.equal(f.shippingPreview.value.shippingAmountFen, 1500);
+  assert.equal(f.orderPreview.value.shippingAmountFen, 1500);
   late.resolve(quotation([row(1, 11, 2, 100), row(2, 12, 3, 200)]));
   await settle();
-  assert.equal(f.shippingPreview.value.shippingAmountFen, 1500);
+  assert.equal(f.orderPreview.value.shippingAmountFen, 1500);
   f.materialDropdown(1, 101, true);
   await settle();
-  assert.equal(f.shippingPreview.value.shippingAmountFen, 1500);
+  assert.equal(f.orderPreview.value.shippingAmountFen, 1500);
   await f.next();
   assert.equal(f.step.value, 2);
   await f.place();
@@ -1495,4 +1496,42 @@ test("a different quoted delivery product blocks confirmation", async () => {
   assert.equal(f.step.value, 1);
   assert.equal(f.quotation.value, null);
   assert.match(f.priceError.value, /配送方式/);
+});
+
+test("whole-order percentage fees never change the per-material base price or come from an alternatives request", async () => {
+  const f = fixture(async ({ inputs }) => {
+    const quote = quotation(
+      inputs.map((i) =>
+        row(i.modelId, i.materialId, i.quantity, 1100 * i.quantity),
+      ),
+    );
+    const selected = inputs.length === 2;
+    quote.pricingSnapshot.basePrintingFen = selected ? 5500 : 6600;
+    quote.pricingSnapshot.postProcesses = [
+      {
+        code: "polish",
+        name: "精细打磨",
+        rateBps: 500,
+        amountFen: selected ? 300 : 350,
+      },
+    ];
+    quote.rushAmountFen = selected ? 1100 : 1350;
+    quote.totalAmountFen = selected ? 7700 : 9100;
+    return quote;
+  }, true);
+  f.setup();
+  f.posts.value = ["polish"];
+  f.expedited.value = true;
+  await f.debounce();
+  assert.equal(f.printSubtotal.value, 5500);
+  assert.equal(f.postAmounts.value.get("polish"), 300);
+  assert.equal(f.orderPreview.value.rushAmountFen, 1100);
+  assert.equal(f.orderPreview.value.totalAmountFen, 7700);
+  f.materialDropdown(1, 101, true);
+  await settle();
+  assert.equal(f.postAmounts.value.get("polish"), 300);
+  assert.equal(f.orderPreview.value.totalAmountFen, 7700);
+  f.expedited.value = false;
+  assert.equal(f.orderPreview.value, undefined);
+  assert.equal(f.postAmounts.value.size, 0);
 });

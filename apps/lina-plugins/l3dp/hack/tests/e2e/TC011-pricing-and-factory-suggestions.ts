@@ -12,11 +12,13 @@ import { createAdminApiContext } from "@host-tests/fixtures/plugin";
 import { LoginPage } from "@host-tests/pages/LoginPage";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
 import { L3dpVisualPage } from "../pages/L3dpVisualPage";
+import { ClientFixture, boxSTL } from "../support/l3dp-client-fixture";
 import { L3dpPricingPage } from "../pages/L3dpPricingPage";
 
 interface Policy {
   version: number;
   startFeePerPieceFen: number;
+  minimumMaterialFen: number;
   shippingFeeFen: number;
   standardFirstWeightG: number;
   standardExtraWeightG: number;
@@ -26,11 +28,11 @@ interface Policy {
   expressExtraWeightG: number;
   expressExtraFeeFen: number;
   packagingWeightG: number;
-  expeditedFeeFen: number;
+  expeditedRateBps: number;
   postProcesses: Array<{
     code: string;
     name: string;
-    unitAmountFen: number;
+    rateBps: number;
     enabled: boolean;
   }>;
 }
@@ -106,15 +108,12 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       policyMayHaveChanged = false;
     let roleId = 0,
       readerId = 0,
-      userId = 0,
-      customerId = 0,
-      modelId = 0,
       materialId = 0,
       orderId = 0;
     const factoryIDs: number[] = [],
       dictIDs: number[] = [];
     let readerAPI: APIRequestContext | null = null,
-      customerAPI: APIRequestContext | null = null,
+      fixture: ClientFixture | undefined,
       readerContext: BrowserContext | null = null;
     const processCode = `fee${stamp}`,
       otherProcess = `other${stamp}`,
@@ -153,7 +152,11 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         await adminPage.setViewportSize({ width, height: 960 });
         await ui.goto();
         await visual.pageBounds(ui.panel);
-        for (const label of ["每件开机费（元）", "每单加急费（元）"]) {
+        for (const label of [
+          "单件最低材料费（元）",
+          "每件开机费（元）",
+          "加急费率（%）",
+        ]) {
           const lines = await ui.panel.getByLabel(label).evaluate((element) => {
             const labels = (element as HTMLInputElement).labels;
             if (!labels?.[0]) return -1;
@@ -192,7 +195,11 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       );
       await adminPage.setViewportSize({ width: 1440, height: 960 });
       await ui.goto();
-      await ui.fees("1.25", "3.99");
+      await ui.fees("-1", "1.25", "100.01");
+      await ui.save();
+      await expect(ui.panel.getByText("限0至100%")).toBeVisible();
+      await expect(ui.panel.getByText("限0至1000万元")).toBeVisible();
+      await ui.fees("1.00", "1.25", "20");
       await ui.openShipping();
       await ui.applyRates("7.999", "0");
       await expect(ui.shipping.getByText("限1至1000000整数克")).toBeVisible();
@@ -229,6 +236,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       let configured = await success<Policy>(admin.get(pricingPath));
       expect(configured).toMatchObject({
         startFeePerPieceFen: 125,
+        minimumMaterialFen: 100,
         shippingFeeFen: 799,
         standardFirstWeightG: 1000,
         standardExtraWeightG: 250,
@@ -238,12 +246,15 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         expressExtraWeightG: 500,
         expressExtraFeeFen: 310,
         packagingWeightG: 150,
-        expeditedFeeFen: 399,
+        expeditedRateBps: 2000,
         version: original.version + 1,
       });
       expect(
         configured.postProcesses.find((item) => item.code === postCode),
-      ).toMatchObject({ unitAmountFen: 350, enabled: true });
+      ).toMatchObject({ rateBps: 350, enabled: true });
+      await expect(
+        ui.panel.getByText("3.5%", { exact: true }).first(),
+      ).toBeVisible();
       await visual.gridAlignment(ui.panel);
       await adminPage.screenshot({
         path: path.join(captures, `${stamp}-pricing-configured.png`),
@@ -262,7 +273,7 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         fiftyPosts.push({
           code: `height_${stamp}_${index}`,
           name: `高度验收后处理${stamp}-${index}`,
-          unitAmountFen: 100 + index,
+          rateBps: 100 + index,
           enabled: true,
         });
       }
@@ -326,6 +337,11 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       ).toHaveCount(0);
       await expect(readonly.panel.getByLabel("每件开机费（元）")).toBeHidden();
       await expect(
+        readonly.panel
+          .locator(".ant-descriptions")
+          .getByText("20%", { exact: true }),
+      ).toBeVisible();
+      await expect(
         readonly.panel.getByTestId("l3dp-shipping-edit"),
       ).toHaveCount(0);
       await expect(
@@ -369,20 +385,10 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       );
       expect(policyValues(configured)).toEqual(configuredValues);
 
-      const customer = await actor(
-        `fee_customer_${stamp}`,
-        "E2ePricing123",
-        [],
-      );
-      userId = customer.id;
-      customerAPI = customer.api;
-      customerId = (
-        await success<{ customerId: number }>(
-          customerAPI.post(pluginApiPath("l3dp", "customer/registration"), {
-            data: {},
-          }),
-        )
-      ).customerId;
+      fixture = await ClientFixture.create();
+      const customer = await fixture.actor("pricing");
+      const customerAPI = customer.api;
+      const { customerId } = await fixture.register(customer);
       for (const code of [processCode, otherProcess])
         dictIDs.push(
           (
@@ -414,13 +420,37 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
           }),
         )
       ).id;
-      // This quote-only metadata fixture marks an isolated archive reference without creating a file.
-      // It does not test parsing, original download, payment or shipping; TC007 owns actual source retention.
-      modelId = Number(
-        queryPgScalar(
-          `INSERT INTO plugin_l3dp_model(customer_id,source_file_id,size_bytes,sha256,extension,archive_storage_path,archived_at,parse_status,base_metrics,next_action_at) VALUES(${customerId},'fee-${stamp}',684,'${String(stamp).padStart(64, "0")}','stl','pricing-fixture/${stamp}/source.stl',CURRENT_TIMESTAMP,'ready','{"volumeCm3":"1","dimensionsMm":["10","10","10"],"unit":"mm","watertight":true}','2099-01-01') RETURNING id`,
-        ),
+      // New orders require an owned, archived model; 10 mm cubed is exactly 1 cm³.
+      const upload = await success<{ fileId: string }>(
+        customerAPI.post(pluginApiPath("l3dp", "customer/files"), {
+          multipart: {
+            file: {
+              name: `pricing-${stamp}.stl`,
+              mimeType: "application/octet-stream",
+              buffer: boxSTL(`pricing-${stamp}`),
+            },
+          },
+        }),
       );
+      fixture.files.add(upload.fileId);
+      const { id: modelId } = await success<{ id: number }>(
+        customerAPI.post(pluginApiPath("l3dp", "customer/models"), {
+          data: { fileId: upload.fileId },
+        }),
+      );
+      await expect
+        .poll(
+          async () =>
+            (
+              await success<{ status: string }>(
+                customerAPI.get(
+                  pluginApiPath("l3dp", `customer/models/${modelId}`),
+                ),
+              )
+            ).status,
+          { timeout: 90000 },
+        )
+        .toBe("ready");
       const query = {
         "modelIds[]": String(modelId),
         "materialIds[]": String(materialId),
@@ -433,15 +463,21 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
           params: query,
         }),
       );
+      // (max(25, 100) + 125) × 2 = 450 fen. Round 3.5% and 20% independently to 50 and 100 fen.
       expect(quote).toMatchObject({
-        goodsAmountFen: 1000,
+        pricingSnapshot: {
+          basePrintingFen: 450,
+          expeditedRateBps: 2000,
+          postProcesses: [{ code: postCode, rateBps: 350, amountFen: 50 }],
+        },
+        goodsAmountFen: 500,
         shippingAmountFen: 799,
-        rushAmountFen: 399,
-        totalAmountFen: 2198,
+        rushAmountFen: 100,
+        totalAmountFen: 1399,
       });
       expect(quote.items[0]).toMatchObject({
-        unitAmountFen: 500,
-        goodsAmountFen: 1000,
+        unitAmountFen: 225,
+        goodsAmountFen: 450,
       });
       const address = (
         await success<{ id: number }>(
@@ -499,10 +535,10 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
         };
       }>(customerAPI.get(pluginApiPath("l3dp", `customer/orders/${orderId}`)));
       expect(retained.order).toMatchObject({
-        goodsAmountFen: 1000,
+        goodsAmountFen: 500,
         shippingAmountFen: 799,
-        rushAmountFen: 399,
-        totalAmountFen: 2198,
+        rushAmountFen: 100,
+        totalAmountFen: 1399,
       });
       expect(retained.order.feesSnapshot).toEqual(order.feesSnapshot);
       expect(retained.items[0]!.postProcesses).toMatchObject([
@@ -513,7 +549,8 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
           params: query,
         }),
       );
-      expect(requote.goodsAmountFen).toBe(1250);
+      expect(requote.goodsAmountFen).toBe(750);
+      expect(requote.rushAmountFen).toBe(150);
       const oldPrice = await customerAPI.post(
         pluginApiPath("l3dp", "customer/orders"),
         { data: { ...place, idempotencyKey: `stale-fee-${stamp}` } },
@@ -680,11 +717,11 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
       } finally {
         await readerContext?.close();
         await readerAPI?.dispose();
-        await customerAPI?.dispose();
-        if (customerId)
+        if (orderId)
           execPgSQL(
-            `BEGIN; DELETE FROM plugin_l3dp_order_event WHERE order_id IN(SELECT id FROM plugin_l3dp_order WHERE customer_id=${customerId}); DELETE FROM plugin_l3dp_order_item WHERE order_id IN(SELECT id FROM plugin_l3dp_order WHERE customer_id=${customerId}); DELETE FROM plugin_l3dp_order WHERE customer_id=${customerId}; DELETE FROM plugin_l3dp_model WHERE customer_id=${customerId}; DELETE FROM plugin_l3dp_address WHERE customer_id=${customerId}; DELETE FROM plugin_l3dp_customer WHERE id=${customerId}; COMMIT;`,
+            `DELETE FROM plugin_l3dp_order_read WHERE order_id=${orderId}`,
           );
+        await fixture?.dispose();
         for (const id of factoryIDs)
           await admin.delete(pluginApiPath("l3dp", `platform/factories/${id}`));
         if (materialId)
@@ -692,7 +729,6 @@ test.describe("TC-11 非零计价配置、只读权限与工厂推荐", () => {
             pluginApiPath("l3dp", `platform/materials/${materialId}`),
           );
         for (const id of dictIDs) await admin.delete(`dict/data/${id}`);
-        if (userId) await admin.delete(`user/${userId}`);
         if (readerId) await admin.delete(`user/${readerId}`);
         if (roleId) await admin.delete(`role/${roleId}`);
         await writeFile(

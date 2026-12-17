@@ -10,6 +10,14 @@ export interface OrderFeesSnapshot {
   shippingExtraUnits?: number;
   policyVersion: number;
   expedited: boolean;
+  basePrintingFen?: number;
+  expeditedRateBps?: number;
+  postProcesses?: Array<{
+    code: string;
+    name: string;
+    rateBps: number;
+    amountFen: number;
+  }>;
   materialGoodsAmountFen: number;
   startFeeFen: number;
   postProcessFen: number;

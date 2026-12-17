@@ -28,7 +28,6 @@ import {
   Drawer,
   Select,
   Spin,
-  Space,
   Steps,
   Statistic,
   Typography,
@@ -63,6 +62,7 @@ import {
   label,
   shippingLabel,
   money,
+  percent,
   paintingImageLimit,
   paintingImageIssue,
   query,
@@ -195,8 +195,16 @@ let nextSelectionId = 0;
 const names = reactive<Record<number, string>>({});
 const livePrices = ref<Record<string, QuoteItem>>({}),
   optionPrices = ref<Record<string, QuoteItem>>({});
-const shippingPreview =
-  ref<Pick<Quotation, "shippingAmountFen" | "pricingSnapshot">>();
+const orderPreview =
+  ref<
+    Pick<
+      Quotation,
+      | "shippingAmountFen"
+      | "pricingSnapshot"
+      | "rushAmountFen"
+      | "totalAmountFen"
+    >
+  >();
 const pricesLoading = ref(false),
   optionLoading = ref(false),
   priceError = ref("");
@@ -206,6 +214,15 @@ let priceTimer: ReturnType<typeof setTimeout> | undefined;
 let selectedPriceController: AbortController | undefined;
 let optionsPriceController: AbortController | undefined;
 let finalQuoteController: AbortController | undefined;
+const postAmounts = computed(
+  () =>
+    new Map(
+      orderPreview.value?.pricingSnapshot.postProcesses?.map((p) => [
+        p.code,
+        p.amountFen,
+      ]),
+    ),
+);
 const printSubtotal = computed(() => {
   if (!printItems.value.length) return undefined;
   let total = 0;
@@ -316,7 +333,7 @@ function stopMaterialPrices() {
   calculating.value = false;
   selectedPriceController = undefined;
   optionsPriceController = undefined;
-  shippingPreview.value = undefined;
+  orderPreview.value = undefined;
   livePrices.value = {};
   optionPrices.value = {};
   pricesLoading.value = false;
@@ -448,6 +465,8 @@ async function fetchMaterialPrices(
   return {
     prices: checkQuote(result, inputs),
     shippingAmountFen: result.shippingAmountFen,
+    rushAmountFen: result.rushAmountFen,
+    totalAmountFen: result.totalAmountFen,
     pricingSnapshot: result.pricingSnapshot,
   };
 }
@@ -493,10 +512,7 @@ async function refreshSelectedPrices(observed = priceGeneration) {
     ) {
       livePrices.value = result.prices;
       // Only the whole selection includes the right weight. Option batches are hypothetical.
-      shippingPreview.value = {
-        shippingAmountFen: result.shippingAmountFen,
-        pricingSnapshot: result.pricingSnapshot,
-      };
+      orderPreview.value = result;
     }
   } catch (cause) {
     if (alive && observed === priceGeneration && !controller.signal.aborted)
@@ -1719,7 +1735,7 @@ onUnmounted(() => {
                   wrap="wrap"
                 >
                   <Typography.Text type="secondary">
-                    {{ selection.quantity }}件打印价
+                    {{ selection.quantity }}件基础打印费
                   </Typography.Text>
                   <Typography.Text
                     strong
@@ -1755,48 +1771,76 @@ onUnmounted(() => {
           </Card>
           <Card v-if="policy" size="small" class="card-section">
             <template #title><ControlOutlined /> 服务选项</template>
-            <Typography.Paragraph strong>后处理（可选）</Typography.Paragraph>
-            <Space wrap :size="[8, 8]">
-              <Checkbox
-                v-for="p in policy?.postProcesses || []"
+            <Flex vertical gap="middle">
+              <Flex align="center" justify="space-between" gap="small">
+                <Typography.Text>基础打印费（含开机费）</Typography.Text>
+                <strong data-testid="l3dp-h5-preview-base">{{
+                  orderPreview
+                    ? money(orderPreview.pricingSnapshot.basePrintingFen)
+                    : "待报价"
+                }}</strong>
+              </Flex>
+              <Flex
+                v-for="p in policy.postProcesses"
                 :key="p.code"
-                :checked="posts.includes(p.code)"
-                :data-testid="`l3dp-h5-post-process-${p.code}`"
-                @change="
-                  (e) => {
-                    posts = e.target.checked
-                      ? [...posts, p.code]
-                      : posts.filter((code) => code !== p.code);
-                  }
-                "
-                >{{ p.name
-                }}<span class="muted">
-                  {{ money(p.unitAmountFen) }} / 件</span
-                ></Checkbox
+                align="center"
+                justify="space-between"
+                gap="small"
+                wrap="wrap"
               >
-            </Space>
-            <Empty
-              v-if="!policy?.postProcesses?.length"
-              :image="Empty.PRESENTED_IMAGE_SIMPLE"
-              description="暂无可选后处理"
-            />
-            <div class="service-line">
-              <Checkbox
-                v-model:checked="expedited"
-                data-testid="l3dp-h5-expedited"
-                >加急制作</Checkbox
-              ><strong>{{ money(policy?.expeditedFeeFen) }} / 单</strong>
-            </div>
-            <Typography.Text type="secondary"
-              >每件开机 {{ money(policy.startFeePerPieceFen) }}</Typography.Text
-            >
+                <Checkbox
+                  :checked="posts.includes(p.code)"
+                  :data-testid="`l3dp-h5-post-process-${p.code}`"
+                  @change="
+                    (e) => {
+                      posts = e.target.checked
+                        ? [...posts, p.code]
+                        : posts.filter((code) => code !== p.code);
+                    }
+                  "
+                  >{{ p.name }}（{{ percent(p.rateBps) }}）</Checkbox
+                >
+                <strong
+                  v-if="posts.includes(p.code)"
+                  :data-testid="`l3dp-h5-preview-post-${p.code}`"
+                  >{{
+                    postAmounts.has(p.code)
+                      ? money(postAmounts.get(p.code))
+                      : "待报价"
+                  }}</strong
+                >
+              </Flex>
+              <Flex
+                align="center"
+                justify="space-between"
+                gap="small"
+                wrap="wrap"
+              >
+                <Checkbox
+                  v-model:checked="expedited"
+                  data-testid="l3dp-h5-expedited"
+                  >加急制作（{{ percent(policy.expeditedRateBps) }}）</Checkbox
+                >
+                <strong v-if="expedited" data-testid="l3dp-h5-preview-rush">{{
+                  orderPreview ? money(orderPreview.rushAmountFen) : "待报价"
+                }}</strong>
+              </Flex>
+              <Typography.Text type="secondary">
+                <span
+                  v-if="policy.minimumMaterialFen > 0"
+                  data-testid="l3dp-h5-minimum-material"
+                  >每件材料费最低 {{ money(policy.minimumMaterialFen) }}，</span
+                >开机费 {{ money(policy.startFeePerPieceFen) }} /
+                件。各项服务按整单基础打印费计算，分别向上取整至 0.5 元。
+              </Typography.Text>
+            </Flex>
           </Card>
           <Card size="small" class="card-section" title="配送方式">
             <template #extra>
               <Typography.Text strong data-testid="l3dp-h5-shipping-price">
                 {{
-                  shippingPreview
-                    ? "运费 " + money(shippingPreview.shippingAmountFen)
+                  orderPreview
+                    ? "运费 " + money(orderPreview.shippingAmountFen)
                     : pricesLoading
                       ? "计价中…"
                       : "待报价"
@@ -1817,10 +1861,10 @@ onUnmounted(() => {
                   }))
                 "
               />
-              <Typography.Text v-if="shippingPreview" type="secondary">
+              <Typography.Text v-if="orderPreview" type="secondary">
                 预计寄件
-                {{ shippingPreview.pricingSnapshot.shippingWeightG }} g（含包装
-                {{ shippingPreview.pricingSnapshot.packagingWeightG }} g）
+                {{ orderPreview.pricingSnapshot.shippingWeightG }} g（含包装
+                {{ orderPreview.pricingSnapshot.packagingWeightG }} g）
               </Typography.Text>
               <Typography.Text type="secondary">
                 从顺丰揽收起计时，送达时间以顺丰为准。
@@ -1832,6 +1876,7 @@ onUnmounted(() => {
           <div class="checkout-grid">
             <Card size="small" class="card-section">
               <template #title><CodeSandboxOutlined /> 打印清单</template>
+              <template #extra>基础打印费</template>
               <div
                 v-for="item in quotation.items"
                 :key="materialPriceKey(item.modelId, item.materialId)"
@@ -1998,13 +2043,23 @@ onUnmounted(() => {
                         money(quotation.pricingSnapshot.startFeeFen)
                       }}</strong>
                     </div>
-                    <div class="fee-row">
-                      <span>后处理</span
-                      ><strong>{{
-                        money(quotation.pricingSnapshot.postProcessFen)
-                      }}</strong>
-                    </div>
                   </template>
+                  <div class="fee-row">
+                    <span>基础打印费</span>
+                    <strong data-testid="l3dp-h5-quote-base">{{
+                      money(quotation.pricingSnapshot.basePrintingFen)
+                    }}</strong>
+                  </div>
+                  <div
+                    v-for="p in quotation.pricingSnapshot.postProcesses"
+                    :key="p.code"
+                    class="fee-row"
+                  >
+                    <span>{{ p.name }}（{{ percent(p.rateBps) }}）</span>
+                    <strong :data-testid="`l3dp-h5-quote-post-${p.code}`">{{
+                      money(p.amountFen)
+                    }}</strong>
+                  </div>
                   <div class="fee-row">
                     <span>商品金额（含开机及后处理）</span
                     ><strong data-testid="l3dp-h5-quote-goods">{{
@@ -2023,7 +2078,13 @@ onUnmounted(() => {
                     }}</strong>
                   </div>
                   <div class="fee-row">
-                    <span>制作加急费</span
+                    <span
+                      >制作加急费<template
+                        v-if="quotation.pricingSnapshot.expedited"
+                        >（{{
+                          percent(quotation.pricingSnapshot.expeditedRateBps)
+                        }}）</template
+                      ></span
                     ><strong data-testid="l3dp-h5-quote-rush">{{
                       money(quotation.rushAmountFen)
                     }}</strong>
@@ -2062,15 +2123,15 @@ onUnmounted(() => {
                     strong
                     data-testid="l3dp-h5-print-subtotal"
                     >{{
-                      printSubtotal !== undefined
-                        ? `打印小计 ${money(printSubtotal)}`
+                      orderPreview
+                        ? `预计合计 ${money(orderPreview.totalAmountFen)}`
                         : pricesLoading
                           ? "正在获取打印价"
                           : "确认后获取报价"
                     }}</Typography.Text
                   >
                   <Typography.Text type="secondary"
-                    >含开机及后处理，不含运费、加急</Typography.Text
+                    >含已选服务及运费</Typography.Text
                   >
                 </template>
                 <template v-else-if="quotation">
@@ -2203,11 +2264,6 @@ onUnmounted(() => {
 
 .model-selected .model-info strong {
   color: var(--blue);
-}
-
-.client-quote .service-line {
-  padding: 12px 0;
-  margin-top: 12px;
 }
 
 .client-quote .checkout-grid {

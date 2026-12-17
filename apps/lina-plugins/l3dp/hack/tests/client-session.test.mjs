@@ -1743,3 +1743,16 @@ test("pending checkout replays only the original owner's painting reference IDs 
     body,
   );
 });
+
+test("customer rate labels use the configured basis points without rounding", () => {
+  const { client } = createClient(() => assert.fail("no request"));
+  for (const [bps, label] of [
+    [0, "0%"],
+    [5, "0.05%"],
+    [500, "5%"],
+    [1250, "12.5%"],
+    [2000, "20%"],
+    [10000, "100%"],
+  ])
+    assert.equal(client.percent(bps), label);
+});

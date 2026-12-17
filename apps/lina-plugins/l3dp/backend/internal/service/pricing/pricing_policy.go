@@ -36,7 +36,11 @@ func (s *serviceImpl) load(ctx context.Context) (Policy, error) {
 	policy := Policy{
 		ShippingFeeFen: 800, StandardFirstWeightG: 1000, StandardExtraWeightG: 1000, StandardExtraFeeFen: 200,
 		ExpressFirstFeeFen: 1200, ExpressFirstWeightG: 1000, ExpressExtraWeightG: 1000, ExpressExtraFeeFen: 300,
-		PackagingWeightG: 200, PostProcesses: []PostProcess{},
+		MinimumMaterialFen: 100, PackagingWeightG: 200, ExpeditedRateBps: 2000,
+		PostProcesses: []PostProcess{
+			{Code: "polish", Name: "精细打磨", RateBps: 500, Enabled: true},
+			{Code: "assembly", Name: "组装费", RateBps: 1000, Enabled: true},
+		},
 	}
 	if row == nil {
 		return policy, nil
@@ -45,7 +49,21 @@ func (s *serviceImpl) load(ctx context.Context) (Policy, error) {
 	if len(row.Value) > maxPolicyBytes || len(trimmed) < 2 || trimmed[0] != '{' || !json.Valid([]byte(row.Value)) {
 		return Policy{}, domain.Unavailable(nil)
 	}
-	decoder := json.NewDecoder(strings.NewReader(row.Value))
+	// Replace the old fixed-fee catalog as a unit. Its amounts are not percentages.
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(row.Value), &stored); err != nil {
+		return Policy{}, domain.Unavailable(err)
+	}
+	if _, legacy := stored["expeditedFeeFen"]; legacy {
+		delete(stored, "expeditedFeeFen")
+		delete(stored, "postProcesses")
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			return Policy{}, domain.Unavailable(err)
+		}
+		trimmed = string(raw)
+	}
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&policy); err != nil {
 		return Policy{}, domain.Unavailable(err)

@@ -40,6 +40,7 @@ import {
   label,
   shippingLabel,
   money,
+  percent,
   paymentNumber,
   query,
   rememberPaymentNumber,
@@ -731,6 +732,11 @@ onMounted(async () => {
           </Card>
           <Card size="small">
             <template #title><CodeSandboxOutlined /> 打印清单</template>
+            <template
+              v-if="order.feesSnapshot?.basePrintingFen !== undefined"
+              #extra
+              >基础打印费</template
+            >
             <Flex vertical gap="middle">
               <Flex
                 v-for="item in detail?.items"
@@ -810,6 +816,25 @@ onMounted(async () => {
             <Collapse ghost :default-active-key="[]">
               <Collapse.Panel key="fees" header="费用明细">
                 <Flex vertical gap="small">
+                  <Flex
+                    v-if="order.feesSnapshot?.basePrintingFen !== undefined"
+                    justify="space-between"
+                    gap="small"
+                  >
+                    <span>基础打印费（含开机费）</span>
+                    <strong>{{
+                      money(order.feesSnapshot.basePrintingFen)
+                    }}</strong>
+                  </Flex>
+                  <Flex
+                    v-for="p in order.feesSnapshot?.postProcesses"
+                    :key="p.code"
+                    justify="space-between"
+                    gap="small"
+                  >
+                    <span>{{ p.name }}（{{ percent(p.rateBps) }}）</span>
+                    <strong>{{ money(p.amountFen) }}</strong>
+                  </Flex>
                   <Flex justify="space-between" gap="small">
                     <span>商品金额</span
                     ><strong>{{ money(order.goodsAmountFen) }}</strong>
@@ -819,7 +844,16 @@ onMounted(async () => {
                     ><strong>{{ money(order.shippingAmountFen) }}</strong>
                   </Flex>
                   <Flex justify="space-between" gap="small">
-                    <span>制作加急费</span
+                    <span
+                      >制作加急费<template
+                        v-if="
+                          order.feesSnapshot?.expedited &&
+                          order.feesSnapshot.expeditedRateBps !== undefined
+                        "
+                        >（{{
+                          percent(order.feesSnapshot.expeditedRateBps)
+                        }}）</template
+                      ></span
                     ><strong>{{ money(order.rushAmountFen) }}</strong>
                   </Flex>
                   <Flex
