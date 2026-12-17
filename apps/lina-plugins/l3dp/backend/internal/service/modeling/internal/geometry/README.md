@@ -1,6 +1,6 @@
 # In-process geometry SDK
 
-The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343`](https://github.com/wangle201210/volume3D/tree/d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
+The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`0c355da7bbf49973e76acea5dd643f75e940069c`](https://github.com/wangle201210/volume3D/tree/0c355da7bbf49973e76acea5dd643f75e940069c). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
 
 ## Measurements and limits
 
@@ -44,4 +44,4 @@ Database-dependent cases require a dedicated installed schema and use `L3DP_TEST
 
 Browser previews remain independent: authorized source files are decoded and displayed by browser Web Workers, with OpenCascade WebAssembly for STP/STEP. Preview meshes never supply quotation measurements, and the server does not generate a preview mesh or derived cache.
 
-The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343/THIRD_PARTY_NOTICES.md).
+The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/0c355da7bbf49973e76acea5dd643f75e940069c/THIRD_PARTY_NOTICES.md).

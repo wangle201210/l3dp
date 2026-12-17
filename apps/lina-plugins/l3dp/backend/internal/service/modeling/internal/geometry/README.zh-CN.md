@@ -1,6 +1,6 @@
 # 进程内几何SDK
 
-插件后端直接调用`volume3D.Calculate`处理`STL`、`STP`和`STEP`，SDK链接进同一`lina`应用。固定提交为[`d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343`](https://github.com/wangle201210/volume3D/tree/d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343)。适配器传入已核验的原件字节，不再复制到子进程；模型归属、私有归档、持久化认领、注册及报价继续由既有模型服务与官方能力负责。
+插件后端直接调用`volume3D.Calculate`处理`STL`、`STP`和`STEP`，SDK链接进同一`lina`应用。固定提交为[`0c355da7bbf49973e76acea5dd643f75e940069c`](https://github.com/wangle201210/volume3D/tree/0c355da7bbf49973e76acea5dd643f75e940069c)。适配器传入已核验的原件字节，不再复制到子进程；模型归属、私有归档、持久化认领、注册及报价继续由既有模型服务与官方能力负责。
 
 ## 度量与额度
 
@@ -44,4 +44,4 @@ GOWORK=off CGO_ENABLED=1 go -C apps/lina-plugins/l3dp test -modfile=/absolute/l3
 
 浏览器预览保持独立：通过授权读取原件，由浏览器`Web Worker`解码和显示，`STP/STEP`使用`OpenCascade WebAssembly`。显示网格不能用于报价，服务器不生成预览网格或派生缓存。
 
-SDK采用`GPL-3.0-or-later`，`Gmsh`和`Manifold`保留各自上游许可。镜像打包`volume3D-LICENSE`、`volume3D-NOTICE`、`volume3D-THIRD_PARTY_NOTICES.md`、`Gmsh-LICENSE.txt`及`Manifold-Apache-2.0.txt`，参见固定SDK的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/d44c01d431b1d3f96cfb8ed8e1441fd5c2ef3343/THIRD_PARTY_NOTICES.md)。
+SDK采用`GPL-3.0-or-later`，`Gmsh`和`Manifold`保留各自上游许可。镜像打包`volume3D-LICENSE`、`volume3D-NOTICE`、`volume3D-THIRD_PARTY_NOTICES.md`、`Gmsh-LICENSE.txt`及`Manifold-Apache-2.0.txt`，参见固定SDK的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/0c355da7bbf49973e76acea5dd643f75e940069c/THIRD_PARTY_NOTICES.md)。
