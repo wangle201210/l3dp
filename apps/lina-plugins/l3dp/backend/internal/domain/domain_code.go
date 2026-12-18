@@ -17,6 +17,7 @@ var (
 	CodeStorage                = bizerr.MustDefine("L3DP_DATABASE", "Printing data operation failed", gcode.CodeDbOperationError)
 	CodeUnavailable            = bizerr.MustDefine("L3DP_UNAVAILABLE", "Printing integration is not configured or unavailable", gcode.CodeInvalidConfiguration)
 	CodeRegistrationRequired   = bizerr.MustDefine("L3DP_REGISTRATION_REQUIRED", "Confirm printing registration before uploading models or ordering", gcode.CodeInvalidOperation)
+	CodeModelInUse             = bizerr.MustDefine("L3DP_MODEL_IN_USE", "Model is referenced by an active order or open ticket", gcode.CodeInvalidOperation)
 	CodeModelTooSmall          = bizerr.MustDefine("L3DP_MODEL_TOO_SMALL", "Model weight is below quotation precision; check the file units and dimensions", gcode.CodeInvalidParameter)
 	CodeModelSourceMissing     = bizerr.MustDefine("L3DP_MODEL_SOURCE_MISSING", "Original model unavailable; upload the same file again or contact support", gcode.CodeInvalidOperation)
 	CodeZeroQuote              = bizerr.MustDefine("L3DP_ZERO_QUOTE", "Order total is zero. Check the model and pricing before placing the order", gcode.CodeInvalidParameter)

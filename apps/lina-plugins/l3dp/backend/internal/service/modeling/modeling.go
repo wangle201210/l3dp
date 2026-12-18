@@ -49,6 +49,7 @@ type Metrics struct {
 
 // Model exposes customer-owned geometry and parsing state without object paths or other customers' identity.
 type Model struct {
+	Version   int     `json:"version" dc:"当前模型版本，删除和重新解析时提交读取值" eg:"2"`
 	ID        int64   `json:"id" dc:"模型主键" eg:"1"`
 	FileID    string  `json:"fileId" dc:"本人模型文件标识" eg:"1"`
 	Filename  string  `json:"filename" dc:"登记时原始文件名的快照；旧记录可为空，展示回退模型编号" eg:"gear.stl"`
@@ -110,7 +111,6 @@ type Quotation struct {
 // PlatformModel adds only safe parsing controls to the existing model projection.
 type PlatformModel struct {
 	Model
-	Version            int   `json:"version" dc:"解析记录版本；重新解析必须提交本次读取值" eg:"2"`
 	AttemptCount       int   `json:"attemptCount" dc:"本轮总解析尝试次数，包含平台故障，不是文件失败上限" eg:"4"`
 	SourceFailureCount int   `json:"sourceFailureCount" dc:"本轮与文件自身相关的失败次数，上限3；平台故障不增加" eg:"1"`
 	NextActionAt       int64 `json:"nextActionAt" dc:"允许再次尝试时刻，Unix timestamp in milliseconds；终态忽略" eg:"1796040000000"`
@@ -137,6 +137,8 @@ type Service interface {
 	Upload(ctx context.Context, filename string, reader io.Reader, size int64) (UploadedFile, error)
 	// Register validates and archives an owned file and immediately submits due models after standalone writes; caller-owned transactions defer to recovery.
 	Register(ctx context.Context, fileID string) (Model, error)
+	// Delete removes a registered customer’s own model at its last-read version, preserving historical order snapshots.
+	Delete(ctx context.Context, id int64, version int) error
 	// List returns a page of the customer's own models, optionally restricted to at most 100 positive IDs.
 	List(ctx context.Context, page, pageSize int, ids ...int64) (Page, error)
 	// ListForCustomer requires platform customer-read permission and whole-platform scope; it returns a bounded parsing projection without private source paths.

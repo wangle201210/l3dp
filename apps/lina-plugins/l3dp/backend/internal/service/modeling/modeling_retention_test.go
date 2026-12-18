@@ -171,6 +171,17 @@ func TestModelOrderRetention(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				// The same inputs must never cause customer deletion to close an
+				// unpaid order or remove a file involved in an open ticket.
+				if status != domain.Completed {
+					if err := svc.Delete(ctx, m.ID, row.Version); !bizerr.Is(err, domain.CodeModelInUse) {
+						t.Fatalf("manual removal of protected model: %v", err)
+					}
+					var unchanged entity.Order
+					if err := dao.Order.Ctx(ctx).Where(do.Order{Id: id}).Scan(&unchanged); err != nil || unchanged.Status != string(status) || unchanged.Version != 0 || len(storage.Service.(*testStorage).data) != 1 {
+						t.Fatal("manual removal changed protected records", err)
+					}
+				}
 				if err := svc.CleanupExpired(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -186,6 +197,17 @@ func TestModelOrderRetention(t *testing.T) {
 				}
 				if got.Status != string(status) || recoveryModelRow(t, ctx, m.ID).ArchivedAt == nil {
 					t.Fatal("protected order lost model", got.Status)
+				}
+				if status == domain.Cancelled {
+					if _, err := dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{OrderId: id}).Data(do.ServiceTicket{Status: domain.Closed, ClosedAt: &now}).Update(); err != nil {
+						t.Fatal(err)
+					}
+					if err := svc.Delete(ctx, m.ID, row.Version); err != nil || recoveryModelRow(t, ctx, m.ID).ArchivedAt != nil {
+						t.Fatal("closed ticket prevented removal", err)
+					}
+					if n, err := dao.OrderItem.Ctx(ctx).Where(do.OrderItem{OrderId: id, ModelId: m.ID}).Count(); err != nil || n != 1 {
+						t.Fatal("manual deletion lost history", err)
+					}
 				}
 				if status == domain.Completed {
 					past := now.AddDate(0, 0, -31)

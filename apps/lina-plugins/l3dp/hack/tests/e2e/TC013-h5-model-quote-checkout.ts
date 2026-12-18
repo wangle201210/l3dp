@@ -629,4 +629,63 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await fixture.dispose();
     }
   });
+
+  test("TC-13h: 本人确认删除模型，取消和越权请求不影响原件", async ({
+    page,
+  }) => {
+    const fixture = await ClientFixture.create();
+    try {
+      const actor = await fixture.actor("delete"),
+        other = await fixture.actor("other");
+      await fixture.register(actor);
+      await fixture.register(other);
+      await fixture.material();
+      const ui = new L3dpClientPage(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await ui.goto();
+      await ui.login(actor.username, actor.password);
+      await ui.nav("quote");
+      const uploaded = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/files") &&
+          r.request().method() === "POST",
+      );
+      const registered = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === clientPath("customer/models") &&
+          r.request().method() === "POST",
+      );
+      const name = `remove-${fixture.stamp}.stl`;
+      await ui.upload(name, closedCubeSTL);
+      fixture.files.add(
+        (await clientSuccess<{ fileId: string }>(uploaded)).fileId,
+      );
+      const { id } = await clientSuccess<{ id: number }>(registered);
+      const row = ui.item(`model-${id}`),
+        remove = ui.item(`model-delete-${id}`);
+      await expect(ui.item(`model-status-${id}`)).toContainText("解析完成", {
+        timeout: 100000,
+      });
+      const url = clientPath(`customer/models/${id}`);
+      const { version } = await clientSuccess<{ version: number }>(
+        actor.api.get(url),
+      );
+      await clientDenied(other.api.delete(url, { params: { version } }));
+      await remove.click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText(name);
+      await ui.capture(fixture.image("delete-confirm"));
+      await dialog.getByRole("button", { name: /取\s*消/ }).click();
+      await expect(row.getByRole("checkbox")).toBeChecked();
+      await expect(dialog).toBeHidden();
+      await remove.click();
+      await dialog.getByRole("button", { name: "确认删除" }).click();
+      await expect(row).toHaveCount(0);
+      await expect(ui.item("quote-next")).toBeDisabled();
+      await clientDenied(actor.api.get(url));
+      await ui.capture(fixture.image("delete-removed"));
+    } finally {
+      await fixture.dispose();
+    }
+  });
 });

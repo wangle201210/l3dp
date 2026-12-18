@@ -38,6 +38,12 @@ func (s *routeModels) Quote(_ context.Context, inputs []service.QuoteItemInput, 
 	return service.Quotation{Items: []service.QuoteItem{}, GoodsAmountFen: 100, ShippingAmountFen: 20, RushAmountFen: 30, TotalAmountFen: 150, PricingSnapshot: json.RawMessage(`{"policyVersion":1}`)}, nil
 }
 
+// Delete records the exact model and version supplied by the customer route.
+func (s *routeModels) Delete(_ context.Context, id int64, version int) error {
+	s.modelIDs = []int64{id, int64(version)}
+	return nil
+}
+
 // TestQuoteRouteBinding proves the public GET contract does not lose shared post-process codes or the expedited choice.
 func TestQuoteRouteBinding(t *testing.T) {
 	owner := &routeModels{}
@@ -68,6 +74,21 @@ func TestQuoteRouteBinding(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	for _, suffix := range []string{"", "?version=-1", "?version=0", "?version=7"} {
+		owner.modelIDs = nil
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, httptest.NewRequest("DELETE", "/x/customer/models/42"+suffix, nil).WithContext(t.Context()))
+		var want []int64
+		switch suffix {
+		case "?version=0":
+			want = []int64{42, 0}
+		case "?version=7":
+			want = []int64{42, 7}
+		}
+		if !reflect.DeepEqual(owner.modelIDs, want) {
+			t.Fatalf("delete version %s: %v %s", suffix, owner.modelIDs, response.Body.String())
+		}
+	}
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/quotation?modelIds[]=1&modelIds[]=2&materialIds[]=3&materialIds[]=4&quantities[]=2&quantities[]=5&postProcessCodes[]=polish&postProcessCodes[]=paint&expedited=true&shippingProduct=1", nil).WithContext(t.Context()))
 	want := []service.QuoteItemInput{{ModelID: 1, MaterialID: 3, Quantity: 2, PostProcessCodes: []string{"polish", "paint"}}, {ModelID: 2, MaterialID: 4, Quantity: 5, PostProcessCodes: []string{"polish", "paint"}}}

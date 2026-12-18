@@ -21,6 +21,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
   Pagination,
   Progress,
   Radio,
@@ -606,15 +607,48 @@ function scheduleMaterialPrices() {
       void refreshOptionPrices(expanded.modelId, expanded.id, observed);
   }, 250);
 }
+const deleteTarget = ref<Model | null>(null);
+const deleting = ref(false);
+function modelName(model: Model) {
+  return (
+    model.filename || names[model.id] || `模型 #${model.id}.${model.extension}`
+  );
+}
+
+async function deleteModel() {
+  const target = deleteTarget.value;
+  if (!target || deleting.value || uploading.value) return;
+  const revision = account.revision;
+  deleting.value = true;
+  try {
+    await api(`customer/models/${target.id}?version=${target.version}`, {
+      method: "DELETE",
+    });
+    if (!alive || revision !== account.revision) return;
+    // Discard any refresh or poll that started before the archive was removed.
+    ++modelRequest;
+    selectModel(target.id, false);
+    delete selections.value[target.id];
+    delete names[target.id];
+    if (latestUpload === target.id) latestUpload = undefined;
+    models.value = models.value.filter((model) => model.id !== target.id);
+    error.value = "";
+    message.success({ content: "模型已删除", key: "model-delete" });
+  } catch (e) {
+    if (!alive || revision !== account.revision) return;
+    message.error({ content: errorText(e), key: "model-delete" });
+  } finally {
+    deleteTarget.value = null;
+    deleting.value = false;
+  }
+}
+
 const previewModel = ref<PreviewModel | null>(null);
 function openPreview(model: Model) {
   if (model.status !== "ready") return;
   previewModel.value = {
     ...model,
-    name:
-      model.filename ||
-      names[model.id] ||
-      `模型 #${model.id}.${model.extension}`,
+    name: modelName(model),
   };
 }
 async function loadPreview(id: number, signal: AbortSignal) {
@@ -820,6 +854,7 @@ function selectModel(id: number, checked: boolean) {
     : selected.value.filter((value) => value !== id);
 }
 async function upload(file: File) {
+  if (deleteTarget.value) return false;
   if (uploading.value) {
     message.info("请等待当前文件上传完成");
     return false;
@@ -901,6 +936,7 @@ async function upload(file: File) {
 }
 async function next() {
   if (
+    deleteTarget.value ||
     loading.value ||
     uploading.value ||
     calculating.value ||
@@ -1234,6 +1270,7 @@ watch(
 watch(
   () => account.revision,
   () => {
+    deleteTarget.value = null;
     stopMaterialPrices();
     expandedMaterialItem.value = undefined;
   },
@@ -1477,10 +1514,8 @@ onUnmounted(() => {
               />
               <div class="model-info">
                 <Flex vertical gap="small">
-                  <Typography.Text strong>{{
-                    m.filename || names[m.id] || `模型 #${m.id}.${m.extension}`
-                  }}</Typography.Text>
-                  <Flex gap="small" align="center" wrap="wrap">
+                  <Typography.Text strong>{{ modelName(m) }}</Typography.Text>
+                  <Flex align="center" wrap="wrap">
                     <Tag
                       :color="
                         m.status === 'ready'
@@ -1496,12 +1531,21 @@ onUnmounted(() => {
                       size="small"
                       type="primary"
                       ghost
-                      :disabled="m.status !== 'ready'"
+                      v-if="m.status === 'ready'"
                       :data-testid="`l3dp-h5-preview-${m.id}`"
                       @click="openPreview(m)"
-                      >{{
-                        m.status === "ready" ? "预览" : "解析完成后预览"
-                      }}</Button
+                      >预览</Button
+                    >
+                    <Button
+                      size="small"
+                      type="link"
+                      danger
+                      :disabled="
+                        uploading || deleting || m.status === 'processing'
+                      "
+                      :data-testid="`l3dp-h5-model-delete-${m.id}`"
+                      @click="deleteTarget = m"
+                      >删除</Button
                     >
                   </Flex>
                 </Flex>
@@ -2246,6 +2290,26 @@ onUnmounted(() => {
       ></Drawer
     >
   </div>
+  <Modal
+    :open="!!deleteTarget"
+    title="删除模型"
+    ok-text="确认删除"
+    cancel-text="取消"
+    :ok-button-props="{ danger: true }"
+    :confirm-loading="deleting"
+    :cancel-button-props="{ disabled: deleting }"
+    :closable="!deleting"
+    :mask-closable="!deleting"
+    :keyboard="!deleting"
+    @ok="deleteModel"
+    @cancel="deleteTarget = null"
+  >
+    <Typography.Paragraph v-if="deleteTarget">
+      确认删除“{{
+        modelName(deleteTarget)
+      }}”吗？模型原件将被移除，再次打印需重新上传。
+    </Typography.Paragraph>
+  </Modal>
   <ModelPreview
     :model="previewModel"
     :load="loadPreview"

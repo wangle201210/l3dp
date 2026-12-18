@@ -228,7 +228,7 @@ func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity
 
 // modelProjection uses decimal geometry and Unix milliseconds while keeping archive paths private.
 func modelProjection(r *entity.Model) (Model, error) {
-	out := Model{ID: r.Id, FileID: r.SourceFileId, Filename: r.SourceFilename, SizeBytes: r.SizeBytes, Extension: r.Extension, Status: r.ParseStatus, Error: r.ParseError, CreatedAt: domain.Milli(r.CreatedAt), ParsedAt: domain.Milli(r.ParsedAt)}
+	out := Model{ID: r.Id, Version: r.Version, FileID: r.SourceFileId, Filename: r.SourceFilename, SizeBytes: r.SizeBytes, Extension: r.Extension, Status: r.ParseStatus, Error: r.ParseError, CreatedAt: domain.Milli(r.CreatedAt), ParsedAt: domain.Milli(r.ParsedAt)}
 	if err := json.Unmarshal([]byte(r.BaseMetrics), &out.Metrics); err != nil {
 		return Model{}, domain.Database(err)
 	}

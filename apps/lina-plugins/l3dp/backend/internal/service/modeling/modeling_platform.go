@@ -44,7 +44,7 @@ func (s *serviceImpl) ListForCustomer(ctx context.Context, customerID int64, pag
 		if err != nil {
 			return PlatformPage{}, err
 		}
-		out.Items = append(out.Items, PlatformModel{Model: model, Version: row.Version, AttemptCount: row.AttemptCount, SourceFailureCount: row.SourceFailureCount, NextActionAt: domain.Milli(row.NextActionAt)})
+		out.Items = append(out.Items, PlatformModel{Model: model, AttemptCount: row.AttemptCount, SourceFailureCount: row.SourceFailureCount, NextActionAt: domain.Milli(row.NextActionAt)})
 	}
 	return out, nil
 }

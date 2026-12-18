@@ -34,3 +34,13 @@ type GetReq struct {
 
 // GetRes exposes normalized decimal geometry and Unix millisecond timestamps.
 type GetRes struct{ modeling.Model }
+
+// DeleteReq targets one owned model at the version displayed to the customer.
+type DeleteReq struct {
+	g.Meta  `path:"/customer/models/{id}" method:"delete" tags:"打印模型" summary:"删除本人模型" dc:"仅限本人，校验最后读取的模型版本，保留历史订单和成交快照。"`
+	ID      int64 `json:"id" in:"path" v:"required|min:1" dc:"本人模型主键" eg:"1"`
+	Version *int  `json:"version" in:"query" v:"required|min:0" dc:"当前模型版本，旧版请求拒绝执行" eg:"2"`
+}
+
+// DeleteRes acknowledges successful removal from the customer's models.
+type DeleteRes struct{}

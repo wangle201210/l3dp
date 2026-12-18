@@ -31,7 +31,7 @@ type platformRouteModels struct {
 func (m *platformRouteModels) ListForCustomer(_ context.Context, id int64, page, size int) (service.PlatformPage, error) {
 	m.customerID, m.page, m.pageSize = id, page, size
 	m.lists++
-	return service.PlatformPage{Items: []service.PlatformModel{{Model: service.Model{ID: 31}, Version: 7}}, Total: 1}, nil
+	return service.PlatformPage{Items: []service.PlatformModel{{Model: service.Model{ID: 31, Version: 7}}}, Total: 1}, nil
 }
 
 func (m *platformRouteModels) Reparse(_ context.Context, id int64, version int) error {

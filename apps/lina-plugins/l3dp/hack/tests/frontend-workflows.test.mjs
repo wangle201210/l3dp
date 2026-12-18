@@ -256,6 +256,59 @@ test("retired OBJ and 3MF formats are refused before any upload or model registr
   assert.deepEqual(calls, []);
 });
 
+test("model deletion clears only the confirmed selection and invalidates a late list response", async () => {
+  const list = deferred(),
+    removal = deferred(),
+    calls = [];
+  const fixture = component(
+    "client/views/Quote.vue",
+    [
+      "showModels",
+      "models",
+      "loadModels",
+      "selected",
+      "selections",
+      "deleteTarget",
+      "deleteModel",
+      "names",
+    ],
+    {
+      "../client": {
+        account: { revision: 1 },
+        key: () => "delete-test",
+        errorText: (error) => error.message,
+        api: async (url, options) => {
+          if (options?.method !== "DELETE") return list.promise;
+          calls.push(url);
+          return removal.promise;
+        },
+      },
+    },
+  );
+  const b = fixture.bindings;
+  const rows = [1, 2].map((id) => ({ id, version: 4, status: "ready" }));
+  b.showModels(rows);
+  b.selected.value = [1, 2];
+  b.names[1] = "cube.stl";
+  const refresh = b.loadModels();
+  b.deleteTarget.value = rows[0];
+  const deleting = b.deleteModel();
+  await b.deleteModel();
+  assert.deepEqual(calls, ["customer/models/1?version=4"]);
+  removal.resolve({});
+  await deleting;
+  list.resolve({ items: rows });
+  await refresh;
+  assert.deepEqual(
+    Array.from(b.models.value, (m) => m.id),
+    [2],
+  );
+  assert.deepEqual(Array.from(b.selected.value), [2]);
+  assert.equal(b.selections.value[1], undefined);
+  assert.ok(b.selections.value[2]);
+  assert.equal(b.names[1], undefined);
+});
+
 test("upload limits distinguish one 100MiB source from a 500MiB order and preserve deduplicated selections", async () => {
   const MiB = 1024 * 1024,
     calls = [],
