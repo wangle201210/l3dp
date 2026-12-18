@@ -126,7 +126,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         { times: 1 },
       );
       await ui.item("refresh-models").click();
-      await expect(modelRow).toContainText("按估算体积计价，付款后需人工审图");
+      await expect(modelRow).toContainText(
+        "模型检测有部分缺陷，目前按估算体积计价，付款后会人工审图",
+      );
       await expect(modelSelection).toBeChecked();
       await ui.capture(fixture.image("estimated-model"));
       // Deliver a concurrent upload's list update only after the checkout response is lost.

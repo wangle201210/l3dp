@@ -1524,7 +1524,7 @@ onUnmounted(() => {
                   v-if="m.status === 'ready' && m.metrics.estimated"
                   type="warning"
                   class="small"
-                  >按估算体积计价，付款后需人工审图</Typography.Text
+                  >模型检测有部分缺陷，目前按估算体积计价，付款后会人工审图</Typography.Text
                 >
                 <span v-if="m.error" class="error-text">{{ m.error }}</span
                 ><span
