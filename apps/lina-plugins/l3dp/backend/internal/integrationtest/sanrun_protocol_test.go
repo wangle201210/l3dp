@@ -325,10 +325,7 @@ func testSanrunLifecycle(t *testing.T, channel integration.PaymentChannel) {
 		cfg := integration.Config{Sanrun: integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture-key", AppSecret: "fixture-secret", AppID: "fixture-app", MerchantNo: "fixture-merchant", SignSecret: "fixture-sign-secret", PaymentNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", RefundNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun"}}
 		if jsapi {
 			cfg.Wechat = integration.WechatConfig{AppID: "wx-account", AppSecret: "test-only", IdentityBaseURL: server.URL}
-			cfg.SanrunJSAPI = cfg.Sanrun
-			cfg.SanrunJSAPI.Enabled = true
-			cfg.Sanrun.AppID = "other-app"
-			cfg.Sanrun.SignSecret = "other-secret"
+			cfg.Sanrun.JSAPIEnabled = true
 		}
 		remote, err := integration.New(cfg, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
 		requireNoError(t, err)
@@ -354,8 +351,9 @@ func testSanrunLifecycle(t *testing.T, channel integration.PaymentChannel) {
 			t.Fatalf("real gateway creation did not converge: %+v %+v", p, again)
 		}
 		if jsapi {
-			wrong := integration.PaymentResult{Number: p.Number, AmountFen: 2700, TransactionID: "gateway-" + p.Number, State: "success", PaidAt: time.Now()}
-			requireCode(t, svc.ApplyPayment(f.ctx, wrong), domain.CodeConflict)
+			wrong := gatewayNotification(t, map[string]string{"orderType": "pay", "orderId": "gateway-" + p.Number, "mchNo": "another-merchant", "mchOrderNo": p.Number, "appId": "fixture-app", "state": "success", "amount": "2700"})
+			_, err = remote.VerifyPayment(f.ctx, nil, wrong)
+			requireCode(t, err, domain.CodeInvalid)
 		}
 		mu.Lock()
 		paid = true

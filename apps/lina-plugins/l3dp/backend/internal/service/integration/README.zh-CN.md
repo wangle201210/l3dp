@@ -4,7 +4,7 @@
 
 ## 三润支付契约
 
-已于`2026-12-02`通过`Accept: text/html`核对[官方商户接入指南](https://apipay.sanrun.fun/docs)。独立应用`sanrunJsapi`使用服务端换取的`sub_openid`处理`WX_JSAPI`／`jsapi`，`enabled`只控制新支付。原应用保留`WX_NATIVE`和`ALI_WAP`。
+已于`2026-12-02`通过`Accept: text/html`核对[官方商户接入指南](https://apipay.sanrun.fun/docs)。同一三润应用处理`WX_NATIVE`、`ALI_WAP`和`WX_JSAPI`／`jsapi`。`jsapiEnabled`仅控制使用服务端换取的`sub_openid`发起微信内支付。
 
 `integration.New(config, httpClient, cache, lock)`接收现有启动期共享HTTP客户端与官方`cachecap.Service`／`lockcap.Service`。缺能力依赖则启动失败，缺支付凭据则调用时拒绝。`SanrunConfig`包含`baseUrl`、`appKey`、`appSecret`、`appId`、`merchantNo`、`signSecret`、固定`paymentNotifyUrl`／`refundNotifyUrl`／`returnUrl`及`sandboxMode`，不复制配置、缓存、锁或令牌权威系统。
 

@@ -82,7 +82,7 @@ func (s *Client) paymentProjection(row sanrunOrder, pending bool) (PaymentResult
 	if row.AppID != c.AppID || row.MerchantNo != c.MerchantNo || !cleanNumber(row.ID, 128) || !cleanNumber(row.Number, 64) || row.Amount <= 0 || (row.IfCode == sanrunSandbox && !c.SandboxMode) {
 		return PaymentResult{}, domain.Invalid()
 	}
-	result := PaymentResult{JSAPI: s.jsapi, Number: row.Number, TransactionID: row.ID, AmountFen: row.Amount, Sandbox: c.SandboxMode}
+	result := PaymentResult{Number: row.Number, TransactionID: row.ID, AmountFen: row.Amount, Sandbox: c.SandboxMode}
 	switch row.State {
 	case sanrunCreated:
 		result.State = string(domain.Created)
@@ -159,9 +159,6 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 	c := s.config.Sanrun
 	if !s.paymentConfigured() {
 		return PaymentCreated{}, domain.Unavailable(nil)
-	}
-	if s.jsapi != (in.Channel == ChannelJSAPI) {
-		return PaymentCreated{}, domain.Invalid()
 	}
 	var way sanrunWay
 	var extra *jsapiExtra
@@ -280,7 +277,7 @@ func (s *Client) refundProjection(row sanrunRefund, pending bool) (RefundResult,
 	if row.AppID != c.AppID || row.MerchantNo != c.MerchantNo || !cleanNumber(row.ID, 128) || !cleanNumber(row.Number, 64) || !cleanNumber(row.PaymentID, 128) || row.Amount <= 0 || (row.IfCode == sanrunSandbox && !c.SandboxMode) {
 		return RefundResult{}, domain.Invalid()
 	}
-	out := RefundResult{JSAPI: s.jsapi, Number: row.Number, PaymentID: row.PaymentID, RefundID: row.ID, AmountFen: row.Amount}
+	out := RefundResult{Number: row.Number, PaymentID: row.PaymentID, RefundID: row.ID, AmountFen: row.Amount}
 	switch row.State {
 	case sanrunCreated:
 		out.State = string(domain.Created)

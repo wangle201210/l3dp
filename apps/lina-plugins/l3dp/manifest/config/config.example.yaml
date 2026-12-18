@@ -18,16 +18,8 @@ integration:
     # True means the entire application is a separate sandbox: every receipt remains marked as test data.
     # Production false rejects sandbox credentials. Never mix the two application types.
     sandboxMode: false
-  # Separate Sanrun application for WX_JSAPI. Keep these keys for old transactions even if disabled.
-  # Defaults to the gateway and notification URLs above. Activate after OAuth and sub_appid binding.
-  sanrunJsapi:
-    enabled: false
-    appKey: ""
-    appSecret: ""
-    appId: ""
-    merchantNo: ""
-    signSecret: ""
-    sandboxMode: false
+    # Enable after the merchant binds sub_appid and configures WeChat web OAuth and JSAPI payment directory.
+    jsapiEnabled: false
   # The same official account handles optional login and separate payment-only snsapi_base requests.
   wechat:
     appId: ""

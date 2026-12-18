@@ -1,4 +1,4 @@
-// This file isolates the Sanrun JSAPI application and validates its signed WeChat invocation fields.
+// This file validates Sanrun JSAPI configuration and signed WeChat invocation fields.
 
 package protocol
 
@@ -6,8 +6,6 @@ import (
 	"encoding/base64"
 	"strconv"
 	"strings"
-
-	"github.com/gogf/gf/v2/errors/gerror"
 )
 
 // JSAPICredential preserves the signed WeChat types verbatim, including the decimal timestamp string.
@@ -25,34 +23,9 @@ type jsapiExtra struct {
 	SubOpenID string `json:"sub_openid"`
 }
 
-// JSAPIMerchant shares startup transports, cache and locks, but never borrows the primary signing key.
-func (s *Client) JSAPIMerchant() (*Client, error) {
-	c := s.config.SanrunJSAPI
-	base := s.config.Sanrun
-	if c.AppID != "" && c.AppID == base.AppID {
-		return nil, gerror.New("JSAPI requires a distinct Sanrun application")
-	}
-	if c.BaseURL == "" {
-		c.BaseURL = base.BaseURL
-	}
-	if !safeEndpoint(c.BaseURL) {
-		return nil, gerror.New("invalid JSAPI gateway URL")
-	}
-	if c.PaymentNotifyURL == "" {
-		c.PaymentNotifyURL = base.PaymentNotifyURL
-	}
-	if c.RefundNotifyURL == "" {
-		c.RefundNotifyURL = base.RefundNotifyURL
-	}
-	child := *s
-	child.config.Sanrun = c
-	child.jsapi = true
-	return &child, nil
-}
-
 // JSAPIAppID does not depend on an OAuth login session. A missing configuration hides only the new entry.
 func (s *Client) JSAPIAppID() string {
-	if !s.jsapi || !s.config.Sanrun.Enabled || !s.paymentConfigured() || s.config.Wechat.AppSecret == "" {
+	if !s.config.Sanrun.JSAPIEnabled || !s.paymentConfigured() || s.config.Wechat.AppSecret == "" {
 		return ""
 	}
 	return s.config.Wechat.AppID
@@ -70,9 +43,4 @@ func (v JSAPICredential) valid(appID, prepayID string) bool {
 	}
 	_, err = base64.StdEncoding.DecodeString(v.PaySign)
 	return err == nil
-}
-
-// OwnsApplication routes untrusted notifications to one verifier without exposing its credentials.
-func (s *Client) OwnsApplication(appID string) bool {
-	return appID != "" && appID == s.config.Sanrun.AppID
 }

@@ -13,11 +13,11 @@ import (
 
 // Config contains deployment-owned endpoints and credentials. Missing integration credentials fail closed at call time.
 type Config struct {
-	Wechat      WechatConfig  `json:"wechat"`
-	SanrunJSAPI SanrunConfig  `json:"sanrunJsapi"`
-	Sanrun      SanrunConfig  `json:"sanrun"`
-	SF          SFConfig      `json:"sf"`
-	Timeout     time.Duration `json:"timeout"`
+	Wechat WechatConfig `json:"wechat"`
+
+	Sanrun  SanrunConfig  `json:"sanrun"`
+	SF      SFConfig      `json:"sf"`
+	Timeout time.Duration `json:"timeout"`
 }
 
 // WechatConfig supplies only official-account OAuth identity settings, independently from payment.
@@ -29,7 +29,7 @@ type WechatConfig struct {
 
 // SanrunConfig holds the two authentication layers and fixed deployment-owned callback/return targets.
 type SanrunConfig struct {
-	Enabled          bool   `json:"enabled"` // Explicit opt-in for new JSAPI payments only.
+	JSAPIEnabled     bool   `json:"jsapiEnabled"` // Explicit opt-in for new JSAPI payments only.
 	BaseURL          string `json:"baseUrl"`
 	AppKey           string `json:"appKey"`
 	AppSecret        string `json:"appSecret"`
@@ -90,7 +90,6 @@ type PaymentCreated struct {
 
 // PaymentResult is a verified provider projection; State is normalized to the plugin's business machine vocabulary.
 type PaymentResult struct {
-	JSAPI         bool
 	Sandbox       bool
 	Number        string
 	State         string
@@ -110,7 +109,6 @@ type RefundRequest struct {
 
 // RefundResult retains the original payment number for callback/lookup correlation.
 type RefundResult struct {
-	JSAPI         bool
 	Number        string
 	PaymentNumber string
 	// PaymentID is the gateway payOrderId when notifications do not carry the original merchant payment number.
@@ -160,7 +158,6 @@ type ShipmentEvent struct {
 // Client shares startup-owned HTTP, governed cache and distributed lock capabilities.
 // Tokens are lossy acceleration data; order/refund authority remains with the caller's ledger and authenticated gateway.
 type Client struct {
-	jsapi  bool
 	config Config
 	http   *http.Client
 	cache  cachecap.Service

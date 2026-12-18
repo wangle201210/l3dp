@@ -90,8 +90,6 @@ const (
 
 // Service performs one bounded remote operation; callers own persisted retries and local transactional state.
 type Service interface {
-	// JSAPI returns the separate merchant for JSAPI transactions, including historical queries and refunds.
-	JSAPI() Service
 	// JSAPIAppID returns the public OAuth identifier, or empty when new JSAPI payments are disabled.
 	JSAPIAppID() string
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
@@ -131,7 +129,6 @@ type Service interface {
 // serviceImpl binds the private protocol client to the stable business-facing service without duplicating protocol state.
 type serviceImpl struct {
 	*protocol.Client
-	jsapi *serviceImpl
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -142,9 +139,5 @@ func New(config Config, client *http.Client, cache cachecap.Service, lock lockca
 	if err != nil {
 		return nil, err
 	}
-	jsapi, err := provider.JSAPIMerchant()
-	if err != nil {
-		return nil, err
-	}
-	return &serviceImpl{Client: provider, jsapi: &serviceImpl{Client: jsapi}}, nil
+	return &serviceImpl{Client: provider}, nil
 }

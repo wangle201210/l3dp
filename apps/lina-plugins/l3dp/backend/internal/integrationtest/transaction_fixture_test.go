@@ -85,8 +85,7 @@ func (q *transactionQuotes) QuoteForOrder(_ context.Context, input []modeling.Qu
 // readyGateway supplies a configured, already authenticated app to payment-only test doubles.
 type readyGateway struct{ integration.Service }
 
-func (r readyGateway) JSAPI() integration.Service { return r }
-func (readyGateway) JSAPIAppID() string           { return "" }
+func (readyGateway) JSAPIAppID() string { return "" }
 
 func (readyGateway) PreparePayment(context.Context) (integration.PaymentRequest, error) {
 	return integration.PaymentRequest{}, nil

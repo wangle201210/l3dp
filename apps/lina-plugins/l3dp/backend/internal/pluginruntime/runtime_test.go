@@ -61,15 +61,14 @@ func (s paymentSettings) Scan(_ context.Context, key string, target any) error {
 	return s.section.Scan(target)
 }
 
-// TestPaymentApplicationConfig keeps the JSAPI credentials separate from the QR application.
+// TestPaymentApplicationConfig reads an independent WeChat identity and a single Sanrun merchant.
 func TestPaymentApplicationConfig(t *testing.T) {
 	settings := paymentSettings{modelSettings{section: gvar.New(map[string]any{
-		"sanrun":      map[string]string{"appId": "primary"},
-		"sanrunJsapi": map[string]any{"appId": "second", "enabled": true, "merchantNo": "merchant"},
-		"wechat":      map[string]string{"appId": "official"},
+		"sanrun": map[string]any{"appId": "pay", "jsapiEnabled": true, "merchantNo": "merchant"},
+		"wechat": map[string]string{"appId": "official"},
 	})}}
 	cfg, err := readProtocol(t.Context(), settings)
-	if err != nil || cfg.Sanrun.AppID != "primary" || cfg.SanrunJSAPI.AppID != "second" || !cfg.SanrunJSAPI.Enabled || cfg.SanrunJSAPI.MerchantNo != "merchant" || cfg.Wechat.AppID != "official" {
-		t.Fatal("GoFrame payment configuration did not preserve separate applications", err)
+	if err != nil || cfg.Sanrun.AppID != "pay" || !cfg.Sanrun.JSAPIEnabled || cfg.Sanrun.MerchantNo != "merchant" || cfg.Wechat.AppID != "official" {
+		t.Fatal("GoFrame payment configuration mismatch", err)
 	}
 }

@@ -383,8 +383,7 @@ func TestCancelDuringPaymentCreate(t *testing.T) {
 // missingJSAPI supplies payment-only OAuth but deliberately loses the first create.
 type missingJSAPI struct{ absentCreateRemote }
 
-func (r *missingJSAPI) JSAPI() integration.Service { return r }
-func (*missingJSAPI) JSAPIAppID() string           { return "wx-fixture" }
+func (*missingJSAPI) JSAPIAppID() string { return "wx-fixture" }
 func (*missingJSAPI) WechatOAuthIdentity(context.Context, string) (integration.Identity, error) {
 	return integration.Identity{OpenID: "test-payer"}, nil
 }

@@ -168,7 +168,7 @@ func (s *serviceImpl) ProcessPending(ctx context.Context, limit int) error {
 			continue // Expired while another row was being polled. Leave it due for ProcessExpired.
 		} else {
 			var result integration.PaymentResult
-			result, err = s.gateway(Channel(p.Channel)).QueryPayment(ctx, p.PaymentNo)
+			result, err = s.remote.QueryPayment(ctx, p.PaymentNo)
 			if bizerr.Is(err, domain.CodeNotFound) && (p.Status == string(domain.Created) || p.Status == string(domain.Unknown)) {
 				err = s.recoverMissingPayment(ctx, p)
 			} else if err == nil && result.Number != p.PaymentNo {
@@ -281,9 +281,9 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 		request = integration.RefundRequest{Number: r.RefundNo, PaymentNumber: p.PaymentNo, AmountFen: r.AmountFen, Reason: r.Reason}
 	)
 	if r.Status == string(domain.ReviewPending) {
-		result, err = s.gateway(Channel(p.Channel)).Refund(ctx, request)
+		result, err = s.remote.Refund(ctx, request)
 	} else {
-		result, err = s.gateway(Channel(p.Channel)).QueryRefund(ctx, r.RefundNo)
+		result, err = s.remote.QueryRefund(ctx, r.RefundNo)
 	}
 	if r.Status == string(domain.Unknown) && r.ProviderRefundNo == "" && bizerr.Is(err, domain.CodeNotFound) {
 		// A callback may have arrived while the lookup was in flight. Reclaim
@@ -302,7 +302,7 @@ func (s *serviceImpl) processRefund(ctx context.Context, r *entity.Refund) error
 			return nil
 		}
 		version++
-		result, err = s.gateway(Channel(p.Channel)).Refund(ctx, request)
+		result, err = s.remote.Refund(ctx, request)
 	}
 	if err != nil {
 		if _, dbErr := dao.Refund.Ctx(ctx).Where(do.Refund{Id: r.Id, Version: version}).Data(do.Refund{
@@ -349,7 +349,7 @@ func (s *serviceImpl) recoveryAttempt(ctx context.Context, p *entity.Payment, po
 
 // refundPaymentMatches accepts callback gateway correlation or a query's verified merchant payment number, never an absent association.
 func refundPaymentMatches(result integration.RefundResult, p *entity.Payment) bool {
-	if result.JSAPI != (Channel(p.Channel) == integration.ChannelJSAPI) || (result.PaymentNumber == "" && result.PaymentID == "") {
+	if result.PaymentNumber == "" && result.PaymentID == "" {
 		return false
 	}
 	return (result.PaymentNumber == "" || result.PaymentNumber == p.PaymentNo) && (result.PaymentID == "" || result.PaymentID == p.ProviderTradeNo)
@@ -385,7 +385,7 @@ func (s *serviceImpl) observeExternalRefund(ctx context.Context, result integrat
 		return domain.Invalid()
 	}
 	var p *entity.Payment
-	if err := dao.Payment.Ctx(ctx).Fields("order_id,payment_no,provider_trade_no,amount_fen,channel").Where(do.Payment{ProviderTradeNo: result.PaymentID, Status: domain.Success}).Scan(&p); err != nil {
+	if err := dao.Payment.Ctx(ctx).Fields("order_id,payment_no,provider_trade_no,amount_fen").Where(do.Payment{ProviderTradeNo: result.PaymentID, Status: domain.Success}).Scan(&p); err != nil {
 		return domain.Database(err)
 	}
 	if p == nil || !refundPaymentMatches(result, p) || result.AmountFen > p.AmountFen {

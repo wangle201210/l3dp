@@ -4,7 +4,7 @@ This component implements Sanrun merchant payments, WeChat official-account OAut
 
 ## Sanrun payment contract
 
-The [official merchant guide](https://apipay.sanrun.fun/docs) was checked on `2026-12-02` with `Accept: text/html`. The separate `sanrunJsapi` application handles `WX_JSAPI` / `jsapi` with a server-exchanged `sub_openid`. Its `enabled` flag controls new payments. The original application keeps `WX_NATIVE` and `ALI_WAP`.
+The [official merchant guide](https://apipay.sanrun.fun/docs) was checked on `2026-12-02` with `Accept: text/html`. One Sanrun application handles `WX_NATIVE`, `ALI_WAP` and `WX_JSAPI` / `jsapi`. The `jsapiEnabled` flag controls new JSAPI payments using a server-exchanged `sub_openid`.
 
 `integration.New(config, httpClient, cache, lock)` receives the existing startup-owned HTTP client and official `cachecap.Service` / `lockcap.Service`. Missing capabilities fail startup; missing payment credentials fail closed when used. `SanrunConfig` holds `baseUrl`, `appKey`, `appSecret`, `appId`, `merchantNo`, `signSecret`, fixed `paymentNotifyUrl`, `refundNotifyUrl`, `returnUrl` and `sandboxMode`. It creates no second configuration, cache, lock or token authority.
 
