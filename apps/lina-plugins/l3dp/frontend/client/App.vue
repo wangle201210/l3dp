@@ -52,6 +52,7 @@ import {
   shopBindingPending,
   wechat,
   wechatAuthorizationURL,
+  takeWechatDestination,
 } from "./client";
 import type { Registration, Session } from "./types";
 import { takeWechatReturn } from "./payment";
@@ -205,6 +206,8 @@ onMounted(async () => {
     const url = new URL(location.href),
       handoff = url.searchParams.get("handoff");
     const authFailure = url.searchParams.get("authError");
+    const destination =
+      handoff || authFailure ? takeWechatDestination() : "home";
     if (authFailure) {
       pageError.value =
         authFailure === "wechat_unavailable"
@@ -223,6 +226,11 @@ onMounted(async () => {
       );
       if (!result.accessToken) throw new Error("当前登录未完成，请重新授权。");
       saveSession(result);
+      if (destination !== "home") {
+        url.hash = "/" + destination;
+        history.replaceState(history.state, "", url);
+        changed();
+      }
     }
     if (session.value) pageError.value = (await ready()) || pageError.value;
   } catch (error) {

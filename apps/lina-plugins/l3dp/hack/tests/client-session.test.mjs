@@ -1756,3 +1756,32 @@ test("customer rate labels use the configured basis points without rounding", ()
   ])
     assert.equal(client.percent(bps), label);
 });
+
+test("WeChat login consumes only a fresh internal destination in the initiating tab", () => {
+  for (const route of [
+    "orders/42",
+    "orders?status=pending_payment",
+    "quote",
+    "mine",
+    "support?orderId=7",
+    "//other.host",
+    "https://other.host",
+    "orders/42?url=other",
+    "orders/../admin",
+  ]) {
+    const { client, pageStorage } = createClient(
+      () => assert.fail("unexpected network"),
+      {
+        href: "https://client.example/x/l3dp/h5#/" + route,
+      },
+    );
+    client.wechatAuthorizationURL();
+    assert.equal(
+      client.takeWechatDestination(),
+      route.includes("other") || route.includes("admin") ? "home" : route,
+    );
+    assert.equal(client.takeWechatDestination(), "home");
+    pageStorage.set("l3dp.h5.wechatDestination", "1:quote");
+    assert.equal(client.takeWechatDestination(), "home");
+  }
+});

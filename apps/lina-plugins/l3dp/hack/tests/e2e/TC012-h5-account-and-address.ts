@@ -295,4 +295,62 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       }
     }
   });
+
+  test("TC-12g: 微信登录完成后回到打印入口，首次使用仍须确认注册", async ({
+    page,
+  }) => {
+    const fixture = await ClientFixture.create();
+    try {
+      const actor = await fixture.actor("wxback"),
+        ui = new L3dpClientPage(page, config.baseURL);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.addInitScript(() =>
+        Object.defineProperty(navigator, "userAgent", {
+          value: "MicroMessenger",
+        }),
+      );
+      await page.route(
+        (url) => url.pathname === clientPath("auth/wechat/authorize"),
+        (route) =>
+          route.fulfill({
+            status: 302,
+            headers: { Location: "/x/l3dp/h5?handoff=test-login#/" },
+          }),
+      );
+      let exchanges = 0;
+      await page.route(
+        "**/linapro-extlogin-core/api/v1/handoff/exchange",
+        async (route) => {
+          expect(route.request().postDataJSON()).toEqual({
+            handoff: "test-login",
+          });
+          exchanges++;
+          const login = await fixture.admin.post("auth/login", {
+            data: {
+              username: actor.username,
+              password: actor.password,
+              clientType: "mobile",
+            },
+          });
+          await route.fulfill({ json: await login.json() });
+        },
+      );
+      await ui.goto();
+      await ui.item("nav-quote").filter({ visible: true }).last().click();
+      await ui.item("open-login").click();
+      await page
+        .getByRole("button", { name: "微信授权登录", exact: true })
+        .click();
+      await expect(ui.item("registration-confirm")).toBeVisible();
+      await ui.stableURL("quote");
+      expect(new URL(page.url()).search).toBe("");
+      await ui.capture(fixture.image("wechat-return-quote"));
+      await ui.confirmRegistration();
+      await page.reload();
+      await expect(ui.item("model-input")).toBeVisible();
+      expect(exchanges).toBe(1);
+    } finally {
+      await fixture.dispose();
+    }
+  });
 });

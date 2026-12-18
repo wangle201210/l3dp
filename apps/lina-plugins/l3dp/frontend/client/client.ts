@@ -717,9 +717,29 @@ function discardMalformedShopCode() {
   return "";
 }
 
+// Keep only a short-lived, local destination. An OAuth return cannot choose an external URL.
+const wechatDestination = "l3dp.h5.wechatDestination";
+export function takeWechatDestination() {
+  const saved = readTabItem(wechatDestination);
+  clearTabItem(wechatDestination);
+  const [expires, route, extra] = saved.split(":");
+  return route &&
+    extra === undefined &&
+    Number(expires) > Date.now() &&
+    /^(?:quote|mine|profile|address|notices|orders(?:\/[1-9]\d{0,18}|\?status=[a-z_]{1,40})?|support(?:\?orderId=[1-9]\d{0,18})?)$/.test(
+      route,
+    )
+    ? route
+    : "home";
+}
+
 // An invalid scan must not prevent a new customer from reaching the existing WeChat authorization flow.
 export function wechatAuthorizationURL() {
   discardMalformedShopCode();
+  const destination = location.hash.replace(/^#\/?/, "");
+  if (destination.length <= 100)
+    writeTabItem(wechatDestination, `${Date.now() + 600000}:${destination}`);
+  else clearTabItem(wechatDestination);
   const params = new URLSearchParams(
     pendingShopCode.value ? { shopCode: pendingShopCode.value } : {},
   );
