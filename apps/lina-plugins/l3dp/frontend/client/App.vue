@@ -97,7 +97,7 @@ const title = computed(
       address: "收货地址",
       support: "帮助与客服",
       notices: "平台公告",
-    })[top.value || "home"] || "速立印",
+    })[top.value || "home"] || "闪立造",
 );
 const authOpen = ref(false),
   accountLogin = ref(!wechat),
@@ -384,10 +384,10 @@ onUnmounted(() => {
   >
     <Layout class="client-app">
       <LayoutHeader class="app-header">
-        <a class="brand" href="#/home" aria-label="速立印首页">
+        <a class="brand" href="#/home" aria-label="闪立造首页">
           <img
             :src="logo"
-            alt="速立印"
+            alt="闪立造"
             width="640"
             height="308"
             decoding="async"
@@ -485,7 +485,7 @@ onUnmounted(() => {
           </Result>
           <Result
             v-else-if="top === 'quote' && !account.registration?.registeredAt"
-            title="欢迎使用速立印"
+            title="欢迎使用闪立造"
             sub-title="确认注册后即可上传模型和下单。昵称可选，联系电话在收货地址填写。"
             data-testid="l3dp-h5-registration-state"
           >
@@ -576,7 +576,7 @@ onUnmounted(() => {
               : '首次微信登录'
             : registering
               ? '创建账号'
-              : '登录速立印'
+              : '登录闪立造'
         "
         :closable="!busy"
         :keyboard="!busy"

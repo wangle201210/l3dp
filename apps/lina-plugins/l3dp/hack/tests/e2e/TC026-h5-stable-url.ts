@@ -51,7 +51,7 @@ test.describe("TC-26 H5稳定页面URL", () => {
       expect(raw.headers()["content-type"]).toContain("text/html");
       expect(raw.headers()["location"]).toBeUndefined();
       const html = await raw.text();
-      expect(html).toContain("速立印");
+      expect(html).toContain("<title>闪立造 · 在线3D打印</title>");
       expect(html).toMatch(
         /<script[^>]+src="\/x-assets\/l3dp\/v[^/]+\/client\/assets\/[^\"]+\.js"/,
       );
@@ -70,6 +70,10 @@ test.describe("TC-26 H5稳定页面URL", () => {
 
       await page.setViewportSize({ width: 390, height: 844 });
       const loaded = await ui.goto("home", shop.code);
+      const logo = ui.item("brand-logo");
+      await expect(logo).toHaveAccessibleName("闪立造");
+      await expect(logo).toHaveJSProperty("naturalWidth", 640);
+      await expect(logo).toHaveJSProperty("naturalHeight", 308);
       expect(loaded?.status()).toBe(200);
       expect(loaded?.request().redirectedFrom()).toBeNull();
       expect(new URL(page.url()).searchParams.get("shopCode")).toBe(shop.code);

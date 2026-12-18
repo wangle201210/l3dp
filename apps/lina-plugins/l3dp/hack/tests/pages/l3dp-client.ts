@@ -53,7 +53,7 @@ export class L3dpClientPage {
   }
   async homeLink() {
     await this.page
-      .getByRole("link", { name: "速立印首页", exact: true })
+      .getByRole("link", { name: "闪立造首页", exact: true })
       .click();
     await expect(this.item("page-home")).toHaveCount(1);
     await expect(this.item("page-home")).toBeVisible();

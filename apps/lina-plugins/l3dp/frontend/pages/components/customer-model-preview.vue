@@ -22,7 +22,7 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal
-    title="速立印 · 3D预览"
+    title="闪立造 · 3D预览"
     content-class="flex min-h-0 overflow-hidden p-0"
     data-testid="l3dp-platform-model-preview"
   >

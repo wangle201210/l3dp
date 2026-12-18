@@ -12,7 +12,7 @@ const emit = defineEmits<{ close: [] }>();
 <template>
   <Drawer
     :open="!!model"
-    title="速立印 · 3D预览"
+    title="闪立造 · 3D预览"
     placement="bottom"
     height="100%"
     destroy-on-close
