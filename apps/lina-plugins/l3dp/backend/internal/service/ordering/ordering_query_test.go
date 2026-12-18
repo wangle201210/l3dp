@@ -30,7 +30,11 @@ import (
 type queryContext struct{}
 
 func (queryContext) Current(ctx context.Context) bizctxcap.CurrentContext {
-	return bizctxcap.CurrentFromContext(ctx)
+	actor := bizctxcap.CurrentFromContext(ctx)
+	if actor.UserID > 0 && actor.Username == "" {
+		actor.Username = "13800000000"
+	}
+	return actor
 }
 
 // queryAuthorization preserves the real separation of request identity and permission checks.

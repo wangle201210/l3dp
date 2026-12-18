@@ -9,9 +9,18 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"regexp"
 	"slices"
 	"strconv"
 )
+
+// mobileName is the H5 account format, independent of delivery contacts.
+var mobileName = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
+
+// IsMobileLogin checks the authenticated host username for customer access and WeChat binding.
+func IsMobileLogin(username string) bool {
+	return mobileName.MatchString(username)
+}
 
 // User resolves only an authenticated, platform-scoped host account.
 func (s *serviceImpl) User(ctx context.Context) (string, error) {
@@ -115,7 +124,8 @@ func (s *serviceImpl) customerUser(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.biz.Current(ctx).IsSuperAdmin {
+	actor := s.biz.Current(ctx)
+	if actor.IsSuperAdmin || !IsMobileLogin(actor.Username) {
 		return "", domain.Denied()
 	}
 	permissions, err := s.authz.BatchHasPermissions(ctx, customerExcludedPermissions)

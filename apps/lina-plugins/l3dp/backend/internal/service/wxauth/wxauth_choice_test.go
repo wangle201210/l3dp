@@ -48,14 +48,11 @@ func (o *choiceOwner) ConsumeVerifiedTicket(ctx context.Context, id string) (*ex
 	}
 	return v, err
 }
-func (o *choiceOwner) LoginPrepare(ctx context.Context, in extidcap.LoginPrepareInput) (*extidcap.LoginPrepareResult, error) {
-	if !in.AllowAutoProvision {
-		return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeNeedsBind}, nil
+func (o *choiceOwner) LoginPrepare(_ context.Context, in extidcap.LoginPrepareInput) (*extidcap.LoginPrepareResult, error) {
+	if in.AllowAutoProvision || in.Identity == nil {
+		return nil, domain.Denied()
 	}
-	if _, err := o.ConsumeVerifiedTicket(ctx, in.TicketID); err != nil {
-		return nil, err
-	}
-	return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeProvisioned}, nil
+	return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeNeedsBind}, nil
 }
 func (o *choiceOwner) GetLinkage(context.Context, string, string) (*extidcap.LinkageDetail, error) {
 	if o.linked {
@@ -103,7 +100,7 @@ func (wrongProfile) WechatProfile(context.Context, string) (integration.Identity
 }
 
 func TestFirstLoginChoice(t *testing.T) {
-	for _, mode := range []string{"standalone", "bind", "stale", "wrong-user", "different-wechat", "already-linked", "refusal"} {
+	for _, mode := range []string{"missing-phone", "web", "bind", "stale", "wrong-user", "different-wechat", "already-linked", "refusal"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			svc, hand, _ := oauthFixture(t)
@@ -119,7 +116,7 @@ func TestFirstLoginChoice(t *testing.T) {
 			}
 			ticket := back.Choice.Value
 			state := choiceState(ticket)
-			if _, err = s.Continue(ctx, ticket, "bad"); err == nil {
+			if err = s.Bind(ctx, ticket, "bad"); err == nil {
 				t.Fatal("accepted cross-tab state")
 			}
 			switch mode {
@@ -128,38 +125,32 @@ func TestFirstLoginChoice(t *testing.T) {
 				if _, err = s.addProfile(ctx, browserState{Ticket: ticket}, "code"); err == nil {
 					t.Fatal("wrong WeChat profile accepted")
 				}
-			case "standalone", "refusal":
-				if mode == "refusal" {
-					back, err = s.addProfile(ctx, browserState{Ticket: ticket}, "authdeny")
-					if err != nil || !strings.Contains(back.URL, "skipped") {
-						t.Fatal("refusal blocked login", err)
-					}
-					ticket = back.Choice.Value
-					state = choiceState(ticket)
+				return
+			case "refusal":
+				back, err = s.addProfile(ctx, browserState{Ticket: ticket}, "authdeny")
+				if err != nil || !strings.Contains(back.URL, "skipped") {
+					t.Fatal("refusal blocked binding", err)
 				}
-				if _, err = s.Continue(ctx, ticket, state); err != nil || hand.got == nil {
-					t.Fatal("independent login failed", err)
-				}
-				if _, err = s.Continue(ctx, ticket, state); err == nil {
-					t.Fatal("accepted duplicate login")
-				}
-			default:
-				if mode == "stale" {
-					now = now.Add(-time.Hour)
-				}
-				if mode == "wrong-user" {
-					session.info.UserID = "7"
-				}
-				if mode == "already-linked" {
-					owner.linked = true
-				}
-				err = s.Bind(ctx, ticket, state)
-				if (err == nil) != (mode == "bind") || hand.got != nil {
-					t.Fatal("incorrect mobile binding", err)
-				}
-				if mode == "bind" && (!owner.linked || s.Bind(ctx, ticket, state) == nil) {
-					t.Fatal("ticket replayed or binding missing")
-				}
+				ticket = back.Choice.Value
+				state = choiceState(ticket)
+			case "stale":
+				now = now.Add(-time.Hour)
+			case "wrong-user":
+				session.info.UserID = "7"
+			case "missing-phone":
+				session.info.Username = "oidc-123456789abcdef0"
+			case "web":
+				session.info.ClientType = "web"
+			case "already-linked":
+				owner.linked = true
+			}
+			wantBind := mode == "bind" || mode == "refusal"
+			err = s.Bind(ctx, ticket, state)
+			if (err == nil) != wantBind || hand.got != nil {
+				t.Fatal("incorrect mobile binding", err)
+			}
+			if wantBind && (!owner.linked || s.Bind(ctx, ticket, state) == nil) {
+				t.Fatal("ticket replayed or binding missing")
 			}
 		})
 	}

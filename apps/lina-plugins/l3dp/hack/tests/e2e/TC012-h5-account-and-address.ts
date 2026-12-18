@@ -59,7 +59,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       );
       await ui.goto("home", second.code);
       await ui.nav("mine");
-      await expect(ui.item("bound-shop")).toContainText("H5归属门店A");
+      await expect(ui.item("page-mine")).toContainText("已绑定合作门店");
       expect(
         (
           await clientSuccess<{ shopId: number }>(
@@ -80,7 +80,8 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
         )
         .toBe(`H5新昵称${fixture.stamp}`);
       await ui.backToMine();
-      await ui.nav("address");
+      await ui.item("nav-address").click();
+      await expect(ui.item("address-add")).toBeVisible();
       await ui.address({
         name: "H5收件人",
         phone: "13800000012",
@@ -277,8 +278,8 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       expect(registered.boundAt).toBe(before.boundAt);
       await ui.goto("home", second.code);
       await ui.nav("mine");
-      await expect(ui.item("bound-shop")).toContainText("H5归属门店WXFirst");
-      await expect(ui.item("bound-shop")).not.toContainText("WXSecond");
+      await expect(ui.item("page-mine")).toContainText("已绑定合作门店");
+      await expect(ui.item("page-mine")).not.toContainText("WXSecond");
       expect(
         await clientSuccess(actor.api.get(clientPath("customer/registration"))),
       ).toEqual(expect.objectContaining(registered));
@@ -354,7 +355,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     }
   });
 
-  test("TC-12h: 未关联微信必须先做选择，密码错误不绑定；成功后继续使用手机号账号", async ({
+  test("TC-12h: 未关联微信必须绑定手机号，密码错误不绑定；成功后继续使用手机号账号", async ({
     page,
   }) => {
     const fixture = await ClientFixture.create();
@@ -382,8 +383,10 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await page.goto(
         new URL("/x/l3dp/h5#/wechat?choice=" + state, ui.origin).href,
       );
-      await expect(ui.item("wechat-continue")).toBeVisible();
-      await ui.item("wechat-bind").click();
+      await expect(ui.item("wechat-continue")).toHaveCount(0);
+      await expect(ui.item("login-submit")).toHaveText("注册并绑定微信");
+      await ui.item("login-toggle-registration").click();
+      await expect(ui.item("login-submit")).toHaveText("验证并绑定微信");
       await ui.login(actor.username, "wrong-pass", false);
       await expect(ui.item("login-error")).toContainText("手机号或密码错误");
       expect(binds).toBe(0);
@@ -396,5 +399,74 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     } finally {
       await fixture.dispose();
     }
+  });
+
+  test("TC-12i: 新手机号注册必须设置密码，绑定失败清除临时会话", async ({
+    page,
+  }) => {
+    const ui = new L3dpClientPage(page, config.baseURL);
+    const state = "b".repeat(64);
+    const username = "13800000001";
+    const password = "Example123";
+    const email = "mobile@example.test";
+    const calls: string[] = [];
+    const sessionKey = "l3dp.h5.session";
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/v1/auth/register", async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({
+        username,
+        password,
+        email,
+      });
+      calls.push("register");
+      await route.fulfill({ json: { code: 0, data: { userId: 3 } } });
+    });
+    await page.route("**/api/v1/auth/login", async (route) => {
+      expect(route.request().postDataJSON()).toEqual({
+        username,
+        password,
+        clientType: "mobile",
+      });
+      calls.push("login");
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: { accessToken: "temporary", refreshToken: "fixture" },
+        },
+      });
+    });
+    await page.route("**/api/v1/auth/logout", async (route) => {
+      expect(route.request().headers().authorization).toBe("Bearer temporary");
+      calls.push("logout");
+      await route.fulfill({ json: { code: 0 } });
+    });
+    await page.route("**/api/v1/customer/wechat", async (route) => {
+      expect(route.request().headers().authorization).toBe("Bearer temporary");
+      expect(route.request().postDataJSON()).toEqual({ state });
+      calls.push("bind");
+      await route.fulfill({ json: { code: 51, errorCode: "L3DP_DENIED" } });
+    });
+    await page.goto(
+      new URL("/x/l3dp/h5#/wechat?choice=" + state, ui.origin).href,
+    );
+    await ui.item("login-submit").click();
+    await expect(page.getByText("请输入手机号", { exact: true })).toBeVisible();
+    await expect(page.getByText("请输入密码", { exact: true })).toBeVisible();
+    expect(calls).toEqual([]);
+    await page.getByRole("dialog").getByLabel("邮箱").fill(email);
+    await ui.login(username, "123", false);
+    await expect(
+      page.getByText("请设置6至32位密码", { exact: true }),
+    ).toBeVisible();
+    expect(calls).toEqual([]);
+    await ui.login(username, password, false);
+    await expect(ui.item("login-error")).toContainText("请重新授权微信");
+    await expect
+      .poll(() => calls)
+      .toEqual(["register", "login", "bind", "logout"]);
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), sessionKey),
+    ).toBeNull();
+    await expect(ui.item("login-password")).toHaveValue("");
   });
 });

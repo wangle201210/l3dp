@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +18,9 @@ import (
 	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/h5url"
+	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 )
-
-var mobileName = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
 
 // ChoiceCookie is scoped to the plugin API. Only its digest travels in the H5 fragment.
 func (s *serviceImpl) ChoiceCookie(ctx context.Context, ticket string) *http.Cookie {
@@ -149,22 +147,6 @@ func (s *serviceImpl) checkChoice(ctx context.Context, ticket, state string) (*e
 	return v, nil
 }
 
-// Continue explicitly opts into an independent account, with no mobile or password requirement.
-func (s *serviceImpl) Continue(ctx context.Context, ticket, state string) (string, error) {
-	v, err := s.checkChoice(ctx, ticket, state)
-	if err != nil {
-		return "", err
-	}
-	prepared, err := s.identities.Login().LoginPrepare(ctx, extidcap.LoginPrepareInput{TicketID: ticket, AllowAutoProvision: true})
-	if err != nil {
-		return "", err
-	}
-	if prepared == nil || prepared.Outcome != extidcap.LoginOutcomeProvisioned {
-		return "", domain.Conflict()
-	}
-	return s.handoff(ctx, v.Subject)
-}
-
 // Bind accepts only a fresh, post-OAuth mobile login. Host sessions and existing shop ownership stay intact.
 func (s *serviceImpl) Bind(ctx context.Context, ticket, state string) error {
 	v, err := s.checkChoice(ctx, ticket, state)
@@ -175,7 +157,7 @@ func (s *serviceImpl) Bind(ctx context.Context, ticket, state string) error {
 	if err != nil {
 		return err
 	}
-	if session == nil || session.LoginAt == nil || session.LoginAt.Unix() < v.IssuedAt.Unix() || session.ClientType != token.ClientTypeMobile.String() || !mobileName.MatchString(session.Username) {
+	if session == nil || session.LoginAt == nil || session.LoginAt.Unix() < v.IssuedAt.Unix() || session.ClientType != token.ClientTypeMobile.String() || !access.IsMobileLogin(session.Username) {
 		return domain.Denied()
 	}
 	id, err := s.access.User(ctx)

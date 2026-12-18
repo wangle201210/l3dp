@@ -24,7 +24,6 @@ import {
   Space,
   Spin,
   TypographyLink,
-  Typography,
   message,
 } from "ant-design-vue";
 import zhCN from "ant-design-vue/es/locale/zh_CN";
@@ -45,6 +44,7 @@ import {
   loadCapabilities,
   mobilePattern,
   phoneLogin,
+  RequestError,
   path,
   profileNickname,
   ready,
@@ -161,74 +161,12 @@ function closeLogin() {
   choice.value = "";
   switchLoginMode(!wechat);
 }
-async function finishWechat(bind: boolean) {
-  if (busy.value || !choice.value) return;
-  busy.value = true;
-  authError.value = "";
-  let phoneSession: Session | undefined;
-  try {
-    const body = { state: choice.value };
-    let result: Session;
-    if (bind) {
-      phoneSession = await phoneLogin(credentials.phone, credentials.password);
-      if (!phoneSession.accessToken)
-        throw new Error("请使用已有的手机号客户账号。");
-      await request(
-        path("customer/wechat"),
-        {
-          method: "POST",
-          headers: { Authorization: "Bearer " + phoneSession.accessToken },
-          body,
-        },
-        false,
-      );
-      result = phoneSession;
-      phoneSession = undefined;
-    } else {
-      const { handoff } = await request<{ handoff: string }>(
-        path("auth/wechat/accounts"),
-        { method: "POST", body },
-        false,
-      );
-      result = await exchangeHandoff(handoff);
-    }
-    starting.value = true;
-    choice.value = "";
-    authOpen.value = false;
-    saveSession(result);
-    restoreDestination(takeWechatDestination());
-    try {
-      pageError.value = await ready();
-    } catch (e) {
-      pageError.value = errorText(e);
-    }
-  } catch (e) {
-    if (phoneSession?.accessToken) {
-      void request(
-        "/api/v1/auth/logout",
-        {
-          method: "POST",
-          headers: { Authorization: "Bearer " + phoneSession.accessToken },
-        },
-        false,
-      ).catch(() => {});
-      authError.value =
-        "未能绑定，微信授权可能已过期或账号已有绑定。请重新授权。";
-    } else
-      authError.value = bind
-        ? errorText(e)
-        : "本次微信登录未完成，请重新授权。";
-  } finally {
-    credentials.password = "";
-    busy.value = false;
-    starting.value = false;
-  }
-}
 async function login() {
-  if (choice.value) return finishWechat(true);
   if (busy.value) return;
   authError.value = "";
   busy.value = true;
+  const state = choice.value;
+  let pending: Session | undefined;
   try {
     const result = await phoneLogin(
       credentials.phone,
@@ -239,22 +177,61 @@ async function login() {
     );
     if (!result.accessToken)
       throw new Error("当前账号需要选择租户，请使用本平台账号登录。");
-    // Direct links validate their status against the dictionaries loaded by ready().
+    // Never persist the temporary password session before the verified WeChat link succeeds.
+    if (state) {
+      pending = result;
+      await request(
+        path("customer/wechat"),
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + result.accessToken },
+          body: { state },
+        },
+        false,
+      );
+      pending = undefined;
+      choice.value = "";
+    }
     starting.value = true;
     saveSession(result);
-    credentials.password = "";
     authOpen.value = false;
+    if (state) restoreDestination(takeWechatDestination());
     try {
       pageError.value = await ready();
     } catch (error) {
       pageError.value = errorText(error);
     }
   } catch (error) {
-    authError.value = errorText(error);
+    if (pending) {
+      void request(
+        "/api/v1/auth/logout",
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + pending.accessToken },
+        },
+        false,
+      ).catch(() => {});
+      registering.value = false;
+      authError.value =
+        "绑定未完成，请重新授权微信。已注册的手机号请用原密码绑定。";
+    } else if (
+      state &&
+      error instanceof RequestError &&
+      error.errorCode === "AUTH_REGISTER_USERNAME_EXISTS"
+    ) {
+      registering.value = false;
+      authError.value = "该手机号已注册，请输入原密码绑定微信。";
+    } else authError.value = errorText(error);
   } finally {
+    credentials.password = "";
     starting.value = false;
     busy.value = false;
   }
+}
+function toggleRegistration() {
+  registering.value = !registering.value;
+  credentials.password = "";
+  authError.value = "";
 }
 function locationProfile() {
   location.assign(wechatAuthorizationURL(true));
@@ -330,7 +307,8 @@ onMounted(async () => {
       restoreDestination(destination);
     }
     if (choice.value) {
-      switchLoginMode(false);
+      switchLoginMode(true);
+      registering.value = true;
       authOpen.value = true;
     }
     const profileResult = url.searchParams.get("wechatProfile");
@@ -571,9 +549,7 @@ onUnmounted(() => {
         v-model:open="authOpen"
         :title="
           choice
-            ? accountLogin
-              ? '绑定已有账号'
-              : '首次微信登录'
+            ? '微信登录 · 绑定手机号'
             : registering
               ? '创建账号'
               : '登录闪立造'
@@ -594,7 +570,12 @@ onUnmounted(() => {
             show-icon
             data-testid="l3dp-h5-login-error"
           />
-          <template v-if="choice && !accountLogin">
+          <template v-if="choice">
+            <span v-if="!authError">{{
+              registering
+                ? "首次微信登录，请绑定手机号并设置登录密码。"
+                : "请用已有手机号和原密码绑定微信，原订单和门店归属不变。"
+            }}</span>
             <Alert
               v-if="profileConsent === 'ready'"
               type="success"
@@ -616,31 +597,10 @@ onUnmounted(() => {
               @click="locationProfile"
               >授权微信昵称和头像（选填）</Button
             >
-            <Typography.Text
-              >已有手机号账号？绑定后可继续查看原订单，门店归属不变。</Typography.Text
-            >
-            <Button
-              type="primary"
-              block
-              :disabled="busy"
-              data-testid="l3dp-h5-wechat-bind"
-              @click="switchLoginMode(true)"
-              >绑定已有手机号账号</Button
-            >
-            <Button
-              block
-              :loading="busy"
-              data-testid="l3dp-h5-wechat-continue"
-              @click="finishWechat(false)"
-              >仅使用微信登录</Button
-            >
-            <Typography.Text type="secondary"
-              >仅使用微信将创建独立账号，之后无法与已有账号合并。</Typography.Text
-            >
           </template>
           <template v-else-if="!accountLogin"
             ><p class="muted">
-              使用微信网页授权登录，首次登录后确认打印业务注册。
+              首次微信登录需绑定手机号，绑定后可直接使用微信登录。
             </p>
             <Button type="primary" block size="large" @click="authorize"
               >微信授权登录</Button
@@ -652,7 +612,11 @@ onUnmounted(() => {
               >使用手机号登录</Button
             ></template
           >
-          <Form v-else layout="vertical" :model="credentials" @finish="login"
+          <Form
+            v-if="accountLogin"
+            layout="vertical"
+            :model="credentials"
+            @finish="login"
             ><Form.Item
               label="手机号"
               name="phone"
@@ -668,9 +632,15 @@ onUnmounted(() => {
                 autocomplete="username"
                 data-testid="l3dp-h5-login-username" /></Form.Item
             ><Form.Item
-              label="密码"
+              :key="registering ? 'new-password' : 'password'"
+              :label="registering ? '设置密码' : '密码'"
               name="password"
-              :rules="[{ required: true, message: '请输入密码' }]"
+              :rules="[
+                { required: true, message: '请输入密码' },
+                ...(registering
+                  ? [{ min: 6, max: 32, message: '请设置6至32位密码' }]
+                  : []),
+              ]"
               ><Input.Password
                 v-model:value="credentials.password"
                 :placeholder="registering ? '请设置6至32位密码' : '请输入密码'"
@@ -704,7 +674,9 @@ onUnmounted(() => {
               data-testid="l3dp-h5-login-submit"
               >{{
                 choice
-                  ? "验证并绑定微信"
+                  ? registering
+                    ? "注册并绑定微信"
+                    : "验证并绑定微信"
                   : registering
                     ? "创建账号并登录"
                     : "登录"
@@ -713,22 +685,25 @@ onUnmounted(() => {
               type="link"
               block
               :disabled="busy"
-              v-if="!choice"
-              @click="
-                registering = !registering;
-                authError = '';
-              "
+              data-testid="l3dp-h5-login-toggle-registration"
+              @click="toggleRegistration"
               >{{
-                registering ? "已有账号，去登录" : "还没有账号？注册"
+                choice
+                  ? registering
+                    ? "已有账号？用原密码绑定"
+                    : "新用户？注册并绑定"
+                  : registering
+                    ? "已有账号，去登录"
+                    : "还没有账号？注册"
               }}</Button
             ><Button
-              v-if="wechat"
+              v-if="wechat && !choice"
               type="link"
               block
               :disabled="busy"
               data-testid="l3dp-h5-login-wechat-mode"
               @click="switchLoginMode(false)"
-              >{{ choice ? "返回选择" : "使用微信登录" }}</Button
+              >使用微信登录</Button
             ></Form
           ></Flex
         >

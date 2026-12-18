@@ -84,10 +84,12 @@ func TestOAuthTypedRouteBinding(t *testing.T) {
 	if owner.calls != 1 || response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/x/l3dp/h5?authError=wechat_login_failed#/" {
 		t.Fatal("missing browser cookie did not return a safe browser failure")
 	}
-	response = httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest("POST", "/x/l3dp/api/v1/auth/wechat", nil).WithContext(t.Context()))
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("obsolete login endpoint remains %d", response.Code)
+	for _, endpoint := range []string{"/x/l3dp/api/v1/auth/wechat", "/x/l3dp/api/v1/auth/wechat/accounts"} {
+		response = httptest.NewRecorder()
+		server.ServeHTTP(response, httptest.NewRequest("POST", endpoint, nil).WithContext(t.Context()))
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("obsolete login endpoint %s remains %d", endpoint, response.Code)
+		}
 	}
 }
 

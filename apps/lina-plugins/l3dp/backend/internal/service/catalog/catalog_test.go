@@ -29,7 +29,11 @@ import (
 type testContext struct{}
 
 func (testContext) Current(ctx context.Context) bizctxcap.CurrentContext {
-	return bizctxcap.CurrentFromContext(ctx)
+	actor := bizctxcap.CurrentFromContext(ctx)
+	if actor.UserID > 0 && actor.Username == "" {
+		actor.Username = "13800000000"
+	}
+	return actor
 }
 
 // testAuthorization models the real host's separate authorization capability.

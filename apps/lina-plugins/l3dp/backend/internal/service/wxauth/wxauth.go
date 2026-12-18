@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// Provider is the stable namespace for verified WeChat login identities; payment does not depend on it.
-const Provider = "l3dp-wechat"
+// Provider isolates password-backed mobile links from former standalone WeChat identities.
+const Provider = "l3dp-wechat-mobile"
 
 // StateCookieName is scoped to this plugin's OAuth endpoints and contains no provider or host credentials.
 const StateCookieName = "l3dp_wechat_oauth"
@@ -52,9 +52,7 @@ type Service interface {
 	Callback(context.Context, string, string, string) (CallbackResult, error)
 	// ProfileAuthorization requests optional display data for the current linked customer only.
 	ProfileAuthorization(context.Context) (Authorization, error)
-	// Continue consumes a browser-bound first-login ticket and provisions only a previously unlinked identity.
-	Continue(ctx context.Context, ticket, state string) (string, error)
-	// Bind requires the same ticket and a fresh ordinary mobile login, never a request-supplied account id.
+	// Bind requires a browser-bound one-use ticket and a fresh ordinary mobile login, never a request-supplied account id.
 	Bind(ctx context.Context, ticket, state string) error
 	// ChoiceCookie creates or clears the HttpOnly ticket used across customer and OAuth routes.
 	ChoiceCookie(ctx context.Context, ticket string) *http.Cookie

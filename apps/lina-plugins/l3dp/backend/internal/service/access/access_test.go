@@ -101,7 +101,7 @@ func TestAccountManagerIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9428301, DataScope: 1})
+			ctx := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9428301, Username: "13800000000", DataScope: 1})
 			if _, err = svc.Operator(ctx, string(permission)); err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +223,7 @@ func TestBusinessIdentityExclusion(t *testing.T) {
 			}
 		}
 		// Identity lookup is safe before any role data-scope projection exists, as required by host menu assembly.
-		noScope := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9410203})
+		noScope := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9410203, Username: "13800000000"})
 		if identity, err := svc.HasShopIdentity(noScope); err != nil || identity {
 			t.Fatalf("identity required an unrelated platform scope: %t %v", identity, err)
 		}

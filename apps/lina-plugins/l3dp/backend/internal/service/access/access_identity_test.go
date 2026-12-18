@@ -22,7 +22,7 @@ import (
 func TestExistingCustomerLookupIsReadOnly(t *testing.T) {
 	configureAccessTestDB(t)
 	var (
-		ctx = bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410210})
+		ctx = bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410210, Username: "13800000000"})
 		now = time.Now().UTC()
 	)
 	id, err := dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: "9410210", RegisteredAt: &now}).InsertAndGetId()
@@ -69,7 +69,7 @@ type customerLookupResult struct {
 // TestConcurrentFirstCustomerVisits creates one profile through independent request actors and cleans only its own unbound fixture.
 func TestConcurrentFirstCustomerVisits(t *testing.T) {
 	configureAccessTestDB(t)
-	ctx := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410211})
+	ctx := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410211, Username: "13800000000"})
 	count, err := dao.Customer.Ctx(ctx).Where(do.Customer{HostUserId: "9410211"}).Count()
 	if err != nil || count != 0 {
 		t.Fatalf("fixture already exists: count=%d err=%v", count, err)
@@ -120,7 +120,7 @@ func TestCustomerRejectsAdministrativeIdentity(t *testing.T) {
 	withAccessRollback(t, func(t *testing.T, parent context.Context) {
 		var (
 			grants = &testAuthorization{grants: make(map[authz.PermissionKey]bool)}
-			ctx    = bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9410212})
+			ctx    = bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9410212, Username: "13800000000"})
 		)
 		svc, err := New(testBusinessContext{}, grants)
 		if err != nil {
@@ -133,7 +133,7 @@ func TestCustomerRejectsAdministrativeIdentity(t *testing.T) {
 			}
 			delete(grants.grants, permission)
 		}
-		superadmin := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9410212, IsSuperAdmin: true})
+		superadmin := bizctxcap.WithCurrentContext(parent, bizctxcap.CurrentContext{UserID: 9410212, Username: "13800000000", IsSuperAdmin: true})
 		if _, err := svc.Customer(superadmin); !bizerr.Is(err, domain.CodeDenied) {
 			t.Fatalf("superadmin created customer: %v", err)
 		}
@@ -157,7 +157,7 @@ func TestCustomerRejectsAdministrativeIdentity(t *testing.T) {
 		if _, err := svc.RegisteredCustomer(ctx); !bizerr.Is(err, domain.CodeDenied) {
 			t.Fatalf("active merchant used an old registered customer profile: %v", err)
 		}
-		for _, current := range []bizctxcap.CurrentContext{{UserID: 9410212, TenantID: 2}, {}} {
+		for _, current := range []bizctxcap.CurrentContext{{UserID: 9410212, Username: "13800000000", TenantID: 2}, {}} {
 			if _, err := svc.Customer(bizctxcap.WithCurrentContext(parent, current)); !bizerr.Is(err, domain.CodeDenied) {
 				t.Fatalf("anonymous/cross-tenant customer created: %+v %v", current, err)
 			}
@@ -170,7 +170,7 @@ func TestCustomerAuthorizationFailureNeverCreates(t *testing.T) {
 	var (
 		failure = domain.Unavailable(errors.New("test permission owner unavailable"))
 		owner   = &testAuthorization{error: failure}
-		ctx     = bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410213})
+		ctx     = bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410213, Username: "13800000000"})
 	)
 	svc, err := New(testBusinessContext{}, owner)
 	if err != nil {
@@ -182,5 +182,22 @@ func TestCustomerAuthorizationFailureNeverCreates(t *testing.T) {
 	owner.error, owner.incomplete = nil, true
 	if _, err := svc.RegisteredCustomer(ctx); !bizerr.Is(err, domain.CodeUnavailable) {
 		t.Fatalf("incomplete permissions allowed registered access: %v", err)
+	}
+}
+
+// TestCustomerRequiresMobile rejects non-mobile sessions before profile access, including existing registrations.
+func TestCustomerRequiresMobile(t *testing.T) {
+	svc, err := New(testBusinessContext{}, &testAuthorization{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", "oidc-123456789abcdef0", "12800000000", "1380000000", "138000000001"} {
+		ctx := bizctxcap.WithCurrentContext(t.Context(), bizctxcap.CurrentContext{UserID: 9410211, Username: name})
+		if _, err := svc.Customer(ctx); !bizerr.Is(err, domain.CodeDenied) {
+			t.Fatalf("non-mobile name %q reached customer profile: %v", name, err)
+		}
+		if _, err := svc.RegisteredCustomer(ctx); !bizerr.Is(err, domain.CodeDenied) {
+			t.Fatalf("non-mobile name %q reached registration: %v", name, err)
+		}
 	}
 }

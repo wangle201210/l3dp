@@ -13,5 +13,4 @@ import (
 type IWxauthV1 interface {
 	Authorize(ctx context.Context, req *v1.AuthorizeReq) (res *v1.AuthorizeRes, err error)
 	Callback(ctx context.Context, req *v1.CallbackReq) (res *v1.CallbackRes, err error)
-	Continue(ctx context.Context, req *v1.ContinueReq) (res *v1.ContinueRes, err error)
 }

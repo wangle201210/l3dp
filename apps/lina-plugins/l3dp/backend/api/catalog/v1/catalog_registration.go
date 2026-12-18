@@ -17,7 +17,7 @@ type RegistrationGetRes struct{ catalog.Registration }
 
 // RegistrationCreateReq confirms registration without requiring another password, phone or nickname.
 type RegistrationCreateReq struct {
-	g.Meta `path:"/customer/registration" method:"post" tags:"客户注册" summary:"确认注册" dc:"微信登录后主动确认注册，再允许上传及下单；重复确认返回原确认时刻，不改商户。昵称可选并通过宿主PUT /user/profile维护，手机号在收货地址填写。"`
+	g.Meta `path:"/customer/registration" method:"post" tags:"客户注册" summary:"确认注册" dc:"微信登录后主动确认注册，再允许上传及下单；重复确认返回原确认时刻，不改商户。昵称可选并通过宿主PUT /user/profile维护，收货电话独立填写。"`
 }
 
 // RegistrationCreateRes returns the immutable confirmation and current permanent attribution.
@@ -25,7 +25,7 @@ type RegistrationCreateRes struct{ catalog.Registration }
 
 // BindWechatReq links the verified browser identity to the authenticated mobile customer only.
 type BindWechatReq struct {
-	g.Meta `path:"/customer/wechat" method:"post" tags:"客户注册" summary:"绑定首次登录的微信" dc:"使用本人刚通过手机号和密码取得的宿主会话绑定一次性微信身份，不允许账号合并或转绑。"`
+	g.Meta `path:"/customer/wechat" method:"post" tags:"客户注册" summary:"绑定微信与手机号账号" dc:"使用本人刚通过手机号和密码取得的宿主会话绑定一次性微信身份，不允许账号合并或转绑。"`
 	State  string `json:"state" v:"required|length:64,64" dc:"本次首次授权的浏览器校验值" eg:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
 }
 

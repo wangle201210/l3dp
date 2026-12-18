@@ -27,7 +27,7 @@ func (s *serviceImpl) available(ctx context.Context) error {
 	return nil
 }
 
-// startLogin resolves existing accounts silently. An unlinked user has no account until they choose.
+// startLogin resolves existing accounts silently. Unlinked identities must complete a password-backed mobile binding.
 func (s *serviceImpl) startLogin(ctx context.Context, code, shop string) (CallbackResult, error) {
 	if err := s.available(ctx); err != nil {
 		return CallbackResult{}, err

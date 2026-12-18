@@ -75,7 +75,7 @@ async function loadWechat() {
     const { list } = await request<{
       list: { provider: string; displayName: string; avatarUrl: string }[];
     }>("/x/linapro-extlogin-core/api/v1/identities");
-    const item = list?.find((v) => v.provider === "l3dp-wechat");
+    const item = list?.find((v) => v.provider === "l3dp-wechat-mobile");
     if (!item) return;
     linked.value = {
       displayName: item.displayName,

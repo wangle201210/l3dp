@@ -851,7 +851,7 @@ test("invalid shop codes are removed without losing the login, account or dictio
       } = createClient(
         async (url) => {
           if (url === "/api/v1/user/profile")
-            return response({ username: "customer", nickname: "客户" });
+            return response({ username: "13800138000", nickname: "客户" });
           if (url.endsWith("customer/registration"))
             return response({ customerId: 7, shopId: 0, registeredAt: 1 });
           if (url.endsWith("customer/shop")) {
@@ -868,7 +868,7 @@ test("invalid shop codes are removed without losing the login, account or dictio
       const state = history.state;
       assert.match(await client.ready(), /商户码无效/);
       assert.equal(client.session.value.accessToken, "original");
-      assert.equal(client.account.profile.username, "customer");
+      assert.equal(client.account.profile.username, "13800138000");
       assert.equal(client.account.registration.customerId, 7);
       assert.equal(Object.keys(client.dictionaries).length, 7);
       assert.equal(client.dictionaries.l3dp_parse_status.ready, "解析完成");
@@ -900,7 +900,8 @@ test("blocked tab storage preserves landing scans, checkout and payment referenc
       const scans = [];
       let shopId = 0;
       const transport = async (url, options) => {
-        if (url.endsWith("/user/profile")) return response({ id: 17 });
+        if (url.endsWith("/user/profile"))
+          return response({ id: 17, username: "13800138000" });
         if (url.endsWith("/customer/registration"))
           return response({ customerId: 9, registeredAt: 1, shopId });
         if (url.endsWith("/customer/shop")) {
@@ -974,7 +975,7 @@ test("transient shop failures retain attribution intent while dictionaries still
       } = createClient(
         async (url) => {
           if (url === "/api/v1/user/profile")
-            return response({ username: "customer" });
+            return response({ username: "13800138000" });
           if (url.endsWith("customer/registration"))
             return response({
               customerId: 7,
@@ -1027,7 +1028,8 @@ test("a failed scan follows only its verified user across tabs, logout and re-lo
   let bound = false;
   const calls = [];
   const transport = async (url, options) => {
-    if (url === "/api/v1/user/profile") return response({ id: user });
+    if (url === "/api/v1/user/profile")
+      return response({ id: user, username: "13800138000" });
     if (url.endsWith("customer/registration"))
       return response({
         customerId: user === 17 ? 0 : 32,
@@ -1109,7 +1111,8 @@ test("a second scan waits for the first valid shop, including across a failed re
           throw new Error("Storage full");
         };
       const transport = async (url, options) => {
-        if (url.endsWith("user/profile")) return response({ id: 17 });
+        if (url.endsWith("user/profile"))
+          return response({ id: 17, username: "13800138000" });
         if (url.endsWith("customer/registration"))
           return response({ customerId: 9, shopId, registeredAt: 1 });
         if (url.endsWith("customer/shop")) {
@@ -1159,7 +1162,8 @@ test("an open checkout sees another tab's failed scan before sending an order", 
   let bound = false;
   let orders = 0;
   const transport = async (url) => {
-    if (url === "/api/v1/user/profile") return response({ id: 17 });
+    if (url === "/api/v1/user/profile")
+      return response({ id: 17, username: "13800138000" });
     if (url.endsWith("customer/registration"))
       return response({
         customerId: 4,
@@ -1198,7 +1202,9 @@ test("a scan blocks other checkouts even before the account lookup resolves or i
   const calls = [];
   const transport = async (url, options) => {
     if (url.endsWith("user/profile"))
-      return offline ? profile.promise : response({ id: 17 });
+      return offline
+        ? profile.promise
+        : response({ id: 17, username: "13800138000" });
     if (url.endsWith("customer/registration"))
       return response({ customerId: 4, registeredAt: 1, shopId: bound });
     if (url.endsWith("customer/shop")) {
@@ -1253,7 +1259,8 @@ test("an expired login before profile verification retains the fresh scan throug
   const { client } = createClient(
     async (url, options) => {
       if (expired) return response(null, 401);
-      if (url.endsWith("user/profile")) return response({ id: 18 });
+      if (url.endsWith("user/profile"))
+        return response({ id: 18, username: "13800138000" });
       if (url.endsWith("customer/registration"))
         return response({ customerId: 6, shopId: bound });
       if (url.endsWith("customer/shop")) {
@@ -1277,7 +1284,8 @@ test("an expired login before profile verification retains the fresh scan throug
 test("a scan during token refresh blocks automatic order retransmission", async () => {
   let attempts = 0;
   const { client, storage } = createClient(async (url) => {
-    if (url === "/api/v1/user/profile") return response({ id: 17 });
+    if (url === "/api/v1/user/profile")
+      return response({ id: 17, username: "13800138000" });
     if (url.endsWith("customer/registration"))
       return response({ customerId: 4, registeredAt: 1, shopId: 0 });
     if (url === "/api/v1/auth/refresh") {
@@ -1302,7 +1310,8 @@ test("a failed profile or registration read cannot silently fall back to a direc
     let orders = 0;
     const { client } = createClient(async (url) => {
       if (!online && url.endsWith(failed)) return response(null, 503);
-      if (url === "/api/v1/user/profile") return response({ id: 17 });
+      if (url === "/api/v1/user/profile")
+        return response({ id: 17, username: "13800138000" });
       if (url.endsWith("customer/registration"))
         return response({ customerId: 4, shopId: 0, registeredAt: 1 });
       if (url.endsWith("customer/orders")) return response({ id: ++orders });
@@ -1322,7 +1331,8 @@ test("a registration outage preserves a verified scan until the server rejects t
   let offline = true;
   let bindings = 0;
   const transport = async (url) => {
-    if (url === "/api/v1/user/profile") return response({ id: 91 });
+    if (url === "/api/v1/user/profile")
+      return response({ id: 91, username: "13800138000" });
     if (url.endsWith("customer/registration"))
       return offline
         ? response(null, 503)
@@ -1347,7 +1357,8 @@ test("direct orders and permanently bound accounts do not wait for another scan"
   for (const shopId of [0, 42]) {
     const { client } = createClient(
       async (url) => {
-        if (url === "/api/v1/user/profile") return response({ id: 17 });
+        if (url === "/api/v1/user/profile")
+          return response({ id: 17, username: "13800138000" });
         if (url.endsWith("customer/shop"))
           throw new Error("an existing binding should not need another write");
         if (url.endsWith("customer/registration"))
@@ -1386,7 +1397,7 @@ test("malformed shop codes are discarded locally before API validation can block
             "malformed code must not be submitted",
           );
           if (url === "/api/v1/user/profile")
-            return response({ username: "customer" });
+            return response({ username: "13800138000" });
           if (url.endsWith("customer/registration"))
             return response({ customerId: 7, shopId: 0 });
           return response({ list: [{ value: "ready", label: "解析完成" }] });
@@ -1804,4 +1815,38 @@ test("optional WeChat profile consent keeps the original destination and hides g
     }),
     "",
   );
+});
+
+test("restoring a non-mobile account clears its login before attributing a shop", async () => {
+  const calls = [];
+  const { client, storage } = createClient(
+    async (url) => {
+      calls.push(url);
+      if (url.endsWith("user/profile"))
+        return response({ id: 3, username: "oidc-123456789abcdef0" });
+      return response({ customerId: 4, registeredAt: 1 });
+    },
+    { shopCode: "shop-A" },
+  );
+  await assert.rejects(client.loadAccount(), /绑定手机号/);
+  assert.equal(client.session.value, null);
+  assert.equal(storage.has(sessionKey), false);
+  assert.equal(client.account.registration, null);
+  assert.equal(client.pendingShopCode.value, "shop-A");
+  assert.ok(!calls.some((url) => url.endsWith("customer/shop")));
+});
+
+test("new mobile passwords must survive the host registration trim unchanged", async () => {
+  const calls = [];
+  const { client } = createClient(async (url) => calls.push(url));
+  for (const password of [" Example123", "Example123 ", "      "]) {
+    await assert.rejects(
+      client.phoneLogin("13800138000", password, {
+        email: "mobile@example.test",
+        nickname: "",
+      }),
+      /空格/,
+    );
+  }
+  assert.deepEqual(calls, []);
 });

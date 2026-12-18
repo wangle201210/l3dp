@@ -22,6 +22,9 @@ export async function phoneLogin(
   if (!mobilePattern.test(phone)) throw new Error("请输入正确的11位手机号");
   const credentials = { username: phone, password };
   if (registration) {
+    // Host registration trims passwords, while password login compares the original input.
+    if (password.trim() !== password)
+      throw new Error("密码开头和结尾不能有空格。");
     await request(
       "/api/v1/auth/register",
       {
@@ -657,6 +660,11 @@ export async function loadAccount() {
   const [, registration] = await Promise.all([
     request<Profile>("/api/v1/user/profile").then((profile) => {
       if (account.revision !== revision) return;
+      // Recheck on session restore as well as OAuth returns, before any shop attribution.
+      if (!mobilePattern.test(profile.username)) {
+        expireSession();
+        throw new Error("请重新登录微信并绑定手机号，或使用手机号登录。");
+      }
       account.profile = profile;
       // Retain the retry even if the parallel registration read fails.
       resumeShopBinding(profile);
