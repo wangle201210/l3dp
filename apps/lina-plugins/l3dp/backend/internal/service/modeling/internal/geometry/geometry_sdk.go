@@ -77,9 +77,10 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	fastCAD := (format == STP || format == STEP) && !config.StrictCAD
 	result, err := calculate(data, volume3d.Options{
 		Format: volume3d.Format(format), Unit: volume3d.UnitMillimeter, MaxBytes: 100 * 1024 * 1024,
-		RepairSTL: format == STL,
-		FastSTL:   format == STL && !config.StrictSTL,
-		FastCAD:   fastCAD,
+		RepairSTL:   format == STL,
+		FastSTL:     format == STL && !config.StrictSTL,
+		EstimateSTL: format == STL && !config.StrictSTL,
+		FastCAD:     fastCAD,
 	})
 	if err != nil && cadSetupFailure(err) {
 		return Metrics{}, runtimeFailure(err)
@@ -96,11 +97,16 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	if result.Triangles > config.MaxTriangles {
 		return Metrics{}, gerror.New("source triangle budget exceeded")
 	}
+	estimated := result.Backend == volume3d.BackendEstimatedVolume
 	expectedBackend := volume3d.BackendManifold
 	if format == STP || format == STEP {
 		expectedBackend = volume3d.BackendOpenCASCADE
-	} else if format == STL && !config.StrictSTL && result.Backend == volume3d.BackendSignedVolume && !result.Repaired {
-		expectedBackend = volume3d.BackendSignedVolume
+	} else if format == STL && !config.StrictSTL && !result.Repaired {
+		if estimated && result.Triangles >= 4 {
+			expectedBackend = volume3d.BackendEstimatedVolume
+		} else if result.Backend == volume3d.BackendSignedVolume {
+			expectedBackend = volume3d.BackendSignedVolume
+		}
 	}
 	if result.Backend != expectedBackend {
 		return Metrics{}, runtimeFailure(gerror.New("geometry SDK returned an unexpected backend"))
@@ -115,7 +121,7 @@ func parseNative(ctx context.Context, format Format, data []byte, config Config,
 	}
 	out := Metrics{
 		VolumeCM3: decimal(result.VolumeCM3), Unit: "mm", UnitAssumed: format == STL,
-		Watertight: true, Triangles: result.Triangles, Repaired: result.Repaired,
+		Watertight: !estimated, Estimated: estimated, Triangles: result.Triangles, Repaired: result.Repaired,
 		Fast: fastCAD || result.Backend == volume3d.BackendSignedVolume,
 	}
 	for i, value := range result.DimensionsMM {

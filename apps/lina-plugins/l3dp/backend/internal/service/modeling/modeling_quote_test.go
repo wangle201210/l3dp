@@ -198,3 +198,58 @@ func TestMeasurementMode(t *testing.T) {
 		})
 	}
 }
+
+// TestEstimatedSTLCheckout checks two overlapping cubes with a known union of 1.5 cm³.
+func TestEstimatedSTLCheckout(t *testing.T) {
+	other := strings.NewReplacer("vertex 0 ", "vertex 5 ", "vertex 10 ", "vertex 15 ").Replace(cubeSTL)
+	source := []byte(cubeSTL + other)
+	withRecoveryModel(t, "overlap.stl", source, Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, m Model) {
+		// Model an older SDK's permanent rejection before submitting identical bytes again.
+		if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: m.ID}).Data(do.Model{ParseStatus: domain.Failed, ParseVersion: "volume3d-old"}).Update(); err != nil {
+			t.Fatal(err)
+		}
+		uploaded, err := svc.Upload(ctx, "overlap.stl", bytes.NewReader(source), int64(len(source)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending, err := svc.Register(ctx, uploaded.FileID)
+		if err != nil || pending.ID != m.ID || pending.Status != string(domain.ReviewPending) {
+			t.Fatalf("re-upload %+v %v", pending, err)
+		}
+		if err = svc.Process(ctx, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		ready, err := svc.Get(ctx, m.ID)
+		if err != nil || ready.Status != string(domain.Ready) || !ready.Metrics.Estimated || ready.Metrics.Watertight {
+			t.Fatalf("model %+v %v", ready, err)
+		}
+		row := recoveryModelRow(t, ctx, m.ID)
+		if storage.Service.(*testStorage).puts != 1 || !bytes.Equal(storage.Service.(*testStorage).data[row.ArchiveStoragePath], source) {
+			t.Fatal("archive changed")
+		}
+		material, err := dao.Material.Ctx(ctx).Data(do.Material{Code: "estimate-pla", Name: "PLA", DensityGCm3: "1", PricePerGramFen: "100", PricingParams: "{}", Status: domain.Active}).InsertAndGetId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := []QuoteItemInput{{ModelID: m.ID, MaterialID: material, Quantity: 1}}
+		quote, err := svc.Quote(ctx, input, false, "")
+		if err != nil || quote.TotalAmountFen != 150 {
+			t.Fatalf("unexpected estimate %+v %v", quote, err)
+		}
+		checkout, err := svc.QuoteForOrder(ctx, input, false, "")
+		if err != nil || len(checkout.Items) != 1 || checkout.QuoteDigest != quote.QuoteDigest {
+			t.Fatalf("unexpected checkout %+v %v", checkout, err)
+		}
+		var spec printSpec
+		if err = json.Unmarshal(checkout.Items[0].PrintSpec, &spec); err != nil || spec.Metrics != ready.Metrics || spec.ParseVersion != geometry.EstimateVersion {
+			t.Fatalf("missing estimate %+v %v", spec, err)
+		}
+		row.ParseVersion = geometry.Version
+		if _, err = quoteLine(input[0], row, &entity.Material{}, 0); !bizerr.Is(err, domain.CodeConflict) {
+			t.Fatalf("missing estimate version accepted: %v", err)
+		}
+	})
+	if _, err := geometry.Parse(t.Context(), geometry.STL, source, geometry.Config{StrictSTL: true}); err == nil {
+		t.Fatal("strict mode accepted overlapping shells")
+	}
+}

@@ -91,6 +91,7 @@ export interface OrderItem {
     metrics?: {
       dimensionsMm?: string[];
       volumeCm3?: string;
+      estimated?: boolean;
       unitAssumed?: boolean;
       watertight?: boolean;
     };

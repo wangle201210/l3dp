@@ -266,7 +266,8 @@ onBeforeUnmount(dispose);
       >
         尺寸
         {{ model.metrics.dimensionsMm.map(formatMeasurement).join(" × ") }} mm ·
-        体积 {{ formatMeasurement(model.metrics.volumeCm3) }} cm³
+        {{ model.metrics.estimated ? "估算体积" : "体积" }}
+        {{ formatMeasurement(model.metrics.volumeCm3) }} cm³
       </Typography.Text>
     </Flex>
   </Flex>

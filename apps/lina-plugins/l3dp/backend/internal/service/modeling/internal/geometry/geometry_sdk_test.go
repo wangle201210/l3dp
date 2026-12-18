@@ -26,7 +26,7 @@ func TestNativeCallKeepsSourceAndUnit(t *testing.T) {
 	for _, format := range []Format{STL, STP, STEP} {
 		data := cubeSTL(true)
 		out, err := parseNative(t.Context(), format, data, Config{MaxTriangles: 100}, func(input []byte, options volume3d.Options) (volume3d.Result, error) {
-			if &input[0] != &data[0] || options.Format != volume3d.Format(format) || options.Unit != volume3d.UnitMillimeter || options.MaxBytes != 100*1024*1024 || options.RepairSTL != (format == STL) || options.FastSTL != (format == STL) || options.FastCAD != (format != STL) {
+			if &input[0] != &data[0] || options.Format != volume3d.Format(format) || options.Unit != volume3d.UnitMillimeter || options.MaxBytes != 100*1024*1024 || options.RepairSTL != (format == STL) || options.FastSTL != (format == STL) || options.EstimateSTL != (format == STL) || options.FastCAD != (format != STL) {
 				t.Fatalf("source or options changed for %s: %+v", format, options)
 			}
 			result := measuredCube()

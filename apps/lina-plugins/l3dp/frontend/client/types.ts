@@ -1,4 +1,6 @@
 // Public HTTP projections only. IDs and amounts always come from the server.
+import type { ModelMetrics } from "../shared/model-preview-file";
+
 export interface Session {
   accessToken: string;
   refreshToken: string;
@@ -53,7 +55,7 @@ export interface Model {
   status: string;
   error: string;
   createdAt: number;
-  metrics: { dimensionsMm: string[]; volumeCm3: string; unitAssumed: boolean };
+  metrics: ModelMetrics;
 }
 export interface Policy {
   version: number;
@@ -77,6 +79,7 @@ interface ServiceSnapshot {
 }
 export interface QuoteItem {
   modelId: number;
+  printSpec?: { metrics?: ModelMetrics };
   materialId: number;
   quantity: number;
   estimatedWeightG: string;

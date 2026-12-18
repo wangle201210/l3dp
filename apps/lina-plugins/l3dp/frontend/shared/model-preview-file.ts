@@ -5,11 +5,17 @@ export interface PreviewFile {
   data: ArrayBuffer;
   format: PreviewFormat;
 }
+export interface ModelMetrics {
+  dimensionsMm: string[];
+  volumeCm3: string;
+  unitAssumed: boolean;
+  estimated?: boolean;
+}
 export interface PreviewModel {
   id: number;
   extension: string;
   name?: string;
-  metrics?: { dimensionsMm: string[]; volumeCm3: string; unitAssumed: boolean };
+  metrics?: ModelMetrics;
 }
 export const maxPreviewBytes = 32 * 1024 * 1024;
 export const maxPreviewMiB = maxPreviewBytes / 1024 / 1024;

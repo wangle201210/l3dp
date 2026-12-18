@@ -18,6 +18,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strings"
 )
 
 // materialSnapshot is a domain-owned immutable commercial projection, not a generated entity.
@@ -314,7 +315,10 @@ func quoteLine(in QuoteItemInput, model *entity.Model, material *entity.Material
 	if err := json.Unmarshal([]byte(model.BaseMetrics), &metrics); err != nil {
 		return QuoteItem{}, domain.Database(err)
 	}
-	if !metrics.Watertight || metrics.Unit != "mm" || model.ArchiveStoragePath == "" || model.ArchivedAt == nil {
+	// Only a server-produced STL estimate can bypass the closed-solid gate.
+	// A later SDK upgrade must not invalidate a previous quote's parser version.
+	estimate := model.Extension == string(geometry.STL) && strings.HasPrefix(model.ParseVersion, "volume3d-") && strings.HasSuffix(model.ParseVersion, geometry.EstimateSuffix)
+	if metrics.Estimated != estimate || metrics.Watertight == metrics.Estimated || metrics.Unit != "mm" || model.ArchiveStoragePath == "" || model.ArchivedAt == nil {
 		return QuoteItem{}, domain.Conflict()
 	}
 	volume, err := domain.PositiveDecimal(metrics.VolumeCM3)

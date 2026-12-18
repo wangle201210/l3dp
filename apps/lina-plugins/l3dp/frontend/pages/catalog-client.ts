@@ -1,7 +1,7 @@
 // Typed calls to l3dp's catalog API; authentication and errors remain host-owned.
 import { pluginApiPath, requestClient } from "#/api/request";
 import { $t } from "#/locales";
-import { previewFile } from "../shared/model-preview-file";
+import { previewFile, type ModelMetrics } from "../shared/model-preview-file";
 
 export type RecordStatus = "active" | "disabled";
 export interface PageResult<T> {
@@ -111,7 +111,7 @@ export interface CustomerModel {
   sourceFailureCount: number;
   nextActionAt: number;
   createdAt: number;
-  metrics?: { dimensionsMm: string[]; volumeCm3: string; unitAssumed: boolean };
+  metrics?: ModelMetrics;
 }
 
 export const listCustomerModels = (

@@ -128,9 +128,12 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       );
       expect(orderId).toBeGreaterThan(0);
       execPgSQL(
-        `INSERT INTO plugin_l3dp_order_item(order_id,model_id,material_id,material_snapshot,quantity,print_spec,estimated_weight_g,unit_amount_fen,goods_amount_fen,pricing_snapshot) VALUES (${orderId},${modelId},${materialId},'{"name":"订单测试PLA","color":"白色"}',1,'{"metrics":{"dimensionsMm":["10","10","10"],"volumeCm3":"1"}}',1.24,10000,10000,'{}')`,
+        `INSERT INTO plugin_l3dp_order_item(order_id,model_id,material_id,material_snapshot,quantity,print_spec,estimated_weight_g,unit_amount_fen,goods_amount_fen,pricing_snapshot) VALUES (${orderId},${modelId},${materialId},'{"name":"订单测试PLA","color":"白色"}',1,'{"metrics":{"dimensionsMm":["10","10","10"],"volumeCm3":"1","estimated":true}}',1.24,10000,10000,'{}')`,
       );
       const detail = await ui.goto(orderId);
+      const actions = detail.getByTestId("l3dp-order-actions");
+      await expect(actions).toContainText("含估算体积，请核对模型原件");
+      await expect(detail.getByText("估算体积 1 cm³")).toBeVisible();
       // A transport mapping that omitted the decision must never select a commercial branch.
       const missingDecision = await api.put(
         pluginApiPath("l3dp", `platform/orders/${orderId}/review`),
@@ -160,6 +163,8 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       await expect(
         detail.getByRole("button", { name: "分配工厂", exact: true }),
       ).toBeVisible();
+      await expect(actions).not.toContainText("含估算体积，请核对模型原件");
+      await expect(detail.getByText("估算体积 1 cm³")).toBeVisible();
       const refused = await customerApi.post(
         pluginApiPath("l3dp", `customer/orders/${orderId}/refund`),
         { data: { note: "审核后应拒绝" } },

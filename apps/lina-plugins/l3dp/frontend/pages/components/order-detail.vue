@@ -595,7 +595,15 @@ async function changed(id = activeOrderId) {
         data-testid="l3dp-order-actions"
       >
         <Flex wrap="wrap" align="center" justify="space-between" gap="small">
-          <span class="text-xs font-medium text-muted-foreground"
+          <Tag
+            v-if="
+              detail.order.status === 'pending_review' &&
+              detail.items.some((item) => item.printSpec?.metrics?.estimated)
+            "
+            color="warning"
+            >含估算体积，请核对模型原件</Tag
+          >
+          <span v-else class="text-xs font-medium text-muted-foreground"
             >当前可执行</span
           >
           <Flex wrap="wrap" gap="small" align="center"
@@ -702,7 +710,8 @@ async function changed(id = activeOrderId) {
               class="mt-1 text-xs text-muted-foreground"
               :title="row.printSpec.metrics.volumeCm3 + ' cm³'"
             >
-              体积 {{ measurement(row.printSpec.metrics.volumeCm3) }} cm³
+              {{ row.printSpec.metrics.estimated ? "估算体积" : "体积" }}
+              {{ measurement(row.printSpec.metrics.volumeCm3) }} cm³
             </div>
             <div
               v-if="row.printSpec?.metrics?.unitAssumed"

@@ -1,6 +1,6 @@
 # In-process geometry SDK
 
-The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`cee93336373e047875ad284f694cb9d0eea6c813`](https://github.com/wangle201210/volume3D/tree/cee93336373e047875ad284f694cb9d0eea6c813). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
+The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`8890112ba6e554e418ee8732ca89f14ec16b63d2`](https://github.com/wangle201210/volume3D/tree/8890112ba6e554e418ee8732ca89f14ec16b63d2). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
 
 ## Measurements and limits
 
@@ -10,9 +10,11 @@ The single-source ceiling remains `100 MiB` (`104857600` bytes), with `500 MiB` 
 
 The plugin defaults to fast STL measurement. Set `model.strictSTL: true` in the plugin configuration and restart the backend for strict validation of subsequent parses. A single closed shell with consistent winding, paired edges and a plausible volume is priced using absolute signed volume. Its parser version ends in `-fast`. Skipping intersection tests may overestimate or underestimate volume. Manual review remains necessary. Multiple shells, cavities and failed basic checks use the strict pipeline with the existing repair policy. `STP` and `STEP` are unaffected.
 
+When strict measurement and any applicable repair fail, non-strict mode can estimate STL volume for up to 2,000,000 faces. The maximum spread across two grid resolutions, three axes and overlap-corrected signed volumes is 1%. This checks consistency only. The intended design volume of a damaged mesh is unknown. These quotes carry `estimated=true`, `watertight=false` and a parser version ending in `-estimate`. Review the original after payment.
+
 `STP` and `STEP` share the independent `model.strictCAD` setting. By default the plugin imports solids directly and sums their volumes, counting overlap multiple times in quotes. Set it to `true` and restart the backend to measure the Boolean union for subsequent parses. Existing model measurements and order snapshots remain unchanged.
 
-Only STL files with at most 1,000,000 original triangles are eligible for recovery after strict parsing fails. The SDK handles repeated or degenerate facets, small attached fragments, tiny triangular gaps and localized intersections in memory. The repaired mesh must pass the original solid checks before pricing. Valid inputs retain the existing triangle budget.
+Only STL files with at most 1,000,000 original triangles are eligible for local repair after strict parsing fails. The SDK handles repeated or degenerate facets, small attached fragments, tiny triangular gaps and localized intersections in memory. The repaired mesh must pass the original solid checks before pricing. Valid inputs retain the existing triangle budget.
 
 A successful repair sets `repaired=true` in private `base_metrics`. Volume and closure describe the measured solid. Dimensions, triangle count and digest refer to the original. Archives, previews and review downloads keep the uploaded bytes. Manufacturing still requires operator review. Existing failed models can be retried from the platform customer model list.
 
@@ -48,4 +50,4 @@ Database-dependent cases require a dedicated installed schema and use `L3DP_TEST
 
 Browser previews remain independent: authorized source files are decoded and displayed by browser Web Workers, with OpenCascade WebAssembly for STP/STEP. Preview meshes never supply quotation measurements, and the server does not generate a preview mesh or derived cache.
 
-The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/cee93336373e047875ad284f694cb9d0eea6c813/THIRD_PARTY_NOTICES.md).
+The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/8890112ba6e554e418ee8732ca89f14ec16b63d2/THIRD_PARTY_NOTICES.md).

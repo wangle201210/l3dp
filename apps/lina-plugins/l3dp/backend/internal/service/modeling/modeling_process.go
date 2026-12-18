@@ -111,7 +111,9 @@ func (s *serviceImpl) Process(ctx context.Context, id int64) error {
 		}
 	} else {
 		data.ParsedAt = &finished
-		if metrics.Fast {
+		if metrics.Estimated {
+			data.ParseVersion = geometry.EstimateVersion
+		} else if metrics.Fast {
 			data.ParseVersion = geometry.Version + "-fast"
 		}
 		// Keep repair provenance in the private snapshot. Model and order reads

@@ -115,7 +115,10 @@ func (s *serviceImpl) registerSource(ctx context.Context, cid int64, fileID, fil
 			if err := s.ensureModelArchive(ctx, path, data, digest); err != nil {
 				return err
 			}
-		case row.ArchivedAt == nil || (row.ParseStatus == string(domain.Failed) && row.Extension != extension):
+		case row.ArchivedAt == nil || (row.ParseStatus == string(domain.Failed) && (row.Extension != extension ||
+			(extension == string(geometry.STL) && !s.config.StrictSTL && row.ParseVersion != geometry.Version && row.SourceFailureCount == 0))):
+			// Retry a geometry rejection once on re-upload after a parser upgrade.
+			// Keep exhausted execution budgets and current-version failures intact.
 			if err := s.recoverFailedRegistration(ctx, row, fileID, filename, extension, data, digest); err != nil {
 				return err
 			}

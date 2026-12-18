@@ -38,10 +38,11 @@ type Config struct {
 
 // Metrics is a stable model-domain geometry projection, with base-ten strings for exact downstream pricing.
 type Metrics struct {
-	VolumeCM3    string    `json:"volumeCm3" dc:"实际封闭模型体积，立方厘米，十进制字符串" eg:"1.000000000000"`
+	VolumeCM3    string    `json:"volumeCm3" dc:"计价体积，estimated为真时为估算值，立方厘米，十进制字符串" eg:"1.000000000000"`
 	DimensionsMM [3]string `json:"dimensionsMm" dc:"模型三维尺寸，毫米" eg:"[\"10\",\"10\",\"10\"]"`
 	Unit         string    `json:"unit" dc:"归一化单位mm" eg:"mm"`
 	UnitAssumed  bool      `json:"unitAssumed" dc:"源格式无单位时是否采用毫米假设" eg:"false"`
+	Estimated    bool      `json:"estimated,omitempty" dc:"是否按交叉核验后的估算体积计价，缺省为否" eg:"false"`
 	Watertight   bool      `json:"watertight" dc:"是否为封闭实体" eg:"true"`
 	Triangles    int       `json:"triangles" dc:"原生网格三角面数，STEP实体可为0" eg:"12"`
 }
@@ -54,7 +55,7 @@ type Model struct {
 	SizeBytes int64   `json:"sizeBytes" dc:"注册时服务端实际读取的原始模型字节数；新登记最多104857600，历史记录保留原快照" eg:"1024"`
 	Extension string  `json:"extension" dc:"stl、stp或step" eg:"stl"`
 	Status    string  `json:"status" dc:"pending待解析、processing解析中、ready可报价、failed失败" eg:"ready"`
-	Metrics   Metrics `json:"metrics" dc:"真实解析的几何指标，尚未解析时为空值" eg:"{\"volumeCm3\":\"1\",\"dimensionsMm\":[\"10\",\"10\",\"10\"],\"unit\":\"mm\",\"unitAssumed\":true,\"watertight\":true,\"triangles\":12}"`
+	Metrics   Metrics `json:"metrics" dc:"服务端计量指标，尚未解析时为空值" eg:"{\"volumeCm3\":\"1\",\"dimensionsMm\":[\"10\",\"10\",\"10\"],\"unit\":\"mm\",\"unitAssumed\":true,\"watertight\":true,\"triangles\":12}"`
 	Error     string  `json:"error" dc:"解析失败时可读说明" eg:""`
 	CreatedAt int64   `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796040000000"`
 	ParsedAt  int64   `json:"parsedAt" dc:"解析完成时刻，Unix timestamp in milliseconds；未完成为0" eg:"1796040000000"`

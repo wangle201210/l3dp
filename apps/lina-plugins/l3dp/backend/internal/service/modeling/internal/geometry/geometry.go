@@ -11,7 +11,13 @@ import (
 )
 
 // Version identifies the SDK and measurement policy recorded in immutable order snapshots.
-const Version = "volume3d-cee9333-v2"
+const Version = "volume3d-8890112-v2"
+
+// EstimateVersion distinguishes bounded STL estimates from measurements of closed solids.
+const EstimateVersion = Version + EstimateSuffix
+
+// EstimateSuffix identifies persisted estimates across SDK upgrades.
+const EstimateSuffix = "-estimate"
 
 // Format is the confirmed three-extension source whitelist; both STEP names use the same actual CAD kernel.
 type Format string
@@ -22,13 +28,14 @@ const (
 	STEP Format = "step"
 )
 
-// Metrics is the private base_metrics snapshot. Volume and closure describe the measured
+// Metrics is the private base_metrics snapshot. Estimated volumes are never marked as a closed
 // solid, while dimensions and triangle count always describe the original source.
 type Metrics struct {
 	VolumeCM3    string    `json:"volumeCm3"`
 	DimensionsMM [3]string `json:"dimensionsMm"`
 	Unit         string    `json:"unit"`
 	UnitAssumed  bool      `json:"unitAssumed"`
+	Estimated    bool      `json:"estimated,omitempty"`
 	Watertight   bool      `json:"watertight"`
 	Triangles    int       `json:"triangles"`
 	Repaired     bool      `json:"repaired,omitempty"`

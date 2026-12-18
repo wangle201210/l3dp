@@ -1516,9 +1516,16 @@ onUnmounted(() => {
                         .map((n) => Number(n).toFixed(1))
                         .join(" × ")
                     }}
-                    mm · {{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³</span
+                    mm · {{ m.metrics.estimated ? "约 " : ""
+                    }}{{ Number(m.metrics.volumeCm3).toFixed(2) }} cm³</span
                   >
                 </p>
+                <Typography.Text
+                  v-if="m.status === 'ready' && m.metrics.estimated"
+                  type="warning"
+                  class="small"
+                  >按估算体积计价，付款后需人工审图</Typography.Text
+                >
                 <span v-if="m.error" class="error-text">{{ m.error }}</span
                 ><span
                   v-if="m.status === 'ready' && m.metrics.unitAssumed"
@@ -1922,6 +1929,9 @@ onUnmounted(() => {
                     {{ item.materialSnapshot.processCode }}
                     · {{ Number(item.estimatedWeightG).toFixed(2) }} g / 件
                   </p>
+                  <Tag v-if="item.printSpec?.metrics?.estimated" color="warning"
+                    >按估算体积计价</Tag
+                  >
                   <p v-if="item.pricingSnapshot.postProcesses.length">
                     后处理：{{
                       item.pricingSnapshot.postProcesses

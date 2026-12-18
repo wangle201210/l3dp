@@ -109,10 +109,27 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await modelSelection.check();
       await expect(ui.item("quote-next")).toBeEnabled();
       await ui.capture(fixture.image("quote-model-ready"));
-      // Deliver a concurrent upload's list update only after the checkout response is lost.
       const listURL = (url: URL) =>
         url.pathname === clientPath("customer/models") &&
         url.searchParams.get("pageSize") === "100";
+      // Exercise the estimate disclosure without changing any persisted measurements.
+      const modelRow = ui.item(`model-${model.id}`);
+      await expect(modelRow).not.toContainText("估算体积");
+      await page.route(
+        listURL,
+        async (route) => {
+          const response = await route.fetch();
+          const result = await response.json();
+          result.data.items[0].metrics.estimated = true;
+          await route.fulfill({ response, json: result });
+        },
+        { times: 1 },
+      );
+      await ui.item("refresh-models").click();
+      await expect(modelRow).toContainText("按估算体积计价，付款后需人工审图");
+      await expect(modelSelection).toBeChecked();
+      await ui.capture(fixture.image("estimated-model"));
+      // Deliver a concurrent upload's list update only after the checkout response is lost.
       const gate = new Promise<void>((resolve) => {
         releaseRefresh = resolve;
       });
@@ -258,8 +275,19 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           fee(line.amountFen),
         );
       }
+      await page.route(
+        (url) => url.pathname === clientPath("customer/quotation"),
+        async (route) => {
+          const response = await route.fetch();
+          const result = await response.json();
+          result.data.items[0].printSpec.metrics.estimated = true;
+          await route.fulfill({ response, json: result });
+        },
+        { times: 1 },
+      );
       await ui.next();
       await expect(ui.item("quote-step")).toContainText("3");
+      await expect(ui.item("page-quote")).toContainText("按估算体积计价");
       const fees = ui
         .item("quote-fees")
         .getByRole("button", { name: "费用明细" });
@@ -339,6 +367,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         }
         await ui.next();
         await expect(ui.item("quote-step")).toContainText("3");
+        await expect(ui.item("page-quote")).not.toContainText("按估算体积计价");
       }
       const submittedBodies: unknown[] = [];
       let firstRealOrderId = 0;
