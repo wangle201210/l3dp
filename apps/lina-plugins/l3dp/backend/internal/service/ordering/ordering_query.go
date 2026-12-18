@@ -307,7 +307,11 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	if err != nil {
 		return Detail{}, domain.Database(err)
 	}
-	return Detail{Order: list[0], Items: items, Events: events, HasReview: hasReview}, nil
+	var appID string
+	if view == Customer && row.Status == string(domain.PendingPayment) {
+		appID = s.payments.JSAPIAppID(ctx)
+	}
+	return Detail{JSAPIAppID: appID, Order: list[0], Items: items, Events: events, HasReview: hasReview}, nil
 }
 
 // customerNote keeps text the customer wrote and the platform's review explanation; assignment, refund-operations,

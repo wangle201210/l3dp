@@ -68,4 +68,12 @@ func TestPaymentRouteUsesServerAddress(t *testing.T) {
 	if response.Code != 200 || owner.calls != 1 || owner.input.Channel != "ali_wap" || owner.input.ClientIP != "203.0.113.8" || owner.peer != "192.0.2.5:1234" || out.AmountFen != 2700 || out.PayURL == "" {
 		t.Fatalf("client values crossed server boundary %+v %+v %s", owner, out, response.Body.String())
 	}
+
+	request = httptest.NewRequest("POST", "/x/customer/orders/5/payment", strings.NewReader(`{"channel":"jsapi","wechatCode":"one-use","openId":"client-identity","amountFen":1}`)).WithContext(t.Context())
+	request.Header.Set("Content-Type", "application/json")
+	response = httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != 200 || owner.calls != 2 || owner.input.Channel != "jsapi" || owner.input.WechatCode != "one-use" || response.Header().Get("Cache-Control") != "no-store" || strings.Contains(response.Body.String(), "one-use") {
+		t.Fatal("JSAPI route lost the authorization code or exposed it in the response")
+	}
 }

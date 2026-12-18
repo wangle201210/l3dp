@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   Alert,
   Avatar,
@@ -45,8 +45,12 @@ import {
   query,
   rememberPaymentNumber,
   RequestError,
+  wechat,
 } from "../client";
 import {
+  invokeWechat,
+  startWechatPayment,
+  type takeWechatReturn,
   paymentCredentialURL,
   pendingPaymentChannel,
   validatePayment,
@@ -62,7 +66,12 @@ import type {
 import CustomerManager from "./CustomerManager.vue";
 import PaintingImages from "./PaintingImages.vue";
 import { statusColors } from "../../shared/status-colors";
-const props = defineProps<{ orderId: number }>();
+const props = defineProps<{
+  orderId: number;
+  consumePaymentReturn?: (
+    orderId: number,
+  ) => ReturnType<typeof takeWechatReturn>;
+}>();
 const queryStart = location.hash.indexOf("?");
 const requestedStatuses = new URLSearchParams(
   queryStart >= 0 ? location.hash.slice(queryStart + 1) : "",
@@ -89,13 +98,24 @@ const paymentOpen = ref(false),
   payment = ref<Payment | null>(null),
   paymentError = ref(""),
   paymentCodeUrl = ref(""),
-  paying = ref(false),
+  paying = ref<PaymentChannel | null>(null),
   serverChannel = ref<PaymentChannel | null>(null);
+let disposed = false;
+onUnmounted(() => {
+  disposed = true;
+});
+const jsapiAppId = computed(() =>
+  wechat ? detail.value?.jsapiAppId : undefined,
+);
 const lockedChannel = computed(
   () => serverChannel.value || pendingPaymentChannel(payment.value),
 );
 const channelNotice = computed(() => {
   if (!lockedChannel.value) return "";
+  if (lockedChannel.value === "jsapi")
+    return jsapiAppId.value
+      ? "本订单已发起微信支付，可继续支付或查询付款结果。"
+      : "本订单已发起微信支付，请回到微信内继续支付或查询付款结果。";
   return lockedChannel.value === "wx_native"
     ? "本订单已有微信扫码支付正在处理中，请继续扫码或查询付款结果。关闭支付窗口不会关闭支付单。"
     : "本订单已有其他支付正在处理中，请查询付款结果，暂时无法发起微信支付。关闭支付窗口不会关闭支付单。";
@@ -145,7 +165,9 @@ const statuses = computed(() => [
     )
     .map((s) => ({
       value: s.status,
-      label: `${s.status === "expired" ? "失效订单" : label("order_status", s.status)}（${s.count}）`,
+      label: `${
+        s.status === "expired" ? "失效订单" : label("order_status", s.status)
+      }（${s.count}）`,
     })),
 ]);
 function selectStatus(key: string | number) {
@@ -177,7 +199,11 @@ async function load(target = page.value) {
       }
     } else {
       const latest = await api<OrderPage>(
-        `customer/orders?${query({ page: target, pageSize: 10, status: status.value || undefined })}`,
+        `customer/orders?${query({
+          page: target,
+          pageSize: 10,
+          status: status.value || undefined,
+        })}`,
       );
       if (sequence !== loadSequence) return;
       result.value = latest;
@@ -324,7 +350,30 @@ async function checkPayment() {
     acting.value = false;
   }
 }
-async function payWithWeChat() {
+function authorizePayment() {
+  const customerId = account.registration?.customerId;
+  if (
+    !jsapiAppId.value ||
+    !order.value ||
+    !customerId ||
+    acting.value ||
+    receiptConfirmed.value ||
+    !canPay(order.value)
+  )
+    return;
+  paymentError.value = "";
+  try {
+    startWechatPayment({
+      orderId: order.value.id,
+      amountFen: order.value.totalAmountFen,
+      appId: jsapiAppId.value,
+      customerId,
+    });
+  } catch (e) {
+    paymentError.value = errorText(e);
+  }
+}
+async function payWithWeChat(wechatCode?: string) {
   if (
     !order.value ||
     acting.value ||
@@ -332,23 +381,23 @@ async function payWithWeChat() {
     !canPay(order.value)
   )
     return;
-  const channel = "wx_native";
+  const channel = wechatCode ? "jsapi" : "wx_native";
   const revision = account.revision;
   if (lockedChannel.value && lockedChannel.value !== channel) {
     paymentError.value = channelNotice.value;
     return;
   }
   acting.value = true;
-  paying.value = true;
+  paying.value = channel;
   paymentError.value = "";
   paymentNotice.value = "";
   paymentCodeUrl.value = "";
   try {
     const created = await api<Payment>(
       `customer/orders/${order.value.id}/payment`,
-      { method: "POST", body: { channel } },
+      { method: "POST", body: { channel, wechatCode } },
     );
-    if (revision !== account.revision) return;
+    if (disposed || revision !== account.revision) return;
     validatePayment(
       created,
       order.value.id,
@@ -370,15 +419,44 @@ async function payWithWeChat() {
       paymentNotice.value = pendingPaymentNotice(created);
       return;
     }
+    if (channel === "jsapi") {
+      if (!jsapiAppId.value || !canPay(order.value)) return;
+      const outcome = await invokeWechat(created, jsapiAppId.value);
+      if (disposed || revision !== account.revision) return;
+      acting.value = false;
+      await checkPayment();
+      if (
+        !paymentError.value &&
+        paymentOpen.value &&
+        order.value?.status === "pending_payment" &&
+        !receiptConfirmed.value
+      ) {
+        if (
+          outcome === "get_brand_wcpay_request:cancel" &&
+          payment.value?.status === "waiting"
+        )
+          paymentNotice.value = "已取消本次微信支付，可重新发起支付。";
+        else if (
+          outcome !== "get_brand_wcpay_request:ok" &&
+          payment.value?.status === "waiting"
+        )
+          paymentNotice.value = "微信支付未完成，如已扣款请查询付款结果。";
+      }
+      return;
+    }
     paymentCodeUrl.value = paymentCredentialURL(created);
   } catch (e) {
-    if (revision !== account.revision) return;
+    if (disposed || revision !== account.revision) return;
     if (
       e instanceof RequestError &&
       e.errorCode === "L3DP_PAYMENT_CHANNEL_CONFLICT"
     ) {
       const current = e.messageParams.channel;
-      if (current === "wx_native" || current === "ali_wap")
+      if (
+        current === "jsapi" ||
+        current === "wx_native" ||
+        current === "ali_wap"
+      )
         serverChannel.value = current;
       const number = e.messageParams.paymentNo;
       if (typeof number === "string" && number.trim()) {
@@ -389,7 +467,7 @@ async function payWithWeChat() {
         channelNotice.value || "本订单已有支付正在处理中，请查询付款结果。";
     } else paymentError.value = errorText(e);
   } finally {
-    paying.value = false;
+    paying.value = null;
     acting.value = false;
   }
 }
@@ -418,7 +496,32 @@ function openReview() {
   reviewOpen.value = true;
 }
 onMounted(async () => {
+  const back = props.consumePaymentReturn?.(props.orderId);
   await load();
+  if (
+    !disposed &&
+    back?.orderId === props.orderId &&
+    order.value &&
+    canPay(order.value)
+  ) {
+    openPayment();
+    const intent = back.intent,
+      code = back.code;
+    if (
+      !intent ||
+      !code ||
+      !jsapiAppId.value ||
+      intent.appId !== jsapiAppId.value ||
+      intent.customerId !== account.registration?.customerId ||
+      intent.amountFen !== order.value.totalAmountFen ||
+      intent.orderId !== order.value.id
+    ) {
+      paymentError.value = "微信支付授权未完成或已失效，请重新发起。";
+      return;
+    }
+    await payWithWeChat(code);
+    return;
+  }
   if (order.value?.status === "pending_painting") managerOpen.value = true;
   if (
     props.orderId &&
@@ -958,18 +1061,32 @@ onMounted(async () => {
           }}</Descriptions.Item>
         </Descriptions>
         <Alert
-          v-if="channelNotice && !paymentError"
+          v-if="
+            channelNotice &&
+            !paymentError &&
+            !(lockedChannel === 'jsapi' && jsapiAppId && paymentNotice)
+          "
           :message="channelNotice"
           type="info"
           show-icon
           data-testid="l3dp-h5-payment-channel-notice"
         />
         <Button
+          v-if="jsapiAppId && (!lockedChannel || lockedChannel === 'jsapi')"
           type="primary"
-          :loading="paying"
+          :disabled="acting || receiptConfirmed"
+          :loading="paying === 'jsapi'"
+          data-testid="l3dp-h5-payment-jsapi"
+          @click="authorizePayment"
+          >微信支付</Button
+        >
+        <Button
+          v-if="lockedChannel !== 'jsapi'"
+          :type="jsapiAppId && !lockedChannel ? 'default' : 'primary'"
+          :loading="paying === 'wx_native'"
           :disabled="acting || receiptConfirmed || lockedChannel === 'ali_wap'"
           data-testid="l3dp-h5-payment-wx-native"
-          @click="payWithWeChat"
+          @click="payWithWeChat()"
           >微信扫码支付</Button
         >
         <template v-if="paymentCodeUrl && !payment?.sandbox">

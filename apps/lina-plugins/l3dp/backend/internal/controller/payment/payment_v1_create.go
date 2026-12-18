@@ -12,11 +12,12 @@ import (
 
 // Create preserves typed responses and route-owned data scope.
 func (c *ControllerV1) Create(ctx context.Context, req *v1.CreateReq) (*v1.CreateRes, error) {
-	in := payment.CreateInput{Channel: req.Channel}
+	in := payment.CreateInput{Channel: req.Channel, WechatCode: req.WechatCode}
 	r := g.RequestFromCtx(ctx)
 	if r == nil {
 		return nil, domain.Invalid()
 	}
+	r.Response.Header().Set("Cache-Control", "no-store")
 	ip, err := c.service.PayerIP(ctx, r.RemoteAddr, r.Header)
 	if err != nil {
 		return nil, err

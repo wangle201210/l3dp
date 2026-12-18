@@ -24,10 +24,11 @@ const (
 	sanrunClosed     sanrunState = "closed"
 )
 
-// sanrunWay retains the two agreed gateway trade scenarios separately from local channels.
+// sanrunWay retains the agreed gateway trade scenarios separately from local channels.
 type sanrunWay string
 
 const (
+	sanrunJSAPI    sanrunWay = "WX_JSAPI"
 	sanrunWXNative sanrunWay = "WX_NATIVE"
 	sanrunAliWap   sanrunWay = "ALI_WAP"
 )
@@ -61,9 +62,11 @@ type sanrunRefund struct {
 type sanrunOrderReply struct {
 	Order      sanrunOrder `json:"order"`
 	Credential struct {
-		CodeURL string `json:"codeUrl"`
-		PayURL  string `json:"payUrl"`
-		Sandbox string `json:"sandbox"`
+		JSAPICredential
+		PrepayID string `json:"prepayId"`
+		CodeURL  string `json:"codeUrl"`
+		PayURL   string `json:"payUrl"`
+		Sandbox  string `json:"sandbox"`
 	} `json:"credential"`
 	Pending    bool `json:"pending"`
 	Idempotent bool `json:"idempotent"`
@@ -79,7 +82,7 @@ func (s *Client) paymentProjection(row sanrunOrder, pending bool) (PaymentResult
 	if row.AppID != c.AppID || row.MerchantNo != c.MerchantNo || !cleanNumber(row.ID, 128) || !cleanNumber(row.Number, 64) || row.Amount <= 0 || (row.IfCode == sanrunSandbox && !c.SandboxMode) {
 		return PaymentResult{}, domain.Invalid()
 	}
-	result := PaymentResult{Number: row.Number, TransactionID: row.ID, AmountFen: row.Amount, Sandbox: c.SandboxMode}
+	result := PaymentResult{JSAPI: s.jsapi, Number: row.Number, TransactionID: row.ID, AmountFen: row.Amount, Sandbox: c.SandboxMode}
 	switch row.State {
 	case sanrunCreated:
 		result.State = string(domain.Created)
@@ -148,7 +151,7 @@ func (s *Client) PreparePayment(ctx context.Context) (PaymentRequest, error) {
 	return PaymentRequest{auth: &paymentAuthorization{client: s, token: token}}, nil
 }
 
-// CreatePayment accepts only the two agreed browser channels and signs the single serialized request body.
+// CreatePayment accepts only the agreed browser channels and signs the single serialized request body.
 func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentCreated, error) {
 	if !cleanNumber(in.Number, 64) || in.AmountFen <= 0 || in.Description == "" || len(in.Description) > 512 || (in.ClientIP != "" && net.ParseIP(in.ClientIP) == nil) {
 		return PaymentCreated{}, domain.Invalid()
@@ -157,8 +160,18 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 	if !s.paymentConfigured() {
 		return PaymentCreated{}, domain.Unavailable(nil)
 	}
+	if s.jsapi != (in.Channel == ChannelJSAPI) {
+		return PaymentCreated{}, domain.Invalid()
+	}
 	var way sanrunWay
+	var extra *jsapiExtra
 	switch in.Channel {
+	case ChannelJSAPI:
+		if s.JSAPIAppID() == "" || !cleanNumber(in.OpenID, 128) {
+			return PaymentCreated{}, domain.Invalid()
+		}
+		way = sanrunJSAPI
+		extra = &jsapiExtra{SubOpenID: in.OpenID}
 	case ChannelWXNative:
 		way = sanrunWXNative
 	case ChannelAliWap:
@@ -167,14 +180,15 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 		return PaymentCreated{}, domain.Invalid()
 	}
 	input := struct {
-		Number    string    `json:"mchOrderNo"`
-		Way       sanrunWay `json:"wayCode"`
-		Amount    int64     `json:"amount"`
-		Subject   string    `json:"subject"`
-		ClientIP  string    `json:"clientIp,omitempty"`
-		NotifyURL string    `json:"notifyUrl"`
-		ReturnURL string    `json:"returnUrl,omitempty"`
-	}{in.Number, way, in.AmountFen, in.Description, in.ClientIP, c.PaymentNotifyURL, c.ReturnURL}
+		Number       string      `json:"mchOrderNo"`
+		Way          sanrunWay   `json:"wayCode"`
+		Amount       int64       `json:"amount"`
+		Subject      string      `json:"subject"`
+		ClientIP     string      `json:"clientIp,omitempty"`
+		NotifyURL    string      `json:"notifyUrl"`
+		ReturnURL    string      `json:"returnUrl,omitempty"`
+		ChannelExtra *jsapiExtra `json:"channelExtra,omitempty"`
+	}{in.Number, way, in.AmountFen, in.Description, in.ClientIP, c.PaymentNotifyURL, c.ReturnURL, extra}
 	var reply sanrunOrderReply
 	if err := s.sanrunRequest(ctx, http.MethodPost, "/api/pay/v1/orders", input, &reply, in.auth); err != nil {
 		return PaymentCreated{}, err
@@ -192,10 +206,16 @@ func (s *Client) CreatePayment(ctx context.Context, in PaymentRequest) (PaymentC
 	if result.State == string(domain.Waiting) {
 		// Sanrun returns only the original order on an idempotent create. The
 		// payment owner must confirm closure before replacing this attempt.
-		if reply.Idempotent && reply.Credential.CodeURL == "" && reply.Credential.PayURL == "" {
+		if reply.Idempotent && reply.Credential.CodeURL == "" && reply.Credential.PayURL == "" && reply.Credential.JSAPICredential == (JSAPICredential{}) && reply.Credential.PrepayID == "" {
 			return out, nil
 		}
-		if in.Channel == ChannelWXNative {
+		if in.Channel == ChannelJSAPI {
+			credential := reply.Credential.JSAPICredential
+			if !credential.valid(s.JSAPIAppID(), reply.Credential.PrepayID) {
+				return PaymentCreated{}, domain.Unavailable(nil)
+			}
+			out.JSAPI = &credential
+		} else if in.Channel == ChannelWXNative {
 			if !validNativeURL(reply.Credential.CodeURL) {
 				return PaymentCreated{}, domain.Invalid()
 			}
@@ -260,7 +280,7 @@ func (s *Client) refundProjection(row sanrunRefund, pending bool) (RefundResult,
 	if row.AppID != c.AppID || row.MerchantNo != c.MerchantNo || !cleanNumber(row.ID, 128) || !cleanNumber(row.Number, 64) || !cleanNumber(row.PaymentID, 128) || row.Amount <= 0 || (row.IfCode == sanrunSandbox && !c.SandboxMode) {
 		return RefundResult{}, domain.Invalid()
 	}
-	out := RefundResult{Number: row.Number, PaymentID: row.PaymentID, RefundID: row.ID, AmountFen: row.Amount}
+	out := RefundResult{JSAPI: s.jsapi, Number: row.Number, PaymentID: row.PaymentID, RefundID: row.ID, AmountFen: row.Amount}
 	switch row.State {
 	case sanrunCreated:
 		out.State = string(domain.Created)

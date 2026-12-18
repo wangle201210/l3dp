@@ -56,7 +56,14 @@ func (s *serviceImpl) ReconcileRefund(ctx context.Context, orderID int64, versio
 	if original.Status != string(domain.Failed) || original.Version != version {
 		return domain.Conflict()
 	}
-	result, err := s.remote.QueryRefund(ctx, number)
+	var originalPayment *entity.Payment
+	if err := dao.Payment.Ctx(ctx).Fields("channel").Where(do.Payment{Id: original.PaymentId, OrderId: orderID}).Scan(&originalPayment); err != nil {
+		return domain.Database(err)
+	}
+	if originalPayment == nil {
+		return domain.Conflict()
+	}
+	result, err := s.gateway(Channel(originalPayment.Channel)).QueryRefund(ctx, number)
 	if err != nil {
 		return err
 	}

@@ -54,6 +54,7 @@ import {
   wechatAuthorizationURL,
 } from "./client";
 import type { Registration, Session } from "./types";
+import { takeWechatReturn } from "./payment";
 import Home from "./views/Home.vue";
 import Quote from "./views/Quote.vue";
 import Orders from "./views/Orders.vue";
@@ -62,6 +63,12 @@ import Support from "./views/Support.vue";
 import logo from "./images/logo.png";
 import "./style.css";
 
+let paymentReturn = takeWechatReturn();
+function consumePaymentReturn(orderId: number) {
+  const back = paymentReturn;
+  paymentReturn = undefined;
+  return back?.orderId === orderId ? back : undefined;
+}
 const route = ref(location.hash.replace(/^#\/?/, "") || "home");
 const scrollArea = ref<HTMLElement>();
 const top = computed(() => route.value.split(/[/?]/)[0]);
@@ -399,6 +406,7 @@ onUnmounted(() => {
             v-else-if="top === 'orders'"
             :key="`${route}:${account.revision}`"
             :order-id="Number(route.split('/')[1]) || 0"
+            :consume-payment-return="consumePaymentReturn"
           />
           <Mine
             v-else-if="

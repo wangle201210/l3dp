@@ -26,7 +26,6 @@ import (
 	"lina-plugin-l3dp/backend/internal/model/entity"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/orderactivity"
-	"lina-plugin-l3dp/backend/internal/service/payment"
 )
 
 // queryUsers records user batches so duplicate or out-of-scope lookups fail the list test.
@@ -95,7 +94,7 @@ func withUnreadFixture(t *testing.T, run func(*testing.T, unreadFixture)) {
 			}
 			activity := orderactivity.New()
 			users := &queryUsers{}
-			svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, users, struct{ painting.Service }{})
+			svc, err := New(actor, queryModels{}, activity, queryPayments{}, users, struct{ painting.Service }{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -392,7 +391,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	activity := orderactivity.New()
-	svc, err := New(actor, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{}, struct{ painting.Service }{})
+	svc, err := New(actor, queryModels{}, activity, queryPayments{}, &queryUsers{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +426,7 @@ func TestConcurrentReadAndActivity(t *testing.T) {
 			return gerror.New("list did not establish a repeatable read-only snapshot")
 		}
 		return svc.MarkRead(operator, orderID, 2, Platform)
-	}}, queryModels{}, activity, struct{ payment.Service }{}, &queryUsers{}, struct{ painting.Service }{})
+	}}, queryModels{}, activity, queryPayments{}, &queryUsers{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}

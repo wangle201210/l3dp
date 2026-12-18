@@ -380,4 +380,110 @@ test.describe("TC-24 三润支付页面契约（受控HTTP投影，非真实资�
       await fixture.dispose();
     }
   });
+
+  test("TC-24g: 手机号用户付款授权保留原订单，微信返回成功也需查单确认", async ({
+    page,
+  }) => {
+    const fixture = await ClientFixture.create();
+    try {
+      const own = await unpaidOrder(fixture, "jsapi");
+      const ui = new L3dpClientPage(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await ui.goto();
+      await ui.login(own.actor.username, own.actor.password);
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "userAgent", {
+          value: "MicroMessenger",
+        });
+        Object.assign(window, {
+          WeixinJSBridge: {
+            invoke(
+              method: string,
+              payload: unknown,
+              done: (r: unknown) => void,
+            ) {
+              sessionStorage.setItem(
+                "fixture-invoke",
+                JSON.stringify({ method, payload }),
+              );
+              done({ err_msg: "get_brand_wcpay_request:ok" });
+            },
+          },
+        });
+      });
+      const jsapi = {
+        appId: "wx-test",
+        timeStamp: "1795996800",
+        nonceStr: "abc",
+        package: "prepay_id=wx-id",
+        signType: "RSA",
+        paySign: "YWJjZA==",
+      };
+      const payment = { ...own.payment, channel: "jsapi", codeUrl: undefined };
+      let creates = 0,
+        queries = 0;
+      await page.route(
+        (url) => url.pathname === clientPath("customer/orders/" + own.id),
+        (route) =>
+          route.fulfill({
+            json: { code: 0, data: { ...own.detail, jsapiAppId: jsapi.appId } },
+          }),
+      );
+      await page.route(
+        "https://open.weixin.qq.com/connect/oauth2/authorize**",
+        async (route) => {
+          const params = new URL(route.request().url()).searchParams;
+          expect(params.get("appid")).toBe(jsapi.appId);
+          expect(params.get("scope")).toBe("snsapi_base");
+          const redirect = new URL(params.get("redirect_uri")!);
+          expect(redirect.origin).toBe(new URL(ui.origin).origin);
+          redirect.searchParams.set("state", params.get("state")!);
+          redirect.searchParams.set("code", "one-use");
+          await route.fulfill({
+            contentType: "text/html",
+            body: `<script>location.replace(${JSON.stringify(redirect.href)})</script>`,
+          });
+        },
+      );
+      await page.route(
+        (url) =>
+          url.pathname === clientPath("customer/orders/" + own.id + "/payment"),
+        async (route) => {
+          expect(route.request().postDataJSON()).toEqual({
+            channel: "jsapi",
+            wechatCode: "one-use",
+          });
+          creates++;
+          await route.fulfill({
+            json: { code: 0, data: { ...payment, jsapi } },
+          });
+        },
+      );
+      await page.route(
+        (url) =>
+          url.pathname === clientPath("customer/payments/" + payment.paymentNo),
+        async (route) => {
+          queries++;
+          await route.fulfill({ json: { code: 0, data: payment } });
+        },
+      );
+      await ui.orderDirect(own.id);
+      await ui.openPayment();
+      await ui.capture(fixture.image("sanrun-jsapi-options"));
+      await ui.item("payment-jsapi").click();
+      await expect(ui.item("payment-notice")).toContainText("暂未确认付款成功");
+      await ui.stableURL("orders/" + own.id);
+      expect(new URL(page.url()).search).toBe("");
+      expect(
+        await page.evaluate(() =>
+          JSON.parse(sessionStorage.getItem("fixture-invoke")!),
+        ),
+      ).toEqual({ method: "getBrandWCPayRequest", payload: jsapi });
+      expect([creates, queries]).toEqual([1, 1]);
+      await expectUnpaid(own);
+      await ui.capture(fixture.image("sanrun-jsapi-waiting"));
+    } finally {
+      await fixture.dispose();
+    }
+  });
 });

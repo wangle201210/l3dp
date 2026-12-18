@@ -24,13 +24,24 @@ func project(r *entity.Payment) Payment {
 	return Payment{Channel: Channel(r.Channel), ID: r.Id, Number: r.PaymentNo, OrderID: r.OrderId, Status: r.Status, Sandbox: r.IsSandbox, AmountFen: r.AmountFen, PaidAt: domain.Milli(r.PaidAt)}
 }
 
+// gateway binds every operation to the immutable local payment channel.
+func (s *serviceImpl) gateway(channel Channel) integration.Service {
+	if channel == integration.ChannelJSAPI {
+		return s.remote.JSAPI()
+	}
+	return s.remote
+}
+
+// JSAPIAppID exposes only a deployment-owned public identifier.
+func (s *serviceImpl) JSAPIAppID(_ context.Context) string { return s.remote.JSAPI().JSAPIAppID() }
+
 // Create reuses the live merchant number and replaces a credential-less attempt only after verified closure.
 func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Payment, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
 		return Payment{}, err
 	}
-	if in.Channel != integration.ChannelWXNative && in.Channel != integration.ChannelAliWap {
+	if in.Channel != integration.ChannelWXNative && in.Channel != integration.ChannelAliWap && in.Channel != integration.ChannelJSAPI {
 		return Payment{}, domain.Invalid()
 	}
 	if _, err = netip.ParseAddr(in.ClientIP); err != nil {
@@ -41,12 +52,30 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 	if _, err := ownedPayableOrder(ctx, cid, id, false); err != nil {
 		return Payment{}, err
 	}
-	for attempt := range 2 {
-		request, err := s.remote.PreparePayment(ctx)
+	gateway := s.gateway(in.Channel)
+	var openID string
+	if in.Channel == integration.ChannelJSAPI {
+		if gateway.JSAPIAppID() == "" {
+			return Payment{}, domain.Unavailable(nil)
+		}
+		if in.WechatCode == "" {
+			return Payment{}, domain.Invalid()
+		}
+		identity, err := gateway.WechatOAuthIdentity(ctx, in.WechatCode)
 		if err != nil {
 			return Payment{}, err
 		}
-		request.ClientIP = in.ClientIP
+		if identity.OpenID == "" {
+			return Payment{}, domain.Unavailable(nil)
+		}
+		openID = identity.OpenID
+	}
+	for attempt := range 2 {
+		request, err := gateway.PreparePayment(ctx)
+		if err != nil {
+			return Payment{}, err
+		}
+		request.ClientIP, request.OpenID = in.ClientIP, openID
 		row, err := s.claimAttempt(ctx, cid, id, in.Channel)
 		if err != nil {
 			return Payment{}, err
@@ -55,7 +84,7 @@ func (s *serviceImpl) Create(ctx context.Context, id int64, in CreateInput) (Pay
 		if err != nil {
 			return Payment{}, err
 		}
-		if out.Status != string(domain.Waiting) || out.Sandbox || out.CodeURL != "" || out.PayURL != "" {
+		if out.Status != string(domain.Waiting) || out.Sandbox || out.CodeURL != "" || out.PayURL != "" || out.JSAPI != nil {
 			return out, nil
 		}
 		// One request can replace at most one old attempt. A concurrent caller
@@ -202,7 +231,7 @@ func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, re
 	}
 	request.Channel, request.Number = Channel(row.Channel), row.PaymentNo
 	request.AmountFen, request.Description = row.AmountFen, "3D打印订单"
-	created, err := s.remote.CreatePayment(createCtx, request)
+	created, err := s.gateway(request.Channel).CreatePayment(createCtx, request)
 	if err != nil {
 		if _, dbErr := dao.Payment.Ctx(ctx).Where(do.Payment{Id: row.Id, Version: row.Version}).WhereIn("status", livePaymentStates).Data(do.Payment{Status: domain.Unknown, LastError: "远程支付结果待查询", NextActionAt: timePointer(utcNow().Add(time.Minute)), Version: gdb.Raw("version + 1")}).Update(); dbErr != nil {
 			return Payment{}, domain.Database(dbErr)
@@ -236,7 +265,7 @@ func (s *serviceImpl) createAttempt(ctx context.Context, row *entity.Payment, re
 			s.enqueue(ctx, row.OrderId, s.closeOutstanding)
 			return Payment{}, domain.Conflict()
 		}
-		out.CodeURL, out.PayURL = created.CodeURL, created.PayURL
+		out.CodeURL, out.PayURL, out.JSAPI = created.CodeURL, created.PayURL, created.JSAPI
 	}
 	return out, nil
 }
@@ -258,7 +287,7 @@ func (s *serviceImpl) Get(ctx context.Context, number string) (Payment, error) {
 		return Payment{}, domain.NotFound()
 	}
 	if row.Status != string(domain.Success) {
-		result, err := s.remote.QueryPayment(ctx, number)
+		result, err := s.gateway(Channel(row.Channel)).QueryPayment(ctx, number)
 		if err != nil {
 			return Payment{}, err
 		}
@@ -322,7 +351,7 @@ func (s *serviceImpl) ApplyPayment(ctx context.Context, result integration.Payme
 		if o == nil || p == nil {
 			return domain.NotFound()
 		}
-		if result.AmountFen != p.AmountFen || p.AmountFen != o.TotalAmountFen {
+		if result.JSAPI != (Channel(p.Channel) == integration.ChannelJSAPI) || result.AmountFen != p.AmountFen || p.AmountFen != o.TotalAmountFen {
 			return domain.Conflict()
 		}
 		if err := acknowledge(ctx, p, result); err != nil {
@@ -465,7 +494,7 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 	if p.Status == string(domain.Closed) {
 		return true, nil
 	}
-	result, err := s.remote.QueryPayment(ctx, p.PaymentNo)
+	result, err := s.gateway(Channel(p.Channel)).QueryPayment(ctx, p.PaymentNo)
 	if err != nil {
 		if bizerr.Is(err, domain.CodeNotFound) {
 			return closeMissingAttempt(ctx, p)
@@ -485,8 +514,8 @@ func (s *serviceImpl) closeAttempt(ctx context.Context, p *entity.Payment) (bool
 		return true, nil
 	}
 	if result.State != string(domain.Closed) {
-		closeErr := s.remote.ClosePayment(ctx, p.PaymentNo)
-		result, err = s.remote.QueryPayment(ctx, p.PaymentNo)
+		closeErr := s.gateway(Channel(p.Channel)).ClosePayment(ctx, p.PaymentNo)
+		result, err = s.gateway(Channel(p.Channel)).QueryPayment(ctx, p.PaymentNo)
 		if err != nil {
 			return false, errors.Join(closeErr, err)
 		}

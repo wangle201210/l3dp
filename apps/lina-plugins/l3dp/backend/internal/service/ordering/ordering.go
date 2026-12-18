@@ -139,10 +139,11 @@ type Event struct {
 
 // Detail bundles one visible order with immutable lines and a bounded event timeline.
 type Detail struct {
-	Order     Order   `json:"order" dc:"当前可见订单摘要" eg:"{}"`
-	Items     []Item  `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
-	Events    []Event `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
-	HasReview bool    `json:"hasReview" dc:"该可见订单是否已有客户评价；false表示尚未评价，平台隐藏评价不改变此事实" eg:"false"`
+	JSAPIAppID string  `json:"jsapiAppId,omitempty" dc:"仅本人待支付订单可用的付款公众号标识，未开启时省略" eg:"wx1234567890123456"`
+	Order      Order   `json:"order" dc:"当前可见订单摘要" eg:"{}"`
+	Items      []Item  `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
+	Events     []Event `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
+	HasReview  bool    `json:"hasReview" dc:"该可见订单是否已有客户评价；false表示尚未评价，平台隐藏评价不改变此事实" eg:"false"`
 }
 
 // Page returns one fully assembled page without requiring per-row shop/factory calls.

@@ -379,3 +379,34 @@ func TestCancelDuringPaymentCreate(t *testing.T) {
 		}
 	})
 }
+
+// missingJSAPI supplies payment-only OAuth but deliberately loses the first create.
+type missingJSAPI struct{ absentCreateRemote }
+
+func (r *missingJSAPI) JSAPI() integration.Service { return r }
+func (*missingJSAPI) JSAPIAppID() string           { return "wx-fixture" }
+func (*missingJSAPI) WechatOAuthIdentity(context.Context, string) (integration.Identity, error) {
+	return integration.Identity{OpenID: "test-payer"}, nil
+}
+
+// TestMissingJSAPINeverReplaysOAuth verifies a worker can retire a missing number without obtaining a payer.
+func TestMissingJSAPINeverReplaysOAuth(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		o, err := f.orders.Place(f.ctx, f.selection("jsapi-absent"))
+		requireNoError(t, err)
+		isolateRecoveryQueues(t, f, o.ID, 0)
+		remote := &missingJSAPI{}
+		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
+		requireNoError(t, err)
+		_, err = svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelJSAPI, ClientIP: "203.0.113.8", WechatCode: "test-code"})
+		requireCode(t, err, domain.CodeUnavailable)
+		past := time.Now().UTC().Add(-2 * time.Minute)
+		_, err = dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}).Data(do.Payment{NextActionAt: &past, LastAttemptAt: &past}).Update()
+		requireNoError(t, err)
+		requireNoError(t, svc.ProcessPending(f.ctx, 10))
+		assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID, Status: domain.Closed}), 1)
+		if remote.creates != 1 || remote.queries != 1 || remote.closes != 0 || f.order(t, o.ID).Status != string(domain.PendingPayment) {
+			t.Fatal("absent JSAPI payment was resubmitted or the commercial order was changed")
+		}
+	})
+}

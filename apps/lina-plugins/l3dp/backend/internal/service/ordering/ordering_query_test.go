@@ -76,7 +76,7 @@ func TestDetailReviewFact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{}, &queryUsers{}, struct{ painting.Service }{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), queryPayments{}, &queryUsers{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestDetailEventNotesByAudience(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(actor, queryModels{}, orderactivity.New(), struct{ payment.Service }{}, &queryUsers{}, struct{ painting.Service }{})
+	svc, err := New(actor, queryModels{}, orderactivity.New(), queryPayments{}, &queryUsers{}, struct{ painting.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +197,9 @@ func TestDetailEventNotesByAudience(t *testing.T) {
 				t.Errorf("%s detail failed: %v", view, err)
 				return
 			}
+			if (view == Customer) != (detail.JSAPIAppID == "wx-test") {
+				t.Errorf("unexpected %s payment capability", view)
+			}
 			notes := make(map[string]string, len(detail.Events))
 			for _, event := range detail.Events {
 				notes[event.Type] = event.Note
@@ -219,3 +222,7 @@ func TestDetailEventNotesByAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type queryPayments struct{ payment.Service }
+
+func (queryPayments) JSAPIAppID(context.Context) string { return "wx-test" }

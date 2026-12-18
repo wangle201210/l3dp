@@ -23,22 +23,24 @@ type Channel = integration.PaymentChannel
 
 // CreateInput contains a selected protocol and an address derived by the HTTP adapter, never a JSON payer identity.
 type CreateInput struct {
-	Channel  Channel
-	ClientIP string
+	WechatCode string
+	Channel    Channel
+	ClientIP   string
 }
 
 // Payment projects current local status and short-lived gateway credentials without exposing merchant secrets.
 type Payment struct {
-	Channel   Channel `json:"channel" dc:"支付方式：wx_native微信扫码、ali_wap支付宝网页" eg:"wx_native"`
-	CodeURL   string  `json:"codeUrl,omitempty" dc:"仅创建接口返回的微信扫码地址；展示二维码不代表付款成功" eg:"weixin://wxpay/bizpayurl?pr=example"`
-	PayURL    string  `json:"payUrl,omitempty" dc:"仅创建接口返回的支付宝HTTPS网页地址；返回页面不代表付款成功" eg:"https://openapi.alipay.com/gateway.do"`
-	Sandbox   bool    `json:"sandbox" dc:"true为不涉及真实资金的沙箱凭据，不得调起真实支付" eg:"false"`
-	ID        int64   `json:"id" dc:"业务记录主键" eg:"1"`
-	Number    string  `json:"paymentNo" dc:"本系统商户支付单号，查询及重试保持原号" eg:"P20261130001"`
-	OrderID   int64   `json:"orderId" dc:"所属订单主键" eg:"1"`
-	Status    string  `json:"status" dc:"支付状态：created已创建、waiting待支付、unknown待核实、success已核实收款、closed已关闭、failed失败；关闭或失败后仍可能收到迟到收款事实" eg:"waiting"`
-	AmountFen int64   `json:"amountFen" dc:"支付总金额，须等于订单应付，整数分" eg:"120"`
-	PaidAt    int64   `json:"paidAt" dc:"本系统首次核实收款时刻，非渠道发生时间；Unix timestamp in milliseconds，0表示未核实" eg:"1795996800000"`
+	JSAPI     *integration.JSAPICredential `json:"jsapi,omitempty" dc:"仅正式微信内支付创建时返回，查单不返回" eg:"{}"`
+	Channel   Channel                      `json:"channel" dc:"支付方式：jsapi微信内支付、wx_native微信扫码、ali_wap支付宝网页" eg:"wx_native"`
+	CodeURL   string                       `json:"codeUrl,omitempty" dc:"仅创建接口返回的微信扫码地址；展示二维码不代表付款成功" eg:"weixin://wxpay/bizpayurl?pr=example"`
+	PayURL    string                       `json:"payUrl,omitempty" dc:"仅创建接口返回的支付宝HTTPS网页地址；返回页面不代表付款成功" eg:"https://openapi.alipay.com/gateway.do"`
+	Sandbox   bool                         `json:"sandbox" dc:"true为不涉及真实资金的沙箱凭据，不得调起真实支付" eg:"false"`
+	ID        int64                        `json:"id" dc:"业务记录主键" eg:"1"`
+	Number    string                       `json:"paymentNo" dc:"本系统商户支付单号，查询及重试保持原号" eg:"P20261130001"`
+	OrderID   int64                        `json:"orderId" dc:"所属订单主键" eg:"1"`
+	Status    string                       `json:"status" dc:"支付状态：created已创建、waiting待支付、unknown待核实、success已核实收款、closed已关闭、failed失败；关闭或失败后仍可能收到迟到收款事实" eg:"waiting"`
+	AmountFen int64                        `json:"amountFen" dc:"支付总金额，须等于订单应付，整数分" eg:"120"`
+	PaidAt    int64                        `json:"paidAt" dc:"本系统首次核实收款时刻，非渠道发生时间；Unix timestamp in milliseconds，0表示未核实" eg:"1795996800000"`
 }
 
 // Refund exposes business reconciliation state to authorized platform operators without exposing payment credentials.
@@ -59,7 +61,9 @@ type Service interface {
 	PlatformRefund(ctx context.Context, orderID int64) (Refund, error)
 	// ReconcileRefund requires financial-payout and order-read permissions, a current failed-refund version and a verified same-payment full-success provider number; it never issues refunds.
 	ReconcileRefund(ctx context.Context, orderID int64, version int, number string) error
-	// Create starts or returns the single active owned order payment and does not require a WeChat identity; both methods work for any authenticated owned order.
+	// JSAPIAppID returns only the public account ID, or empty when JSAPI is unavailable.
+	JSAPIAppID(ctx context.Context) string
+	// Create authorizes an owned order and requires a one-use OAuth code only for JSAPI.
 	Create(context.Context, int64, CreateInput) (Payment, error)
 	// PayerIP derives an address from the socket peer and an explicitly trusted proxy chain.
 	PayerIP(context.Context, string, http.Header) (string, error)

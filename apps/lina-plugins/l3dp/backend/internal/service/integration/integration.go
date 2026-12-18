@@ -31,12 +31,16 @@ type Identity = protocol.Identity
 type PaymentChannel = protocol.PaymentChannel
 
 const (
+	ChannelJSAPI    PaymentChannel = protocol.ChannelJSAPI
 	ChannelWXNative PaymentChannel = protocol.ChannelWXNative
 	ChannelAliWap   PaymentChannel = protocol.ChannelAliWap
 )
 
 // PaymentRequest carries the prepared request and ledger facts for a single submission. Never log or persist it.
 type PaymentRequest = protocol.PaymentRequest
+
+// JSAPICredential contains only the six signed fields accepted by WeChat.
+type JSAPICredential = protocol.JSAPICredential
 
 // PaymentCreated defines verified gateway reference, safe client URLs and initial financial state.
 type PaymentCreated = protocol.PaymentCreated
@@ -86,12 +90,16 @@ const (
 
 // Service performs one bounded remote operation; callers own persisted retries and local transactional state.
 type Service interface {
+	// JSAPI returns the separate merchant for JSAPI transactions, including historical queries and refunds.
+	JSAPI() Service
+	// JSAPIAppID returns the public OAuth identifier, or empty when new JSAPI payments are disabled.
+	JSAPIAppID() string
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
 	// PreparePayment validates configuration and returns a request authenticated for this client.
 	// On failure callers must not reserve a number. Fill in ledger facts and submit once via CreatePayment.
 	PreparePayment(context.Context) (PaymentRequest, error)
-	// CreatePayment signs an ordinary-merchant WX_NATIVE or ALI_WAP transaction and verifies the response before returning invocation data.
+	// CreatePayment signs an ordinary-merchant WX_NATIVE, WX_JSAPI or ALI_WAP transaction and verifies the response before returning invocation data.
 	CreatePayment(context.Context, PaymentRequest) (PaymentCreated, error)
 	// QueryPayment authenticates a merchant-number lookup and verifies app/merchant identity, amount and provider state; NotFound is reserved for the canonical scoped provider absence response.
 	QueryPayment(context.Context, string) (PaymentResult, error)
@@ -123,6 +131,7 @@ type Service interface {
 // serviceImpl binds the private protocol client to the stable business-facing service without duplicating protocol state.
 type serviceImpl struct {
 	*protocol.Client
+	jsapi *serviceImpl
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -133,5 +142,9 @@ func New(config Config, client *http.Client, cache cachecap.Service, lock lockca
 	if err != nil {
 		return nil, err
 	}
-	return &serviceImpl{Client: provider}, nil
+	jsapi, err := provider.JSAPIMerchant()
+	if err != nil {
+		return nil, err
+	}
+	return &serviceImpl{Client: provider, jsapi: &serviceImpl{Client: jsapi}}, nil
 }

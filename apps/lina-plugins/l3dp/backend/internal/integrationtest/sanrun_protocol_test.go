@@ -207,6 +207,13 @@ func TestSanrunPreflightSurvivesCacheOutage(t *testing.T) {
 
 // TestSanrunHTTPToPostgresLifecycle proves real wire signatures, cached tokens, verified callbacks, exact amounts and full refund persistence together.
 func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
+	for _, channel := range []integration.PaymentChannel{integration.ChannelWXNative, integration.ChannelJSAPI} {
+		t.Run(string(channel), func(t *testing.T) { testSanrunLifecycle(t, channel) })
+	}
+}
+
+func testSanrunLifecycle(t *testing.T, channel integration.PaymentChannel) {
+	jsapi := channel == integration.ChannelJSAPI
 	withTransaction(t, func(t *testing.T, f *transactionFixture) {
 		var (
 			mu                                               sync.Mutex
@@ -229,6 +236,14 @@ func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 				if err := json.NewEncoder(w).Encode(v); err != nil {
 					t.Errorf("encode test gateway: %v", err)
 				}
+			}
+			if r.URL.Path == "/sns/oauth2/access_token" && jsapi {
+				if r.URL.Query().Get("code") != "one-use" {
+					write(map[string]any{"errcode": 40029})
+					return
+				}
+				write(map[string]any{"openid": "verified-payer", "access_token": "private", "scope": "snsapi_base"})
+				return
 			}
 			if r.URL.Path == "/oauth/token" {
 				var credentials struct {
@@ -263,12 +278,13 @@ func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 			switch {
 			case r.Method == http.MethodPost && r.URL.Path == "/api/pay/v1/orders":
 				var in struct {
-					Number   string `json:"mchOrderNo"`
-					Amount   int64  `json:"amount"`
-					Way      string `json:"wayCode"`
-					ClientIP string `json:"clientIp"`
+					Number   string            `json:"mchOrderNo"`
+					Amount   int64             `json:"amount"`
+					Way      string            `json:"wayCode"`
+					Extra    map[string]string `json:"channelExtra"`
+					ClientIP string            `json:"clientIp"`
 				}
-				if json.Unmarshal(body, &in) != nil || in.Amount != 2700 || in.Way != "WX_NATIVE" || in.ClientIP != "203.0.113.8" {
+				if json.Unmarshal(body, &in) != nil || in.Amount != 2700 || (!jsapi && (in.Way != "WX_NATIVE" || in.Extra != nil)) || (jsapi && (in.Way != "WX_JSAPI" || len(in.Extra) != 1 || in.Extra["sub_openid"] != "verified-payer")) || in.ClientIP != "203.0.113.8" {
 					t.Error("wire creation lost server-owned amount, channel or address")
 					w.WriteHeader(400)
 					return
@@ -278,7 +294,11 @@ func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 				}
 				merchantNumber = in.Number
 				createCalls++
-				write(map[string]any{"order": order(), "credential": map[string]string{"codeUrl": "weixin://wxpay/bizpayurl?pr=fixture"}, "idempotent": createCalls > 1})
+				credential := map[string]string{"codeUrl": "weixin://wxpay/bizpayurl?pr=fixture"}
+				if jsapi {
+					credential = map[string]string{"appId": "wx-account", "timeStamp": "1795996800", "nonceStr": "nonce", "package": "prepay_id=wx-id", "prepayId": "wx-id", "paySign": "YWJjZA==", "signType": "RSA"}
+				}
+				write(map[string]any{"order": order(), "credential": credential, "idempotent": createCalls > 1})
 			case r.Method == http.MethodGet && r.URL.Path == "/api/pay/v1/orders/"+merchantNumber:
 				queryCalls++
 				write(map[string]any{"order": order()})
@@ -302,25 +322,47 @@ func TestSanrunHTTPToPostgresLifecycle(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-		remote, err := integration.New(integration.Config{Sanrun: integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture-key", AppSecret: "fixture-secret", AppID: "fixture-app", MerchantNo: "fixture-merchant", SignSecret: "fixture-sign-secret", PaymentNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", RefundNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun"}}, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
+		cfg := integration.Config{Sanrun: integration.SanrunConfig{BaseURL: server.URL, AppKey: "fixture-key", AppSecret: "fixture-secret", AppID: "fixture-app", MerchantNo: "fixture-merchant", SignSecret: "fixture-sign-secret", PaymentNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", RefundNotifyURL: "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun"}}
+		if jsapi {
+			cfg.Wechat = integration.WechatConfig{AppID: "wx-account", AppSecret: "test-only", IdentityBaseURL: server.URL}
+			cfg.SanrunJSAPI = cfg.Sanrun
+			cfg.SanrunJSAPI.Enabled = true
+			cfg.Sanrun.AppID = "other-app"
+			cfg.Sanrun.SignSecret = "other-secret"
+		}
+		remote, err := integration.New(cfg, server.Client(), &gatewayTokenCache{items: make(map[string]cachecap.CacheItem)}, gatewayTokenLock{})
 		requireNoError(t, err)
 		svc, err := payservice.New(f.actor, remote, orderactivity.New(), payservice.Config{})
 		requireNoError(t, err)
 		o, err := f.orders.Place(f.ctx, f.selection("real-sanrun-http"))
 		requireNoError(t, err)
-		p, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		input := payservice.CreateInput{Channel: channel, ClientIP: "203.0.113.8"}
+		if jsapi {
+			_, err = svc.Create(f.ctx, o.ID, input)
+			requireCode(t, err, domain.CodeInvalid)
+			input.WechatCode = "invalid"
+			_, err = svc.Create(f.ctx, o.ID, input)
+			requireCode(t, err, domain.CodeUnavailable)
+			assertRows(t, dao.Payment.Ctx(f.ctx).Where(do.Payment{OrderId: o.ID}), 0)
+			input.WechatCode = "one-use"
+		}
+		p, err := svc.Create(f.ctx, o.ID, input)
 		requireNoError(t, err)
-		again, err := svc.Create(f.ctx, o.ID, payservice.CreateInput{Channel: integration.ChannelWXNative, ClientIP: "203.0.113.8"})
+		again, err := svc.Create(f.ctx, o.ID, input)
 		requireNoError(t, err)
-		if p.Number != again.Number || p.CodeURL == "" || p.Status != string(domain.Waiting) {
+		if p.Number != again.Number || (!jsapi && p.CodeURL == "") || (jsapi && (p.JSAPI == nil || again.JSAPI == nil || p.JSAPI.AppID != "wx-account" || p.CodeURL != "")) || p.Status != string(domain.Waiting) {
 			t.Fatalf("real gateway creation did not converge: %+v %+v", p, again)
+		}
+		if jsapi {
+			wrong := integration.PaymentResult{Number: p.Number, AmountFen: 2700, TransactionID: "gateway-" + p.Number, State: "success", PaidAt: time.Now()}
+			requireCode(t, svc.ApplyPayment(f.ctx, wrong), domain.CodeConflict)
 		}
 		mu.Lock()
 		paid = true
 		mu.Unlock()
 		verified, err := svc.Get(f.ctx, p.Number)
 		requireNoError(t, err)
-		if verified.Status != string(domain.Success) || verified.AmountFen != 2700 || f.order(t, o.ID).Status != string(domain.PendingReview) {
+		if verified.JSAPI != nil || verified.Status != string(domain.Success) || verified.AmountFen != 2700 || f.order(t, o.ID).Status != string(domain.PendingReview) {
 			t.Fatal("verified HTTP query did not persist payment")
 		}
 		payBody := gatewayNotification(t, map[string]string{"orderType": "pay", "orderId": "gateway-" + p.Number, "mchNo": "fixture-merchant", "mchOrderNo": p.Number, "appId": "fixture-app", "state": "success", "amount": "2700", "notifyUrl": "https://print.example.invalid/x/l3dp/api/v1/callbacks/sanrun", "extra": "signed-extra"})

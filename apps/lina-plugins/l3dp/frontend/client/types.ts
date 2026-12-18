@@ -181,6 +181,7 @@ export interface Order {
   };
 }
 export interface OrderDetail {
+  jsapiAppId?: string;
   order: Order;
   hasReview: boolean;
   items: Array<{
@@ -206,7 +207,7 @@ export interface OrderPage extends Page<Order> {
   filteredTotal: number;
   statusCounts: Array<{ status: string; count: number }>;
 }
-export type PaymentChannel = "wx_native" | "ali_wap";
+export type PaymentChannel = "jsapi" | "wx_native" | "ali_wap";
 export type PaymentStatus =
   | "created"
   | "waiting"
@@ -214,7 +215,16 @@ export type PaymentStatus =
   | "success"
   | "closed"
   | "failed";
+export interface WechatCredential {
+  appId: string;
+  timeStamp: string;
+  nonceStr: string;
+  package: string;
+  signType: "RSA";
+  paySign: string;
+}
 export interface Payment {
+  jsapi?: WechatCredential;
   id: number;
   paymentNo: string;
   orderId: number;

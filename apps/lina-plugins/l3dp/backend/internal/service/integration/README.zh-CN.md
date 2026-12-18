@@ -4,7 +4,7 @@
 
 ## 三润支付契约
 
-已于`2026-12-02`通过`Accept: text/html`核对[官方商户接入指南](https://apipay.sanrun.fun/docs)。只实现`WX_NATIVE`／`wx_native`与`ALI_WAP`／`ali_wap`。删除微信支付v3商户证书、JSAPI／H5支付及支付OpenID依赖；OAuth身份和顺丰行为独立保留。
+已于`2026-12-02`通过`Accept: text/html`核对[官方商户接入指南](https://apipay.sanrun.fun/docs)。独立应用`sanrunJsapi`使用服务端换取的`sub_openid`处理`WX_JSAPI`／`jsapi`，`enabled`只控制新支付。原应用保留`WX_NATIVE`和`ALI_WAP`。
 
 `integration.New(config, httpClient, cache, lock)`接收现有启动期共享HTTP客户端与官方`cachecap.Service`／`lockcap.Service`。缺能力依赖则启动失败，缺支付凭据则调用时拒绝。`SanrunConfig`包含`baseUrl`、`appKey`、`appSecret`、`appId`、`merchantNo`、`signSecret`、固定`paymentNotifyUrl`／`refundNotifyUrl`／`returnUrl`及`sandboxMode`，不复制配置、缓存、锁或令牌权威系统。
 
@@ -14,7 +14,7 @@
 
 每个支付结果要求匹配配置应用和商户、正整数分、商户付款号及网关`payOrderId`；调用方还要按本地不可变支付尝试核对金额、单号和网关ID。未知状态或必需事实缺失拒绝。创建返回非空可信`Result`，合法`created`可以没有前端凭证，不能只凭HTTP成功改成待支付或已付款。
 
-正式凭证只在`waiting`返回：微信只允许`weixin://wxpay/bizpayurl`且`pr`非空；支付宝只允许HTTPS的`openapi.alipay.com`或`mapi.alipay.com`及`/gateway.do`路径。拒绝用户信息、fragment、原始HTML和其它调起目标。显式`sandboxMode=true`代表整套独立测试应用，创建／查询／回调结果都标记沙箱，`sandbox://`等占位URL不返回用于调起。正式模式拒绝已声明的沙箱凭证或订单；指南的标记为字符串`"sandbox":"true"`。正式和测试应用凭据必须分开。
+正式凭证只在`waiting`返回：微信扫码只允许`weixin://wxpay/bizpayurl`且`pr`非空；支付宝只允许HTTPS的`openapi.alipay.com`或`mapi.alipay.com`及`/gateway.do`路径。拒绝用户信息、fragment、原始HTML和其它调起目标。显式`sandboxMode=true`代表整套独立测试应用，创建／查询／回调结果都标记沙箱，`sandbox://`等占位URL不返回用于调起。正式模式拒绝已声明的沙箱凭证或订单；指南的标记为字符串`"sandbox":"true"`。正式和测试应用凭据必须分开。
 
 ## 通知与退款
 

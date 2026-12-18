@@ -4,7 +4,7 @@ This component implements Sanrun merchant payments, WeChat official-account OAut
 
 ## Sanrun payment contract
 
-The [official merchant guide](https://apipay.sanrun.fun/docs) was checked on `2026-12-02` with `Accept: text/html`. Only `WX_NATIVE` / `wx_native` and `ALI_WAP` / `ali_wap` are implemented. Direct WeChat Pay v3 merchant certificates, JSAPI/H5 payment and OpenID payment dependencies are removed; OAuth identity and SF behavior remain separate.
+The [official merchant guide](https://apipay.sanrun.fun/docs) was checked on `2026-12-02` with `Accept: text/html`. The separate `sanrunJsapi` application handles `WX_JSAPI` / `jsapi` with a server-exchanged `sub_openid`. Its `enabled` flag controls new payments. The original application keeps `WX_NATIVE` and `ALI_WAP`.
 
 `integration.New(config, httpClient, cache, lock)` receives the existing startup-owned HTTP client and official `cachecap.Service` / `lockcap.Service`. Missing capabilities fail startup; missing payment credentials fail closed when used. `SanrunConfig` holds `baseUrl`, `appKey`, `appSecret`, `appId`, `merchantNo`, `signSecret`, fixed `paymentNotifyUrl`, `refundNotifyUrl`, `returnUrl` and `sandboxMode`. It creates no second configuration, cache, lock or token authority.
 
@@ -14,7 +14,7 @@ Requests sign the six original segments (App-ID, seconds, nonce, uppercase metho
 
 Every payment result requires the expected configured app and merchant, positive integral fen, merchant payment number and gateway `payOrderId`. The caller must additionally compare the returned amount/number/ID with its immutable local attempt. Unknown states and missing mandatory facts reject. Creation returns a nonnil verified `Result`, including valid `created` states without browser credentials; HTTP success alone never becomes `waiting` or paid.
 
-Live credentials are returned only for `waiting`: WeChat accepts only `weixin://wxpay/bizpayurl` with a nonempty `pr`; Alipay accepts only HTTPS `openapi.alipay.com` or `mapi.alipay.com` at `/gateway.do`. Userinfo, fragments, raw HTML and other launch targets reject. An explicitly dedicated `sandboxMode=true` application marks all creation/query/callback facts as sandbox; placeholder URLs such as `sandbox://` are never returned for launch. Production mode rejects declared sandbox credentials/orders. The guide's credential flag is the string `"sandbox":"true"`. Production and sandbox application credentials must be separate.
+Live credentials are returned only for `waiting`: WeChat QR accepts only `weixin://wxpay/bizpayurl` with a nonempty `pr`; Alipay accepts only HTTPS `openapi.alipay.com` or `mapi.alipay.com` at `/gateway.do`. Userinfo, fragments, raw HTML and other launch targets reject. An explicitly dedicated `sandboxMode=true` application marks all creation/query/callback facts as sandbox; placeholder URLs such as `sandbox://` are never returned for launch. Production mode rejects declared sandbox credentials/orders. The guide's credential flag is the string `"sandbox":"true"`. Production and sandbox application credentials must be separate.
 
 ## Notifications and refunds
 
