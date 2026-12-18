@@ -7,6 +7,7 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 	v1 "lina-plugin-l3dp/backend/api/wxauth/v1"
 	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/service/wxauth"
 	"net/http"
 )
 
@@ -16,7 +17,15 @@ func (c *ControllerV1) Authorize(ctx context.Context, req *v1.AuthorizeReq) (*v1
 	if r == nil {
 		return nil, domain.Invalid()
 	}
-	out, err := c.service.Authorize(ctx, req.ShopCode)
+	var ticket string
+	if req.Profile {
+		cookie, err := r.Request.Cookie(wxauth.ChoiceCookieName)
+		if err != nil || cookie.Value == "" {
+			return nil, c.failure(r, domain.Denied())
+		}
+		ticket = cookie.Value
+	}
+	out, err := c.service.Authorize(ctx, req.ShopCode, ticket)
 	if err != nil {
 		http.SetCookie(r.Response.Writer, c.service.ClearCookie(ctx))
 		return nil, c.failure(r, err)

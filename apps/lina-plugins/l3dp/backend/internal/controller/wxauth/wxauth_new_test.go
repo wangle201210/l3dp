@@ -20,7 +20,7 @@ type routeOAuth struct {
 	calls               int
 }
 
-func (s *routeOAuth) Authorize(_ context.Context, shop string) (service.Authorization, error) {
+func (s *routeOAuth) Authorize(_ context.Context, shop string, _ string) (service.Authorization, error) {
 	if shop != "SHOP_1" {
 		return service.Authorization{}, nil
 	}
@@ -29,10 +29,10 @@ func (s *routeOAuth) Authorize(_ context.Context, shop string) (service.Authoriz
 func (s *routeOAuth) ClearCookie(context.Context) *http.Cookie {
 	return &http.Cookie{Name: service.StateCookieName, MaxAge: -1, Path: "/x/l3dp/api/v1/auth/wechat"}
 }
-func (s *routeOAuth) Callback(_ context.Context, code, state, cookie string) (string, error) {
+func (s *routeOAuth) Callback(_ context.Context, code, state, cookie string) (service.CallbackResult, error) {
 	s.code, s.state, s.cookie = code, state, cookie
 	s.calls++
-	return "/x/l3dp/h5?handoff=elh_owner&shopCode=SHOP_1#/", nil
+	return service.CallbackResult{URL: "/x/l3dp/h5?handoff=elh_owner&shopCode=SHOP_1#/"}, nil
 }
 
 // TestOAuthTypedRouteBinding checks the exact public paths without bypassing service-level CSRF tests.

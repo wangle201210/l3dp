@@ -37,7 +37,7 @@ func init() {
 	if err := p.Providers().ProvideExternalIdentity(wxauth.Provider); err != nil {
 		panic(err)
 	}
-	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: wxauth.Provider, DisplayName: "微信公众号", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true}, Protocols: []string{"wechat-oauth"}})
+	extidcap.RegisterProviderDescriptor(extidcap.ProviderDescriptor{ID: wxauth.Provider, DisplayName: "微信公众号", PluginID: pluginID, Capabilities: extidcap.ProviderCapabilities{Login: true, AutoProvision: true, Bind: true, Avatar: true}, Protocols: []string{"wechat-oauth"}})
 	if err := p.HTTP().RegisterRoutes(pluginhost.ExtensionPointHTTPRouteRegister, pluginhost.CallbackExecutionModeBlocking, func(ctx context.Context, registrar pluginhost.HTTPRegistrar) error {
 		return registerRoutes(ctx, registrar, menuFilter)
 	}); err != nil {
@@ -69,7 +69,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err != nil {
 		return err
 	}
-	controller, err := catalogctrl.NewV1(app.Catalog, app.Codes)
+	controller, err := catalogctrl.NewV1(app.Catalog, app.Codes, app.Login)
 	if err != nil {
 		return err
 	}

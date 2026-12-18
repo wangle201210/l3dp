@@ -1785,3 +1785,23 @@ test("WeChat login consumes only a fresh internal destination in the initiating 
     assert.equal(client.takeWechatDestination(), "home");
   }
 });
+
+test("optional WeChat profile consent keeps the original destination and hides generated names", () => {
+  const { client } = createClient(() => assert.fail("unexpected network"), {
+    href: "https://client.example/x/l3dp/h5#/orders/7",
+  });
+  client.wechatAuthorizationURL();
+  const url = new URL(
+    client.wechatAuthorizationURL(true),
+    "https://client.example",
+  );
+  assert.equal(url.searchParams.get("profile"), "true");
+  assert.equal(client.takeWechatDestination(), "orders/7");
+  assert.equal(
+    client.profileNickname({
+      username: "oidc-abcd1234abcd1234",
+      nickname: "oidc-abcd1234abcd1234",
+    }),
+    "",
+  );
+});

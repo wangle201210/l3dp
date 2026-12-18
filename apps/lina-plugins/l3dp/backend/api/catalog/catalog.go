@@ -28,6 +28,8 @@ type ICatalogV1 interface {
 	QRCodeGet(ctx context.Context, req *v1.QRCodeGetReq) (res *v1.QRCodeGetRes, err error)
 	RegistrationGet(ctx context.Context, req *v1.RegistrationGetReq) (res *v1.RegistrationGetRes, err error)
 	RegistrationCreate(ctx context.Context, req *v1.RegistrationCreateReq) (res *v1.RegistrationCreateRes, err error)
+	BindWechat(ctx context.Context, req *v1.BindWechatReq) (res *v1.BindWechatRes, err error)
+	WechatProfile(ctx context.Context, req *v1.WechatProfileReq) (res *v1.WechatProfileRes, err error)
 	MyShop(ctx context.Context, req *v1.MyShopReq) (res *v1.MyShopRes, err error)
 	Members(ctx context.Context, req *v1.MembersReq) (res *v1.MembersRes, err error)
 	MemberPut(ctx context.Context, req *v1.MemberPutReq) (res *v1.MemberPutRes, err error)

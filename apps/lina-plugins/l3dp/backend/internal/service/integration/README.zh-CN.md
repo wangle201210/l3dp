@@ -46,6 +46,6 @@
 
 ## H5身份与商户接单码
 
-[公众号网页授权](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html)继续仅交换身份，其密钥和令牌不作为支付身份或浏览器支付参数。宿主会话、外部身份handoff和同源登录状态仍由既有组件负责。
+[公众号网页授权](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html)使用`snsapi_base`核对登录或付款身份。用户可选授权`snsapi_userinfo`，校验同一微信身份后读取昵称和微信头像，头像仅通过`HTTPS`展示。微信令牌只在服务端使用。宿主会话、外部身份handoff和同源登录状态仍由既有组件负责。
 
 商户接单码继续通过官方Files／Storage指向带商户编码的稳定H5入口，不绑定资源版本。网关支付需要真实已配置凭据及HTTPS回调／返回域；协议测试不写真实提供方，也不读取真实密钥。

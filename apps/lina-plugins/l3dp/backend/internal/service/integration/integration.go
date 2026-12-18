@@ -92,6 +92,8 @@ const (
 type Service interface {
 	// JSAPIAppID returns the public OAuth identifier, or empty when new JSAPI payments are disabled.
 	JSAPIAppID() string
+	// WechatProfile verifies a userinfo grant and returns only verified identity and public display fields.
+	WechatProfile(context.Context, string) (Identity, error)
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
 	// PreparePayment validates configuration and returns a request authenticated for this client.

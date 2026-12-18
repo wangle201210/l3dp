@@ -53,8 +53,10 @@ type SFConfig struct {
 
 // Identity is the verified app-scoped OAuth identity; provider access/refresh tokens are never returned.
 type Identity struct {
-	OpenID  string
-	UnionID string
+	OpenID      string
+	UnionID     string
+	DisplayName string
+	AvatarURL   string
 }
 
 // PaymentChannel selects the official trade scenario frozen on the local payment attempt.

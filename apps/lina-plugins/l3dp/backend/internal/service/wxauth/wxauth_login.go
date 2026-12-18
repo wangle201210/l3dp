@@ -1,4 +1,4 @@
-// This file exchanges verified WeChat identities for official host sessions without trusting client IDs.
+// This file checks identity ownership before any host account is created or logged in.
 
 package wxauth
 
@@ -8,50 +8,78 @@ import (
 	"lina-core/pkg/plugin/capability/authcap/extlogin/extidspi"
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/h5url"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
-	"strings"
-	"time"
 )
 
-// exchange never trusts an openid, user identifier or profile supplied by the client.
-func (s *serviceImpl) exchange(ctx context.Context, code string) (*extlogin.LoginOutput, error) {
-	if strings.TrimSpace(code) == "" || len(code) > 512 {
-		return nil, domain.Invalid()
+// available checks the official identity provider before consuming a code or ticket.
+func (s *serviceImpl) available(ctx context.Context) error {
+	if s.config.AppID == "" || s.config.AppSecret == "" {
+		return domain.Unavailable(nil)
 	}
-	if s.config.AppID == "" {
-		return nil, domain.Unavailable(nil)
-	}
-	enabled, err := s.plugins.State().IsProviderEnabled(ctx, plugincap.PluginID(extidcap.OwnerPluginID))
+	active, err := s.plugins.State().IsProviderEnabled(ctx, plugincap.PluginID(extidcap.OwnerPluginID))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if !enabled {
-		return nil, domain.Unavailable(nil)
+	if !active {
+		return domain.Unavailable(nil)
+	}
+	return nil
+}
+
+// startLogin resolves existing accounts silently. An unlinked user has no account until they choose.
+func (s *serviceImpl) startLogin(ctx context.Context, code, shop string) (CallbackResult, error) {
+	if err := s.available(ctx); err != nil {
+		return CallbackResult{}, err
 	}
 	identity, err := s.remote.WechatOAuthIdentity(ctx, code)
 	if err != nil {
-		return nil, err
+		return CallbackResult{}, err
 	}
 	if identity.OpenID == "" {
-		return nil, domain.Invalid()
+		return CallbackResult{}, domain.Denied()
 	}
-	principal := &extidcap.VerifiedIdentity{Provider: Provider, Subject: s.config.AppID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: time.Now().UTC()}
+	principal := extidcap.VerifiedIdentity{Provider: Provider, Subject: s.config.AppID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: s.now().UTC()}
 	if identity.UnionID != "" {
 		principal.SecondarySubjects = []extidspi.SecondarySubject{{Kind: extidspi.SubjectKindUnionID, Value: identity.UnionID}}
 	}
-	prepared, err := s.identities.Login().LoginPrepare(ctx, extidcap.LoginPrepareInput{Identity: principal, AllowAutoProvision: true})
+	prepared, err := s.identities.Login().LoginPrepare(ctx, extidcap.LoginPrepareInput{Identity: &principal, AllowAutoProvision: false})
 	if err != nil {
-		return nil, err
+		return CallbackResult{}, err
 	}
-	if prepared == nil || (prepared.Outcome != extidcap.LoginOutcomeLinked && prepared.Outcome != extidcap.LoginOutcomeProvisioned) {
-		return nil, domain.Denied()
+	if prepared == nil {
+		return CallbackResult{}, domain.Denied()
 	}
-	out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: Provider, Subject: principal.Subject})
+	switch prepared.Outcome {
+	case extidcap.LoginOutcomeNeedsBind:
+		return s.choice(ctx, shop, principal, false)
+	case extidcap.LoginOutcomeLinked:
+		handoff, err := s.handoff(ctx, principal.Subject)
+		if err != nil {
+			return CallbackResult{}, err
+		}
+		target, err := h5url.Client(shop, handoff)
+		return CallbackResult{URL: target, Choice: s.ChoiceCookie(ctx, "")}, err
+	default:
+		return CallbackResult{}, domain.Denied()
+	}
+}
+
+// handoff leaves session issuance and one-use delivery with their existing owners.
+func (s *serviceImpl) handoff(ctx context.Context, subject string) (string, error) {
+	out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: Provider, Subject: subject})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if out == nil || out.AccessToken == "" || out.PreToken != "" {
-		return nil, domain.Denied()
+		return "", domain.Denied()
 	}
-	return out, nil
+	id, err := s.handoffs.CreateFromHost(out)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", domain.Unavailable(nil)
+	}
+	return id, nil
 }

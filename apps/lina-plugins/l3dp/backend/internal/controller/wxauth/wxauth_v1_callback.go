@@ -27,6 +27,9 @@ func (c *ControllerV1) Callback(ctx context.Context, req *v1.CallbackReq) (*v1.C
 	if err != nil {
 		return nil, c.failure(r, err)
 	}
-	r.Response.RedirectTo(destination, http.StatusSeeOther)
+	if destination.Choice != nil {
+		http.SetCookie(r.Response.Writer, destination.Choice)
+	}
+	r.Response.RedirectTo(destination.URL, http.StatusSeeOther)
 	return nil, nil
 }

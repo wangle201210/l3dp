@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/service/wxauth"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -53,7 +54,7 @@ func TestFactorySuggestionRouteBinding(t *testing.T) {
 func newCatalogRouteServer(t *testing.T) (*ghttp.Server, *suggestionRoutes) {
 	t.Helper()
 	svc := &suggestionRoutes{}
-	controller, err := NewV1(svc, routeCodes{})
+	controller, err := NewV1(svc, routeCodes{}, struct{ wxauth.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}

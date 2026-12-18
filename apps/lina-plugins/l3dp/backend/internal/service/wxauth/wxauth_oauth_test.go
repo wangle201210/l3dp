@@ -5,7 +5,10 @@ import (
 	"context"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
+	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-core/pkg/plugin/capability/sessioncap"
 	"lina-plugin-l3dp/backend/internal/domain"
+	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 	"net/http"
@@ -41,12 +44,12 @@ func oauthFixture(t *testing.T) (Service, *testHandoff, *int) {
 		if in.Identity.Subject != "wx-app:verified-openid" {
 			t.Fatal("unverified subject")
 		}
-		return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeProvisioned}, nil
+		return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeLinked}, nil
 	}}
 	host := hostSession{login: func(context.Context, extlogin.LoginInput) (*extlogin.LoginOutput, error) {
 		return &extlogin.LoginOutput{AccessToken: "host-secret-access", RefreshToken: "host-secret-refresh"}, nil
 	}}
-	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
+	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +59,7 @@ func oauthFixture(t *testing.T) (Service, *testHandoff, *int) {
 // TestBrowserOAuthFlow validates the official URL, browser cookie and owner-only token delivery.
 func TestBrowserOAuthFlow(t *testing.T) {
 	svc, handoff, calls := oauthFixture(t)
-	auth, err := svc.Authorize(t.Context(), "SHOP_1")
+	auth, err := svc.Authorize(t.Context(), "SHOP_1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,14 +77,14 @@ func TestBrowserOAuthFlow(t *testing.T) {
 	}
 	destination, err := svc.Callback(t.Context(), "provider-code", q.Get("state"), cookie.Value)
 	if err != nil || *calls != 1 || handoff.got == nil || handoff.got.AccessToken != "host-secret-access" {
-		t.Fatalf("owner handoff failed %s %v", destination, err)
+		t.Fatalf("owner handoff failed %v %v", destination, err)
 	}
-	target, err := url.Parse(destination)
+	target, err := url.Parse(destination.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target.IsAbs() || target.Path != "/x/l3dp/h5" || target.Query().Get("handoff") != "elh_official-owner-once" || target.Query().Get("shopCode") != "SHOP_1" || target.Fragment != "/" || strings.Contains(destination, "host-secret") {
-		t.Fatalf("unsafe callback destination %s", destination)
+	if target.IsAbs() || target.Path != "/x/l3dp/h5" || target.Query().Get("handoff") != "elh_official-owner-once" || target.Query().Get("shopCode") != "SHOP_1" || target.Fragment != "/" || strings.Contains(destination.URL, "host-secret") {
+		t.Fatalf("unsafe callback destination %v", destination)
 	}
 	if cleared := svc.ClearCookie(t.Context()); cleared.MaxAge != -1 || cleared.Path != cookie.Path || cleared.Name != cookie.Name {
 		t.Fatalf("cookie was not removed on the same path %+v", cleared)
@@ -93,7 +96,7 @@ func TestOAuthRejectsCSRFBeforeAccounts(t *testing.T) {
 	for _, scenario := range []string{"missing-cookie", "tampered-cookie", "cross-browser", "wrong-state", "expired", "missing-code", "invalid-shop", "missing-secret"} {
 		t.Run(scenario, func(t *testing.T) {
 			svc, handoff, calls := oauthFixture(t)
-			auth, err := svc.Authorize(t.Context(), "SHOP_1")
+			auth, err := svc.Authorize(t.Context(), "SHOP_1", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +110,7 @@ func TestOAuthRejectsCSRFBeforeAccounts(t *testing.T) {
 			case "tampered-cookie":
 				cookie += "tampered"
 			case "cross-browser":
-				other, err := svc.Authorize(t.Context(), "SHOP_1")
+				other, err := svc.Authorize(t.Context(), "SHOP_1", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -119,15 +122,15 @@ func TestOAuthRejectsCSRFBeforeAccounts(t *testing.T) {
 			case "missing-code":
 				code = ""
 			case "invalid-shop":
-				if _, err = svc.Authorize(t.Context(), "https://evil.invalid"); err == nil {
+				if _, err = svc.Authorize(t.Context(), "https://evil.invalid", ""); err == nil {
 					t.Fatal("arbitrary URL accepted as shop")
 				}
 				return
 			case "missing-secret":
 				svc.(*serviceImpl).config.AppSecret = ""
 			}
-			if destination, err := svc.Callback(t.Context(), code, state, cookie); err == nil || destination != "" || *calls != 0 || handoff.got != nil {
-				t.Fatalf("CSRF reached official owners %s %v calls=%d", destination, err, *calls)
+			if destination, err := svc.Callback(t.Context(), code, state, cookie); err == nil || destination.URL != "" || *calls != 0 || handoff.got != nil {
+				t.Fatalf("CSRF reached official owners %v %v calls=%d", destination, err, *calls)
 			}
 		})
 	}

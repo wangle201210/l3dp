@@ -22,3 +22,22 @@ type RegistrationCreateReq struct {
 
 // RegistrationCreateRes returns the immutable confirmation and current permanent attribution.
 type RegistrationCreateRes struct{ catalog.Registration }
+
+// BindWechatReq links the verified browser identity to the authenticated mobile customer only.
+type BindWechatReq struct {
+	g.Meta `path:"/customer/wechat" method:"post" tags:"客户注册" summary:"绑定首次登录的微信" dc:"使用本人刚通过手机号和密码取得的宿主会话绑定一次性微信身份，不允许账号合并或转绑。"`
+	State  string `json:"state" v:"required|length:64,64" dc:"本次首次授权的浏览器校验值" eg:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
+}
+
+// BindWechatRes confirms ownership without returning identifiers.
+type BindWechatRes struct{}
+
+// WechatProfileReq requests profile consent for the current user's existing WeChat link.
+type WechatProfileReq struct {
+	g.Meta `path:"/customer/wechat/profile-authorizations" method:"post" tags:"客户注册" summary:"授权使用微信资料" dc:"仅为本人已关联的微信发起头像和昵称授权，不能切换登录账号。"`
+}
+
+// WechatProfileRes returns only the fixed WeChat consent destination.
+type WechatProfileRes struct {
+	URL string `json:"url" dc:"微信资料授权地址，只能跳转到微信官方授权页" eg:"https://open.weixin.qq.com/connect/oauth2/authorize"`
+}

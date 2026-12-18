@@ -4,6 +4,9 @@ package wxauth
 
 import (
 	"context"
+	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-core/pkg/plugin/capability/sessioncap"
+	"lina-plugin-l3dp/backend/internal/service/access"
 	"testing"
 
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
@@ -65,9 +68,9 @@ func TestLoginTrustBoundaries(t *testing.T) {
 		wantTokens bool
 	}{
 		{"verified linked", true, extidcap.LoginOutcomeLinked, "", true},
-		{"verified provisioned", true, extidcap.LoginOutcomeProvisioned, "", true},
+		{"unexpected provision", true, extidcap.LoginOutcomeProvisioned, "", false},
 		{"owner disabled", false, extidcap.LoginOutcomeLinked, "", false},
-		{"unresolved identity", true, extidcap.LoginOutcomeNeedsBind, "", false},
+		{"unresolved identity", true, extidcap.LoginOutcomeUnavailable, "", false},
 		{"tenant selection rejected", true, extidcap.LoginOutcomeLinked, "selection-token", false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -81,7 +84,7 @@ func TestLoginTrustBoundaries(t *testing.T) {
 			}}
 			owner := identityOwner{prepare: func(_ context.Context, in extidcap.LoginPrepareInput) (*extidcap.LoginPrepareResult, error) {
 				prepared++
-				if in.Identity == nil || in.Identity.Provider != Provider || in.Identity.Subject != "wx-app:verified-openid" || in.Identity.AppContext != "wx-app" || in.Identity.PluginID != "l3dp" || !in.AllowAutoProvision || len(in.Identity.SecondarySubjects) != 1 || in.Identity.SecondarySubjects[0].Value != "verified-unionid" {
+				if in.Identity == nil || in.Identity.Provider != Provider || in.Identity.Subject != "wx-app:verified-openid" || in.Identity.AppContext != "wx-app" || in.Identity.PluginID != "l3dp" || in.AllowAutoProvision || len(in.Identity.SecondarySubjects) != 1 || in.Identity.SecondarySubjects[0].Value != "verified-unionid" {
 					t.Fatalf("unverified or unscoped identity: %+v", in)
 				}
 				return &extidcap.LoginPrepareResult{Outcome: scenario.outcome, UserID: 1}, nil
@@ -93,16 +96,16 @@ func TestLoginTrustBoundaries(t *testing.T) {
 				}
 				return &extlogin.LoginOutput{AccessToken: "host-access", RefreshToken: "host-refresh", PreToken: scenario.preToken}, nil
 			}}
-			svc, err := New(remote, owner, host, ownerGovernance{enabled: scenario.enabled}, &testHandoff{}, Config{AppID: "wx-app"})
+			svc, err := New(remote, owner, host, ownerGovernance{enabled: scenario.enabled}, &testHandoff{}, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, Config{AppID: "wx-app", AppSecret: "fixture"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := svc.(*serviceImpl).exchange(t.Context(), "one-use-code")
+			result, err := svc.(*serviceImpl).startLogin(t.Context(), "one-use-code", "")
 			if scenario.wantTokens {
-				if err != nil || result.AccessToken != "host-access" || result.RefreshToken != "host-refresh" || exchanged != 1 {
+				if err != nil || result.URL == "" || exchanged != 1 {
 					t.Fatalf("host token exchange failed: %+v %v", result, err)
 				}
-			} else if err == nil || result != nil {
+			} else if err == nil || result.URL != "" {
 				t.Fatalf("rejected identity returned session: %+v %v", result, err)
 			}
 			if !scenario.enabled && (verified != 0 || prepared != 0 || exchanged != 0) {

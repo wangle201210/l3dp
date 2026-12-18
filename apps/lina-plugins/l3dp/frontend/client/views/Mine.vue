@@ -41,6 +41,7 @@ import {
   label,
   profileNickname,
   request,
+  wechat,
 } from "../client";
 import type { Notice, OrderPage } from "../types";
 import AddressBook from "./AddressBook.vue";
@@ -48,6 +49,46 @@ import CustomerManager from "./CustomerManager.vue";
 const props = defineProps<{ view: string }>();
 defineEmits<{ logout: [] }>();
 const managerOpen = ref(false);
+const linked = ref<{ displayName: string; avatarUrl: string }>();
+const syncing = ref(false);
+async function syncWechat() {
+  syncing.value = true;
+  try {
+    const { url } = await api<{ url: string }>(
+      "customer/wechat/profile-authorizations",
+      { method: "POST", body: {} },
+    );
+    const target = new URL(url);
+    if (
+      target.origin !== "https://open.weixin.qq.com" ||
+      target.pathname !== "/connect/oauth2/authorize"
+    )
+      throw new Error("微信授权地址异常");
+    location.assign(target.href);
+  } catch (e) {
+    error.value = errorText(e);
+    syncing.value = false;
+  }
+}
+async function loadWechat() {
+  try {
+    const { list } = await request<{
+      list: { provider: string; displayName: string; avatarUrl: string }[];
+    }>("/x/linapro-extlogin-core/api/v1/identities");
+    const item = list?.find((v) => v.provider === "l3dp-wechat");
+    if (!item) return;
+    linked.value = {
+      displayName: item.displayName,
+      avatarUrl: /^https:\/\/(?:thirdwx|wx)\.qlogo\.cn\//.test(item.avatarUrl)
+        ? item.avatarUrl
+        : "",
+    };
+    if (!nickname.value && !profileNickname(account.profile))
+      nickname.value = item.displayName;
+  } catch {
+    /* Optional profile data must never block access to account controls. */
+  }
+}
 const nickname = ref(profileNickname(account.profile)),
   saving = ref(false),
   error = ref(""),
@@ -105,6 +146,7 @@ async function loadNotices(target = page.value) {
   }
 }
 onMounted(async () => {
+  if (props.view === "mine" || props.view === "profile") void loadWechat();
   if (props.view === "notices") await loadNotices();
   else if (props.view === "mine")
     try {
@@ -181,6 +223,19 @@ onMounted(async () => {
     <Alert v-if="error" :message="error" type="error" show-icon />
     <Card size="small" class="card-section" data-testid="l3dp-h5-page-profile">
       <Flex vertical gap="middle">
+        <Flex v-if="linked" align="center" gap="small" wrap="wrap">
+          <Avatar :src="linked.avatarUrl || undefined" size="large"
+            ><template #icon><UserOutlined /></template
+          ></Avatar>
+          <span>{{ linked.displayName || "微信账号" }}</span>
+          <Button
+            v-if="wechat"
+            type="link"
+            :loading="syncing"
+            @click="syncWechat"
+            >同步微信资料</Button
+          >
+        </Flex>
         <Form layout="vertical" :model="{ nickname }" @finish="saveProfile"
           ><Form.Item
             label="昵称（选填）"
@@ -215,12 +270,20 @@ onMounted(async () => {
     <Flex vertical gap="middle">
       <Alert v-if="error" :message="error" type="error" show-icon />
       <Flex align="center" gap="middle" class="profile-banner">
-        <Avatar :size="52" :style="{ background: 'var(--blue)' }">
+        <Avatar
+          :src="linked?.avatarUrl || undefined"
+          :size="52"
+          :style="{ background: 'var(--blue)' }"
+        >
           <template #icon><UserOutlined /></template>
         </Avatar>
         <Flex vertical class="mine-identity-copy">
           <h2>
-            {{ profileNickname(account.profile) || "打印用户" }}
+            {{
+              profileNickname(account.profile) ||
+              linked?.displayName ||
+              "打印用户"
+            }}
           </h2>
           <Flex
             gap="small"
@@ -337,7 +400,12 @@ onMounted(async () => {
           </List.Item>
         </List>
       </Card>
-      <Button danger block data-testid="l3dp-h5-logout" @click="$emit('logout')">
+      <Button
+        danger
+        block
+        data-testid="l3dp-h5-logout"
+        @click="$emit('logout')"
+      >
         <template #icon><LogoutOutlined /></template>
         退出登录
       </Button>

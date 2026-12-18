@@ -46,6 +46,6 @@ Optional pickup ends use `extraInfoList` with `pickupAppointEndTime`. Billing st
 
 ## H5 OAuth and merchant QR codes
 
-[Official-account OAuth](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html) remains an identity-only code exchange. Its credentials and provider tokens never become payment payer identity or browser payment parameters. Host session creation, external identity handoff and same-origin login state remain owned by their existing components.
+[Official-account OAuth](https://developers.weixin.qq.com/doc/service/guide/h5/auth.html) uses `snsapi_base` for login and payment identity. Optional profile consent uses `snsapi_userinfo` and checks the matching OpenID before accepting a nickname or an HTTPS WeChat avatar. Provider tokens stay on the server. Host session creation, external identity handoff and same-origin login state remain owned by their existing components.
 
 Merchant QR codes continue to point to the manifest-version-independent H5 entry with a shop code, using official Files/Storage. Gateway payment credentials require real configured credentials and HTTPS callback/return domains. No real provider write or real key is used in protocol tests.

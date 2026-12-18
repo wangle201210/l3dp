@@ -5,7 +5,10 @@ import (
 	"context"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
+	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-core/pkg/plugin/capability/plugincap"
+	"lina-core/pkg/plugin/capability/sessioncap"
+	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
 	"net/http"
@@ -17,6 +20,9 @@ const Provider = "l3dp-wechat"
 
 // StateCookieName is scoped to this plugin's OAuth endpoints and contains no provider or host credentials.
 const StateCookieName = "l3dp_wechat_oauth"
+
+// ChoiceCookieName carries only a short-lived owner ticket, never a credential supplied by the browser.
+const ChoiceCookieName = "l3dp_wechat_choice"
 const cookiePath = "/x/l3dp/api/v1/auth/wechat"
 
 // Config contains deployment-owned OAuth credentials and the stable public origin.
@@ -32,12 +38,26 @@ type Authorization struct {
 	Cookie *http.Cookie
 }
 
+// CallbackResult carries a safe redirect and optionally a pending first-login cookie.
+type CallbackResult struct {
+	URL    string
+	Choice *http.Cookie
+}
+
 // Service keeps identity verification, session issuance and one-time SPA delivery with their official owners.
 type Service interface {
 	// Authorize issues a ten-minute browser-bound state and a fixed same-origin callback URL.
-	Authorize(context.Context, string) (Authorization, error)
+	Authorize(context.Context, string, string) (Authorization, error)
 	// Callback verifies state before exchanging the code; its URL contains only an owner-issued handoff.
-	Callback(context.Context, string, string, string) (string, error)
+	Callback(context.Context, string, string, string) (CallbackResult, error)
+	// ProfileAuthorization requests optional display data for the current linked customer only.
+	ProfileAuthorization(context.Context) (Authorization, error)
+	// Continue consumes a browser-bound first-login ticket and provisions only a previously unlinked identity.
+	Continue(ctx context.Context, ticket, state string) (string, error)
+	// Bind requires the same ticket and a fresh ordinary mobile login, never a request-supplied account id.
+	Bind(ctx context.Context, ticket, state string) error
+	// ChoiceCookie creates or clears the HttpOnly ticket used across customer and OAuth routes.
+	ChoiceCookie(ctx context.Context, ticket string) *http.Cookie
 	// FailureURL returns only one of two fixed browser-facing error codes; provider details never appear in the URL.
 	FailureURL(context.Context, error) (string, error)
 	// ClearCookie expires the browser OAuth state after every callback outcome.
@@ -45,6 +65,9 @@ type Service interface {
 }
 
 type serviceImpl struct {
+	access     access.Service
+	sessions   sessioncap.Service
+	locks      lockcap.Service
 	remote     integration.Service
 	identities extidcap.Service
 	login      extlogin.Service
@@ -57,9 +80,9 @@ type serviceImpl struct {
 var _ Service = (*serviceImpl)(nil)
 
 // New reuses startup-published owner services; it never creates a token store or account service.
-func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, c Config) (Service, error) {
-	if r == nil || ids == nil || l == nil || p == nil || h == nil {
+func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, a access.Service, sessions sessioncap.Service, locks lockcap.Service, c Config) (Service, error) {
+	if r == nil || ids == nil || l == nil || p == nil || h == nil || a == nil || sessions == nil || locks == nil {
 		return nil, gerror.New("web OAuth requires protocol, official identity, host session, governance and owner handoff services")
 	}
-	return &serviceImpl{remote: r, identities: ids, login: l, plugins: p, handoffs: h, config: c, now: time.Now}, nil
+	return &serviceImpl{access: a, sessions: sessions, locks: locks, remote: r, identities: ids, login: l, plugins: p, handoffs: h, config: c, now: time.Now}, nil
 }

@@ -42,3 +42,44 @@ func TestOAuthTransportSanitization(t *testing.T) {
 		t.Fatalf("secret-bearing error: %v", err)
 	}
 }
+
+// TestWechatProfile verifies the second scope, subject match and safe avatar projection independently from payment.
+func TestWechatProfile(t *testing.T) {
+	for _, scenario := range []string{"allowed", "base", "mismatch", "avatar", "refused"} {
+		t.Run(scenario, func(t *testing.T) {
+			c := newProviderFixture(t).client(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/sns/oauth2/access_token" {
+					scope := "snsapi_userinfo"
+					if scenario == "base" {
+						scope = "snsapi_base"
+					}
+					writeJSON(t, w, map[string]any{"openid": "wx1", "access_token": "private", "scope": scope})
+					return
+				}
+				if r.URL.Path != "/sns/userinfo" || r.URL.Query().Get("access_token") != "private" || r.URL.Query().Get("openid") != "wx1" || scenario == "base" {
+					t.Error("unexpected profile request")
+				}
+				if scenario == "refused" {
+					writeJSON(t, w, map[string]int{"errcode": 40003})
+					return
+				}
+				openID, avatar := "wx1", "http://thirdwx.qlogo.cn/sample"
+				if scenario == "mismatch" {
+					openID = "wx2"
+				}
+				if scenario == "avatar" {
+					avatar = "https://thirdwx.qlogo.cn.example.org/user"
+				}
+				writeJSON(t, w, map[string]string{"openid": openID, "nickname": " 小林 ", "headimgurl": avatar})
+			})
+			v, err := c.WechatProfile(t.Context(), "code")
+			if scenario == "allowed" || scenario == "avatar" {
+				if err != nil || v.DisplayName != "小林" || scenario == "allowed" && v.AvatarURL != "https://thirdwx.qlogo.cn/sample" || scenario == "avatar" && v.AvatarURL != "" {
+					t.Fatal("wrong profile result")
+				}
+			} else if err == nil {
+				t.Fatal("invalid profile accepted")
+			}
+		})
+	}
+}

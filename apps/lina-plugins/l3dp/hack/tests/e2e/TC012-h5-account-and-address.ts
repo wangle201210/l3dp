@@ -353,4 +353,48 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await fixture.dispose();
     }
   });
+
+  test("TC-12h: 未关联微信必须先做选择，密码错误不绑定；成功后继续使用手机号账号", async ({
+    page,
+  }) => {
+    const fixture = await ClientFixture.create();
+    try {
+      const actor = await fixture.actor("首次绑定");
+      const ui = new L3dpClientPage(page, config.baseURL);
+      const state = "a".repeat(64);
+      let binds = 0;
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "userAgent", {
+          value: "MicroMessenger",
+        });
+      });
+      await page.route(
+        (url) => url.pathname === clientPath("customer/wechat"),
+        async (route) => {
+          binds++;
+          expect(route.request().postDataJSON()).toEqual({ state });
+          expect(
+            route.request().headers().authorization?.startsWith("Bearer "),
+          ).toBe(true);
+          await route.fulfill({ json: { code: 0, data: {} } });
+        },
+      );
+      await page.goto(
+        new URL("/x/l3dp/h5#/wechat?choice=" + state, ui.origin).href,
+      );
+      await expect(ui.item("wechat-continue")).toBeVisible();
+      await ui.item("wechat-bind").click();
+      await ui.login(actor.username, "wrong-pass", false);
+      await expect(ui.item("login-error")).toContainText("手机号或密码错误");
+      expect(binds).toBe(0);
+      await ui.capture(fixture.image("wechat-binding-rejected"));
+      await ui.login(actor.username, actor.password);
+      await ui.nav("mine");
+      await expect(ui.item("page-mine")).toContainText("H5客户首次绑定");
+      expect(binds).toBe(1);
+      await ui.capture(fixture.image("wechat-binding-confirmed"));
+    } finally {
+      await fixture.dispose();
+    }
+  });
 });

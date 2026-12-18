@@ -9,7 +9,9 @@ export function profileNickname(profile: Profile | null) {
   const nickname = profile?.nickname?.trim();
   if (nickname && nickname !== profile?.username) return nickname;
   const username = profile?.username || "";
-  return mobilePattern.test(username) ? "" : username;
+  return mobilePattern.test(username) || /^oidc-[a-f0-9]{16}/.test(username)
+    ? ""
+    : username;
 }
 
 export async function phoneLogin(
@@ -734,15 +736,16 @@ export function takeWechatDestination() {
 }
 
 // An invalid scan must not prevent a new customer from reaching the existing WeChat authorization flow.
-export function wechatAuthorizationURL() {
+export function wechatAuthorizationURL(profile = false) {
   discardMalformedShopCode();
   const destination = location.hash.replace(/^#\/?/, "");
-  if (destination.length <= 100)
+  if (!profile && destination.length <= 100)
     writeTabItem(wechatDestination, `${Date.now() + 600000}:${destination}`);
-  else clearTabItem(wechatDestination);
+  else if (!profile) clearTabItem(wechatDestination);
   const params = new URLSearchParams(
     pendingShopCode.value ? { shopCode: pendingShopCode.value } : {},
   );
+  if (profile) params.set("profile", "true");
   return `${path("auth/wechat/authorize")}?${params}`;
 }
 

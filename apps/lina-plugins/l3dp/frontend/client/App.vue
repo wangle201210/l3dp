@@ -24,6 +24,7 @@ import {
   Space,
   Spin,
   TypographyLink,
+  Typography,
   message,
 } from "ant-design-vue";
 import zhCN from "ant-design-vue/es/locale/zh_CN";
@@ -44,6 +45,7 @@ import {
   loadCapabilities,
   mobilePattern,
   phoneLogin,
+  path,
   profileNickname,
   ready,
   request,
@@ -69,6 +71,17 @@ function consumePaymentReturn(orderId: number) {
   const back = paymentReturn;
   paymentReturn = undefined;
   return back?.orderId === orderId ? back : undefined;
+}
+const pendingChoice = location.hash.startsWith("#/wechat?")
+  ? new URLSearchParams(location.hash.split("?")[1])
+  : null;
+const choice = ref(pendingChoice?.get("choice") || "");
+const profileConsent = pendingChoice?.get("profile");
+if (choice.value) {
+  const url = new URL(location.href);
+  url.hash = "/home";
+  history.replaceState(history.state, "", url);
+  if (!/^[a-f0-9]{64}$/.test(choice.value)) choice.value = "";
 }
 const route = ref(location.hash.replace(/^#\/?/, "") || "home");
 const scrollArea = ref<HTMLElement>();
@@ -121,7 +134,98 @@ function changed() {
   route.value = location.hash.replace(/^#\/?/, "") || "home";
   void nextTick(() => scrollArea.value?.scrollTo({ top: 0 }));
 }
+async function exchangeHandoff(handoff: string) {
+  const result = await request<Session>(
+    "/x/linapro-extlogin-core/api/v1/handoff/exchange",
+    { method: "POST", body: { handoff } },
+    false,
+  );
+  if (!result.accessToken) throw new Error("当前登录未完成，请重新授权。");
+  return result;
+}
+function restoreDestination(destination: string) {
+  if (destination === "home") return;
+  const url = new URL(location.href);
+  url.hash = "/" + destination;
+  history.replaceState(history.state, "", url);
+  changed();
+}
+function closeLogin() {
+  if (choice.value) {
+    takeWechatDestination();
+    if (session.value)
+      void ready().catch((e) => {
+        pageError.value = errorText(e);
+      });
+  }
+  choice.value = "";
+  switchLoginMode(!wechat);
+}
+async function finishWechat(bind: boolean) {
+  if (busy.value || !choice.value) return;
+  busy.value = true;
+  authError.value = "";
+  let phoneSession: Session | undefined;
+  try {
+    const body = { state: choice.value };
+    let result: Session;
+    if (bind) {
+      phoneSession = await phoneLogin(credentials.phone, credentials.password);
+      if (!phoneSession.accessToken)
+        throw new Error("请使用已有的手机号客户账号。");
+      await request(
+        path("customer/wechat"),
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + phoneSession.accessToken },
+          body,
+        },
+        false,
+      );
+      result = phoneSession;
+      phoneSession = undefined;
+    } else {
+      const { handoff } = await request<{ handoff: string }>(
+        path("auth/wechat/accounts"),
+        { method: "POST", body },
+        false,
+      );
+      result = await exchangeHandoff(handoff);
+    }
+    starting.value = true;
+    choice.value = "";
+    authOpen.value = false;
+    saveSession(result);
+    restoreDestination(takeWechatDestination());
+    try {
+      pageError.value = await ready();
+    } catch (e) {
+      pageError.value = errorText(e);
+    }
+  } catch (e) {
+    if (phoneSession?.accessToken) {
+      void request(
+        "/api/v1/auth/logout",
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + phoneSession.accessToken },
+        },
+        false,
+      ).catch(() => {});
+      authError.value =
+        "未能绑定，微信授权可能已过期或账号已有绑定。请重新授权。";
+    } else
+      authError.value = bind
+        ? errorText(e)
+        : "本次微信登录未完成，请重新授权。";
+  } finally {
+    credentials.password = "";
+    busy.value = false;
+    starting.value = false;
+  }
+}
 async function login() {
+  if (choice.value) return finishWechat(true);
   if (busy.value) return;
   authError.value = "";
   busy.value = true;
@@ -151,6 +255,9 @@ async function login() {
     starting.value = false;
     busy.value = false;
   }
+}
+function locationProfile() {
+  location.assign(wechatAuthorizationURL(true));
 }
 function authorize() {
   location.assign(wechatAuthorizationURL());
@@ -219,20 +326,22 @@ onMounted(async () => {
     if (handoff) {
       url.searchParams.delete("handoff");
       history.replaceState(null, "", url);
-      const result = await request<Session>(
-        "/x/linapro-extlogin-core/api/v1/handoff/exchange",
-        { method: "POST", body: { handoff } },
-        false,
-      );
-      if (!result.accessToken) throw new Error("当前登录未完成，请重新授权。");
-      saveSession(result);
-      if (destination !== "home") {
-        url.hash = "/" + destination;
-        history.replaceState(history.state, "", url);
-        changed();
-      }
+      saveSession(await exchangeHandoff(handoff));
+      restoreDestination(destination);
     }
-    if (session.value) pageError.value = (await ready()) || pageError.value;
+    if (choice.value) {
+      switchLoginMode(false);
+      authOpen.value = true;
+    }
+    const profileResult = url.searchParams.get("wechatProfile");
+    if (profileResult) {
+      url.searchParams.delete("wechatProfile");
+      history.replaceState(history.state, "", url);
+      if (profileResult === "ready") message.success("微信资料已同步");
+      else message.info("未获取微信资料，原资料已保留");
+    }
+    if (session.value && !choice.value)
+      pageError.value = (await ready()) || pageError.value;
   } catch (error) {
     pageError.value = errorText(error);
   } finally {
@@ -460,11 +569,22 @@ onUnmounted(() => {
       </LayoutFooter>
       <Modal
         v-model:open="authOpen"
-        :title="registering ? '创建账号' : '登录速立印'"
+        :title="
+          choice
+            ? accountLogin
+              ? '绑定已有账号'
+              : '首次微信登录'
+            : registering
+              ? '创建账号'
+              : '登录速立印'
+        "
+        :closable="!busy"
+        :keyboard="!busy"
+        :mask-closable="!busy && !choice"
         :footer="null"
         :width="420"
         :destroy-on-close="true"
-        @after-close="switchLoginMode(!wechat)"
+        @after-close="closeLogin"
       >
         <Flex vertical gap="middle"
           ><Alert
@@ -474,7 +594,51 @@ onUnmounted(() => {
             show-icon
             data-testid="l3dp-h5-login-error"
           />
-          <template v-if="!accountLogin"
+          <template v-if="choice && !accountLogin">
+            <Alert
+              v-if="profileConsent === 'ready'"
+              type="success"
+              show-icon
+              message="微信昵称和头像已授权"
+            />
+            <Alert
+              v-else-if="profileConsent === 'skipped'"
+              type="info"
+              show-icon
+              message="未获取微信资料，仍可继续登录"
+            />
+            <Button
+              v-else
+              type="link"
+              block
+              :disabled="busy"
+              data-testid="l3dp-h5-wechat-profile"
+              @click="locationProfile"
+              >授权微信昵称和头像（选填）</Button
+            >
+            <Typography.Text
+              >已有手机号账号？绑定后可继续查看原订单，门店归属不变。</Typography.Text
+            >
+            <Button
+              type="primary"
+              block
+              :disabled="busy"
+              data-testid="l3dp-h5-wechat-bind"
+              @click="switchLoginMode(true)"
+              >绑定已有手机号账号</Button
+            >
+            <Button
+              block
+              :loading="busy"
+              data-testid="l3dp-h5-wechat-continue"
+              @click="finishWechat(false)"
+              >仅使用微信登录</Button
+            >
+            <Typography.Text type="secondary"
+              >仅使用微信将创建独立账号，之后无法与已有账号合并。</Typography.Text
+            >
+          </template>
+          <template v-else-if="!accountLogin"
             ><p class="muted">
               使用微信网页授权登录，首次登录后确认打印业务注册。
             </p>
@@ -538,11 +702,18 @@ onUnmounted(() => {
               block
               :loading="busy"
               data-testid="l3dp-h5-login-submit"
-              >{{ registering ? "创建账号并登录" : "登录" }}</Button
+              >{{
+                choice
+                  ? "验证并绑定微信"
+                  : registering
+                    ? "创建账号并登录"
+                    : "登录"
+              }}</Button
             ><Button
               type="link"
               block
               :disabled="busy"
+              v-if="!choice"
               @click="
                 registering = !registering;
                 authError = '';
@@ -557,7 +728,7 @@ onUnmounted(() => {
               :disabled="busy"
               data-testid="l3dp-h5-login-wechat-mode"
               @click="switchLoginMode(false)"
-              >使用微信登录</Button
+              >{{ choice ? "返回选择" : "使用微信登录" }}</Button
             ></Form
           ></Flex
         >
