@@ -1,6 +1,6 @@
 # 进程内几何SDK
 
-插件后端直接调用`volume3D.Calculate`处理`STL`、`STP`和`STEP`，SDK链接进同一`lina`应用。固定提交为[`8890112ba6e554e418ee8732ca89f14ec16b63d2`](https://github.com/wangle201210/volume3D/tree/8890112ba6e554e418ee8732ca89f14ec16b63d2)。适配器传入已核验的原件字节，不再复制到子进程；模型归属、私有归档、持久化认领、注册及报价继续由既有模型服务与官方能力负责。
+插件后端直接调用`volume3D.Calculate`处理`STL`、`STP`和`STEP`，SDK链接进同一`lina`应用。固定提交为[`a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7`](https://github.com/wangle201210/volume3D/tree/a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7)。适配器传入已核验的原件字节，不再复制到子进程；模型归属、私有归档、持久化认领、注册及报价继续由既有模型服务与官方能力负责。
 
 ## 度量与额度
 
@@ -8,9 +8,9 @@
 
 单原件上限保持`100MiB`（`104857600`字节），每单不同模型合计上限为`500MiB`（`524288000`字节），三角面额度独立配置。文件计算超时或非法度量沿用2秒／5秒重试和三次文件失败上限；存储与SDK运行故障继续按逐次分钟、单次最多15分钟的平台退避恢复，不消耗文件失败次数。即时派发和分钟补漏仍由模型服务及官方调度负责。
 
-插件默认使用快速计量。在插件配置中设置`model.strictSTL: true`后重启后端可启用严格校验。此设置只影响后续解析。单个闭合壳体通过边配对、面朝向和体积范围检查后，以有向体积绝对值计价，解析版本带`-fast`后缀。跳过自交检测可能高估或低估体积，仍需人工审图。多壳体、空腔及基础校验异常的输入沿用严格计量和修复流程。`STP`和`STEP`不受此设置影响。
+插件默认使用快速计量。在插件配置中设置`model.strictSTL: true`后重启后端可启用严格校验。此设置只影响后续解析。单个闭合壳体通过边配对、面朝向和体积范围检查后，以有向体积绝对值计价，解析版本带`-fast`后缀。跳过自交检测可能高估或低估体积，仍需人工审图。`STP`和`STEP`不受此设置影响。
 
-严格计量及适用的修复均未成功时，非严格模式可对不超过200万面的`STL`估算体积。两种采样密度、三个方向的体积与扣除重叠的有向体积之间最大差异不得超过1%。该门槛只检验一致性，破损网格的原始设计体积未知。估算结果带有`estimated=true`、`watertight=false`和`-estimate`版本后缀，付款后需人工核对原件。
+非严格模式在快速计算未成功时，先对不超过200万面的`STL`尝试估算。估算通过即返回，否则继续严格计量，仍失败时按原限制尝试局部修复。两种采样密度、三个方向的体积与扣除重叠的有向体积之间最大差异不得超过1%。该门槛只检验一致性，破损网格的原始设计体积未知。估算结果带有`estimated=true`、`watertight=false`和`-estimate`版本后缀，付款后需人工核对原件。
 
 `STP`和`STEP`共用独立配置`model.strictCAD`，默认关闭，直接导入并累加每个实体的体积，重叠部分会重复计入报价。设为`true`后重启后端，后续解析先做布尔求并再计量。已解析的模型及历史订单保持原结果。
 
@@ -50,4 +50,4 @@ GOWORK=off CGO_ENABLED=1 go -C apps/lina-plugins/l3dp test -modfile=/absolute/l3
 
 浏览器预览保持独立：通过授权读取原件，由浏览器`Web Worker`解码和显示，`STP/STEP`使用`OpenCascade WebAssembly`。显示网格不能用于报价，服务器不生成预览网格或派生缓存。
 
-SDK采用`GPL-3.0-or-later`，`Gmsh`和`Manifold`保留各自上游许可。镜像打包`volume3D-LICENSE`、`volume3D-NOTICE`、`volume3D-THIRD_PARTY_NOTICES.md`、`Gmsh-LICENSE.txt`及`Manifold-Apache-2.0.txt`，参见固定SDK的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/8890112ba6e554e418ee8732ca89f14ec16b63d2/THIRD_PARTY_NOTICES.md)。
+SDK采用`GPL-3.0-or-later`，`Gmsh`和`Manifold`保留各自上游许可。镜像打包`volume3D-LICENSE`、`volume3D-NOTICE`、`volume3D-THIRD_PARTY_NOTICES.md`、`Gmsh-LICENSE.txt`及`Manifold-Apache-2.0.txt`，参见固定SDK的[第三方许可说明](https://github.com/wangle201210/volume3D/blob/a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7/THIRD_PARTY_NOTICES.md)。
