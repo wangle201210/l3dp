@@ -650,7 +650,7 @@ async function changed(id = activeOrderId) {
                 detail.order.deliveredAt &&
                 hasAccessByCodes(['l3dp:orders:write'])
               "
-              title="物流已签收，确认订单完成并进入商户结算范围？"
+              title="确认订单完成？签收满 72 小时且补印处理完毕后方可周结。"
               @confirm="operation('completed')"
               ><Button type="primary" :loading="saving"
                 >确认订单完成</Button

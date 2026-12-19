@@ -115,17 +115,19 @@ type Order struct {
 
 // Item is an immutable commercial line; it contains no private storage paths.
 type Item struct {
-	ModelFilename    string                    `json:"modelFilename,omitempty" dc:"仅本人订单明细返回关联模型的原文件名，旧模型没有文件名时省略" eg:"支架.stl"`
-	PostProcesses    []pricing.SelectedProcess `json:"postProcesses" dc:"成交时选中的后处理，费用见整单快照，历史按件订单保留行费用" eg:"[]"`
-	ID               int64                     `json:"id" dc:"业务记录主键" eg:"1"`
-	ModelID          int64                     `json:"modelId" dc:"本人模型主键" eg:"1"`
-	MaterialID       int64                     `json:"materialId" dc:"材料主键" eg:"1"`
-	Quantity         int                       `json:"quantity" dc:"打印数量，1至10000" eg:"1"`
-	EstimatedWeightG string                    `json:"estimatedWeightG" dc:"估算用料克重，精确十进制字符串" eg:"1.200000"`
-	UnitAmountFen    int64                     `json:"unitAmountFen" dc:"模型单件报价，整数分" eg:"120"`
-	GoodsAmountFen   int64                     `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
-	Material         json.RawMessage           `json:"material" dc:"成交时材料快照，不随材料资料变化" eg:"{}"`
-	PrintSpec        json.RawMessage           `json:"printSpec" dc:"成交打印规格快照" eg:"{}"`
+	AvailableQuantity int                       `json:"availableQuantity" dc:"本人可申请售后的剩余件数，仍须在期限内提交" eg:"1"`
+	ReprintAvailable  bool                      `json:"reprintAvailable" dc:"本人原件可用于补印" eg:"true"`
+	ModelFilename     string                    `json:"modelFilename,omitempty" dc:"仅本人订单明细返回关联模型的原文件名，旧模型没有文件名时省略" eg:"支架.stl"`
+	PostProcesses     []pricing.SelectedProcess `json:"postProcesses" dc:"成交时选中的后处理，费用见整单快照，历史按件订单保留行费用" eg:"[]"`
+	ID                int64                     `json:"id" dc:"业务记录主键" eg:"1"`
+	ModelID           int64                     `json:"modelId" dc:"本人模型主键" eg:"1"`
+	MaterialID        int64                     `json:"materialId" dc:"材料主键" eg:"1"`
+	Quantity          int                       `json:"quantity" dc:"打印数量，1至10000" eg:"1"`
+	EstimatedWeightG  string                    `json:"estimatedWeightG" dc:"估算用料克重，精确十进制字符串" eg:"1.200000"`
+	UnitAmountFen     int64                     `json:"unitAmountFen" dc:"模型单件报价，整数分" eg:"120"`
+	GoodsAmountFen    int64                     `json:"goodsAmountFen" dc:"商品金额，整数分" eg:"120"`
+	Material          json.RawMessage           `json:"material" dc:"成交时材料快照，不随材料资料变化" eg:"{}"`
+	PrintSpec         json.RawMessage           `json:"printSpec" dc:"成交打印规格快照" eg:"{}"`
 }
 
 // Event records business transitions independently of generic host access logging.
@@ -139,11 +141,13 @@ type Event struct {
 
 // Detail bundles one visible order with immutable lines and a bounded event timeline.
 type Detail struct {
-	JSAPIAppID string  `json:"jsapiAppId,omitempty" dc:"仅本人待支付订单可用的付款公众号标识，未开启时省略" eg:"wx1234567890123456"`
-	Order      Order   `json:"order" dc:"当前可见订单摘要" eg:"{}"`
-	Items      []Item  `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
-	Events     []Event `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
-	HasReview  bool    `json:"hasReview" dc:"该可见订单是否已有客户评价；false表示尚未评价，平台隐藏评价不改变此事实" eg:"false"`
+	AfterSaleDeadline int64   `json:"afterSaleDeadline,omitempty" dc:"本人订单原物流签收后72小时的申请截止时刻，Unix timestamp in milliseconds，未签收省略" eg:"1795996800000"`
+	AfterSaleTicketID int64   `json:"afterSaleTicketId,omitempty" dc:"本人正在处理的受损件工单，无则省略" eg:"2"`
+	JSAPIAppID        string  `json:"jsapiAppId,omitempty" dc:"仅本人待支付订单可用的付款公众号标识，未开启时省略" eg:"wx1234567890123456"`
+	Order             Order   `json:"order" dc:"当前可见订单摘要" eg:"{}"`
+	Items             []Item  `json:"items" dc:"下单或成交明细，最多100项；字段金额须与重新报价一致" eg:"[]"`
+	Events            []Event `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
+	HasReview         bool    `json:"hasReview" dc:"该可见订单是否已有客户评价；false表示尚未评价，平台隐藏评价不改变此事实" eg:"false"`
 }
 
 // Page returns one fully assembled page without requiring per-row shop/factory calls.

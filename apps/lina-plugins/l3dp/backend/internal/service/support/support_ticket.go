@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -33,7 +34,13 @@ func validKind(kind Kind) bool { return kind == Consultation || kind == AfterSal
 
 // ticketProjection converts private persistence rows at the service boundary.
 func ticketProjection(row *entity.ServiceTicket) Ticket {
-	return Ticket{ID: row.Id, TicketNo: row.TicketNo, CustomerID: row.CustomerId, OrderID: row.OrderId, Kind: Kind(row.Kind), Title: row.Title, Status: TicketStatus(row.Status), AssignedTo: row.AssignedTo, Resolution: row.Resolution, ResolvedAt: domain.Milli(row.ResolvedAt), ClosedAt: domain.Milli(row.ClosedAt), CreatedAt: domain.Milli(row.CreatedAt), UpdatedAt: domain.Milli(row.UpdatedAt)}
+	ticket := Ticket{ID: row.Id, TicketNo: row.TicketNo, CustomerID: row.CustomerId, OrderID: row.OrderId, Kind: Kind(row.Kind), Title: row.Title, Status: TicketStatus(row.Status), AssignedTo: row.AssignedTo, Resolution: row.Resolution, ResolvedAt: domain.Milli(row.ResolvedAt), ClosedAt: domain.Milli(row.ClosedAt), CreatedAt: domain.Milli(row.CreatedAt), UpdatedAt: domain.Milli(row.UpdatedAt)}
+	if row.AfterSaleType != "" {
+		ticket.AfterSaleType = domain.AfterSaleType(row.AfterSaleType)
+		ticket.AfterSaleState = domain.AfterSaleState(row.AfterSaleState)
+		ticket.AfterSaleItems = json.RawMessage(row.AfterSaleItems)
+	}
+	return ticket
 }
 
 // CustomerTickets inserts the authenticated customer's scope before counting or paging.
@@ -141,8 +148,8 @@ func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error)
 	}
 	var id int64
 	err = dao.ServiceTicket.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var order *entity.Order
 		if in.OrderID > 0 {
-			var order *entity.Order
 			if err := dao.Order.Ctx(ctx).Where(do.Order{Id: in.OrderID, CustomerId: customer}).LockUpdate().Scan(&order); err != nil {
 				return domain.Database(err)
 			}
@@ -156,6 +163,14 @@ func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error)
 		if in.OrderID > 0 {
 			data.OrderId = in.OrderID
 		}
+		if in.AfterSaleType != "" || len(in.AfterSaleItems) > 0 {
+			if order == nil || in.Kind != AfterSale {
+				return domain.Invalid()
+			}
+			if err := prepareClaim(ctx, order, in, number, &data); err != nil {
+				return err
+			}
+		}
 		if _, err := dao.ServiceTicket.Ctx(ctx).Data(data).OnConflict(dao.ServiceTicket.Columns().TicketNo).InsertIgnore(); err != nil {
 			return domain.Database(err)
 		}
@@ -163,7 +178,7 @@ func (s *serviceImpl) Create(ctx context.Context, in CreateInput) (int64, error)
 		if err := dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer, TicketNo: number}).LockUpdate().Scan(&row); err != nil {
 			return domain.Database(err)
 		}
-		if row == nil || row.OrderId != in.OrderID || Kind(row.Kind) != in.Kind || row.Title != in.Title {
+		if row == nil || row.OrderId != in.OrderID || Kind(row.Kind) != in.Kind || row.Title != in.Title || row.AfterSaleType != string(in.AfterSaleType) {
 			return domain.Conflict()
 		}
 		if _, err := s.appendMessage(ctx, row, senderCustomer, customer, "", in.MessageInput); err != nil {
@@ -261,7 +276,7 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 // ticketEditToken includes every editable field even when writes share a timestamp.
 // Messages are append-only and do not invalidate a workflow draft.
 func ticketEditToken(row *entity.ServiceTicket) string {
-	data := fmt.Sprintf("%d:%q:%q:%q:%d", row.Id, row.Status, row.AssignedTo, row.Resolution, row.UpdatedAt.UnixNano())
+	data := fmt.Sprintf("%d:%q:%q:%q:%d", row.Id, row.Status, row.AssignedTo, row.Resolution, row.UpdatedAt.UnixNano()) + ":" + row.AfterSaleState
 	hash := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(hash[:])
 }
@@ -296,7 +311,7 @@ func (s *serviceImpl) Update(ctx context.Context, id int64, in UpdateInput) erro
 		if err != nil {
 			return err
 		}
-		if in.EditToken != ticketEditToken(row) {
+		if row.AfterSaleType != "" || in.EditToken != ticketEditToken(row) {
 			return domain.Conflict()
 		}
 		status := TicketStatus(row.Status)

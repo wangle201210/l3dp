@@ -24,4 +24,8 @@ type ServiceTicket struct {
 	CreatedAt             *time.Time `json:"createdAt"             orm:"created_at"               description:"创建时间，由GoFrame维护"`
 	UpdatedAt             *time.Time `json:"updatedAt"             orm:"updated_at"               description:"更新时间，由GoFrame维护"`
 	LastCustomerMessageId int64      `json:"lastCustomerMessageId" orm:"last_customer_message_id" description:"最新客户消息编号，启用前的历史消息不提示"`
+	AfterSaleType         string     `json:"afterSaleType"         orm:"after_sale_type"          description:"受损件处理方式，仅补印"`
+	AfterSaleState        string     `json:"afterSaleState"        orm:"after_sale_state"         description:"受损件售后进度，独立于普通沟通"`
+	AfterSaleItems        string     `json:"afterSaleItems"        orm:"after_sale_items"         description:"受损件原成交明细与申请数量"`
+	ApprovedBy            string     `json:"approvedBy"            orm:"approved_by"              description:"实际审核人宿主标识"`
 }

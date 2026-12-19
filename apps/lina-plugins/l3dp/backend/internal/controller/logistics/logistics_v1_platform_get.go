@@ -10,7 +10,7 @@ import (
 
 // PlatformGet preserves typed responses and route-owned data scope.
 func (c *ControllerV1) PlatformGet(ctx context.Context, req *v1.PlatformGetReq) (*v1.PlatformGetRes, error) {
-	out, err := c.service.Get(ctx, req.ID, ordering.Platform)
+	out, err := c.service.GetForTicket(ctx, req.ID, req.TicketID, ordering.Platform)
 	if err != nil {
 		return nil, err
 	}

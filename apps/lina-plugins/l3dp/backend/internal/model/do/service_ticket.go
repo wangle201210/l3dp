@@ -27,4 +27,8 @@ type ServiceTicket struct {
 	CreatedAt             *time.Time // 创建时间，由GoFrame维护
 	UpdatedAt             *time.Time // 更新时间，由GoFrame维护
 	LastCustomerMessageId any        // 最新客户消息编号，启用前的历史消息不提示
+	AfterSaleType         any        // 受损件处理方式，仅补印
+	AfterSaleState        any        // 受损件售后进度，独立于普通沟通
+	AfterSaleItems        any        // 受损件原成交明细与申请数量
+	ApprovedBy            any        // 实际审核人宿主标识
 }

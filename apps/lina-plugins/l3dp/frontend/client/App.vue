@@ -471,7 +471,8 @@ onUnmounted(() => {
             ><template #extra
               ><Space direction="vertical" size="middle"
                 ><Checkbox v-model:checked="agreed"
-                  >我确认开通打印服务，知晓先付款后审图、审图通过后不可退款</Checkbox
+                  >我确认开通打印服务，知晓先付款后审图，审图通过后不可自行取消，受损件可在顺丰签收后
+                  72 小时内申请免费补印</Checkbox
                 ><Button
                   type="primary"
                   :disabled="!agreed"
@@ -513,7 +514,7 @@ onUnmounted(() => {
           />
           <Support
             v-else-if="top === 'support'"
-            :key="`support:${account.revision}`"
+            :key="`${route}:${account.revision}`"
           />
           <Result v-else status="404" title="页面不存在"
             ><template #extra

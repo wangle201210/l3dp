@@ -120,7 +120,7 @@ const [Modal, modalApi] = useVbenModal({
       class="mb-6 rounded-lg"
       type="warning"
       show-icon
-      message="审核通过后不能退款。请先确认模型、材料和工厂履约方案；不通过将全额原路退款。"
+      message="审核通过后不可直接退款，签收后受损件可申请免费补印。请先确认模型、材料和工厂履约方案；不通过将全额原路退款。"
     />
     <Form />
   </Modal>

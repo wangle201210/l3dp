@@ -30,6 +30,7 @@ import ShipmentCreateModal from "./shipment-create-modal.vue";
 
 const props = defineProps<{
   orderId: number;
+  ticketId?: number;
   orderStatus: string;
   shippingProduct?: string;
   shippingWeightG?: number;
@@ -37,10 +38,15 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ reload: [] }>();
 const { hasAccessByCodes } = useAccess();
-const canWrite = computed(
-  () => !props.merchant && hasAccessByCodes(["l3dp:logistics:write"]),
-);
 const detail = ref<ShipmentDetail | null>(null);
+const canWrite = computed(
+  () =>
+    !props.merchant &&
+    hasAccessByCodes(["l3dp:logistics:write"]) &&
+    (!props.ticketId ||
+      (props.orderStatus === "pending_shipment" &&
+        detail.value?.shipment.status !== "delivered")),
+);
 const loading = ref(false);
 const busy = ref(false);
 const failed = ref(false);
@@ -52,7 +58,7 @@ const [Create, createApi] = useVbenModal({
 });
 let readSequence = 0;
 watch(
-  () => [props.orderId, props.orderStatus],
+  () => [props.orderId, props.ticketId, props.orderStatus, props.merchant],
   () => load(),
   { immediate: true },
 );
@@ -62,7 +68,7 @@ async function load() {
   failed.value = false;
   try {
     const [shipment, statusOptions, eventOptions] = await Promise.all([
-      getShipment(props.merchant, props.orderId),
+      getShipment(props.merchant, props.orderId, props.ticketId),
       useDictStore().getDictOptionsAsync("l3dp_shipment_status"),
       useDictStore().getDictOptionsAsync("l3dp_shipment_event"),
     ]);
@@ -91,7 +97,8 @@ async function refresh() {
 function create() {
   createApi.setData({
     orderId: props.orderId,
-    shippingProduct: props.shippingProduct,
+    ticketId: props.ticketId,
+    shippingProduct: detail.value?.shippingProduct || props.shippingProduct,
     shippingWeightG: props.shippingWeightG,
   });
   createApi.open();
@@ -132,7 +139,7 @@ async function act(action: "retry" | "cancel" | "handover") {
 <template>
   <section class="l3dp-dialog-section" data-testid="l3dp-order-shipment">
     <div class="l3dp-dialog-section-heading">
-      <h3>顺丰寄件与物流</h3>
+      <h3>{{ ticketId ? "补印件顺丰寄件与物流" : "顺丰寄件与物流" }}</h3>
       <Space
         ><Button size="small" :loading="loading" @click="refresh"
           >刷新物流</Button
@@ -248,7 +255,11 @@ async function act(action: "retry" | "cancel" | "handover") {
           ></Timeline
         >
         <TypographyText v-else type="secondary">
-          暂无物流轨迹。签收后仍需客户或平台确认订单完成。
+          {{
+            ticketId
+              ? "暂无物流轨迹。补印件签收后将自动关闭该工单。"
+              : "暂无物流轨迹。签收后仍需客户或平台确认订单完成。"
+          }}
         </TypographyText>
       </Flex>
       <Empty

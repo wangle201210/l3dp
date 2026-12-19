@@ -9,7 +9,7 @@ import {
   watch,
 } from "vue";
 import { useVbenModal } from "@vben/common-ui";
-import { Badge, Button, Flex } from "ant-design-vue";
+import { Badge, Button, Flex, Tag } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
 import { statusTags } from "../../shared/status-colors";
@@ -206,7 +206,9 @@ function detail(id: number) {
           </div>
         </div></template
       ><template #kind="{ row }"
-        ><DictTag
+        ><Tag v-if="row.afterSaleType" color="blue">免费补印</Tag>
+        <DictTag
+          v-else
           :dicts="kinds"
           :value="row.kind"
           :fallback="row.kind" /></template

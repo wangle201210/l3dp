@@ -7,6 +7,15 @@ export interface TicketAttention {
   messageId: number;
 }
 export interface Ticket {
+  afterSaleType?: "reprint";
+  afterSaleState?: "pending" | "approved" | "rejected" | "ready" | "done";
+  afterSaleItems?: Array<{
+    orderItemId: number;
+    modelId: number;
+    modelFilename: string;
+    materialName: string;
+    quantity: number;
+  }>;
   unreadMessageId?: number;
   id: number;
   ticketNo: string;
@@ -87,6 +96,14 @@ export const olderMessages = (id: number, beforeId: number) =>
     printingApi(`platform/tickets/${id}/messages`),
     { params: { beforeId, limit: 50 } },
   );
+export const decideTicket = (
+  id: number,
+  data: {
+    editToken: string;
+    state: "approved" | "rejected" | "ready";
+    resolution: string;
+  },
+) => requestClient.put(printingApi(`platform/tickets/${id}/after-sale`), data);
 export const updateTicket = (
   id: number,
   data: {

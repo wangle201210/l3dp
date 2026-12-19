@@ -6,6 +6,11 @@ import { test, expect } from "@host-tests/fixtures/auth";
 import { createAdminApiContext, findPlugin } from "@host-tests/fixtures/plugin";
 import { config, pluginApiPath } from "@host-tests/fixtures/config";
 import { execPgSQL, queryPgScalar } from "@host-tests/support/postgres";
+import {
+  ClientFixture,
+  clientSuccess,
+  clientPath,
+} from "../support/l3dp-client-fixture";
 import { L3dpOperationsPage } from "../pages/L3dpOperationsPage";
 
 test.describe("TC-4 l3dp 客服工单闭环", () => {
@@ -468,6 +473,124 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         await api.delete(`user/${userId}`);
       }
       await api.dispose();
+    }
+  });
+
+  test("TC-4g: 已完成订单按受损件申请、驳回释放、免费补印与独立补寄", async ({
+    adminPage,
+  }) => {
+    const fixture = await ClientFixture.create();
+    const ui = new L3dpOperationsPage(adminPage);
+    let orderId = 0;
+    try {
+      const actor = await fixture.actor("claim");
+      const customer = await fixture.register(actor);
+      const material = await fixture.material(),
+        factory = await fixture.factory();
+      orderId = fixture.commercialOrder(
+        customer.customerId,
+        "CLAIM",
+        "completed",
+        material.id,
+        factory.id,
+      );
+      // Metadata only. No real file, carrier submission or live refund is involved.
+      execPgSQL(
+        `UPDATE plugin_l3dp_model SET archive_storage_path='fixture/${fixture.stamp}',archived_at=CURRENT_TIMESTAMP WHERE customer_id=${customer.customerId}`,
+      );
+      const detail = await clientSuccess<{
+        afterSaleDeadline: number;
+        order: { deliveredAt: number };
+        items: Array<{
+          id: number;
+          availableQuantity: number;
+          reprintAvailable: boolean;
+        }>;
+      }>(actor.api.get(clientPath(`customer/orders/${orderId}`)));
+      expect(detail.afterSaleDeadline - detail.order.deliveredAt).toBe(
+        72 * 3600000,
+      );
+      expect(detail.items[0].availableQuantity).toBe(1);
+      expect(detail.items[0].reprintAvailable).toBe(true);
+      const submit = async (type: string) =>
+        clientSuccess<{ id: number }>(
+          actor.api.post(clientPath("customer/tickets"), {
+            data: {
+              orderId,
+              kind: "after_sale",
+              title: "运输受损",
+              content: "模型底座断裂",
+              clientMessageKey: `claim-${fixture.stamp}-${type}`,
+              afterSaleType: "reprint",
+              afterSaleItems: [
+                { orderItemId: detail.items[0].id, quantity: 1 },
+              ],
+            },
+          }),
+        );
+      await adminPage.setViewportSize({ width: 1380, height: 960 });
+      const first = await submit("initial");
+      await ui.goto("support");
+      const panel = await ui.ticket(first.id);
+      await expect(panel.getByTestId("l3dp-ticket-claim")).toContainText(
+        "免费补印",
+      );
+      await expect(panel.getByTestId("l3dp-claim-approve")).toHaveText(
+        "批准补印",
+      );
+      await adminPage.screenshot({
+        path: fixture.image("operator-claim"),
+        animations: "disabled",
+      });
+      await ui.claimAction("reject", "请核对受损件数");
+      await expect(panel.getByTestId("l3dp-ticket-claim")).toContainText(
+        "已驳回",
+      );
+      await ui.dismiss();
+      await expect(ui.dialog).toBeHidden();
+      const reprint = await submit("reprint");
+      await ui.goto("support");
+      const reprintPanel = await ui.ticket(reprint.id);
+      await ui.claimAction("approve");
+      await expect(reprintPanel.getByTestId("l3dp-ticket-claim")).toContainText(
+        "补印中",
+      );
+      await ui.claimAction("ready");
+      await expect(reprintPanel.getByTestId("l3dp-ticket-claim")).toContainText(
+        "补寄中",
+      );
+      const booking = await ui.openReprintBooking();
+      await expect(
+        booking.locator("input").filter({ visible: true }).first(),
+      ).toBeVisible();
+      await expect
+        .poll(() =>
+          booking
+            .locator("input")
+            .evaluateAll((nodes) =>
+              nodes.map((n) => (n as HTMLInputElement).value),
+            ),
+        )
+        .toContain("3D打印补印件");
+      const result = await clientSuccess<{
+        ticket: { afterSaleState: string };
+      }>(actor.api.get(clientPath(`customer/tickets/${reprint.id}`)));
+      expect(result.ticket.afterSaleState).toBe("ready");
+      expect(
+        queryPgScalar(
+          `SELECT count(*) FROM plugin_l3dp_refund WHERE order_id=${orderId}`,
+        ),
+      ).toBe("0");
+      await adminPage.screenshot({
+        path: fixture.image("operator-reprint"),
+        animations: "disabled",
+      });
+    } finally {
+      if (orderId)
+        execPgSQL(
+          `UPDATE plugin_l3dp_model SET archived_at=NULL,archive_storage_path=NULL WHERE archive_storage_path='fixture/${fixture.stamp}'`,
+        );
+      await fixture.dispose();
     }
   });
 });

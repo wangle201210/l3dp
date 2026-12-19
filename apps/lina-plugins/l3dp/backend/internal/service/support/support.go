@@ -3,6 +3,8 @@ package support
 
 import (
 	"context"
+	"encoding/json"
+	"lina-plugin-l3dp/backend/internal/domain"
 
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/usercap"
@@ -59,6 +61,8 @@ type Service interface {
 	PlatformSend(ctx context.Context, id int64, input MessageInput) (int64, error)
 	// Update handles assignment and workflow changes under a ticket row lock; assigned users are host-visible.
 	Update(ctx context.Context, id int64, input UpdateInput) error
+	// Decide validates the current ticket token, order and operator scope. It never triggers a refund.
+	Decide(ctx context.Context, ticketID int64, decision Decision) error
 	// Review creates one immutable customer review only for an owned completed order; identical retries return its ID.
 	Review(ctx context.Context, orderID int64, input ReviewInput) (int64, error)
 	// Reviews returns a bounded platform review page with optional customer, order and visibility filters.
@@ -106,9 +110,11 @@ type Page[T any] struct {
 
 // CreateInput creates a consultation or an owned-order after-sales case with its first message.
 type CreateInput struct {
-	OrderID int64  `json:"orderId" dc:"关联的本人订单，咨询可为0，售后必须提供" eg:"1"`
-	Kind    Kind   `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
-	Title   string `json:"title" dc:"问题标题，1至128字符" eg:"打印材料咨询"`
+	AfterSaleType  domain.AfterSaleType `json:"afterSaleType" dc:"仅受损件申请填写，reprint免费补印，省略为普通沟通" eg:"reprint"`
+	AfterSaleItems []ClaimLine          `json:"afterSaleItems" dc:"受损的本人订单明细及数量，最多100项，普通沟通省略" eg:"[]"`
+	OrderID        int64                `json:"orderId" dc:"关联的本人订单，咨询可为0，售后必须提供" eg:"1"`
+	Kind           Kind                 `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
+	Title          string               `json:"title" dc:"问题标题，1至128字符" eg:"打印材料咨询"`
 	MessageInput
 }
 
@@ -134,21 +140,24 @@ type Attention struct {
 
 // Ticket is a business projection with Unix millisecond timestamps.
 type Ticket struct {
-	UnreadMessageID int64        `json:"unreadMessageId,omitempty" dc:"仅平台返回当前账号未读的最新客户消息主键，已读时省略" eg:"2"`
-	ID              int64        `json:"id" dc:"工单主键" eg:"1"`
-	TicketNo        string       `json:"ticketNo" dc:"工单业务号" eg:"TABCDE"`
-	CustomerID      int64        `json:"customerId" dc:"所属客户主键" eg:"1"`
-	OrderID         int64        `json:"orderId" dc:"关联订单，0表示普通咨询未关联订单" eg:"1"`
-	OrderNo         string       `json:"orderNo" dc:"关联订单业务单号，未关联订单时为空" eg:"O20261130001"`
-	Kind            Kind         `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
-	Title           string       `json:"title" dc:"问题标题" eg:"材料咨询"`
-	Status          TicketStatus `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
-	AssignedTo      string       `json:"assignedTo,omitempty" dc:"仅平台返回受理客服的宿主用户域标识，客户响应省略" eg:"1"`
-	Resolution      string       `json:"resolution" dc:"客服处理方案和结果" eg:"已完成沟通"`
-	ResolvedAt      int64        `json:"resolvedAt" dc:"解决时刻，Unix timestamp in milliseconds，未解决为0" eg:"1796039375000"`
-	ClosedAt        int64        `json:"closedAt" dc:"关闭时刻，Unix timestamp in milliseconds，未关闭为0" eg:"1796039375000"`
-	CreatedAt       int64        `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
-	UpdatedAt       int64        `json:"updatedAt" dc:"更新时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+	AfterSaleType   domain.AfterSaleType  `json:"afterSaleType,omitempty" dc:"reprint免费补印，普通沟通省略" eg:"reprint"`
+	AfterSaleState  domain.AfterSaleState `json:"afterSaleState,omitempty" dc:"pending待审核、approved已通过、ready补寄中、done已完成、rejected已驳回，普通沟通省略" eg:"pending"`
+	AfterSaleItems  json.RawMessage       `json:"afterSaleItems,omitempty" dc:"受损件明细，含原订单行、文件名、材料、数量" eg:"[]"`
+	UnreadMessageID int64                 `json:"unreadMessageId,omitempty" dc:"仅平台返回当前账号未读的最新客户消息主键，已读时省略" eg:"2"`
+	ID              int64                 `json:"id" dc:"工单主键" eg:"1"`
+	TicketNo        string                `json:"ticketNo" dc:"工单业务号" eg:"TABCDE"`
+	CustomerID      int64                 `json:"customerId" dc:"所属客户主键" eg:"1"`
+	OrderID         int64                 `json:"orderId" dc:"关联订单，0表示普通咨询未关联订单" eg:"1"`
+	OrderNo         string                `json:"orderNo" dc:"关联订单业务单号，未关联订单时为空" eg:"O20261130001"`
+	Kind            Kind                  `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
+	Title           string                `json:"title" dc:"问题标题" eg:"材料咨询"`
+	Status          TicketStatus          `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
+	AssignedTo      string                `json:"assignedTo,omitempty" dc:"仅平台返回受理客服的宿主用户域标识，客户响应省略" eg:"1"`
+	Resolution      string                `json:"resolution" dc:"客服处理方案和结果" eg:"已完成沟通"`
+	ResolvedAt      int64                 `json:"resolvedAt" dc:"解决时刻，Unix timestamp in milliseconds，未解决为0" eg:"1796039375000"`
+	ClosedAt        int64                 `json:"closedAt" dc:"关闭时刻，Unix timestamp in milliseconds，未关闭为0" eg:"1796039375000"`
+	CreatedAt       int64                 `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+	UpdatedAt       int64                 `json:"updatedAt" dc:"更新时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
 }
 
 // Message projects text and its true sender; historical attachment columns are neither exposed nor modified.
@@ -211,4 +220,17 @@ type Review struct {
 	RepliedBy  string     `json:"repliedBy" dc:"回复人的宿主用户域标识" eg:"1"`
 	RepliedAt  int64      `json:"repliedAt" dc:"回复时刻，Unix timestamp in milliseconds，未回复为0" eg:"1796039375000"`
 	CreatedAt  int64      `json:"createdAt" dc:"评价时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+}
+
+// ClaimLine accepts only the printed line ID and damaged quantity, never an amount.
+type ClaimLine struct {
+	OrderItemID int64 `json:"orderItemId" dc:"原订单打印明细主键" eg:"1"`
+	Quantity    int   `json:"quantity" dc:"该明细本次申请的受损件数，不超过可申请数量" eg:"1"`
+}
+
+// Decision is the explicit platform action on a typed after-sale request.
+type Decision struct {
+	EditToken  string                `json:"editToken" v:"required|length:64,64" dc:"本次打开工单的编辑令牌" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
+	State      domain.AfterSaleState `json:"state" v:"required" dc:"approved批准、rejected驳回、ready补印完成待补寄" eg:"approved"`
+	Resolution string                `json:"resolution" v:"length:0,1000" dc:"给客户的审核说明，驳回必填，其他操作可省略" eg:"已核实破损情况"`
 }

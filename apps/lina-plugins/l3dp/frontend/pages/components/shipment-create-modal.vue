@@ -9,6 +9,7 @@ import { createShipment } from "../logistics-client";
 
 const emit = defineEmits<{ saved: [] }>();
 const orderId = ref(0);
+const ticketId = ref<number>();
 const selectedProduct = ref<string>();
 const dictStore = useDictStore();
 const [Form, formApi] = useVbenForm({
@@ -72,10 +73,12 @@ const [Modal, modalApi] = useVbenModal({
     if (!open) return;
     const data = modalApi.getData<{
       orderId: number;
+      ticketId?: number;
       shippingProduct?: string;
       shippingWeightG?: number;
     }>();
     orderId.value = data.orderId;
+    ticketId.value = data.ticketId;
     selectedProduct.value = data.shippingProduct;
     await formApi.resetForm();
     const products = await dictStore.getDictOptionsAsync("l3dp_sf_product");
@@ -90,7 +93,7 @@ const [Modal, modalApi] = useVbenModal({
       },
     ]);
     await formApi.setValues({
-      cargoName: "3D打印件",
+      cargoName: data.ticketId ? "3D打印补印件" : "3D打印件",
       product: data.shippingProduct,
       weightKg: data.shippingWeightG
         ? String(data.shippingWeightG / 1000)
@@ -109,6 +112,7 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock(true);
     try {
       const shipment = await createShipment(orderId.value, {
+        ...(ticketId.value ? { ticketId: ticketId.value } : {}),
         product: selectedProduct.value || values.product,
         package: {
           weightKg: values.weightKg,
@@ -152,7 +156,9 @@ const [Modal, modalApi] = useVbenModal({
     footer-class="border-t border-border px-5 py-3 sm:px-6"
   >
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <h3 class="l3dp-dialog-heading">寄件预约信息</h3>
+      <h3 class="l3dp-dialog-heading">
+        {{ ticketId ? "补印件寄件预约" : "寄件预约信息" }}
+      </h3>
       <span class="text-xs text-muted-foreground">订单 #{{ orderId }}</span>
     </div>
     <Flex vertical gap="middle">

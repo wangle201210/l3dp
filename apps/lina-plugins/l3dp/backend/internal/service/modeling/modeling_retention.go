@@ -30,7 +30,7 @@ type retiredArchive struct {
 func inactiveModels(ctx context.Context, cutoff time.Time) *gdb.Model {
 	protected := dao.OrderItem.Ctx(ctx).As("i").Fields("i.id").InnerJoin(dao.Order.Table()+" o", "o.id = i.order_id").
 		Where("i.model_id = "+dao.Model.Table()+".id").
-		Where("(o.status NOT IN (?) OR o.completed_at >= ? OR o.customer_id <> "+dao.Model.Table()+".customer_id)", []domain.Status{domain.Cancelled, domain.Expired, domain.Refunded, domain.Completed, domain.PendingPayment, domain.PendingPainting}, cutoff)
+		Where("(o.status NOT IN (?) OR o.completed_at >= ? OR o.delivered_at > ? OR o.customer_id <> "+dao.Model.Table()+".customer_id)", []domain.Status{domain.Cancelled, domain.Expired, domain.Refunded, domain.Completed, domain.PendingPayment, domain.PendingPainting}, cutoff, time.Now().Add(-domain.AfterSaleWindow))
 	disputed := dao.OrderItem.Ctx(ctx).As("o").Fields("o.id").Where("o.model_id = " + dao.Model.Table() + ".id")
 	tickets := dao.ServiceTicket.Ctx(ctx).As("t").Fields("t.id").Where("t.order_id = o.order_id").WhereNot("t.status", domain.Closed)
 	return dao.Model.Ctx(ctx).WhereLT("archived_at", cutoff).WhereNotNull("archive_storage_path").

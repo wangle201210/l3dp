@@ -809,17 +809,19 @@ export async function ready() {
 export const dictionaries = reactive<Record<string, Record<string, string>>>(
   {},
 );
-export async function loadDictionaries() {
+export async function loadDictionaries(
+  types = [
+    "l3dp_order_status",
+    "l3dp_parse_status",
+    "l3dp_print_process",
+    "l3dp_ticket_status",
+    "l3dp_order_event",
+    "l3dp_shipment_status",
+    "l3dp_sf_product",
+  ],
+) {
   await Promise.all(
-    [
-      "l3dp_order_status",
-      "l3dp_parse_status",
-      "l3dp_print_process",
-      "l3dp_ticket_status",
-      "l3dp_order_event",
-      "l3dp_shipment_status",
-      "l3dp_sf_product",
-    ].map(async (type) => {
+    types.map(async (type) => {
       const result = await request<{
         list: Array<{ value: string; label: string }>;
       }>(`/api/v1/dict/data/type/${type}`);

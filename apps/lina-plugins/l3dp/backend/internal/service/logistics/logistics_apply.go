@@ -80,7 +80,7 @@ func applyObserved(ctx context.Context, found *entity.Shipment, result integrati
 		if order == nil || row == nil {
 			return domain.NotFound()
 		}
-		if row.Version != found.Version || row.RequestNo != result.Number {
+		if row.Version != found.Version || row.RequestNo != result.Number || row.OrderId != order.Id || row.TicketId != found.TicketId {
 			return domain.Conflict()
 		}
 		if err := applyLocked(ctx, order, row, result, claimCancel); err != nil {
@@ -104,7 +104,7 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	if row.Status == string(domain.Cancelled) && result.State != string(domain.Cancelled) {
 		return domain.Conflict()
 	}
-	if row.DeliveredAt != nil && result.State != string(domain.Delivered) {
+	if row.DeliveredAt != nil && (row.TicketId > 0 || result.State != string(domain.Delivered)) {
 		// Partial SF responses may include new route nodes without repeating the signature.
 		return persistRoutes(ctx, row.Id, result.Events)
 	}
@@ -136,7 +136,7 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	}
 	// The commercial order records the first verified signature. Later route batches
 	// still add history but must not give the shipment a different delivery time.
-	if result.State == string(domain.Delivered) && order.DeliveredAt != nil {
+	if row.TicketId == 0 && result.State == string(domain.Delivered) && order.DeliveredAt != nil {
 		result.DeliveredAt = *order.DeliveredAt
 	}
 	data, err := carrierData(row, result)
@@ -254,6 +254,12 @@ func carrierData(row *entity.Shipment, result integration.ShipmentResult) (do.Sh
 // orderCarrierFacts advances actual shipping and signature facts, never order completion.
 func orderCarrierFacts(ctx context.Context, order *entity.Order, row *entity.Shipment, result integration.ShipmentResult) error {
 	if result.State != string(domain.PickedUp) && result.State != string(domain.Delivered) {
+		return nil
+	}
+	if row.TicketId > 0 {
+		if result.State == string(domain.Delivered) {
+			return finishReprint(ctx, order, row)
+		}
 		return nil
 	}
 	if order.Status != string(domain.PendingShipment) && order.Status != string(domain.Shipped) && order.Status != string(domain.Completed) {

@@ -92,14 +92,26 @@ func TestWeeklySettlement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				id, err := dao.Order.Ctx(ctx).Data(do.Order{OrderNo: no, CustomerId: customer, ShopId: shop, FactoryId: factory, AssignedAt: &at, ProductionStartedAt: &at, ProductionFinishedAt: &at, Status: domain.Completed, ReviewStatus: domain.ReviewApproved, ReviewedBy: "operator", ReviewedAt: &at, ReceiverSnapshot: "{}", GoodsAmountFen: 1000, ShippingAmountFen: 100, RushAmountFen: 50, TotalAmountFen: 1150, PaidAmountFen: 1150, PaidGoodsAmountFen: 1000, CommissionRateBps: 1000, CommissionAmountFen: 100, PaidAt: &at, CompletedAt: &at, IdempotencyKey: no, RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}).InsertAndGetId()
+				delivered := at.Add(-domain.AfterSaleWindow)
+				id, err := dao.Order.Ctx(ctx).Data(do.Order{DeliveredAt: &delivered, OrderNo: no, CustomerId: customer, ShopId: shop, FactoryId: factory, AssignedAt: &at, ProductionStartedAt: &at, ProductionFinishedAt: &at, Status: domain.Completed, ReviewStatus: domain.ReviewApproved, ReviewedBy: "operator", ReviewedAt: &at, ReceiverSnapshot: "{}", GoodsAmountFen: 1000, ShippingAmountFen: 100, RushAmountFen: 50, TotalAmountFen: 1150, PaidAmountFen: 1150, PaidGoodsAmountFen: 1000, CommissionRateBps: 1000, CommissionAmountFen: 100, PaidAt: &at, CompletedAt: &at, IdempotencyKey: no, RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}).InsertAndGetId()
 				if err != nil {
 					t.Fatal(err)
 				}
 				return id
 			}
 			makeOrder("2026-11-10T10:00:00Z")
-			makeOrder("2026-11-22T15:59:59Z")
+			exact := makeOrder("2026-11-22T15:59:59Z")
+			cutoff := time.Date(2026, 11, 22, 16, 0, 0, 0, time.UTC)
+			delivered := cutoff.Add(-domain.AfterSaleWindow)
+			if _, err := dao.Order.Ctx(ctx).Where(do.Order{Id: exact}).Data(do.Order{DeliveredAt: &delivered}).Update(); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := settlementCandidates(ctx, cutoff.Add(-time.Millisecond)).Where(do.Order{Id: exact}).Exist(); err != nil || ok {
+				t.Fatalf("eligible before 72 hours: %v %v", ok, err)
+			}
+			if ok, err := settlementCandidates(ctx, cutoff).Where(do.Order{Id: exact}).Exist(); err != nil || !ok {
+				t.Fatalf("not eligible at 72 hours: %v %v", ok, err)
+			}
 			boundaryID := makeOrder("2026-11-22T16:00:00Z")
 			first, err := svc.Generate(ctx, shop, "2026-11-16")
 			if err != nil {

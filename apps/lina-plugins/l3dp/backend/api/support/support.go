@@ -11,6 +11,7 @@ import (
 )
 
 type ISupportV1 interface {
+	PlatformAfterSale(ctx context.Context, req *v1.PlatformAfterSaleReq) (res *v1.PlatformAfterSaleRes, err error)
 	CustomerTicketList(ctx context.Context, req *v1.CustomerTicketListReq) (res *v1.CustomerTicketListRes, err error)
 	CustomerTicketDetail(ctx context.Context, req *v1.CustomerTicketDetailReq) (res *v1.CustomerTicketDetailRes, err error)
 	CustomerMessageList(ctx context.Context, req *v1.CustomerMessageListReq) (res *v1.CustomerMessageListRes, err error)

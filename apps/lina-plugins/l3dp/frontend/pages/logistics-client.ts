@@ -2,6 +2,7 @@ import { requestClient } from "#/api/request";
 import { printingApi } from "./catalog-client";
 
 export interface Shipment {
+  ticketId?: number;
   id: number;
   orderId: number;
   requestNo: string;
@@ -20,18 +21,25 @@ export interface ShipmentEvent {
   description: string;
 }
 export interface ShipmentDetail {
+  shippingProduct?: string;
   shipment: Shipment;
   events: ShipmentEvent[];
 }
 export interface ShipmentInput {
+  ticketId?: number;
   product: string;
   package: { weightKg: string; parcelQty: number; cargoName: string };
   pickupStart: number;
   pickupEnd: number;
 }
-export const getShipment = (merchant: boolean, orderId: number) =>
+export const getShipment = (
+  merchant: boolean,
+  orderId: number,
+  ticketId?: number,
+) =>
   requestClient.get<ShipmentDetail>(
     printingApi(`${merchant ? "shop" : "platform"}/orders/${orderId}/shipment`),
+    ticketId ? { params: { ticketId } } : undefined,
   );
 export const createShipment = (orderId: number, input: ShipmentInput) =>
   requestClient.post<Shipment>(

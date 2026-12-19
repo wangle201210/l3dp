@@ -251,18 +251,18 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	}
 	items := make([]Item, 0, len(rows))
 	// Resolve filenames once, scoped by the authorized customer, including for historical line snapshots.
-	filenames := make(map[int64]string)
+	modelsByID := make(map[int64]entity.Model)
 	if view == Customer && len(rows) != 0 {
 		ids := make([]int64, 0, len(rows))
 		for _, line := range rows {
 			ids = append(ids, line.ModelId)
 		}
 		var models []entity.Model
-		if err := dao.Model.Ctx(ctx).Fields("id,source_filename").Where(do.Model{CustomerId: row.CustomerId}).WhereIn("id", ids).Scan(&models); err != nil {
+		if err := dao.Model.Ctx(ctx).Fields("id,source_filename,archived_at").Where(do.Model{CustomerId: row.CustomerId}).WhereIn("id", ids).Scan(&models); err != nil {
 			return Detail{}, domain.Database(err)
 		}
 		for _, model := range models {
-			filenames[model.Id] = model.SourceFilename
+			modelsByID[model.Id] = model
 		}
 	}
 	for _, r := range rows {
@@ -275,7 +275,12 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 		if fees.PostProcesses == nil {
 			fees.PostProcesses = []pricing.SelectedProcess{}
 		}
-		items = append(items, Item{ID: r.Id, ModelID: r.ModelId, ModelFilename: filenames[r.ModelId], MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec), PostProcesses: fees.PostProcesses})
+		available := 0
+		if view == Customer {
+			available = r.Quantity - r.AfterSaleQuantity
+		}
+		model := modelsByID[r.ModelId]
+		items = append(items, Item{AvailableQuantity: available, ReprintAvailable: model.ArchivedAt != nil, ID: r.Id, ModelID: r.ModelId, ModelFilename: model.SourceFilename, MaterialID: r.MaterialId, Quantity: r.Quantity, EstimatedWeightG: r.EstimatedWeightG, UnitAmountFen: r.UnitAmountFen, GoodsAmountFen: r.GoodsAmountFen, Material: json.RawMessage(r.MaterialSnapshot), PrintSpec: json.RawMessage(r.PrintSpec), PostProcesses: fees.PostProcesses})
 	}
 	var log []*entity.OrderEvent
 	timeline := dao.OrderEvent.Ctx(ctx).Fields("event_type,from_status,to_status,actor_type,note,created_at").Where(do.OrderEvent{OrderId: id})
@@ -311,7 +316,16 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	if view == Customer && row.Status == string(domain.PendingPayment) {
 		appID = s.payments.JSAPIAppID(ctx)
 	}
-	return Detail{JSAPIAppID: appID, Order: list[0], Items: items, Events: events, HasReview: hasReview}, nil
+	out := Detail{JSAPIAppID: appID, Order: list[0], Items: items, Events: events, HasReview: hasReview}
+	if deadline := domain.AfterSaleDeadline(row.Status, row.DeliveredAt); view == Customer && !deadline.IsZero() && row.SettlementId == 0 {
+		out.AfterSaleDeadline = deadline.UnixMilli()
+		ticket, err := dao.ServiceTicket.Ctx(ctx).Fields("id").Where(do.ServiceTicket{CustomerId: row.CustomerId, OrderId: id}).WhereIn("after_sale_state", domain.ActiveClaims()).Value()
+		if err != nil {
+			return Detail{}, domain.Database(err)
+		}
+		out.AfterSaleTicketID = ticket.Int64()
+	}
+	return out, nil
 }
 
 // customerNote keeps text the customer wrote and the platform's review explanation; assignment, refund-operations,

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import "../dialog.css";
+import TicketAfterSale from "./ticket-after-sale.vue";
+import OrderShipment from "./order-shipment.vue";
 import type { ServiceMessage, Ticket } from "../support-client";
 
 import {
@@ -56,6 +58,7 @@ const saving = ref(false);
 const sending = ref(false);
 const staleDraft = ref(false);
 let editToken = "";
+const claimToken = ref("");
 let missingPages: MessageGap[] = [];
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const chronological = computed(() =>
@@ -266,6 +269,7 @@ const [Modal, modalApi] = useVbenModal({
     const generation = viewGeneration;
     activeTicketId = data.id;
     ticket.value = null;
+    claimToken.value = "";
     messages.value = [];
     nextBeforeId.value = 0;
     missingPages = [];
@@ -288,7 +292,11 @@ const [Modal, modalApi] = useVbenModal({
       if (!current(data.id, generation)) return;
       if (canWrite.value) await messageApi.resetForm();
       if (!current(data.id, generation)) return;
-      if (canWrite.value && hasAccessByCodes(["system:user:query"]))
+      if (
+        !claimToken.value &&
+        canWrite.value &&
+        hasAccessByCodes(["system:user:query"])
+      )
         await searchUsers("");
     } finally {
       if (current(data.id, generation)) {
@@ -337,6 +345,13 @@ async function refresh(id: number, generation: number, hydrateForm = false) {
       mergeMessages(updates.messages);
       if (!hadMessages) nextBeforeId.value = result.nextBeforeId;
       if (loaded) void observeUnread(atEnd);
+      if (result.ticket.afterSaleType) {
+        if (hydrateForm || !claimToken.value)
+          claimToken.value = result.editToken;
+        if (result.ticket.afterSaleState !== "pending")
+          claimToken.value = result.editToken;
+        return;
+      }
       // Polls never silently replace the draft or advance its optimistic edit token.
       if (!hydrateForm && editToken) {
         if (editToken !== result.editToken) staleDraft.value = true;
@@ -401,6 +416,11 @@ async function reloadState() {
   } finally {
     if (current(id, generation)) saving.value = false;
   }
+}
+async function claimUpdated(id: number) {
+  if (id !== activeTicketId) return;
+  emit("reload");
+  await reloadState();
 }
 async function saveState() {
   if (!ticket.value || !canWrite.value || saving.value || !editToken) return;
@@ -592,7 +612,14 @@ async function more() {
             </div>
           </div>
         </section>
-        <section class="l3dp-dialog-section">
+        <TicketAfterSale
+          v-if="ticket.afterSaleType"
+          :key="ticket.id"
+          :ticket="ticket"
+          :edit-token="claimToken"
+          @updated="claimUpdated"
+        />
+        <section v-else class="l3dp-dialog-section">
           <div class="l3dp-dialog-section-heading"><h3>工单处理</h3></div>
           <div class="p-4 sm:p-5">
             <template v-if="canWrite || staleDraft">
@@ -638,6 +665,25 @@ async function more() {
             </template>
           </div>
         </section>
+      </div>
+      <div
+        v-if="ticket.afterSaleType && hasAccessByCodes(['l3dp:orders:read'])"
+        class="mt-5"
+      >
+        <OrderShipment
+          v-if="
+            ticket.afterSaleType === 'reprint' &&
+            ['ready', 'done'].includes(ticket.afterSaleState || '')
+          "
+          :key="ticket.id"
+          :order-id="ticket.orderId"
+          :ticket-id="ticket.id"
+          :order-status="
+            ticket.afterSaleState === 'ready' ? 'pending_shipment' : 'completed'
+          "
+          :merchant="false"
+          @reload="reloadState"
+        />
       </div>
     </template>
   </Modal>

@@ -132,12 +132,12 @@ ORDER = [
     "plugin_l3dp_order",
     "plugin_l3dp_order_item",
     "plugin_l3dp_order_event",
+    "plugin_l3dp_service_ticket",
     "plugin_l3dp_payment",
     "plugin_l3dp_refund",
     "plugin_l3dp_shipment",
     "plugin_l3dp_shipment_event",
     "plugin_l3dp_settlement_item",
-    "plugin_l3dp_service_ticket",
     "plugin_l3dp_service_message",
     "plugin_l3dp_order_review",
     "plugin_l3dp_order_read",
@@ -685,6 +685,7 @@ def build_sql(db):
             "paid_by",
             "operator_id",
             "assigned_to",
+            "approved_by",
             "user_id",
         ]:
             if r.get(k) is not None and str(r[k]) in user_map:

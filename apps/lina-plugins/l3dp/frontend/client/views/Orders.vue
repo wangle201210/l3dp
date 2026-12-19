@@ -64,6 +64,7 @@ import type {
   Shipment,
 } from "../types";
 import CustomerManager from "./CustomerManager.vue";
+import AfterSale from "./AfterSale.vue";
 import PaintingImages from "./PaintingImages.vue";
 import { statusColors } from "../../shared/status-colors";
 const props = defineProps<{
@@ -532,12 +533,7 @@ onMounted(async () => {
 });
 </script>
 <template>
-  <Flex
-    vertical
-    gap="middle"
-    class="orders-page"
-    data-testid="l3dp-h5-page-orders"
-  >
+  <Flex vertical gap="middle" class="orders-page">
     <Alert
       v-if="error"
       :message="error"
@@ -550,7 +546,7 @@ onMounted(async () => {
       :type="order?.paidAt ? 'success' : 'info'"
       show-icon
       data-testid="l3dp-h5-payment-notice"
-    /><Spin :spinning="loading">
+    /><Spin :spinning="loading" data-testid="l3dp-h5-page-orders">
       <template v-if="!orderId">
         <Tabs
           :active-key="status || 'all'"
@@ -782,7 +778,9 @@ onMounted(async () => {
                     order.status === 'pending_review' &&
                     order.reviewStatus === 'pending'
                   "
-                  title="审图前申请全额退款，确认继续？"
+                  title="确认取消订单并申请全额退款？"
+                  :description="`整单实付 ${money(order.paidAmountFen)} 将原路退回（含运费和服务费）。`"
+                  :overlay-style="{ maxWidth: 'calc(100vw - 24px)' }"
                   @confirm="action('refund')"
                   ><Button :loading="acting" data-testid="l3dp-h5-detail-refund"
                     >申请全额退款</Button
@@ -803,8 +801,17 @@ onMounted(async () => {
                   data-testid="l3dp-h5-detail-review"
                   @click="openReview"
                   >{{ reviewed ? "已评价" : "评价作品" }}</Button
-                ><Button @click="go(`support?orderId=${order.id}`)"
-                  >联系客服 / 售后</Button
+                ><AfterSale
+                  v-if="
+                    detail &&
+                    order.deliveredAt &&
+                    ['shipped', 'completed'].includes(order.status)
+                  "
+                  :detail="detail"
+                  :disabled="loading || acting"
+                />
+                <Button @click="go(`support?orderId=${order.id}`)"
+                  >联系客服</Button
                 >
               </Flex>
             </Flex>
@@ -998,7 +1005,11 @@ onMounted(async () => {
                 v-if="order.reviewStatus === 'approved'"
                 class="muted small"
               >
-                已通过人工审图，不再支持退款。
+                已通过人工审图，不可自行取消。受损件可在顺丰签收后 72
+                小时内申请免费补印。
+                <template v-if="detail?.afterSaleDeadline">
+                  申请截止时间 {{ date(detail.afterSaleDeadline) }}。
+                </template>
               </span>
             </Flex>
           </Card>

@@ -34,4 +34,5 @@ type Shipment struct {
 	Version          int        `json:"version"          orm:"version"           description:"寄件并发版本"`
 	CreatedAt        *time.Time `json:"createdAt"        orm:"created_at"        description:"创建时间，由GoFrame维护"`
 	UpdatedAt        *time.Time `json:"updatedAt"        orm:"updated_at"        description:"更新时间，由GoFrame维护"`
+	TicketId         int64      `json:"ticketId"         orm:"ticket_id"         description:"补印工单，原始发货为空"`
 }

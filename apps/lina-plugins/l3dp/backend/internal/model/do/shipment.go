@@ -37,4 +37,5 @@ type Shipment struct {
 	Version          any        // 寄件并发版本
 	CreatedAt        *time.Time // 创建时间，由GoFrame维护
 	UpdatedAt        *time.Time // 更新时间，由GoFrame维护
+	TicketId         any        // 补印工单，原始发货为空
 }

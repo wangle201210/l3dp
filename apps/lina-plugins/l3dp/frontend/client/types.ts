@@ -181,10 +181,14 @@ export interface Order {
   };
 }
 export interface OrderDetail {
+  afterSaleDeadline?: number;
+  afterSaleTicketId?: number;
   jsapiAppId?: string;
   order: Order;
   hasReview: boolean;
   items: Array<{
+    availableQuantity: number;
+    reprintAvailable: boolean;
     id: number;
     modelId: number;
     modelFilename?: string;
@@ -241,6 +245,15 @@ export interface Shipment {
   events: Array<{ type: string; at: number; description: string }>;
 }
 export interface Ticket {
+  afterSaleType?: "reprint";
+  afterSaleState?: "pending" | "approved" | "ready" | "done" | "rejected";
+  afterSaleItems?: Array<{
+    orderItemId: number;
+    modelId: number;
+    materialName: string;
+    modelFilename?: string;
+    quantity: number;
+  }>;
   id: number;
   ticketNo: string;
   title: string;

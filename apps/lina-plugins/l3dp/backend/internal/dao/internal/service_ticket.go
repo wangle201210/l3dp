@@ -35,6 +35,10 @@ type ServiceTicketColumns struct {
 	CreatedAt             string // 创建时间，由GoFrame维护
 	UpdatedAt             string // 更新时间，由GoFrame维护
 	LastCustomerMessageId string // 最新客户消息编号，启用前的历史消息不提示
+	AfterSaleType         string // 受损件处理方式，仅补印
+	AfterSaleState        string // 受损件售后进度，独立于普通沟通
+	AfterSaleItems        string // 受损件原成交明细与申请数量
+	ApprovedBy            string // 实际审核人宿主标识
 }
 
 // serviceTicketColumns holds the columns for the table plugin_l3dp_service_ticket.
@@ -53,6 +57,10 @@ var serviceTicketColumns = ServiceTicketColumns{
 	CreatedAt:             "created_at",
 	UpdatedAt:             "updated_at",
 	LastCustomerMessageId: "last_customer_message_id",
+	AfterSaleType:         "after_sale_type",
+	AfterSaleState:        "after_sale_state",
+	AfterSaleItems:        "after_sale_items",
+	ApprovedBy:            "approved_by",
 }
 
 // NewServiceTicketDao creates and returns a new DAO object for table data access.

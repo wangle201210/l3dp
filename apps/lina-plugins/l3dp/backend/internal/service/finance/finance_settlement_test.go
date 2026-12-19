@@ -78,7 +78,8 @@ func TestClosedWeekRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				id, err := dao.Order.Ctx(ctx).Data(do.Order{OrderNo: code, CustomerId: customer, ShopId: shopID, FactoryId: factory, AssignedAt: &completed, ProductionStartedAt: &completed, ProductionFinishedAt: &completed, Status: domain.Completed, ReviewStatus: domain.ReviewApproved, ReviewedBy: "test", ReviewedAt: &completed, ReceiverSnapshot: "{}", GoodsAmountFen: 1000, ShippingAmountFen: 800, RushAmountFen: 1500, TotalAmountFen: 3300, PaidAmountFen: 3300, PaidGoodsAmountFen: 1000, CommissionRateBps: 1000, CommissionAmountFen: 100, PaidAt: &completed, CompletedAt: &completed, IdempotencyKey: code, RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}).InsertAndGetId()
+				delivered := completed.Add(-domain.AfterSaleWindow)
+				id, err := dao.Order.Ctx(ctx).Data(do.Order{DeliveredAt: &delivered, OrderNo: code, CustomerId: customer, ShopId: shopID, FactoryId: factory, AssignedAt: &completed, ProductionStartedAt: &completed, ProductionFinishedAt: &completed, Status: domain.Completed, ReviewStatus: domain.ReviewApproved, ReviewedBy: "test", ReviewedAt: &completed, ReceiverSnapshot: "{}", GoodsAmountFen: 1000, ShippingAmountFen: 800, RushAmountFen: 1500, TotalAmountFen: 3300, PaidAmountFen: 3300, PaidGoodsAmountFen: 1000, CommissionRateBps: 1000, CommissionAmountFen: 100, PaidAt: &completed, CompletedAt: &completed, IdempotencyKey: code, RequestHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}).InsertAndGetId()
 				if err != nil {
 					t.Fatal(err)
 				}

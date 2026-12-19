@@ -16,6 +16,7 @@ import {
   Select,
   Spin,
   Tag,
+  Typography,
   message,
 } from "ant-design-vue";
 import {
@@ -25,8 +26,18 @@ import {
   SendOutlined,
   CloseOutlined,
 } from "@ant-design/icons-vue";
-import { api, date, errorText, key, label, RequestError } from "../client";
+import {
+  api,
+  date,
+  dictionaries,
+  errorText,
+  key,
+  label,
+  loadDictionaries,
+  RequestError,
+} from "../client";
 import type { Page, Ticket, TicketDetail } from "../types";
+import ReprintShipment from "./ReprintShipment.vue";
 import { statusColors } from "../../shared/status-colors";
 import {
   catchUpMessages,
@@ -46,10 +57,28 @@ const tickets = ref<Ticket[]>([]),
   saving = ref(false),
   error = ref(""),
   text = ref("");
-const orderId =
-  Number(
-    new URLSearchParams(location.hash.split("?")[1] || "").get("orderId"),
-  ) || 0;
+const params = new URLSearchParams(location.hash.split("?")[1] || "");
+const orderId = Number(params.get("orderId")) || 0;
+const requestedTicket = Number(params.get("ticketId"));
+function progress(ticket: Ticket) {
+  switch (ticket.afterSaleState) {
+    case "approved":
+      return "补印中";
+    case "done":
+      return "补印件已签收";
+    case "pending":
+    case "ready":
+    case "rejected":
+      return (
+        dictionaries.l3dp_after_sale_state?.[ticket.afterSaleState] ||
+        { pending: "待审核", ready: "补寄中", rejected: "已驳回" }[
+          ticket.afterSaleState
+        ]
+      );
+    default:
+      return label("ticket_status", ticket.status);
+  }
+}
 const form = reactive({
   title: "",
   content: "",
@@ -141,6 +170,10 @@ async function readConversation(id: number, epoch: number) {
       messages: mergeMessages(previous?.messages || [], updates.messages),
       nextBeforeId: previous ? previous.nextBeforeId : result.nextBeforeId,
     };
+    if (result.ticket?.afterSaleType) {
+      const index = tickets.value.findIndex((item) => item.id === id);
+      if (index >= 0) tickets.value[index] = result.ticket;
+    }
     conversationError.value = "";
   } catch (e) {
     if (current(id, epoch) && !controller.signal.aborted)
@@ -337,6 +370,15 @@ async function older() {
 }
 onMounted(() => {
   void load();
+  if (Number.isSafeInteger(requestedTicket) && requestedTicket > 0)
+    void open(requestedTicket);
+  // Keep these dictionaries off the upload, checkout and account startup paths.
+  void loadDictionaries([
+    "l3dp_after_sale_type",
+    "l3dp_after_sale_state",
+  ]).catch(() => {
+    // The labels below also work when the dictionary service is unavailable.
+  });
   document.addEventListener("visibilitychange", visibilityChanged);
 });
 onUnmounted(() => {
@@ -346,7 +388,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <Flex vertical gap="middle" data-testid="l3dp-h5-page-support">
+  <Flex vertical gap="middle">
     <Alert v-if="error" :message="error" type="error" show-icon />
     <Flex :vertical="!screens.sm" gap="middle" justify="space-between">
       <Flex align="center" gap="small">
@@ -363,7 +405,7 @@ onUnmounted(() => {
         ><template #icon><PlusOutlined /></template>提交问题</Button
       >
     </Flex>
-    <Card size="small">
+    <Card size="small" data-testid="l3dp-h5-page-support">
       <List
         size="small"
         class="record-list"
@@ -386,7 +428,7 @@ onUnmounted(() => {
                 <Flex gap="small" align="center" wrap="wrap">
                   <strong>{{ t.title }}</strong>
                   <Tag :color="statusColors[t.status]">
-                    {{ label("ticket_status", t.status) }}
+                    {{ progress(t) }}
                   </Tag>
                 </Flex>
               </template>
@@ -475,11 +517,67 @@ onUnmounted(() => {
           data-testid="l3dp-h5-conversation-error"
         />
         <Spin v-if="!selected && reading" tip="正在加载沟通…" />
-        <template v-if="selected"
-          ><Alert
+        <template v-if="selected">
+          <Card
+            v-if="selected.ticket.afterSaleType"
+            size="small"
+            data-testid="l3dp-h5-reprint-status"
+          >
+            <template #title>
+              {{
+                dictionaries.l3dp_after_sale_type?.[
+                  selected.ticket.afterSaleType
+                ] || "免费补印"
+              }}
+            </template>
+            <template #extra
+              ><Tag
+                :color="
+                  selected.ticket.afterSaleState === 'rejected'
+                    ? 'error'
+                    : selected.ticket.afterSaleState === 'done'
+                      ? 'success'
+                      : 'blue'
+                "
+                >{{ progress(selected.ticket) }}</Tag
+              ></template
+            >
+            <Flex vertical gap="small">
+              <Typography.Text type="secondary" class="ticket-line"
+                >订单 {{ selected.ticket.orderNo }}</Typography.Text
+              >
+              <Flex
+                v-for="item in selected.ticket.afterSaleItems"
+                :key="item.orderItemId"
+                vertical
+                class="ticket-line"
+              >
+                <strong
+                  >{{ item.modelFilename || "模型" }} #{{
+                    item.modelId
+                  }}</strong
+                >
+                <span>{{ item.materialName }} × {{ item.quantity }} 件</span>
+              </Flex>
+              <ReprintShipment
+                v-if="
+                  selected.ticket.afterSaleType === 'reprint' &&
+                  (selected.ticket.afterSaleState === 'ready' ||
+                    selected.ticket.afterSaleState === 'done')
+                "
+                :key="selected.ticket.id"
+                :ticket="selected.ticket"
+              />
+            </Flex>
+          </Card>
+          <Alert
             v-if="selected.ticket.resolution"
             :message="selected.ticket.resolution"
-            type="success"
+            :type="
+              selected.ticket.afterSaleState === 'rejected'
+                ? 'warning'
+                : 'success'
+            "
             show-icon
           />
           <div class="messages">
@@ -530,3 +628,9 @@ onUnmounted(() => {
     >
   </Flex>
 </template>
+
+<style scoped>
+.ticket-line {
+  overflow-wrap: anywhere;
+}
+</style>

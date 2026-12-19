@@ -87,7 +87,7 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 		var goods, commission int64
 		for {
 			var rows []*entity.Order
-			m := unsettledOrders(ctx, shopID, cutoff).Fields("id", "completed_at", "paid_goods_amount_fen", "commission_rate_bps", "commission_amount_fen").OrderAsc("completed_at").OrderAsc("id").Limit(200)
+			m := unsettledOrders(ctx, shopID, cutoff).Fields("id", "completed_at", "paid_goods_amount_fen", "commission_rate_bps", "commission_amount_fen").LockUpdate().OrderAsc("completed_at").OrderAsc("id").Limit(200)
 			if err := m.Scan(&rows); err != nil {
 				return domain.Database(err)
 			}
@@ -110,7 +110,7 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 				return domain.Database(err)
 			}
 			// The reservation marker and immutable money rows commit or roll back together.
-			result, err := dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereIn("id", ids).Data(do.Order{SettlementId: id}).Update()
+			result, err := dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereNotExists(openClaims(ctx)).WhereIn("id", ids).Data(do.Order{SettlementId: id}).Update()
 			if err != nil {
 				return domain.Database(err)
 			}
@@ -131,12 +131,18 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 	return out, err
 }
 
+// openClaims is rechecked after locking the candidate orders to cover a concurrent last-second submission.
+func openClaims(ctx context.Context) *gdb.Model {
+	return dao.ServiceTicket.Ctx(ctx).Fields("id").Where("order_id = "+dao.Order.Table()+".id").WhereIn("after_sale_state", domain.ActiveClaims())
+}
+
 // settlementCandidates first narrows by the partial order indexes. A pre-marker settlement
 // item is still authoritative, even when an imported order lacks its reservation pointer.
 func settlementCandidates(ctx context.Context, cutoff time.Time) *gdb.Model {
 	reserved := dao.SettlementItem.Ctx(ctx).Fields("order_id").Where("order_id = " + dao.Order.Table() + ".id")
 	return dao.Order.Ctx(ctx).Where(do.Order{Status: domain.Completed}).WhereNull("settlement_id").
-		WhereNotNull("shop_id").WhereLT("completed_at", cutoff).WhereNotExists(reserved)
+		WhereNotNull("shop_id").WhereLT("completed_at", cutoff).WhereLTE("delivered_at", cutoff.Add(-domain.AfterSaleWindow)).
+		WhereNotExists(openClaims(ctx)).WhereNotExists(reserved)
 }
 
 // unsettledOrders keeps the locked eligibility check and reservation batches on the same cutoff and unique-reservation predicate.

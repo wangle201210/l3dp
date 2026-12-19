@@ -14,6 +14,7 @@ import (
 
 // Request accepts package facts and a contracted carrier product, never an arbitrary waybill or recipient.
 type Request struct {
+	TicketID    int64           `json:"ticketId" v:"min:0" dc:"已完成补印待寄件的工单主键，省略或0只预约原订单" eg:"5"`
 	Product     string          `json:"product" dc:"下单已选顺丰产品时可省略，提交时必须一致（2标快、1特快）。无产品快照的历史订单须填写合同产品编码" eg:"2"`
 	Package     json.RawMessage `json:"package" dc:"单件包裹申报：weightKg为正数千克字符串，最多3位小数；parcelQty固定1；cargoName为非空货物名称，UTF-8不超过128字节" eg:"{\"weightKg\":\"0.125\",\"parcelQty\":1,\"cargoName\":\"打印模型\"}"`
 	PickupStart int64           `json:"pickupStart" v:"required|min:1" dc:"必填预约取件开始时间，Unix timestamp in milliseconds；必须大于0" eg:"1795996800000"`
@@ -22,6 +23,7 @@ type Request struct {
 
 // Shipment exposes only route-visible facts and safe operator diagnostics.
 type Shipment struct {
+	TicketID     int64  `json:"ticketId,omitempty" dc:"补印工单主键，原单寄件不返回" eg:"5"`
 	ID           int64  `json:"id" dc:"业务记录主键" eg:"1"`
 	OrderID      int64  `json:"orderId" dc:"所属订单主键" eg:"1"`
 	RequestNo    string `json:"requestNo" dc:"顺丰商户请求号；恢复必须复用此号" eg:"L20261130001"`
@@ -44,8 +46,9 @@ type Event struct {
 
 // Detail returns one visible shipment and its latest bounded route history.
 type Detail struct {
-	Shipment Shipment `json:"shipment" dc:"当前可见订单最新物流单" eg:"{}"`
-	Events   []Event  `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
+	ShippingProduct string   `json:"shippingProduct,omitempty" dc:"原订单的顺丰产品，2标快、1特快，未指定时省略" eg:"2"`
+	Shipment        Shipment `json:"shipment" dc:"当前可见订单最新物流单" eg:"{}"`
+	Events          []Event  `json:"events" dc:"最新业务事件，最多100条" eg:"[]"`
 }
 
 // Service owns commercial correlation while cryptographic and carrier-specific protocol work remains in integration.
@@ -54,8 +57,11 @@ type Service interface {
 	// Only identical booking terms reuse a live request.
 	// Changed terms require confirmed cancellation first and return a conflict without contacting SF.
 	Create(context.Context, int64, Request) (Shipment, error)
-	// Get returns only a route-authorized order's latest shipment and routes.
+	// Get returns only the authorized original delivery, including after a replacement is shipped.
 	Get(context.Context, int64, ordering.View) (Detail, error)
+	// GetForTicket selects one order's latest booking for an authorized customer or support agent.
+	// A zero ticket ID selects the original shipment. Merchants cannot access support shipments.
+	GetForTicket(ctx context.Context, orderID, ticketID int64, view ordering.View) (Detail, error)
 	// ResolveWaybill matches a carrier-authenticated callback to exactly one local shipment.
 	// It is a system-only correlation seam for verified input, never an unauthenticated read API; absent or ambiguous ownership is rejected.
 	ResolveWaybill(context.Context, string) (int64, error)

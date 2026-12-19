@@ -45,6 +45,7 @@ type ShipmentColumns struct {
 	Version          string // 寄件并发版本
 	CreatedAt        string // 创建时间，由GoFrame维护
 	UpdatedAt        string // 更新时间，由GoFrame维护
+	TicketId         string // 补印工单，原始发货为空
 }
 
 // shipmentColumns holds the columns for the table plugin_l3dp_shipment.
@@ -73,6 +74,7 @@ var shipmentColumns = ShipmentColumns{
 	Version:          "version",
 	CreatedAt:        "created_at",
 	UpdatedAt:        "updated_at",
+	TicketId:         "ticket_id",
 }
 
 // NewShipmentDao creates and returns a new DAO object for table data access.

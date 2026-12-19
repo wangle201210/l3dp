@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import { test, expect } from "@host-tests/fixtures/auth";
 import { L3dpClientPage } from "../pages/l3dp-client";
 import {
@@ -81,6 +83,7 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
       await ui.nav("orders");
       await ui.order(unsigned);
       await expect(ui.item("detail-complete")).toHaveCount(0);
+      await expect(ui.item("reprint")).toHaveCount(0);
       await clientDenied(
         actor.api.put(clientPath(`customer/orders/${unsigned}/completion`), {
           data: { version: 0 },
@@ -366,5 +369,197 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
     } finally {
       await fixture.dispose();
     }
+  });
+
+  // Browser-only projections exercise the actual application without issuing a shipping request.
+  test("TC-14g: 签收后按受损件提交补印、幂等重试、补印物流与申请期限", async ({
+    page,
+  }) => {
+    const ui = new L3dpClientPage(page);
+    const output = path.resolve(
+      process.cwd(),
+      `../../temp/${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`,
+    );
+    await mkdir(output, { recursive: true });
+    const stamp = Date.now();
+    const capture = (name: string) =>
+      ui.capture(path.join(output, `${stamp}-h5-sale-${name}.png`));
+    const lines = [520, 790].map((unitAmountFen, i) => ({
+      id: i + 1,
+      modelId: 17,
+      modelFilename: "支架.stl",
+      quantity: 3,
+      availableQuantity: i ? 1 : 3,
+      reprintAvailable: true,
+      unitAmountFen,
+      goodsAmountFen: unitAmountFen * 3,
+      estimatedWeightG: "6.2",
+      material: { name: i ? "光敏树脂" : "PLA标准白" },
+      postProcesses: [],
+    }));
+    const order = {
+      id: 31,
+      orderNo: "O20261219",
+      status: "completed",
+      reviewStatus: "approved",
+      totalAmountFen: 4830,
+      paidAmountFen: 4830,
+      goodsAmountFen: 3930,
+      rushAmountFen: 100,
+      shippingAmountFen: 800,
+      deliveredAt: stamp - 10000,
+      createdAt: stamp - 86400000,
+      receiver: { name: "小林" },
+      feesSnapshot: {},
+    };
+    const detail = {
+      order,
+      items: lines,
+      events: [],
+      afterSaleDeadline: order.deliveredAt + 72 * 3600000,
+      afterSaleTicketId: 0,
+    };
+    const ticket = {
+      id: 8,
+      orderId: order.id,
+      orderNo: order.orderNo,
+      title: "受损件补印申请",
+      ticketNo: "T123",
+      status: "open",
+      afterSaleType: "reprint",
+      afterSaleState: "pending",
+      afterSaleItems: lines.map((line, i) => ({
+        modelId: line.modelId,
+        modelFilename: line.modelFilename,
+        orderItemId: line.id,
+        materialName: line.material.name,
+        quantity: i ? 1 : 2,
+      })),
+    };
+    const submits: Array<{
+      afterSaleItems: unknown[];
+      afterSaleType: string;
+      clientMessageKey: string;
+    }> = [];
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        "l3dp.h5.session",
+        JSON.stringify({
+          accessToken: "test-token",
+          refreshToken: "test-refresh",
+        }),
+      ),
+    );
+    await page.route("**/api/v1/**", async (route) => {
+      const req = route.request(),
+        url = new URL(req.url()),
+        p = url.pathname;
+      let data: unknown = { items: [], list: [] };
+      if (p.endsWith("/user/profile"))
+        data = { id: 1, username: "13800000000", nickname: "小林" };
+      if (p.endsWith("/customer/registration"))
+        data = { customerId: 2, registeredAt: 1, shopId: 1 };
+      if (p.endsWith("/l3dp_order_status"))
+        data = {
+          list: [
+            { label: "已完成", value: "completed" },
+            { label: "已发货", value: "shipped" },
+          ],
+        };
+      if (p.endsWith("/l3dp_shipment_status"))
+        data = { list: [{ label: "已揽收", value: "picked_up" }] };
+      if (p.endsWith("/customer/orders/31")) data = detail;
+      if (p.endsWith("/customer/orders/31/shipment"))
+        data = {
+          shipment: {
+            trackingNo:
+              url.searchParams.get("ticketId") === "8" ? "SF8888" : "SF0000",
+            status: "picked_up",
+          },
+          events: [{ at: stamp, description: "快件已揽收" }],
+        };
+      if (p.endsWith("/customer/tickets/8"))
+        data = {
+          ticket,
+          messages: [
+            {
+              id: 88,
+              senderType: "customer",
+              content: "支架破损",
+              createdAt: stamp,
+            },
+          ],
+          nextBeforeId: 0,
+        };
+      if (p.endsWith("/customer/tickets")) {
+        if (req.method() === "POST") {
+          submits.push(req.postDataJSON());
+          if (submits.length === 1) return route.abort("failed");
+          data = { id: 8 };
+        } else data = { items: [ticket], total: 1 };
+      }
+      await route.fulfill({ json: { code: 0, data } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ui.orderDirect(order.id);
+    await expect(ui.item("reprint")).toBeVisible();
+    await capture("order");
+    await ui.requestReprint([1, 2]);
+    await expect(
+      page.getByText("签收后仅支持补印，不支持退款", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/免费寄到原收货地址/)).toBeVisible();
+    await expect(page.getByText(/同时只能处理一份售后申请/)).toBeVisible();
+    await expect(ui.item("reprint-submit")).toBeDisabled();
+    await ui.damageQuantity(1, 2);
+    await expect(page.getByText("补印及寄送免费")).toBeVisible();
+    await ui.item("reprint-description").fill("支架破损");
+    await capture("request");
+    await page.setViewportSize({ width: 320, height: 680 });
+    await ui.bounds();
+    await capture("narrow");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ui.item("reprint-submit").click();
+    await expect(page.getByText(/暂未确认提交结果/)).toBeVisible();
+    await capture("failed");
+    await ui.item("reprint-submit").click();
+    await expect(ui.item("reprint-status")).toContainText("待审核");
+    await expect(ui.item("reprint-status")).toContainText("PLA标准白 × 2 件");
+    expect(submits).toHaveLength(2);
+    expect(submits[0]).toEqual(submits[1]);
+    expect(submits[1].afterSaleItems).toEqual([
+      { orderItemId: 1, quantity: 2 },
+      { orderItemId: 2, quantity: 1 },
+    ]);
+    expect(submits[1].afterSaleType).toBe("reprint");
+    await capture("pending");
+    await ui.bounds();
+    order.status = "shipped";
+    lines[0].reprintAvailable = false;
+    ticket.afterSaleState = "ready";
+    ticket.afterSaleItems = ticket.afterSaleItems.slice(1);
+    await ui.orderDirect(order.id);
+    await ui.requestReprint([2]);
+    await expect(ui.item("reprint-item-1")).toBeDisabled();
+    await expect(page.getByText(/原件不可用，无法补印/)).toBeVisible();
+    await ui.item("reprint-description").fill("支架破损");
+    await ui.item("reprint-submit").click();
+    await expect(ui.item("reprint-shipment")).toContainText("SF8888");
+    await expect(ui.item("reprint-shipment")).not.toContainText("SF0000");
+    expect(submits[2].afterSaleType).toBe("reprint");
+    expect(submits[2].afterSaleItems).toEqual([
+      { orderItemId: 2, quantity: 1 },
+    ]);
+    await capture("reprint");
+    await ui.bounds();
+    detail.afterSaleDeadline = Date.now() - 1;
+    await ui.orderDirect(order.id);
+    await expect(ui.item("detail-complete")).toBeVisible();
+    await expect(ui.item("reprint")).toHaveCount(0);
+    detail.afterSaleTicketId = 8;
+    await ui.reloadOrder();
+    await ui.item("reprint-progress").click();
+    await expect(ui.item("reprint-status")).toContainText("补寄中");
+    await ui.bounds();
   });
 });

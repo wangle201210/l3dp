@@ -96,6 +96,21 @@ export class L3dpOperationsPage {
   async saveState() {
     await this.dialog.getByRole("button", { name: "保存处理结果" }).click();
   }
+  async claimAction(action: "approve" | "reject" | "ready", reason?: string) {
+    if (reason)
+      await this.dialog
+        .getByPlaceholder("审核说明，驳回时必填，客户可见")
+        .fill(reason);
+    await this.dialog.getByTestId(`l3dp-claim-${action}`).click();
+    await this.page
+      .locator(".ant-popconfirm:visible")
+      .getByRole("button", { name: /确\s*定/ })
+      .click();
+  }
+  async openReprintBooking() {
+    await this.dialog.getByRole("button", { name: "预约取件" }).click();
+    return this.dialog.filter({ hasText: "预约顺丰上门取件" });
+  }
   async reloadDraft() {
     await this.dialog.getByRole("button", { name: "重新读取" }).click();
     await this.page

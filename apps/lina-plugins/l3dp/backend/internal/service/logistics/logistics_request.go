@@ -19,7 +19,7 @@ import (
 
 // projection never returns private addresses or carrier authentication material.
 func projection(r *entity.Shipment) Shipment {
-	return Shipment{ID: r.Id, OrderID: r.OrderId, RequestNo: r.RequestNo, Product: r.CarrierProduct, TrackingNo: r.TrackingNo, Status: r.Status, LastError: r.LastError, PickedUpAt: domain.Milli(r.PickedUpAt), DeliveredAt: domain.Milli(r.DeliveredAt), HandedOverAt: domain.Milli(r.HandedOverAt), Version: r.Version}
+	return Shipment{ID: r.Id, TicketID: r.TicketId, OrderID: r.OrderId, RequestNo: r.RequestNo, Product: r.CarrierProduct, TrackingNo: r.TrackingNo, Status: r.Status, LastError: r.LastError, PickedUpAt: domain.Milli(r.PickedUpAt), DeliveredAt: domain.Milli(r.DeliveredAt), HandedOverAt: domain.Milli(r.HandedOverAt), Version: r.Version}
 }
 
 // bookingProduct permits manual selection only when the order predates customer-selected shipping.
@@ -53,6 +53,9 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 	if _, err := s.access.Operator(ctx, "l3dp:logistics:write"); err != nil {
 		return Shipment{}, err
 	}
+	if err := s.authorizeTicket(ctx, in.TicketID); err != nil {
+		return Shipment{}, err
+	}
 	if err := integration.ValidateSFParcel(in.Package); err != nil {
 		return Shipment{}, err
 	}
@@ -68,14 +71,14 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if o == nil {
 			return domain.NotFound()
 		}
-		if o.Status != string(domain.PendingShipment) || o.FactoryId == 0 {
-			return domain.Conflict()
+		if err := allowBooking(ctx, o, in.TicketID); err != nil {
+			return err
 		}
 		product, err := bookingProduct(o.PricingSnapshot, in.Product)
 		if err != nil {
 			return err
 		}
-		if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
+		if err := shipmentScope(ctx, orderID, in.TicketID).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
 			return domain.Database(err)
 		}
 		if row != nil {
@@ -104,8 +107,9 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if err != nil {
 			return domain.Invalid()
 		}
+		// Attempt numbers stay unique across the commercial order and all of its reprints.
 		var prior *entity.Shipment
-		if err = dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: orderID}).OrderDesc("attempt_no").Scan(&prior); err != nil {
+		if err = dao.Shipment.Ctx(ctx).Fields("attempt_no").Where(do.Shipment{OrderId: orderID}).OrderDesc("attempt_no").Scan(&prior); err != nil {
 			return domain.Database(err)
 		}
 		attempt := 1
@@ -116,11 +120,15 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if err != nil {
 			return err
 		}
-		id, err := dao.Shipment.Ctx(ctx).Data(do.Shipment{OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: domain.Created}).InsertAndGetId()
+		data := do.Shipment{OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: domain.Created}
+		if in.TicketID > 0 {
+			data.TicketId = in.TicketID
+		}
+		id, err := dao.Shipment.Ctx(ctx).Data(data).InsertAndGetId()
 		if err != nil {
 			return domain.Database(err)
 		}
-		row = &entity.Shipment{Id: id, OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: string(domain.Created)}
+		row = &entity.Shipment{Id: id, TicketId: in.TicketID, OrderId: orderID, FactoryId: f.Id, RequestNo: no, AttemptNo: attempt, CarrierProduct: product, SenderSnapshot: string(sender), ReceiverSnapshot: o.ReceiverSnapshot, PackageSnapshot: string(in.Package), PickupStartAt: ptrTime(in.PickupStart), PickupEndAt: ptrTime(in.PickupEnd), Status: string(domain.Created)}
 		return nil
 	})
 	if err != nil {
@@ -217,8 +225,11 @@ func claimDispatch(ctx context.Context, expected *entity.Shipment) (bool, error)
 		if order == nil || row == nil {
 			return domain.NotFound()
 		}
-		if row.Version != expected.Version || order.Status != string(domain.PendingShipment) || row.PickedUpAt != nil || row.TrackingNo != "" || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
+		if row.Version != expected.Version || row.OrderId != order.Id || row.TicketId != expected.TicketId || row.PickedUpAt != nil || row.TrackingNo != "" || (row.Status != string(domain.Created) && row.Status != string(domain.Failed)) {
 			return nil
+		}
+		if err := allowBooking(ctx, order, row.TicketId); err != nil {
+			return err
 		}
 		// Automatic recovery and explicit retries both dispatch the original booking.
 		product, err := bookingProduct(order.PricingSnapshot, row.CarrierProduct)
@@ -324,6 +335,12 @@ func (s *serviceImpl) Retry(ctx context.Context, id int64) (Shipment, error) {
 	if row == nil {
 		return Shipment{}, domain.NotFound()
 	}
+	if err := s.authorizeTicket(ctx, row.TicketId); err != nil {
+		return Shipment{}, err
+	}
+	if row.TicketId > 0 && row.DeliveredAt != nil {
+		return projection(row), nil
+	}
 	return s.recoverShipment(ctx, row)
 }
 
@@ -338,6 +355,9 @@ func (s *serviceImpl) Cancel(ctx context.Context, id int64) error {
 	}
 	if row == nil {
 		return domain.NotFound()
+	}
+	if err := s.authorizeTicket(ctx, row.TicketId); err != nil {
+		return err
 	}
 	if row.Status == string(domain.Cancelled) {
 		return nil
@@ -411,15 +431,51 @@ func (s *serviceImpl) cancelReserved(ctx context.Context, row *entity.Shipment) 
 
 // Get validates commercial visibility before returning shipment history; no recipient details are exposed to merchants.
 func (s *serviceImpl) Get(ctx context.Context, id int64, view ordering.View) (Detail, error) {
-	if _, err := s.orders.Get(ctx, id, view); err != nil {
+	return s.GetForTicket(ctx, id, 0, view)
+}
+
+// GetForTicket checks order ownership and the requested support scope before selecting a waybill.
+func (s *serviceImpl) GetForTicket(ctx context.Context, id, ticketID int64, view ordering.View) (Detail, error) {
+	if ticketID < 0 {
+		return Detail{}, domain.Invalid()
+	}
+	if ticketID > 0 && view != ordering.Customer && view != ordering.Platform {
+		return Detail{}, domain.Denied()
+	}
+	if view == ordering.Platform {
+		if err := s.authorizeTicket(ctx, ticketID); err != nil {
+			return Detail{}, err
+		}
+	}
+	order, err := s.orders.Get(ctx, id, view)
+	if err != nil {
 		return Detail{}, err
 	}
+	detail := Detail{Events: []Event{}}
+	if ticketID > 0 {
+		found, err := dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{
+			Id: ticketID, OrderId: id, CustomerId: order.Order.CustomerID, AfterSaleType: domain.AfterSaleReprint,
+		}).WhereIn("after_sale_state", []domain.AfterSaleState{domain.AfterSaleReady, domain.AfterSaleDone}).Exist()
+		if err != nil {
+			return Detail{}, domain.Database(err)
+		}
+		if !found {
+			return Detail{}, domain.NotFound()
+		}
+		var terms struct {
+			Product domain.ShippingProduct `json:"shippingProduct"`
+		}
+		if err := json.Unmarshal(order.Order.FeesSnapshot, &terms); err != nil {
+			return Detail{}, domain.Invalid()
+		}
+		detail.ShippingProduct = string(terms.Product)
+	}
 	var row *entity.Shipment
-	if err := dao.Shipment.Ctx(ctx).Where(do.Shipment{OrderId: id}).OrderDesc("id").Scan(&row); err != nil {
+	if err := shipmentScope(ctx, id, ticketID).OrderDesc("id").Scan(&row); err != nil {
 		return Detail{}, domain.Database(err)
 	}
 	if row == nil {
-		return Detail{Events: []Event{}}, nil
+		return detail, nil
 	}
 	var rows []*entity.ShipmentEvent
 	if err := dao.ShipmentEvent.Ctx(ctx).Where(do.ShipmentEvent{ShipmentId: row.Id, Source: domain.CarrierSF}).OrderDesc("event_at").OrderDesc("id").Limit(100).Scan(&rows); err != nil {
@@ -433,7 +489,8 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view ordering.View) (De
 	if view != ordering.Platform {
 		shipment.LastError = ""
 	}
-	return Detail{Shipment: shipment, Events: events}, nil
+	detail.Shipment, detail.Events = shipment, events
+	return detail, nil
 }
 
 // Handover records factory confirmation while commercial shipping still waits for actual SF pickup.
@@ -449,8 +506,14 @@ func (s *serviceImpl) Handover(ctx context.Context, id int64) error {
 		if row == nil {
 			return domain.NotFound()
 		}
+		if err := s.authorizeTicket(ctx, row.TicketId); err != nil {
+			return err
+		}
 		if row.HandedOverAt != nil {
 			return nil
+		}
+		if row.TicketId > 0 && row.DeliveredAt != nil {
+			return domain.Conflict()
 		}
 		// A handover would advance the version reserved for an in-flight SF cancellation.
 		if dispatchPending(row) {

@@ -2178,7 +2178,7 @@ onUnmounted(() => {
               </div>
               <Alert
                 message="先付款，后人工审图"
-                description="审图前可全额退款；审核不通过全额退，审核通过后不可退款。"
+                description="审图前可申请全额退款，审图未通过全额退。通过后不可自行取消。受损件可在顺丰签收后 72 小时内申请免费补印。"
                 type="info"
                 show-icon
               />

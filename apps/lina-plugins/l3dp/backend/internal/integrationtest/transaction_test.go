@@ -156,7 +156,8 @@ func settleCompletedOrder(t *testing.T, f *transactionFixture, orderID int64) {
 	monday := day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
 	firstStart := monday.AddDate(0, 0, -14)
 	historicalCompletion := monday.AddDate(0, 0, -8).UTC()
-	_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: orderID, Status: domain.Completed}).Data(do.Order{CompletedAt: &historicalCompletion}).Update()
+	historicalDelivery := historicalCompletion.Add(-domain.AfterSaleWindow)
+	_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: orderID, Status: domain.Completed}).Data(do.Order{DeliveredAt: &historicalDelivery, CompletedAt: &historicalCompletion}).Update()
 	requireNoError(t, err)
 	// Later merchant pricing changes cannot rewrite the order's frozen 10% commission.
 	_, err = dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: f.actor.shop}).Data(do.Shop{CommissionRateBps: 2000, Status: domain.Disabled}).Update()

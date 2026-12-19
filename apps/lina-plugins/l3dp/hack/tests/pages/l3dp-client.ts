@@ -299,9 +299,20 @@ export class L3dpClientPage {
       .getByRole("button", { name: /确\s*定/ })
       .click();
   }
+  async requestReprint(itemIds: number[]) {
+    await this.item("reprint").click();
+    for (const id of itemIds) await this.item(`reprint-item-${id}`).check();
+  }
+  async damageQuantity(id: number, count: number) {
+    const field = this.page
+      .getByRole("spinbutton", { name: "受损件数" })
+      .and(this.item(`reprint-quantity-${id}`));
+    await field.fill(String(count));
+    await field.blur();
+  }
   async orderSupport() {
     await this.page
-      .getByRole("button", { name: "联系客服 / 售后", exact: true })
+      .getByRole("button", { name: "联系客服", exact: true })
       .click();
     await expect(this.item("page-support")).toBeVisible();
   }
