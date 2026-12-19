@@ -147,5 +147,7 @@ apps/lina-plugins/*/manifest/config/config.yaml
 
 # l3dp local development data and credentials
 /.runtime/
+/.backups/
+/.codex-memory/
 /.env
 /frpc.toml
