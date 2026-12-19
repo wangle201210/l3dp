@@ -42,7 +42,7 @@ func (s *serviceImpl) CustomerTickets(ctx context.Context, q Query) (Page[Ticket
 	if err != nil {
 		return Page[Ticket]{}, err
 	}
-	page, err := s.tickets(ctx, dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer}), q)
+	page, err := s.tickets(ctx, dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{CustomerId: customer}), q, "")
 	for i := range page.Items {
 		page.Items[i].AssignedTo = ""
 	}
@@ -51,7 +51,8 @@ func (s *serviceImpl) CustomerTickets(ctx context.Context, q Query) (Page[Ticket
 
 // PlatformTickets authorizes whole-platform support access before evaluating filters.
 func (s *serviceImpl) PlatformTickets(ctx context.Context, q Query) (Page[Ticket], error) {
-	if _, err := s.access.Operator(ctx, ReadPermission); err != nil {
+	user, err := s.access.Operator(ctx, ReadPermission)
+	if err != nil {
 		return Page[Ticket]{}, err
 	}
 	m := dao.ServiceTicket.Ctx(ctx)
@@ -61,11 +62,11 @@ func (s *serviceImpl) PlatformTickets(ctx context.Context, q Query) (Page[Ticket
 	if q.AssignedTo != "" {
 		m = m.Where(do.ServiceTicket{AssignedTo: q.AssignedTo})
 	}
-	return s.tickets(ctx, m, q)
+	return s.tickets(ctx, m, q, user)
 }
 
 // tickets uses a count, bounded page and one related-order batch, with no per-row database or host calls.
-func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[Ticket], error) {
+func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query, user string) (Page[Ticket], error) {
 	if q.Status != "" {
 		if !validStatus(q.Status) {
 			return Page[Ticket]{}, domain.Invalid()
@@ -88,10 +89,21 @@ func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[
 	if q.Keyword != "" {
 		m = m.WhereLike(dao.ServiceTicket.Columns().Title, "%"+strings.TrimSpace(q.Keyword)+"%")
 	}
-	var rows []*entity.ServiceTicket
+	var rows []struct {
+		entity.ServiceTicket
+		UnreadMessageID int64 `orm:"unread_message_id"`
+	}
 	total, err := m.Count()
 	if err != nil {
 		return Page[Ticket]{}, domain.Database(err)
+	}
+	if user != "" {
+		// Rank the entire filtered set before paging. Never issue a read lookup per ticket.
+		predicate, err := unreadCondition(user)
+		if err != nil {
+			return Page[Ticket]{}, err
+		}
+		m = m.Fields("plugin_l3dp_service_ticket.*, CASE WHEN " + predicate + " THEN last_customer_message_id ELSE 0 END AS unread_message_id").OrderDesc("unread_message_id")
 	}
 	if err = m.Page(max(q.Page, 1), min(max(q.PageSize, 1), 100)).OrderDesc(dao.ServiceTicket.Columns().Id).Scan(&rows); err != nil {
 		return Page[Ticket]{}, domain.Database(err)
@@ -106,7 +118,8 @@ func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query) (Page[
 		return Page[Ticket]{}, err
 	}
 	for _, row := range rows {
-		item := ticketProjection(row)
+		item := ticketProjection(&row.ServiceTicket)
+		item.UnreadMessageID = row.UnreadMessageID
 		item.OrderNo = numbers[orderLink{orderID: row.OrderId, customerID: row.CustomerId}]
 		items = append(items, item)
 	}
@@ -225,6 +238,19 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 	out := Detail{Ticket: ticket, MessagePage: page}
 	if platform {
 		out.EditToken = ticketEditToken(row)
+		if row.LastCustomerMessageId > 0 {
+			user, err := s.access.User(ctx)
+			if err != nil {
+				return Detail{}, err
+			}
+			seen, err := dao.TicketRead.Ctx(ctx).Where(do.TicketRead{TicketId: id, UserId: user}).Fields(dao.TicketRead.Columns().SeenMessageId).Value()
+			if err != nil {
+				return Detail{}, domain.Database(err)
+			}
+			if seen.Int64() < row.LastCustomerMessageId {
+				out.Ticket.UnreadMessageID = row.LastCustomerMessageId
+			}
+		}
 	} else {
 		out.Ticket.AssignedTo = ""
 		hideOperators(&out.MessagePage)

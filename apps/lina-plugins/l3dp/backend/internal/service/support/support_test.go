@@ -158,10 +158,26 @@ func TestSupportLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			baseline, err := svc.UnreadTicket(operator)
+			if err != nil {
+				t.Fatal(err)
+			}
 			first := MessageInput{Content: "请问材料如何选择？", ClientMessageKey: "initial"}
 			ticket, err := svc.Create(customer, CreateInput{Kind: Consultation, Title: "材料咨询", MessageInput: first})
 			if err != nil {
 				t.Fatal(err)
+			}
+			initial, err := svc.UnreadTicket(operator)
+			if err != nil || initial.TicketID != ticket || initial.MessageID <= 0 {
+				t.Fatalf("initial consultation not visible: %+v %v", initial, err)
+			}
+			for _, denied := range []context.Context{merchant, customer, identity(ctx, 520006, "l3dp:orders:read")} {
+				if _, err := svc.UnreadTicket(denied); err == nil {
+					t.Fatal("unread tickets leaked outside support")
+				}
+				if err := svc.MarkTicketRead(denied, ticket, initial.MessageID); err == nil {
+					t.Fatal("unauthorized read")
+				}
 			}
 			if _, err = svc.Create(customer, CreateInput{Kind: Consultation, Title: "空消息不能留下工单", MessageInput: MessageInput{Content: " \t\n", ClientMessageKey: "atomic-create"}}); err == nil {
 				t.Fatal("blank initial message accepted")
@@ -237,6 +253,25 @@ func TestSupportLifecycle(t *testing.T) {
 			if count, err := dao.OrderReview.Ctx(ctx).Where(do.OrderReview{OrderId: ownedOrder}).Count(); err != nil || count != 0 {
 				t.Fatalf("failed customer activity left a review: %d %v", count, err)
 			}
+			if latest, err := svc.UnreadTicket(operator); err != nil || latest.TicketID != linkedTicket || latest.MessageID != linkedID {
+				t.Fatalf("replays, rollback or operator reply changed attention: %+v %v", latest, err)
+			}
+			if err := svc.MarkTicketRead(operator, linkedTicket, initial.MessageID); err == nil {
+				t.Fatal("another ticket's message was accepted")
+			}
+			if err := svc.MarkTicketRead(operator, linkedTicket, linkedID); err != nil {
+				t.Fatal(err)
+			}
+			if latest, err := svc.UnreadTicket(operator); err != nil || latest != initial {
+				t.Fatalf("reading after-sale cleared consultation: %+v %v", latest, err)
+			}
+			if latest, err := svc.UnreadTicket(readOnly); err != nil || latest.TicketID != linkedTicket {
+				t.Fatalf("read state leaked to another agent: %+v %v", latest, err)
+			}
+			top, err := svc.PlatformTickets(operator, Query{Page: 1, PageSize: 1, CustomerID: cid})
+			if err != nil || len(top.Items) != 1 || top.Items[0].ID != ticket || top.Items[0].UnreadMessageID != initial.MessageID {
+				t.Fatalf("unread before pagination: %+v %v", top, err)
+			}
 			// The platform filter uses the visible commercial number, never an internal ID the page no longer shows.
 			byNumber, err := svc.PlatformTickets(operator, Query{Page: 1, PageSize: 20, OrderNo: "support-owned-order"})
 			if err != nil || byNumber.Total != 1 || byNumber.Items[0].OrderID != ownedOrder {
@@ -306,6 +341,26 @@ func TestSupportLifecycle(t *testing.T) {
 			if err != nil || duplicate != mid {
 				t.Fatalf("message retry: %d %d %v", mid, duplicate, err)
 			}
+			if err := svc.MarkTicketRead(operator, ticket, initial.MessageID); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.MarkTicketRead(operator, ticket, mid+1); err == nil {
+				t.Fatal("future message accepted")
+			}
+			if latest, err := svc.UnreadTicket(operator); err != nil || latest.MessageID != mid {
+				t.Fatalf("old acknowledgement swallowed new message: %+v %v", latest, err)
+			}
+			for _, id := range []int64{mid, mid, initial.MessageID} {
+				if err := svc.MarkTicketRead(operator, ticket, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if now, err := svc.PlatformTicket(operator, ticket); err != nil || now.Ticket.UnreadMessageID != 0 || now.EditToken != initialTicket.EditToken {
+				t.Fatalf("cursor regressed or draft invalidated: %+v %v", now, err)
+			}
+			if now, err := svc.PlatformTicket(readOnly, ticket); err != nil || now.Ticket.UnreadMessageID != mid {
+				t.Fatalf("other account lost dot: %+v %v", now, err)
+			}
 			message.Content = "changed content"
 			if _, err = svc.CustomerSend(customer, ticket, message); err == nil {
 				t.Fatal("same key with changed content accepted")
@@ -317,6 +372,9 @@ func TestSupportLifecycle(t *testing.T) {
 			operatorMessage, err := svc.PlatformSend(operator, ticket, MessageInput{Content: "客服答复", ClientMessageKey: "same-key"})
 			if err != nil || operatorMessage == mid {
 				t.Fatalf("sender keys collided %d %v", operatorMessage, err)
+			}
+			if latest, err := svc.UnreadTicket(operator); err != nil || latest != baseline {
+				t.Fatalf("operator reply generated attention: %+v %v", latest, err)
 			}
 			var currentMessage *entity.ServiceMessage
 			if err = dao.ServiceMessage.Ctx(ctx).Where(do.ServiceMessage{Id: operatorMessage}).Scan(&currentMessage); err != nil {
@@ -381,7 +439,7 @@ func TestSupportLifecycle(t *testing.T) {
 			}
 			for _, response := range []any{customerDetail, customerCases} {
 				encoded, err := json.Marshal(response)
-				if err != nil || strings.Contains(string(encoded), "editToken") || strings.Contains(string(encoded), "assignedTo") || strings.Contains(string(encoded), "operatorId") || strings.Contains(string(encoded), "520004") || strings.Contains(string(encoded), "520003") {
+				if err != nil || strings.Contains(string(encoded), "unreadMessageId") || strings.Contains(string(encoded), "editToken") || strings.Contains(string(encoded), "assignedTo") || strings.Contains(string(encoded), "operatorId") || strings.Contains(string(encoded), "520004") || strings.Contains(string(encoded), "520003") {
 					t.Fatalf("customer support response leaked staff identity: %s err=%v", encoded, err)
 				}
 			}

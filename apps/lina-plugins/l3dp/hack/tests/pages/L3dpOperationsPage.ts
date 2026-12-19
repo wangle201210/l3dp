@@ -8,7 +8,17 @@ export class L3dpOperationsPage {
   get dialog() {
     return this.page.getByRole("dialog");
   }
-  async goto(section: "settlements" | "support") {
+  get supportShortcut() {
+    return this.page.getByTestId("l3dp-support-shortcut");
+  }
+  ticketDot(id: number) {
+    return this.page.getByTestId(`l3dp-ticket-unread-${id}`);
+  }
+  async openSupportFromOverview() {
+    await this.supportShortcut.click();
+    await new L3dpNavigationPage(this.page).ready("support");
+  }
+  async goto(section: "settlements" | "support" | "overview") {
     await new L3dpNavigationPage(this.page).goto(section);
   }
   async generate(shopName: string) {

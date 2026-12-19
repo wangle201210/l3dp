@@ -141,6 +141,7 @@ ORDER = [
     "plugin_l3dp_service_message",
     "plugin_l3dp_order_review",
     "plugin_l3dp_order_read",
+    "plugin_l3dp_ticket_read",
 ]
 assert set(ORDER) == {t for t in DATA if t.startswith("plugin_l3dp_")}
 

@@ -21,36 +21,38 @@ type ServiceTicketDao struct {
 
 // ServiceTicketColumns defines and stores column names for the table plugin_l3dp_service_ticket.
 type ServiceTicketColumns struct {
-	Id         string // 业务主键，自增；插入时不指定
-	TicketNo   string // 工单号
-	CustomerId string // 客户
-	OrderId    string // 关联订单，普通咨询可空
-	Kind       string // consultation、after_sale
-	Title      string // 问题标题
-	Status     string // open、processing、resolved、closed
-	AssignedTo string // 受理客服的宿主用户域标识
-	Resolution string // 处理方案和结果，不执行退款或退货
-	ResolvedAt string // 解决时间
-	ClosedAt   string // 关闭时间
-	CreatedAt  string // 创建时间，由GoFrame维护
-	UpdatedAt  string // 更新时间，由GoFrame维护
+	Id                    string // 业务主键，自增；插入时不指定
+	TicketNo              string // 工单号
+	CustomerId            string // 客户
+	OrderId               string // 关联订单，普通咨询可空
+	Kind                  string // consultation、after_sale
+	Title                 string // 问题标题
+	Status                string // open、processing、resolved、closed
+	AssignedTo            string // 受理客服的宿主用户域标识
+	Resolution            string // 处理方案和结果，不执行退款或退货
+	ResolvedAt            string // 解决时间
+	ClosedAt              string // 关闭时间
+	CreatedAt             string // 创建时间，由GoFrame维护
+	UpdatedAt             string // 更新时间，由GoFrame维护
+	LastCustomerMessageId string // 最新客户消息编号，启用前的历史消息不提示
 }
 
 // serviceTicketColumns holds the columns for the table plugin_l3dp_service_ticket.
 var serviceTicketColumns = ServiceTicketColumns{
-	Id:         "id",
-	TicketNo:   "ticket_no",
-	CustomerId: "customer_id",
-	OrderId:    "order_id",
-	Kind:       "kind",
-	Title:      "title",
-	Status:     "status",
-	AssignedTo: "assigned_to",
-	Resolution: "resolution",
-	ResolvedAt: "resolved_at",
-	ClosedAt:   "closed_at",
-	CreatedAt:  "created_at",
-	UpdatedAt:  "updated_at",
+	Id:                    "id",
+	TicketNo:              "ticket_no",
+	CustomerId:            "customer_id",
+	OrderId:               "order_id",
+	Kind:                  "kind",
+	Title:                 "title",
+	Status:                "status",
+	AssignedTo:            "assigned_to",
+	Resolution:            "resolution",
+	ResolvedAt:            "resolved_at",
+	ClosedAt:              "closed_at",
+	CreatedAt:             "created_at",
+	UpdatedAt:             "updated_at",
+	LastCustomerMessageId: "last_customer_message_id",
 }
 
 // NewServiceTicketDao creates and returns a new DAO object for table data access.

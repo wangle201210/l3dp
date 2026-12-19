@@ -587,3 +587,102 @@ test("shop acknowledgement refresh cannot clear a platform dot or accept an old 
   platform.unmounted.forEach((cb) => cb());
   shop.unmounted.forEach((cb) => cb());
 });
+
+test("support polls only the visible authorized page, retains dots on failure and ignores stale summaries after a read", async () => {
+  const m = attentionModule();
+  const menu = { path: "/l3dp/support" },
+    group = { path: "/l3dp" };
+  m.access.accessMenus.push(group, menu);
+  const hooks = {},
+    requests = [],
+    timers = new Map();
+  const support = load(
+    "use-support-attention.ts",
+    {
+      vue: {
+        ref: (value) => ({ value }),
+        computed: (get) => ({
+          get value() {
+            return get();
+          },
+        }),
+        onMounted: (cb) => (hooks.start = cb),
+        onActivated: (cb) => (hooks.resume = cb),
+        onDeactivated: (cb) => (hooks.stop = cb),
+        onBeforeUnmount: () => {},
+        watch: (get, cb) => {
+          if (typeof get !== "function") hooks.identity = cb;
+        },
+      },
+      "@vben/access": {
+        useAccess: () => ({
+          hasAccessByCodes: ([permission]) =>
+            m.access.accessCodes.includes(permission),
+        }),
+      },
+      "@vben/stores": {
+        useAccessStore: () => m.access,
+        useTabbarStore: () => m.tabs,
+        useUserStore: () => m.user,
+      },
+      "./use-order-attention": {
+        createNavigationDot: () => (path, active) => {
+          assert.equal(path, menu.path);
+          menu.active = active;
+        },
+      },
+      "./support-client": {
+        getUnreadTicket: (signal) => {
+          const result = deferred();
+          requests.push({ ...result, signal });
+          return result.promise;
+        },
+      },
+    },
+    {
+      document: m.document,
+      setTimeout: (cb, delay) => {
+        timers.set(cb, delay);
+        return cb;
+      },
+      clearTimeout: (cb) => timers.delete(cb),
+    },
+  );
+  support.useSupportAttention();
+  hooks.start();
+  assert.equal(requests.length, 0);
+  m.access.accessCodes.push("l3dp:support:read");
+  hooks.identity();
+  hooks.resume();
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ ticketId: 1, messageId: 7 });
+  await settle();
+  assert.equal(group.badgeType, "dot");
+  assert.equal(menu.active, true);
+  const poll = [...timers.keys()][0];
+  assert.equal(timers.get(poll), 5000);
+  void poll();
+  requests[1].reject(new Error("offline"));
+  await settle();
+  assert.equal(menu.active, true);
+  support.refreshSupportAttention();
+  support.refreshSupportAttention();
+  assert.equal(requests[2].signal.aborted, true);
+  requests[3].resolve({ ticketId: 0, messageId: 0 });
+  requests[2].resolve({ ticketId: 1, messageId: 7 });
+  await settle();
+  assert.equal(menu.active, false);
+  assert.equal(group.badgeType, undefined);
+  await m.visible(true);
+  assert.equal(timers.size, 0);
+  await m.visible(false);
+  assert.equal(requests.length, 5);
+  m.access.accessToken = null;
+  hooks.identity();
+  assert.equal(requests[4].signal.aborted, true);
+  requests[4].resolve({ ticketId: 1, messageId: 8 });
+  await settle();
+  assert.equal(support.latestUnreadTicket.value, undefined);
+  hooks.stop();
+  assert.equal(timers.size, 0);
+});

@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
-import { computed, onMounted, ref } from "vue";
+import {
+  computed,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useVbenModal } from "@vben/common-ui";
+import { Badge, Button, Flex } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
 import { statusTags } from "../../shared/status-colors";
@@ -9,6 +17,10 @@ import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import type { Ticket } from "../support-client";
 import { listTickets } from "../support-client";
+import {
+  latestUnreadTicket,
+  refreshSupportAttention,
+} from "../use-support-attention";
 import TicketDetail from "./ticket-detail.vue";
 const statuses = ref<Array<{ value: string; label: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
@@ -133,8 +145,33 @@ onMounted(async () => {
     },
   ]);
 });
-function detail(row: Ticket) {
-  detailApi.setData({ id: row.id });
+// VXE loads the first page on mount. Only a return from keep-alive needs another query.
+let returning = false;
+onDeactivated(() => {
+  returning = true;
+});
+onActivated(() => {
+  if (!returning) return;
+  returning = false;
+  void ticketsApi.query(ticketsApi.formApi.getLatestSubmissionValues());
+});
+// A new summary updates the corresponding visible row without reloading the grid.
+watch(latestUnreadTicket, (latest) => {
+  if (!latest || returning) return;
+  const row: Pick<Ticket, "unreadMessageId"> | null =
+    ticketsApi.grid.getRowById(latest.ticketId);
+  if (row && latest.messageId > (row.unreadMessageId || 0))
+    row.unreadMessageId = latest.messageId;
+});
+function read(id: number, messageId: number) {
+  const row: Pick<Ticket, "unreadMessageId"> | null =
+    ticketsApi.grid.getRowById(id);
+  if (row?.unreadMessageId && row.unreadMessageId <= messageId)
+    row.unreadMessageId = undefined;
+  refreshSupportAttention();
+}
+function detail(id: number) {
+  detailApi.setData({ id });
   detailApi.open();
 }
 </script>
@@ -145,9 +182,25 @@ function detail(row: Ticket) {
       :separator="false"
       grid-class="p-0"
       table-title=""
-      ><template #title="{ row }"
+      ><template #toolbar-tools>
+        <Button
+          v-if="latestUnreadTicket"
+          type="link"
+          @click="detail(latestUnreadTicket.ticketId)"
+          >查看最新未读</Button
+        >
+      </template>
+      <template #title="{ row }"
         ><div class="py-1">
-          <div class="font-medium">{{ row.title }}</div>
+          <Flex align="center" gap="small" class="font-medium">
+            <Badge
+              v-if="row.unreadMessageId"
+              status="error"
+              aria-label="有未读客户消息"
+              :data-testid="`l3dp-ticket-unread-${row.id}`"
+            />
+            <span class="truncate">{{ row.title }}</span>
+          </Flex>
           <div class="mt-1 text-xs text-muted-foreground">
             {{ row.ticketNo }}
           </div>
@@ -165,11 +218,11 @@ function detail(row: Ticket) {
       ><template #action="{ row }"
         ><ghost-button
           :data-testid="`l3dp-ticket-open-${row.id}`"
-          @click="detail(row)"
+          @click="detail(row.id)"
           >详情</ghost-button
         ></template
       ></Tickets
     >
-    <Detail @reload="ticketsApi.query()" />
+    <Detail @read="read" @reload="ticketsApi.query()" />
   </div>
 </template>

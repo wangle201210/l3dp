@@ -39,6 +39,10 @@ type Service interface {
 	CustomerTickets(ctx context.Context, query Query) (Page[Ticket], error)
 	// PlatformTickets requires platform read permission before applying database-side filters.
 	PlatformTickets(ctx context.Context, query Query) (Page[Ticket], error)
+	// UnreadTicket checks platform read access and returns the newest unread ticket, or zero IDs when none remain.
+	UnreadTicket(ctx context.Context) (Attention, error)
+	// MarkTicketRead advances only the authorized operator's position. A missing ticket or foreign/non-customer message is rejected.
+	MarkTicketRead(ctx context.Context, ticketID, messageID int64) error
 	// Create atomically creates a customer-owned ticket and first message. Replays return its ID, changed payloads conflict.
 	Create(ctx context.Context, input CreateInput) (int64, error)
 	// CustomerTicket returns one owned ticket and its latest bounded message page; inaccessible IDs report not found.
@@ -122,22 +126,29 @@ type UpdateInput struct {
 	Resolution *string       `json:"resolution" dc:"处理结果，最多10000字符；解决或关闭时不能为空；不执行退款或退货" eg:"已说明材料差异"`
 }
 
+// Attention identifies one latest customer message without exposing conversation content.
+type Attention struct {
+	TicketID  int64 `json:"ticketId" dc:"有未读客户消息的工单主键，全部已读为0" eg:"1"`
+	MessageID int64 `json:"messageId" dc:"最新未读客户消息主键，全部已读为0" eg:"2"`
+}
+
 // Ticket is a business projection with Unix millisecond timestamps.
 type Ticket struct {
-	ID         int64        `json:"id" dc:"工单主键" eg:"1"`
-	TicketNo   string       `json:"ticketNo" dc:"工单业务号" eg:"TABCDE"`
-	CustomerID int64        `json:"customerId" dc:"所属客户主键" eg:"1"`
-	OrderID    int64        `json:"orderId" dc:"关联订单，0表示普通咨询未关联订单" eg:"1"`
-	OrderNo    string       `json:"orderNo" dc:"关联订单业务单号，未关联订单时为空" eg:"O20261130001"`
-	Kind       Kind         `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
-	Title      string       `json:"title" dc:"问题标题" eg:"材料咨询"`
-	Status     TicketStatus `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
-	AssignedTo string       `json:"assignedTo,omitempty" dc:"仅平台返回受理客服的宿主用户域标识，客户响应省略" eg:"1"`
-	Resolution string       `json:"resolution" dc:"客服处理方案和结果" eg:"已完成沟通"`
-	ResolvedAt int64        `json:"resolvedAt" dc:"解决时刻，Unix timestamp in milliseconds，未解决为0" eg:"1796039375000"`
-	ClosedAt   int64        `json:"closedAt" dc:"关闭时刻，Unix timestamp in milliseconds，未关闭为0" eg:"1796039375000"`
-	CreatedAt  int64        `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
-	UpdatedAt  int64        `json:"updatedAt" dc:"更新时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+	UnreadMessageID int64        `json:"unreadMessageId,omitempty" dc:"仅平台返回当前账号未读的最新客户消息主键，已读时省略" eg:"2"`
+	ID              int64        `json:"id" dc:"工单主键" eg:"1"`
+	TicketNo        string       `json:"ticketNo" dc:"工单业务号" eg:"TABCDE"`
+	CustomerID      int64        `json:"customerId" dc:"所属客户主键" eg:"1"`
+	OrderID         int64        `json:"orderId" dc:"关联订单，0表示普通咨询未关联订单" eg:"1"`
+	OrderNo         string       `json:"orderNo" dc:"关联订单业务单号，未关联订单时为空" eg:"O20261130001"`
+	Kind            Kind         `json:"kind" dc:"consultation咨询、after_sale售后" eg:"consultation"`
+	Title           string       `json:"title" dc:"问题标题" eg:"材料咨询"`
+	Status          TicketStatus `json:"status" dc:"open、processing、resolved、closed" eg:"open"`
+	AssignedTo      string       `json:"assignedTo,omitempty" dc:"仅平台返回受理客服的宿主用户域标识，客户响应省略" eg:"1"`
+	Resolution      string       `json:"resolution" dc:"客服处理方案和结果" eg:"已完成沟通"`
+	ResolvedAt      int64        `json:"resolvedAt" dc:"解决时刻，Unix timestamp in milliseconds，未解决为0" eg:"1796039375000"`
+	ClosedAt        int64        `json:"closedAt" dc:"关闭时刻，Unix timestamp in milliseconds，未关闭为0" eg:"1796039375000"`
+	CreatedAt       int64        `json:"createdAt" dc:"创建时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
+	UpdatedAt       int64        `json:"updatedAt" dc:"更新时刻，Unix timestamp in milliseconds" eg:"1796039375000"`
 }
 
 // Message projects text and its true sender; historical attachment columns are neither exposed nor modified.

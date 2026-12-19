@@ -9,9 +9,11 @@ import {
   onDeactivated,
   onMounted,
   ref,
+  watch,
 } from "vue";
 import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
+import { useAccessStore, useUserStore } from "@vben/stores";
 import {
   Alert,
   Button,
@@ -28,6 +30,7 @@ import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import {
   getTicket,
+  markTicketRead,
   olderMessages,
   sendMessage,
   updateTicket,
@@ -37,9 +40,15 @@ import {
   type MessageGap,
 } from "../../shared/conversation-pages";
 
-const emit = defineEmits<{ reload: [] }>();
+const emit = defineEmits<{
+  reload: [];
+  read: [id: number, messageId: number];
+}>();
 const { hasAccessByCodes } = useAccess();
+const access = useAccessStore();
+const user = useUserStore();
 const ticket = ref<Ticket | null>(null);
+const timeline = ref<HTMLElement>();
 const messages = ref<ServiceMessage[]>([]);
 const nextBeforeId = ref(0);
 const loadingOlder = ref(false);
@@ -64,6 +73,11 @@ let activeTicketId = 0;
 let viewGeneration = 0;
 let pollTimer: number | undefined;
 let latestRequest: { generation: number; promise: Promise<void> } | undefined;
+let opened = false;
+let loaded = false;
+let lastRead = 0;
+let readRequest: AbortController | undefined;
+let observer: IntersectionObserver | undefined;
 
 function current(id: number, generation: number) {
   return activeTicketId === id && viewGeneration === generation;
@@ -74,9 +88,83 @@ function clearPoll() {
 }
 function stopView() {
   clearPoll();
+  opened = false;
+  loaded = false;
+  lastRead = 0;
+  observer?.disconnect();
+  observer = undefined;
+  readRequest?.abort();
+  readRequest = undefined;
   activeTicketId = 0;
   viewGeneration++;
   userSearchSequence++;
+}
+// Opening a different account must never acknowledge the previous operator's conversation.
+watch(
+  () => [access.accessToken, user.userInfo?.userId] as const,
+  ([token, id], [, previousId]) => {
+    if (activeTicketId && (!token || !id || id !== previousId)) {
+      stopView();
+      ticket.value = null;
+      void modalApi.close();
+    }
+  },
+  { flush: "sync" },
+);
+// Wait for the actual customer message to enter the viewport, including when reading older pages.
+async function observeUnread(follow = false) {
+  const id = activeTicketId,
+    generation = viewGeneration;
+  await nextTick();
+  if (!current(id, generation) || !opened || !loaded || document.hidden) return;
+  observer?.disconnect();
+  observer = undefined;
+  const messageId = ticket.value?.unreadMessageId;
+  if (!messageId || messageId <= lastRead || missingPages.length || readRequest)
+    return;
+  const item = timeline.value?.querySelector(
+    `[data-message-id="${messageId}"]`,
+  );
+  if (
+    !item ||
+    !messages.value.some(
+      (entry) =>
+        entry.id === messageId &&
+        entry.senderType === "customer" &&
+        entry.ticketId === id,
+    )
+  )
+    return;
+  if (follow) item.scrollIntoView({ block: "nearest" });
+  observer = new IntersectionObserver(([entry], source) => {
+    if (
+      !entry?.isIntersecting ||
+      source !== observer ||
+      document.hidden ||
+      !current(id, generation) ||
+      ticket.value?.unreadMessageId !== messageId ||
+      readRequest ||
+      messageId <= lastRead
+    )
+      return;
+    source.disconnect();
+    void acknowledge(id, generation, messageId);
+  });
+  observer.observe(item);
+}
+async function acknowledge(id: number, generation: number, messageId: number) {
+  const request = new AbortController();
+  readRequest = request;
+  try {
+    await markTicketRead(id, messageId, request.signal);
+    if (!current(id, generation)) return;
+    lastRead = messageId;
+    emit("read", id, messageId);
+  } catch {
+    // Keep the dot. The next successful conversation poll retries a visible unread message.
+  } finally {
+    if (readRequest === request) readRequest = undefined;
+  }
 }
 function schedule(id: number, generation: number) {
   clearPoll();
@@ -167,6 +255,10 @@ const [MessageForm, messageApi] = useVbenForm({
 const [Modal, modalApi] = useVbenModal({
   title: "客服工单",
   showConfirmButton: false,
+  onOpened() {
+    opened = true;
+    if (loaded) void observeUnread(true);
+  },
   onOpenChange: async (open: boolean) => {
     stopView();
     if (!open) return;
@@ -201,6 +293,8 @@ const [Modal, modalApi] = useVbenModal({
     } finally {
       if (current(data.id, generation)) {
         modalApi.setState({ loading: false });
+        loaded = true;
+        if (opened) void observeUnread(true);
         schedule(data.id, generation);
       }
     }
@@ -225,7 +319,7 @@ async function refresh(id: number, generation: number, hydrateForm = false) {
     .then(async () => {
       if (!current(id, generation)) return;
       const result = await getTicket(id);
-      if (!current(id, generation)) return;
+      if (!current(id, generation) || result.ticket.id !== id) return;
       const updates = await catchUpMessages(
         messages.value,
         result,
@@ -236,9 +330,13 @@ async function refresh(id: number, generation: number, hydrateForm = false) {
       if (!current(id, generation)) return;
       missingPages = updates.gaps;
       const hadMessages = messages.value.length > 0;
+      const list = timeline.value;
+      const atEnd =
+        !list || list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
       ticket.value = result.ticket;
       mergeMessages(updates.messages);
       if (!hadMessages) nextBeforeId.value = result.nextBeforeId;
+      if (loaded) void observeUnread(atEnd);
       // Polls never silently replace the draft or advance its optimistic edit token.
       if (!hydrateForm && editToken) {
         if (editToken !== result.editToken) staleDraft.value = true;
@@ -398,6 +496,7 @@ async function more() {
     if (!current(id, generation)) return;
     mergeMessages(result.messages);
     nextBeforeId.value = result.nextBeforeId;
+    void observeUnread();
   } finally {
     if (current(id, generation)) loadingOlder.value = false;
   }
@@ -449,6 +548,7 @@ async function more() {
             >
           </div>
           <div
+            ref="timeline"
             class="max-h-[390px] overflow-auto"
             data-testid="l3dp-ticket-messages"
           >

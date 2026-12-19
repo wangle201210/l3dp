@@ -28,6 +28,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
     const api = await createAdminApiContext();
     const ui = new L3dpOperationsPage(adminPage);
     const stamp = Date.now();
+    const username = `139${String(stamp).slice(-8)}`;
     const captures = path.resolve(
       process.cwd(),
       `../../temp/${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`,
@@ -46,7 +47,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
     try {
       const account = await api.post("user", {
         data: {
-          username: `l3dp_support_${stamp}`,
+          username,
           password: "E2eSupport123",
           nickname: "客服隔离测试客户",
           status: 1,
@@ -59,7 +60,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       expect(userId).toBeGreaterThan(0);
       const login = await api.post("auth/login", {
         data: {
-          username: `l3dp_support_${stamp}`,
+          username,
           password: "E2eSupport123",
           clientType: "web",
         },
@@ -72,6 +73,11 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
           Authorization: `Bearer ${loginPayload.data.accessToken}`,
         },
       });
+      await ui.goto("overview");
+      const summaryPath = pluginApiPath("l3dp", "platform/tickets/unread");
+      const before = (await (await api.get(summaryPath)).json()).data;
+      const dashboardDot = ui.supportShortcut.locator(".ant-badge-dot");
+      if (!before.ticketId) await expect(dashboardDot).toHaveCount(0);
       const created = await customerApi.post(
         pluginApiPath("l3dp", "customer/tickets"),
         {
@@ -118,7 +124,15 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       const otherPayload = await otherCreated.json();
       expect(otherPayload.code).toBe(0);
       otherTicketId = Number(otherPayload.data.id);
-      await ui.goto("support");
+      // The dashboard was already open when the customer sent the message.
+      await expect(dashboardDot).toBeVisible({ timeout: 12000 });
+      await adminPage.screenshot({
+        path: path.join(captures, `${stamp}-support-attention.png`),
+        animations: "disabled",
+      });
+      await ui.openSupportFromOverview();
+      await expect(ui.ticketDot(ticketId)).toBeVisible();
+      await expect(ui.ticketDot(otherTicketId)).toBeVisible();
       await expect(
         adminPage.getByRole("tab", { name: "订单评价", exact: true }),
       ).toHaveCount(0);
@@ -128,6 +142,8 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         animations: "disabled",
       });
       const detail = await ui.ticket(ticketId);
+      await expect(ui.ticketDot(ticketId)).toHaveCount(0);
+      await expect(ui.ticketDot(otherTicketId)).toHaveCount(1);
       await expect(detail.locator('input[type="file"]')).toHaveCount(0);
       await expect(
         detail.getByRole("button", { name: "下载附件" }),
@@ -267,7 +283,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       await ui.resolution("已完成材料说明，客户确认");
       const resolved = adminPage.waitForResponse(
         (r) =>
-          r.url().includes(`/platform/tickets/${ticketId}`) &&
+          r.url().endsWith(`/platform/tickets/${ticketId}`) &&
           r.request().method() === "PUT",
       );
       await ui.saveState();
@@ -324,7 +340,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       await ui.state("已关闭");
       const closed = adminPage.waitForResponse(
         (r) =>
-          r.url().includes(`/platform/tickets/${ticketId}`) &&
+          r.url().endsWith(`/platform/tickets/${ticketId}`) &&
           r.request().method() === "PUT",
       );
       await ui.saveState();
@@ -403,6 +419,10 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       await expect(
         otherDetail.getByRole("button", { name: "发送回复" }),
       ).toBeVisible();
+      await expect(ui.ticketDot(otherTicketId)).toHaveCount(0);
+      await expect
+        .poll(async () => (await (await api.get(summaryPath)).json()).data)
+        .toEqual(before);
       let readsAfterClose = 0;
       const countReads = (request: import("@playwright/test").Request) => {
         if (
@@ -417,6 +437,9 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       await adminPage.waitForTimeout(5500);
       adminPage.off("request", countReads);
       expect(readsAfterClose, "关闭对话后停止轮询").toBe(0);
+      await ui.goto("overview");
+      if (!before.ticketId) await expect(dashboardDot).toHaveCount(0);
+      await ui.openSupportFromOverview();
       await ui.prepareConversationBacktrack();
       await ui.ticket(otherTicketId);
       await ui.leaveConversationViaBack();

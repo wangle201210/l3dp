@@ -8,6 +8,7 @@ import { IconifyIcon } from "@vben/icons";
 import { EchartsUI, useEcharts } from "@vben/plugins/echarts";
 import {
   Alert,
+  Badge,
   Button,
   Col,
   Empty,
@@ -21,6 +22,10 @@ import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan } from "../catalog-client";
+import {
+  latestUnreadTicket,
+  refreshSupportAttention,
+} from "../use-support-attention";
 import { getOperatingSnapshot } from "../insight-client";
 
 const props = withDefaults(defineProps<{ merchant?: boolean }>(), {
@@ -157,6 +162,10 @@ async function load() {
     loading.value = false;
   }
 }
+function refreshDashboard() {
+  if (!props.merchant) refreshSupportAttention();
+  void load();
+}
 onMounted(load);
 </script>
 
@@ -169,7 +178,9 @@ onMounted(load);
       show-icon
       message="经营数据暂时无法读取"
       ><template #description
-        ><Button size="small" @click="load">重新加载</Button></template
+        ><Button size="small" @click="refreshDashboard"
+          >重新加载</Button
+        ></template
       ></Alert
     >
     <template v-else-if="snapshot">
@@ -179,7 +190,7 @@ onMounted(load);
         <span
           >北京时间 · 更新于 {{ formatTimestamp(snapshot.generatedAt) }}</span
         >
-        <Button size="small" type="primary" ghost @click="load"
+        <Button size="small" type="primary" ghost @click="refreshDashboard"
           ><template #icon
             ><IconifyIcon :inline="true" icon="lucide:refresh-cw" /></template
           >刷新数据</Button
@@ -284,6 +295,23 @@ onMounted(load);
               }}</span>
             </span>
           </template>
+          <Button
+            v-if="!merchant && hasAccessByCodes(['l3dp:support:read'])"
+            type="link"
+            size="small"
+            data-testid="l3dp-support-shortcut"
+            @click="router.push('/l3dp/support')"
+          >
+            <Badge :dot="!!latestUnreadTicket" :offset="[6, 0]">
+              <span
+                class="text-(color:--l3dp-blue)"
+                :aria-label="
+                  latestUnreadTicket ? '客服工单有未读客户消息' : undefined
+                "
+                >客服工单</span
+              >
+            </Badge>
+          </Button>
         </Flex>
       </section>
       <div class="mb-6 grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">

@@ -2,7 +2,12 @@
 import { requestClient } from "#/api/request";
 import { printingApi } from "./catalog-client";
 
+export interface TicketAttention {
+  ticketId: number;
+  messageId: number;
+}
 export interface Ticket {
+  unreadMessageId?: number;
   id: number;
   ticketNo: string;
   customerId: number;
@@ -49,6 +54,22 @@ export interface TicketQuery {
   kind?: string;
   orderNo?: string;
 }
+// One content-free summary across all support filters. GET never marks a ticket read.
+export const getUnreadTicket = (signal: AbortSignal) =>
+  requestClient.get<TicketAttention>(printingApi("platform/tickets/unread"), {
+    signal,
+    silentErrorMessage: true,
+  });
+export const markTicketRead = (
+  id: number,
+  messageId: number,
+  signal?: AbortSignal,
+) =>
+  requestClient.put(
+    printingApi(`platform/tickets/${id}/read`),
+    { messageId },
+    { signal, silentErrorMessage: true },
+  );
 export const listTickets = (params: TicketQuery) =>
   requestClient.get<{ items: Ticket[]; total: number }>(
     printingApi("platform/tickets"),

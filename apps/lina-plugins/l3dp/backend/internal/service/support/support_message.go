@@ -160,6 +160,13 @@ func (s *serviceImpl) appendMessage(ctx context.Context, ticket *entity.ServiceT
 	if err != nil {
 		return 0, domain.Database(err)
 	}
+	if sender == senderCustomer {
+		// Message metadata is not a workflow edit. Leave the operator's edit token intact.
+		if _, err := dao.ServiceTicket.Ctx(ctx).Where(do.ServiceTicket{Id: ticket.Id}).
+			FieldsEx(dao.ServiceTicket.Columns().UpdatedAt).Data(do.ServiceTicket{LastCustomerMessageId: id}).Update(); err != nil {
+			return 0, domain.Database(err)
+		}
+	}
 	if sender == senderCustomer && ticket.OrderId > 0 {
 		if err := s.activity.Record(ctx, ticket.OrderId); err != nil {
 			return 0, err

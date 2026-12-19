@@ -30,39 +30,20 @@ export function refreshOrderAttention(merchant: boolean) {
   runtime?.refreshFor(merchant);
 }
 
-function createAttentionRuntime() {
+// Use Vben menu badges and tab icons for both orders and support. Function icons
+// are omitted from JSON persistence, so a restored tab falls back to its route icon.
+export function createNavigationDot(label: string) {
   const access = useAccessStore();
-  const user = useUserStore();
   const tabs = useTabbarStore();
   const router = useRouter();
-  const { hasAccessByCodes } = useAccess();
-  const detached = effectScope(true);
   const originalIcons = new Map<string, Component | string | undefined>();
-  let selected:
-    | { merchant: boolean; shopId: number; userId: string }
-    | undefined;
-  let generation = 0;
-  let controller: AbortController | undefined;
-  let requestTimeout: ReturnType<typeof setTimeout> | undefined;
-  let listening = false;
-  const paths = { platform: "/l3dp/orders", shop: "/l3dp/shop/orders" };
-  // Function icons are omitted from Vben's JSON persistence; reload resolves the original route icon before reinjecting a live badge.
-  const icons = {
-    platform: markRaw(() =>
-      h(Badge, { status: "error", "aria-label": "订单有未读客户动态" }),
-    ),
-    shop: markRaw(() =>
-      h(Badge, { status: "error", "aria-label": "订单有未读客户动态" }),
-    ),
-  };
-
-  function project(scope: "platform" | "shop") {
-    const path = paths[scope];
+  const dot = markRaw(() => h(Badge, { status: "error", "aria-label": label }));
+  return (path: string, active: boolean) => {
     const menu = access.getMenuByPath(path);
     if (menu) {
       menu.badge = undefined;
-      menu.badgeType = unread[scope].value ? "dot" : undefined;
-      menu.badgeVariants = unread[scope].value ? "destructive" : undefined;
+      menu.badgeType = active ? "dot" : undefined;
+      menu.badgeVariants = active ? "destructive" : undefined;
     }
     const opened = tabs.getTabs;
     const keys = new Set(opened.map((tab) => tab.fullPath));
@@ -76,15 +57,33 @@ function createAttentionRuntime() {
           tab.fullPath,
           tab.meta.icon || router.resolve(path).meta.icon,
         );
-      const icon = unread[scope].value
-        ? icons[scope]
-        : originalIcons.get(tab.fullPath);
+      const icon = active ? dot : originalIcons.get(tab.fullPath);
       if (tab.meta.icon !== icon) {
         tabs.addTab({ ...tab, meta: { ...tab.meta, icon } });
         changed = true;
       }
     }
     if (changed) tabs.setUpdateTime();
+  };
+}
+
+function createAttentionRuntime() {
+  const access = useAccessStore();
+  const user = useUserStore();
+  const tabs = useTabbarStore();
+  const { hasAccessByCodes } = useAccess();
+  const detached = effectScope(true);
+  let selected:
+    | { merchant: boolean; shopId: number; userId: string }
+    | undefined;
+  let generation = 0;
+  let controller: AbortController | undefined;
+  let requestTimeout: ReturnType<typeof setTimeout> | undefined;
+  let listening = false;
+  const paths = { platform: "/l3dp/orders", shop: "/l3dp/shop/orders" };
+  const showDot = createNavigationDot("订单有未读客户动态");
+  function project(scope: "platform" | "shop") {
+    showDot(paths[scope], unread[scope].value);
   }
   function pause() {
     generation++;

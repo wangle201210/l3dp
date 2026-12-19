@@ -2,7 +2,7 @@
 -- real orders after reconciling their original attempts, never the migration.
 ALTER TABLE plugin_l3dp_order DROP CONSTRAINT IF EXISTS plugin_l3dp_order_status_check;
 ALTER TABLE plugin_l3dp_order ADD CONSTRAINT plugin_l3dp_order_status_check CHECK (
-    status IN ('pending_payment','pending_review','pending_production','producing',
+    status IN ('pending_painting','pending_payment','pending_review','pending_production','producing',
                'pending_shipment','shipped','completed','cancelled','refunding','refunded','expired')
     AND (status <> 'expired' OR (paid_at IS NULL AND payment_expires_at IS NOT NULL AND cancelled_at IS NULL))
 );

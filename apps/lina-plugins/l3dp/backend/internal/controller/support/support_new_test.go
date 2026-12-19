@@ -7,9 +7,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/net/ghttp"
+	"lina-plugin-l3dp/backend/internal/domain"
 	service "lina-plugin-l3dp/backend/internal/service/support"
 )
 
@@ -18,6 +20,19 @@ type routeService struct{ service.Service }
 
 func (routeService) CustomerTicket(ctx context.Context, id int64) (service.Detail, error) {
 	return service.Detail{Ticket: service.Ticket{ID: id, Status: service.Open}, MessagePage: service.MessagePage{Messages: []service.Message{}}}, nil
+}
+
+// UnreadTicket distinguishes the static summary route from the ticket ID route.
+func (routeService) UnreadTicket(context.Context) (service.Attention, error) {
+	return service.Attention{TicketID: 17, MessageID: 83}, nil
+}
+
+// MarkTicketRead requires both path and body values to reach the service.
+func (routeService) MarkTicketRead(_ context.Context, id, message int64) error {
+	if id != 17 || message != 83 {
+		return domain.Invalid()
+	}
+	return nil
 }
 
 // TestRouteBinding detects invalid DTO tags, method duplication and constructor regression.
@@ -63,5 +78,19 @@ func TestRouteBinding(t *testing.T) {
 	}
 	if response.Ticket.ID != 17 || response.Ticket.Status != service.Open {
 		t.Fatalf("unexpected detail: %+v", response)
+	}
+
+	recorder = httptest.NewRecorder()
+	server.ServeHTTP(recorder, httptest.NewRequest("GET", "/x/l3dp/api/v1/platform/tickets/unread", nil).WithContext(t.Context()))
+	var latest service.Attention
+	if err = json.Unmarshal(recorder.Body.Bytes(), &latest); err != nil || latest.TicketID != 17 || latest.MessageID != 83 {
+		t.Fatalf("unread route: %s %v", recorder.Body, err)
+	}
+	recorder = httptest.NewRecorder()
+	req := httptest.NewRequest("PUT", "/x/l3dp/api/v1/platform/tickets/17/read", strings.NewReader(`{"messageId":83}`)).WithContext(t.Context())
+	req.Header.Set("Content-Type", "application/json")
+	server.ServeHTTP(recorder, req)
+	if strings.TrimSpace(recorder.Body.String()) != "{}" {
+		t.Fatalf("read route: %s", recorder.Body)
 	}
 }

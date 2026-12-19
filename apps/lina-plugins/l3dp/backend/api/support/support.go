@@ -21,6 +21,8 @@ type ISupportV1 interface {
 	PlatformMessageList(ctx context.Context, req *v1.PlatformMessageListReq) (res *v1.PlatformMessageListRes, err error)
 	PlatformMessageCreate(ctx context.Context, req *v1.PlatformMessageCreateReq) (res *v1.PlatformMessageCreateRes, err error)
 	PlatformTicketUpdate(ctx context.Context, req *v1.PlatformTicketUpdateReq) (res *v1.PlatformTicketUpdateRes, err error)
+	PlatformTicketUnread(ctx context.Context, req *v1.PlatformTicketUnreadReq) (res *v1.PlatformTicketUnreadRes, err error)
+	PlatformTicketRead(ctx context.Context, req *v1.PlatformTicketReadReq) (res *v1.PlatformTicketReadRes, err error)
 	CustomerReviewCreate(ctx context.Context, req *v1.CustomerReviewCreateReq) (res *v1.CustomerReviewCreateRes, err error)
 	PlatformReviewList(ctx context.Context, req *v1.PlatformReviewListReq) (res *v1.PlatformReviewListRes, err error)
 	PlatformReviewUpdate(ctx context.Context, req *v1.PlatformReviewUpdateReq) (res *v1.PlatformReviewUpdateRes, err error)

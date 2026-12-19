@@ -122,12 +122,12 @@ function component(path, names, dependencies = {}) {
         },
       }),
       onMounted() {},
-      onActivated() {},
+      onActivated: (cb) => dependencies.__lifecycle?.activated?.(cb),
       onUnmounted: (callback) => unmounted.push(callback),
       onBeforeUnmount() {},
-      onDeactivated() {},
+      onDeactivated: (cb) => dependencies.__lifecycle?.deactivated?.(cb),
       nextTick: async () => {},
-      watch() {},
+      watch: (_source, cb) => dependencies.__lifecycle?.watch?.(cb),
     },
     "vue-router": { useRoute: () => ({ query: {} }) },
     "@vben/access": { useAccess: () => ({ hasAccessByCodes: () => true }) },
@@ -183,6 +183,7 @@ function component(path, names, dependencies = {}) {
     },
   ).outputText;
   const context = {
+    IntersectionObserver: dependencies.__observer,
     Date: dependencies.__clock || Date,
     crypto,
     exports: {},
@@ -1542,6 +1543,124 @@ test("a rejected shipment cancellation refreshes both shipment and parent order"
   assert.equal(bindings.detail.value.shipment.status, "delivered");
   assert.deepEqual(events, [["reload"]]);
   assert.deepEqual(notices, []);
+});
+
+test("support badges update only the relevant row and keep newer messages without a periodic grid reload", async () => {
+  const hooks = {},
+    row = { id: 17 };
+  let queries = 0,
+    summaries = 0;
+  const fixture = component("pages/components/ticket-panel.vue", ["read"], {
+    __lifecycle: {
+      activated: (cb) => (hooks.activate = cb),
+      deactivated: (cb) => (hooks.deactivate = cb),
+      watch: (cb) => (hooks.summary = cb),
+    },
+    "../support-client": {
+      listTickets: async () => {
+        queries++;
+        return { items: [row] };
+      },
+    },
+    "../use-support-attention": {
+      latestUnreadTicket: { value: undefined },
+      refreshSupportAttention: () => summaries++,
+    },
+  });
+  fixture.grids[0].api.grid.getRowById = (id) => (row.id === id ? row : null);
+  hooks.activate();
+  hooks.summary({ ticketId: 17, messageId: 47 });
+  hooks.summary({ ticketId: 18, messageId: 48 });
+  fixture.bindings.read(17, 46);
+  assert.equal(row.unreadMessageId, 47);
+  fixture.bindings.read(17, 47);
+  assert.equal(row.unreadMessageId, undefined);
+  assert.equal(summaries, 2);
+  assert.equal(queries, 0);
+  hooks.deactivate();
+  hooks.activate();
+  await settle();
+  assert.equal(queries, 1);
+});
+
+test("support acknowledges only the displayed customer message, retries failures and ignores late visibility events", async () => {
+  const calls = [],
+    observers = [];
+  let unreadMessageId = 42,
+    changeUser;
+  const fixture = component(
+    "pages/components/ticket-detail.vue",
+    ["timeline", "refresh", "document"],
+    {
+      __lifecycle: { watch: (cb) => (changeUser = cb) },
+      __observer: class {
+        constructor(cb) {
+          this.show = (isIntersecting = true) => cb([{ isIntersecting }], this);
+          observers.push(this);
+        }
+        observe() {}
+        disconnect() {}
+      },
+      "../../shared/conversation-pages": conversationPages(),
+      "#/api/system/user": { userList: async () => ({ items: [] }) },
+      "../support-client": {
+        getTicket: async (id) => ({
+          ticket: { id, unreadMessageId, status: "processing" },
+          editToken: "stable",
+          messages: [
+            { id: unreadMessageId, senderType: "customer", ticketId: id },
+          ],
+          nextBeforeId: 0,
+        }),
+        markTicketRead: async (id, messageId) => {
+          calls.push([id, messageId]);
+          if (calls.length === 1) throw new Error("network");
+        },
+      },
+    },
+  );
+  const modal = fixture.modals[0],
+    b = fixture.bindings;
+  b.timeline.value = { querySelector: () => ({ scrollIntoView() {} }) };
+  modal.data = { id: 7 };
+  await modal.options.onOpenChange(true);
+  assert.equal(observers.length, 0, "loading the DTO is not a read");
+  modal.options.onOpened();
+  await settle();
+  observers[0].show(false);
+  b.document.hidden = true;
+  observers[0].show();
+  assert.deepEqual(calls, []);
+  b.document.hidden = false;
+  observers[0].show();
+  await settle();
+  assert.deepEqual(fixture.events, [], "failed PUT must keep the dot");
+  await b.refresh(7, 1);
+  observers[1].show();
+  await settle();
+  assert.deepEqual(fixture.events, [["read", 7, 42]]);
+  await b.refresh(7, 1);
+  assert.equal(observers.length, 2, "do not resubmit an acknowledged message");
+  unreadMessageId = 54;
+  await b.refresh(7, 1);
+  observers[2].show();
+  await settle();
+  assert.deepEqual(fixture.events.at(-1), ["read", 7, 54]);
+  unreadMessageId = 56;
+  await b.refresh(7, 1);
+  await modal.options.onOpenChange(false);
+  observers[3].show();
+  await modal.options.onOpenChange(true);
+  modal.options.onOpened();
+  await settle();
+  changeUser(["other", 2], ["original", 1]);
+  observers[4].show();
+  assert.equal(modal.closes, 1);
+  assert.deepEqual(calls, [
+    [7, 42],
+    [7, 42],
+    [7, 54],
+  ]);
 });
 
 test("an acknowledged operator reply only clears the text that was actually sent", async () => {
