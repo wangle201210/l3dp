@@ -16,6 +16,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/staffalert"
 )
 
 // testRegistrar captures native job handlers without introducing another scheduling implementation.
@@ -26,6 +27,9 @@ type testRegistrar struct {
 
 func (j testRegistrar) AddWithMetadata(_ context.Context, pattern, name, _, _ string, handler pluginhost.JobHandler) error {
 	expected := "# */1 * * * *"
+	if name == "l3dp-staff-alerts" {
+		expected = "*/15 * * * * *"
+	}
 	if name == "l3dp-model-retention" {
 		expected = "0 0 * * * *"
 	}
@@ -75,7 +79,7 @@ func TestRecoveryRegistration(t *testing.T) {
 		testModels{run: func(n int) error { batches = append(batches, n); return failure }},
 		testPayments{run: func(n int) error { batches = append(batches, n); return failure }},
 		testShipments{run: func(n int) error { batches = append(batches, n); return nil }},
-		struct{ finance.Service }{},
+		struct{ finance.Service }{}, struct{ staffalert.Service }{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +87,7 @@ func TestRecoveryRegistration(t *testing.T) {
 	if err := svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.handlers) != 6 || jobs.handlers["l3dp-model-retention"] == nil || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil || jobs.handlers["l3dp-order-expiry"] == nil {
+	if len(jobs.handlers) != 7 || jobs.handlers["l3dp-staff-alerts"] == nil || jobs.handlers["l3dp-model-retention"] == nil || jobs.handlers["l3dp-weekly-settlement"] == nil || jobs.handlers["l3dp-recovery"] == nil || jobs.handlers["l3dp-model-recovery"] == nil || jobs.handlers["l3dp-refund-recovery"] == nil || jobs.handlers["l3dp-order-expiry"] == nil {
 		t.Fatal("native scheduler jobs were not registered")
 	}
 	if err := jobs.handlers["l3dp-model-recovery"](t.Context()); !errors.Is(err, failure) {
@@ -111,7 +115,7 @@ func TestSlowExpiryDoesNotBlockPayments(t *testing.T) {
 			<-resume
 			return context.DeadlineExceeded
 		},
-	}, testShipments{run: func(int) error { return nil }}, &testFinance{})
+	}, testShipments{run: func(int) error { return nil }}, &testFinance{}, struct{ staffalert.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +147,7 @@ func TestSlowPaymentsDoNotBlockRefunds(t *testing.T) {
 	svc, err := New(jobs, &testModels{}, testPayments{
 		run:     func(int) error { close(started); <-resume; return context.DeadlineExceeded },
 		refunds: func(n int) error { handled = n; return nil },
-	}, testShipments{run: func(int) error { return nil }}, &testFinance{})
+	}, testShipments{run: func(int) error { return nil }}, &testFinance{}, struct{ staffalert.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +194,7 @@ func TestSlowModelsDoNotBlockRecovery(t *testing.T) {
 		}},
 		testPayments{run: func(n int) error { batches = append(batches, n); return nil }},
 		testShipments{run: func(n int) error { batches = append(batches, n); return nil }},
-		struct{ finance.Service }{},
+		struct{ finance.Service }{}, struct{ staffalert.Service }{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +233,7 @@ func TestSettlementRecoveryTicks(t *testing.T) {
 			return failure
 		}
 		return nil
-	}})
+	}}, struct{ staffalert.Service }{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	orderctrl "lina-plugin-l3dp/backend/internal/controller/ordering"
 	paymentctrl "lina-plugin-l3dp/backend/internal/controller/payment"
 	pricingctrl "lina-plugin-l3dp/backend/internal/controller/pricing"
+	alertctrl "lina-plugin-l3dp/backend/internal/controller/staffalert"
 	supportctrl "lina-plugin-l3dp/backend/internal/controller/support"
 	waybillctrl "lina-plugin-l3dp/backend/internal/controller/waybills"
 	loginctrl "lina-plugin-l3dp/backend/internal/controller/wxauth"
@@ -62,6 +63,10 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 		middleware = routes.Middlewares()
 	)
 	app, err := pluginruntime.Resolve(ctx, host)
+	if err != nil {
+		return err
+	}
+	alerts, err := alertctrl.NewV1(app.Alerts)
 	if err != nil {
 		return err
 	}
@@ -127,7 +132,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 			g.Bind(login)
 			g.Group("/", func(protected pluginhost.RouteGroup) {
 				protected.Middleware(middleware.Auth(), middleware.Tenancy(), middleware.Permission())
-				protected.Bind(manager, controller, models, orders, finance, payments, logistics, waybills, support, insights, prices)
+				protected.Bind(alerts, manager, controller, models, orders, finance, payments, logistics, waybills, support, insights, prices)
 			})
 		})
 	})
@@ -144,7 +149,7 @@ func registerJobs(ctx context.Context, r pluginhost.JobsRegistrar) error {
 	if err != nil {
 		return err
 	}
-	jobs, err := cron.New(r, app.Models, app.Payment, app.Logistics, app.Finance)
+	jobs, err := cron.New(r, app.Models, app.Payment, app.Logistics, app.Finance, app.Alerts)
 	if err != nil {
 		return err
 	}

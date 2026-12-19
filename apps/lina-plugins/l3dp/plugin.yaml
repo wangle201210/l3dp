@@ -1,6 +1,6 @@
 id: l3dp
 name: 闪立造
-version: v0.17.1
+version: v0.18.0
 type: source
 distribution: managed
 scope_nature: platform_only
@@ -205,6 +205,15 @@ menus:
   component: system/plugin/dynamic-page
   icon: lucide:star
   sort: 8
+- key: plugin:l3dp:wechat-alerts
+  parent_key: plugin:l3dp:platform
+  name: 微信提醒
+  type: M
+  perms: l3dp:wechat-alerts:manage
+  path: /l3dp/wechat-alerts
+  component: system/plugin/dynamic-page
+  icon: lucide:bell-ring
+  sort: 9
 - key: plugin:l3dp:support-write
   parent_key: plugin:l3dp:support-read
   name: 处理客服与评价

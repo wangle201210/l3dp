@@ -20,11 +20,26 @@ type Config struct {
 	Timeout time.Duration `json:"timeout"`
 }
 
-// WechatConfig supplies only official-account OAuth identity settings, independently from payment.
+// WechatConfig supplies official-account identity and messaging credentials.
 type WechatConfig struct {
 	AppID           string `json:"appId"`
 	AppSecret       string `json:"appSecret"`
 	IdentityBaseURL string `json:"identityBaseUrl"`
+}
+
+// WechatTemplate is the selected template definition, excluding provider examples.
+type WechatTemplate struct {
+	ID      string `json:"template_id"`
+	Title   string `json:"title"`
+	Content string `json:"content"`
+}
+
+// WechatTemplateMessage contains sensitive delivery details for one worker, never API output.
+type WechatTemplateMessage struct {
+	OpenID          string            `json:"-"`
+	TemplateID      string            `json:"-"`
+	ClientMessageID string            `json:"-"`
+	Data            map[string]string `json:"-"`
 }
 
 // SanrunConfig holds the two authentication layers and fixed deployment-owned callback/return targets.

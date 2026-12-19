@@ -111,7 +111,7 @@ var platformPermissions = [...]authz.PermissionKey{
 	"l3dp:orders:read", "l3dp:orders:write", "l3dp:orders:review", "l3dp:orders:export",
 	"l3dp:logistics:write",
 	"l3dp:finance:read", "l3dp:finance:write", "l3dp:finance:pay",
-	"l3dp:support:read", "l3dp:support:write",
+	"l3dp:support:read", "l3dp:support:write", "l3dp:wechat-alerts:manage",
 	"l3dp:pricing:read", "l3dp:pricing:write",
 }
 

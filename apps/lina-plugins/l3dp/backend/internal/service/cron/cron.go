@@ -10,6 +10,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/modeling"
 	"lina-plugin-l3dp/backend/internal/service/payment"
+	"lina-plugin-l3dp/backend/internal/service/staffalert"
 )
 
 // Service owns registration only; scheduling, primary-node coordination and execution logs stay host-owned.
@@ -25,14 +26,15 @@ type serviceImpl struct {
 	payments  payment.Service
 	shipments logistics.Service
 	finance   finance.Service
+	alerts    staffalert.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New accepts startup-owned dependencies; the finance owner retains the authoritative business timezone.
-func New(j pluginhost.JobsRegistrar, m modeling.Service, p payment.Service, l logistics.Service, f finance.Service) (Service, error) {
-	if j == nil || m == nil || p == nil || l == nil || f == nil {
+func New(j pluginhost.JobsRegistrar, m modeling.Service, p payment.Service, l logistics.Service, f finance.Service, alerts staffalert.Service) (Service, error) {
+	if j == nil || m == nil || p == nil || l == nil || f == nil || alerts == nil {
 		return nil, gerror.New("printing jobs require the host registrar and shared business services")
 	}
-	return &serviceImpl{jobs: j, models: m, payments: p, shipments: l, finance: f}, nil
+	return &serviceImpl{jobs: j, models: m, payments: p, shipments: l, finance: f, alerts: alerts}, nil
 }

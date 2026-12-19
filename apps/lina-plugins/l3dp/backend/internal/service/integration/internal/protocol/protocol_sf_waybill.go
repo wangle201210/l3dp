@@ -9,8 +9,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -102,52 +100,9 @@ func sfWaybillForm(headers http.Header, body []byte) (url.Values, error) {
 	return fields, nil
 }
 
-// sfWaybillFields permits a single flat JSON object and preserves scalar number/string types while rejecting duplicate decoded keys.
-func sfWaybillFields(data string) (map[string]any, error) {
-	var (
-		decoder = json.NewDecoder(strings.NewReader(data))
-		fields  = make(map[string]any)
-	)
-	decoder.UseNumber()
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return nil, domain.Invalid()
-	}
-	for decoder.More() {
-		token, err = decoder.Token()
-		if err != nil {
-			return nil, domain.Invalid()
-		}
-		key, ok := token.(string)
-		if !ok {
-			return nil, domain.Invalid()
-		}
-		if _, exists := fields[key]; exists {
-			return nil, domain.Invalid()
-		}
-		value, err := decoder.Token()
-		if err != nil {
-			return nil, domain.Invalid()
-		}
-		switch value.(type) {
-		case string, json.Number:
-			fields[key] = value
-		default:
-			return nil, domain.Invalid()
-		}
-	}
-	if token, err = decoder.Token(); err != nil || token != json.Delim('}') {
-		return nil, domain.Invalid()
-	}
-	if _, err = decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, domain.Invalid()
-	}
-	return fields, nil
-}
-
 // sfWaybillDocument validates authenticated metadata and only then allocates the bounded decoded PDF.
 func sfWaybillDocument(data string) (WaybillDocument, error) {
-	fields, err := sfWaybillFields(data)
+	fields, err := flatJSONFields(data)
 	if err != nil {
 		return WaybillDocument{}, err
 	}

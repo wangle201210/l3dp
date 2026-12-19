@@ -96,7 +96,7 @@ func withAccessRollback(t *testing.T, run func(*testing.T, context.Context)) {
 // TestAccountManagerIdentity keeps manager-only platform grants out of both customer and merchant business identities.
 func TestAccountManagerIdentity(t *testing.T) {
 	withAccessRollback(t, func(t *testing.T, parent context.Context) {
-		for _, permission := range []authz.PermissionKey{"l3dp:account-manager:read", "l3dp:account-manager:write"} {
+		for _, permission := range []authz.PermissionKey{"l3dp:account-manager:read", "l3dp:account-manager:write", "l3dp:wechat-alerts:manage"} {
 			svc, err := New(testBusinessContext{}, &testAuthorization{grants: map[authz.PermissionKey]bool{permission: true}})
 			if err != nil {
 				t.Fatal(err)

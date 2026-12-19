@@ -26,6 +26,9 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	if err := s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-recovery", "Printing recovery", "Reconcile pending payments and shipments", s.recover); err != nil {
 		return err
 	}
+	if err := s.jobs.AddWithMetadata(ctx, "*/15 * * * * *", "l3dp-staff-alerts", "WeChat staff reminders", "Notify configured employees of new printing tasks", s.alerts.Dispatch); err != nil {
+		return err
+	}
 	return s.jobs.AddWithMetadata(ctx, "# */1 * * * *", "l3dp-weekly-settlement", "Merchant weekly settlement", "Reconcile ungenerated closed weeks using the Shanghai Monday cutoff", s.settle)
 }
 

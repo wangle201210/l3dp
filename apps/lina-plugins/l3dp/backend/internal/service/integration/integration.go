@@ -15,8 +15,14 @@ import (
 // Config defines deployment configuration.
 type Config = protocol.Config
 
-// WechatConfig defines official-account OAuth identity settings.
+// WechatConfig defines official-account OAuth and messaging settings.
 type WechatConfig = protocol.WechatConfig
+
+// WechatTemplate describes a configured business notification without sample data.
+type WechatTemplate = protocol.WechatTemplate
+
+// WechatTemplateMessage binds one authorized subscriber to a stable delivery ID.
+type WechatTemplateMessage = protocol.WechatTemplateMessage
 
 // SanrunConfig defines the payment gateway authentication and fixed callback targets.
 type SanrunConfig = protocol.SanrunConfig
@@ -96,6 +102,13 @@ type Service interface {
 	WechatProfile(context.Context, string) (Identity, error)
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
+	// WechatTemplates lists account business templates for authorized configuration only.
+	// Missing credentials, permission errors and malformed replies are not empty lists.
+	WechatTemplates(context.Context) ([]WechatTemplate, error)
+	// SendWechatTemplate submits one consented employee notification, with a caller-stable client ID.
+	// Only (0,nil) means accepted, not delivered. A nonzero code is a provider rejection;
+	// an error without a code can mean the outcome is unknown. Never log the input.
+	SendWechatTemplate(context.Context, WechatTemplateMessage) (int, error)
 	// PreparePayment validates configuration and returns a request authenticated for this client.
 	// On failure callers must not reserve a number. Fill in ledger facts and submit once via CreatePayment.
 	PreparePayment(context.Context) (PaymentRequest, error)
