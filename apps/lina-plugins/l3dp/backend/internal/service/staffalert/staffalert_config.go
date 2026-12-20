@@ -30,6 +30,34 @@ type Config struct {
 	Rules        []Rule   `json:"rules" dc:"固定四类业务提醒，每类一条" eg:"[]"`
 }
 
+// storedConfig keeps per-recipient consent boundaries out of the editable HTTP document.
+// The active recipient set and its timestamps are published atomically under the same host lock.
+type storedConfig struct {
+	Config
+	Since map[Kind]map[string]int64 `json:"sinceUnixNano"`
+}
+
+// publish preserves continuous opt-in even when a name, template or unrelated category changes.
+func publish(current storedConfig, next Config, now time.Time) storedConfig {
+	next.EnabledSince = now.UnixMilli()
+	next.Version++
+	out := storedConfig{Config: next, Since: make(map[Kind]map[string]int64)}
+	for _, rule := range next.Rules {
+		if !rule.Enabled {
+			continue
+		}
+		since := make(map[string]int64, len(rule.Recipients))
+		for _, id := range rule.Recipients {
+			since[id] = current.Since[rule.Kind][id]
+			if since[id] == 0 {
+				since[id] = now.UnixNano()
+			}
+		}
+		out.Since[rule.Kind] = since
+	}
+	return out
+}
+
 // Member identifies an opted-in employee by the current official account's OpenID.
 type Member struct {
 	Name   string `json:"name" dc:"工作人员显示名，1至32字" eg:"王老师"`
@@ -166,23 +194,49 @@ func validConfig(c Config, appID string) bool {
 }
 
 // load uses the host's platform scope. Corrupt configuration never falls back to sending.
-func (s *serviceImpl) load(ctx context.Context) (Config, error) {
+func (s *serviceImpl) load(ctx context.Context) (storedConfig, error) {
 	rows, err := s.config.BatchGet(ctx, []hostconfigcap.SysConfigKey{alertConfigKey})
 	if err != nil || rows == nil {
-		return Config{}, domain.Unavailable(err)
+		return storedConfig{}, domain.Unavailable(err)
 	}
 	row := rows.Items[alertConfigKey]
 	if row == nil {
-		return defaultConfig(s.appID), nil
+		return storedConfig{Config: defaultConfig(s.appID)}, nil
 	}
 	if len(row.Value) > maxConfigBytes || !utf8.ValidString(row.Value) || !json.Valid([]byte(row.Value)) {
-		return Config{}, domain.Unavailable(nil)
+		return storedConfig{}, domain.Unavailable(nil)
 	}
-	var c Config
+	var c storedConfig
 	decoder := json.NewDecoder(strings.NewReader(row.Value))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&c) != nil || c.Version <= 0 || c.EnabledSince <= 0 || !validConfig(c, s.appID) {
-		return Config{}, domain.Unavailable(nil)
+	if decoder.Decode(&c) != nil || c.Version <= 0 || c.EnabledSince <= 0 || !validConfig(c.Config, c.AppID) {
+		return storedConfig{}, domain.Unavailable(nil)
+	}
+	if c.AppID != s.appID {
+		// Keep the optimistic version, but never send to or display another account's staff.
+		fresh := defaultConfig(s.appID)
+		fresh.Version = c.Version
+		return storedConfig{Config: fresh}, nil
+	}
+	// Only the active routes are authoritative. A document without individual
+	// timestamps uses its original publication time for those routes.
+	if c.Since == nil {
+		c.Since = publish(storedConfig{}, c.Config, time.UnixMilli(c.EnabledSince)).Since
+	}
+	for _, rule := range c.Rules {
+		members := c.Since[rule.Kind]
+		if !rule.Enabled {
+			delete(c.Since, rule.Kind)
+			continue
+		}
+		if len(members) != len(rule.Recipients) {
+			return storedConfig{}, domain.Unavailable(nil)
+		}
+		for _, id := range rule.Recipients {
+			if members[id] <= 0 {
+				return storedConfig{}, domain.Unavailable(nil)
+			}
+		}
 	}
 	return c, nil
 }
@@ -192,7 +246,8 @@ func (s *serviceImpl) Get(ctx context.Context) (Config, error) {
 	if _, err := s.access.Operator(ctx, managePermission); err != nil {
 		return Config{}, err
 	}
-	return s.load(ctx)
+	current, err := s.load(ctx)
+	return current.Config, err
 }
 
 // parseFields excludes unsupported or malformed templates as a whole instead of silently skipping placeholders.
@@ -321,7 +376,7 @@ func (s *serviceImpl) Update(ctx context.Context, in Config) (Config, error) {
 	if current.Version != in.Version || current.Version == math.MaxInt64 {
 		return Config{}, domain.Conflict()
 	}
-	if needsTemplates(in, current) {
+	if needsTemplates(in, current.Config) {
 		if err = s.checkTemplates(ctx, in); err != nil {
 			return Config{}, err
 		}
@@ -349,9 +404,8 @@ func (s *serviceImpl) Update(ctx context.Context, in Config) (Config, error) {
 	if current.Version != in.Version {
 		return Config{}, domain.Conflict()
 	}
-	in.Version++
-	in.EnabledSince = time.Now().UnixMilli()
-	raw, err := json.Marshal(in)
+	next := publish(current, in, time.Now())
+	raw, err := json.Marshal(next)
 	if err != nil || len(raw) > maxConfigBytes {
 		return Config{}, domain.Invalid()
 	}
@@ -359,5 +413,5 @@ func (s *serviceImpl) Update(ctx context.Context, in Config) (Config, error) {
 	if err = s.config.SetValue(writeCtx, alertConfigKey, string(raw), &hostconfigcap.SetSysConfigValueOptions{SystemManageable: &manageable}); err != nil {
 		return Config{}, domain.Unavailable(nil)
 	}
-	return in, nil
+	return next.Config, nil
 }

@@ -8,7 +8,13 @@ export interface TicketAttention {
 }
 export interface Ticket {
   afterSaleType?: "reprint";
-  afterSaleState?: "pending" | "approved" | "rejected" | "ready" | "done";
+  afterSaleState?:
+    | "pending"
+    | "approved"
+    | "rejected"
+    | "ready"
+    | "done"
+    | "stopped";
   afterSaleItems?: Array<{
     orderItemId: number;
     modelId: number;
@@ -64,8 +70,12 @@ export interface TicketQuery {
   orderNo?: string;
 }
 // One content-free summary across all support filters. GET never marks a ticket read.
-export const getUnreadTicket = (signal: AbortSignal) =>
-  requestClient.get<TicketAttention>(printingApi("platform/tickets/unread"), {
+export const getUnreadTicket = (signal: AbortSignal, ids: number[]) =>
+  requestClient.get<
+    TicketAttention & { unread: Record<number, number> | null }
+  >(printingApi("platform/tickets/unread"), {
+    params: ids.length ? { ids } : undefined,
+    paramsSerializer: "brackets",
     signal,
     silentErrorMessage: true,
   });
@@ -87,6 +97,7 @@ export const listTickets = (params: TicketQuery) =>
 export const getTicket = (id: number) =>
   requestClient.get<{
     ticket: Ticket;
+    firstUnreadMessageId?: number;
     editToken: string;
     messages: ServiceMessage[];
     nextBeforeId: number;

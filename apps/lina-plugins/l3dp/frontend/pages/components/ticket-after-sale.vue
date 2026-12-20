@@ -32,6 +32,8 @@ const stage = computed(() => {
       return "补寄中";
     case "rejected":
       return "已驳回";
+    case "stopped":
+      return "异常关闭";
     case "done":
       return "已补寄签收";
     default:
@@ -124,7 +126,7 @@ async function getModel(itemId: number) {
         message="按原规格免费补印受损件，寄回原收货地址，不重复收款或计佣。"
       />
       <div v-if="ticket.resolution" class="whitespace-pre-wrap break-words">
-        审核说明：{{ ticket.resolution }}
+        处理说明：{{ ticket.resolution }}
       </div>
       <template v-if="canWrite && ticket.afterSaleState === 'pending'">
         <Input.TextArea

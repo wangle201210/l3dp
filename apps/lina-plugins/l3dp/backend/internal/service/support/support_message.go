@@ -92,14 +92,33 @@ func (s *serviceImpl) messagePage(ctx context.Context, id, beforeID int64, limit
 
 // CustomerSend serializes a customer message against ticket closure and concurrent identical retries.
 func (s *serviceImpl) CustomerSend(ctx context.Context, id int64, in MessageInput) (int64, error) {
+	if id <= 0 {
+		return 0, domain.Invalid()
+	}
 	if err := validateMessage(in); err != nil {
 		return 0, err
 	}
+	customer, err := s.access.Customer(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var result int64
-	err := dao.ServiceTicket.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
-		row, err := s.ticket(ctx, id, false, true, true)
+	err = dao.ServiceTicket.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		// The activity write needs the order lock. Acquire it before the ticket,
+		// just like reprint decisions and shipment updates. A plain inquiry has no order.
+		key := do.ServiceTicket{Id: id, CustomerId: customer}
+		link := dao.ServiceTicket.Ctx(ctx).Fields("order_id").Where(key)
+		orderID, err := dao.Order.Ctx(ctx).Fields("id").Where(do.Order{CustomerId: customer}).
+			WhereIn("id", link).LockUpdate().Value()
 		if err != nil {
-			return err
+			return domain.Database(err)
+		}
+		var row *entity.ServiceTicket
+		if err := dao.ServiceTicket.Ctx(ctx).Fields("id,customer_id,order_id,status").Where(key).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if row == nil || row.OrderId != orderID.Int64() {
+			return domain.NotFound()
 		}
 		result, err = s.appendMessage(ctx, row, senderCustomer, row.CustomerId, "", in)
 		return err

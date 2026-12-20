@@ -39,6 +39,14 @@ func (s *bindingService) Create(_ context.Context, id int64, in service.Request)
 	return service.Shipment{}, nil
 }
 
+// ReprintException also checks the embedded decision and version binding.
+func (s *bindingService) ReprintException(_ context.Context, id int64, in service.ExceptionInput) error {
+	if in.Action == service.Rebook && in.Version != nil && *in.Version == 3 && in.Reason == "已核实" {
+		s.orderID, s.ticketID, s.view = id, in.TicketID, ordering.Platform
+	}
+	return nil
+}
+
 // TestShipmentRouteBinding guards the default original shipment and rejects invalid ticket IDs before dispatch.
 func TestShipmentRouteBinding(t *testing.T) {
 	spy := &bindingService{}
@@ -63,6 +71,7 @@ func TestShipmentRouteBinding(t *testing.T) {
 		orderID, ticketID  int64
 		view               ordering.View
 	}{
+		{"PUT", "platform/shipments/8/reprint-exception", `{"ticketId":91,"action":"rebook","version":3,"reason":"已核实"}`, 8, 91, ordering.Platform},
 		{"GET", "customer/orders/7/shipment", "", 7, 0, ordering.Customer},
 		{"GET", "customer/orders/7/shipment?ticketId=91", "", 7, 91, ordering.Customer},
 		{"GET", "platform/orders/7/shipment?ticketId=91", "", 7, 91, ordering.Platform},

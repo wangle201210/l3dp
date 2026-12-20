@@ -560,6 +560,13 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
     await ui.reloadOrder();
     await ui.item("reprint-progress").click();
     await expect(ui.item("reprint-status")).toContainText("补寄中");
+    ticket.afterSaleState = "stopped";
+    ticket.status = "closed";
+    await page.reload();
+    await expect(ui.item("reprint-status")).toContainText("补寄异常已关闭");
+    await expect(ui.item("reprint-status")).toContainText("未登记签收");
+    await expect(ui.item("reprint-shipment")).toHaveCount(0);
+    await capture("closed");
     await ui.bounds();
   });
 });

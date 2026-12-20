@@ -129,7 +129,7 @@ func TestDispatch(t *testing.T) {
 			createOrder(domain.PendingPainting, now)
 			paid := createOrder(domain.PendingReview, now)
 			createOrder(domain.PendingReview, now.Add(-time.Minute))
-			for _, reprint := range []bool{false, true} {
+			for i, reprint := range []bool{false, true, false} {
 				number, e := domain.Number("T")
 				if e != nil {
 					t.Fatal(e)
@@ -142,8 +142,16 @@ func TestDispatch(t *testing.T) {
 					data.AfterSaleState = domain.AfterSalePending
 					data.AfterSaleItems = `[{"quantity":1}]`
 				}
-				if _, e = dao.ServiceTicket.Ctx(ctx).Data(data).Insert(); e != nil {
+				ticket, e := dao.ServiceTicket.Ctx(ctx).Data(data).InsertAndGetId()
+				if e != nil {
 					t.Fatal(e)
+				}
+				if i == 2 {
+					// Replying does not automatically move an ordinary ticket out of open status.
+					reply := do.ServiceMessage{TicketId: ticket, SenderType: "operator", OperatorId: "101", Content: "已答复", ClientMessageKey: number}
+					if _, e = dao.ServiceMessage.Ctx(ctx).Data(reply).Insert(); e != nil {
+						t.Fatal(e)
+					}
 				}
 			}
 			if err = svc.Dispatch(ctx); err == nil {
@@ -185,6 +193,12 @@ func TestDispatch(t *testing.T) {
 					t.Fatal("wrong recipient")
 				}
 			}
+			// A non-routing edit and reordering staff must retain both retry and receipt state.
+			config.Staff[0].Name = "张先生"
+			slices.Reverse(config.Rules[0].Recipients)
+			if config, err = svc.Update(ctx, config); err != nil {
+				t.Fatal(err)
+			}
 			for range 2 {
 				if err = svc.Dispatch(ctx); err != nil {
 					t.Fatal(err)
@@ -193,13 +207,23 @@ func TestDispatch(t *testing.T) {
 			if len(sink.messages) != 6 || retry == "" || sink.messages[5].ClientMessageID != retry {
 				t.Fatal("successful recipients resent or retry changed identity")
 			}
+			// This payment has not been seen by any scan. The rename must not move its cutoff.
+			createOrder(domain.PendingReview, now)
+			config.Staff[0].Name = "张老师"
+			if config, err = svc.Update(ctx, config); err != nil {
+				t.Fatal(err)
+			}
+			if err = svc.Dispatch(ctx); err != nil || len(sink.messages) != 7 || sink.messages[6].Data["thing1"] != "支付成功待审图" {
+				t.Fatal("unrelated edit suppressed a pending reminder", err)
+			}
 			for i := range config.Rules {
 				config.Rules[i].Enabled = false
 			}
-			config.Version++
-			save()
-			createOrder(domain.PendingReview, now)
-			if err = svc.Dispatch(ctx); err != nil || len(sink.messages) != 6 {
+			if _, err = svc.Update(ctx, config); err != nil {
+				t.Fatal(err)
+			}
+			createOrder(domain.PendingReview, time.Now().UTC())
+			if err = svc.Dispatch(ctx); err != nil || len(sink.messages) != 7 {
 				t.Fatal("disabled rules still sent")
 			}
 		})
@@ -207,5 +231,107 @@ func TestDispatch(t *testing.T) {
 	})
 	if !errors.Is(err, rollback) {
 		t.Fatal(err)
+	}
+}
+
+// intermittentWechat simulates both a failed recipient and a deadline exhausted by the first call.
+type intermittentWechat struct {
+	integration.Service
+	failing  string
+	accepted map[string]int
+	cancel   context.CancelFunc
+}
+
+func (w *intermittentWechat) SendWechatTemplate(_ context.Context, msg integration.WechatTemplateMessage) (int, error) {
+	if msg.OpenID == w.failing {
+		if w.cancel != nil {
+			w.cancel()
+			w.cancel = nil
+		}
+		return 0, domain.Unavailable(nil)
+	}
+	w.accepted[msg.ClientMessageID]++
+	return 0, nil
+}
+
+// TestDispatchContinuation exercises both time and count exhaustion with a permanently failing first recipient.
+func TestDispatchContinuation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var (
+		cfg   = enabledConfig()
+		rule  = cfg.Rules[0]
+		rows  = make([]work, 21)
+		sink  = &intermittentWechat{failing: cfg.Staff[0].OpenID, accepted: make(map[string]int), cancel: cancel}
+		svc   = &serviceImpl{remote: sink}
+		prior deliveryState
+	)
+	rule.Recipients = append(rule.Recipients, cfg.Staff[1].OpenID)
+	since := map[string]int64{rule.Recipients[0]: 1, rule.Recipients[1]: 2}
+	for i := range rows {
+		rows[i] = work{id: int64(i + 1), at: time.Unix(0, 2)}
+	}
+	for round := range 4 {
+		next, start := prior.resume(rows, rule, since)
+		svc.sendBatch(ctx, rows, rule, since, &next, start)
+		if round == 0 {
+			if len(sink.accepted) != 0 || next.LastID != rows[0].id || next.LastRoute != next.Routes[0] {
+				t.Fatal("lost progress when all attempts timed out")
+			}
+			ctx = t.Context()
+		}
+		prior = next
+	}
+	if len(sink.accepted) != len(rows) {
+		t.Fatalf("healthy recipient missed work: %d of %d", len(sink.accepted), len(rows))
+	}
+	for _, count := range sink.accepted {
+		if count != 1 {
+			t.Fatal("resent after success")
+		}
+	}
+}
+
+// TestDispatchCutoff protects new routes from earlier work, including changes within the same millisecond.
+func TestDispatchCutoff(t *testing.T) {
+	var (
+		cfg  = enabledConfig()
+		rule = cfg.Rules[0]
+		rows = []work{{id: 1, at: time.Unix(0, 2)}}
+		sink = &offlineWechat{}
+		svc  = &serviceImpl{remote: sink}
+	)
+	rule.Recipients = append(rule.Recipients, cfg.Staff[1].OpenID)
+	since := map[string]int64{rule.Recipients[0]: 1, rule.Recipients[1]: 3}
+	state, start := (deliveryState{}).resume(rows, rule, since)
+	svc.sendBatch(t.Context(), rows, rule, since, &state, start)
+	if len(sink.messages) != 1 || sink.messages[0].OpenID != rule.Recipients[0] {
+		t.Fatal("backfilled work to a new recipient or dropped a continuous recipient")
+	}
+}
+
+// TestDeliveryStateCapacity uses maximum IDs, maxStaff and scanLimit to enforce the host's per-key size limit.
+func TestDeliveryStateCapacity(t *testing.T) {
+	var (
+		rows  = make([]work, scanLimit)
+		rule  = Rule{Recipients: make([]string, maxStaff)}
+		since = make(map[string]int64)
+	)
+	for i := range rule.Recipients {
+		rule.Recipients[i] = strings.Repeat("x", 32) + string(rune('a'+i))
+		since[rule.Recipients[i]] = 1
+	}
+	for i := range rows {
+		rows[i].id = 9223372036854775807 - int64(i)
+	}
+	state, _ := (deliveryState{}).resume(rows, rule, since)
+	for _, row := range rows {
+		state.Done[row.id] = (1 << maxStaff) - 1
+	}
+	state.LastID = rows[0].id
+	state.LastRoute = state.Routes[0]
+	data, err := json.Marshal(state)
+	if err != nil || len(data) > 4096 || strings.Contains(string(data), "xxxxxxxx") {
+		t.Fatalf("invalid receipt cache payload: bytes=%d, error=%v", len(data), err)
 	}
 }

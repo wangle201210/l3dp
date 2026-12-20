@@ -41,8 +41,8 @@ type Service interface {
 	CustomerTickets(ctx context.Context, query Query) (Page[Ticket], error)
 	// PlatformTickets requires platform read permission before applying database-side filters.
 	PlatformTickets(ctx context.Context, query Query) (Page[Ticket], error)
-	// UnreadTicket checks platform read access and returns the newest unread ticket, or zero IDs when none remain.
-	UnreadTicket(ctx context.Context) (Attention, error)
+	// UnreadTicket checks platform read access and returns the newest unread ticket, or zero IDs when none remain. Up to 100 optional visible ticket IDs get their unread positions.
+	UnreadTicket(ctx context.Context, ids ...int64) (AttentionSummary, error)
 	// MarkTicketRead advances only the authorized operator's position. A missing ticket or foreign/non-customer message is rejected.
 	MarkTicketRead(ctx context.Context, ticketID, messageID int64) error
 	// Create atomically creates a customer-owned ticket and first message. Replays return its ID, changed payloads conflict.
@@ -138,10 +138,16 @@ type Attention struct {
 	MessageID int64 `json:"messageId" dc:"最新未读客户消息主键，全部已读为0" eg:"2"`
 }
 
+// AttentionSummary pairs the global navigation dot with a bounded snapshot for the visible page.
+type AttentionSummary struct {
+	Attention
+	Unread map[int64]int64 `json:"unread" dc:"当前页未读工单主键到最新客户消息主键的映射，已读或不存在的工单不返回，未请求页数据时为空" eg:"{}"`
+}
+
 // Ticket is a business projection with Unix millisecond timestamps.
 type Ticket struct {
 	AfterSaleType   domain.AfterSaleType  `json:"afterSaleType,omitempty" dc:"reprint免费补印，普通沟通省略" eg:"reprint"`
-	AfterSaleState  domain.AfterSaleState `json:"afterSaleState,omitempty" dc:"pending待审核、approved已通过、ready补寄中、done已完成、rejected已驳回，普通沟通省略" eg:"pending"`
+	AfterSaleState  domain.AfterSaleState `json:"afterSaleState,omitempty" dc:"pending待审核、approved已通过、ready补寄中、done已签收、stopped异常关闭、rejected已驳回，普通沟通省略" eg:"pending"`
 	AfterSaleItems  json.RawMessage       `json:"afterSaleItems,omitempty" dc:"受损件明细，含原订单行、文件名、材料、数量" eg:"[]"`
 	UnreadMessageID int64                 `json:"unreadMessageId,omitempty" dc:"仅平台返回当前账号未读的最新客户消息主键，已读时省略" eg:"2"`
 	ID              int64                 `json:"id" dc:"工单主键" eg:"1"`
@@ -179,8 +185,9 @@ type MessagePage struct {
 
 // Detail provides a ticket and its first 50-message page in a fixed number of queries.
 type Detail struct {
-	Ticket    Ticket `json:"ticket" dc:"工单业务详情" eg:"{}"`
-	EditToken string `json:"editToken,omitempty" dc:"仅平台详情返回；提交处理结果时原样传回" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
+	FirstUnreadMessageID int64  `json:"firstUnreadMessageId,omitempty" dc:"仅平台详情返回，当前账号最早未读的客户消息主键，已读时省略" eg:"2"`
+	Ticket               Ticket `json:"ticket" dc:"工单业务详情" eg:"{}"`
+	EditToken            string `json:"editToken,omitempty" dc:"仅平台详情返回；提交处理结果时原样传回" eg:"20ce0e1189af45f85f64bdd2f0864caab0697cc4456160d1961ac52cb7d30dd8"`
 	MessagePage
 }
 

@@ -38,6 +38,10 @@ func ticketProjection(row *entity.ServiceTicket) Ticket {
 	if row.AfterSaleType != "" {
 		ticket.AfterSaleType = domain.AfterSaleType(row.AfterSaleType)
 		ticket.AfterSaleState = domain.AfterSaleState(row.AfterSaleState)
+		// Manual closure records a resolution, unlike a carrier-confirmed delivery.
+		if ticket.AfterSaleState == domain.AfterSaleDone && row.ResolvedAt != nil {
+			ticket.AfterSaleState = domain.AfterSaleStopped
+		}
 		ticket.AfterSaleItems = json.RawMessage(row.AfterSaleItems)
 	}
 	return ticket
@@ -264,6 +268,13 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 			}
 			if seen.Int64() < row.LastCustomerMessageId {
 				out.Ticket.UnreadMessageID = row.LastCustomerMessageId
+				// A read cursor cannot skip an earlier page of unread messages.
+				first, err := dao.ServiceMessage.Ctx(ctx).Fields("id").Where(do.ServiceMessage{TicketId: id, SenderType: senderCustomer}).
+					WhereGT("id", seen.Int64()).WhereLTE("id", row.LastCustomerMessageId).OrderAsc("id").Limit(1).Value()
+				if err != nil {
+					return Detail{}, domain.Database(err)
+				}
+				out.FirstUnreadMessageID = first.Int64()
 			}
 		}
 	} else {

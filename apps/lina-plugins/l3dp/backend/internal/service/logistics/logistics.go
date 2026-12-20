@@ -29,7 +29,7 @@ type Shipment struct {
 	RequestNo    string `json:"requestNo" dc:"顺丰商户请求号；恢复必须复用此号" eg:"L20261130001"`
 	Product      string `json:"product" dc:"顺丰合同产品expressType，数字字符串，须由平台配置约定" eg:"1"`
 	TrackingNo   string `json:"trackingNo" dc:"顺丰正式运单号，尚未受理时为空" eg:"SF100000000001"`
-	Status       string `json:"status" dc:"物流状态：created已创建、unknown待核实、ordered已受理、picked_up已揽收、delivered已签收、cancelled已取消、failed明确未受理" eg:"ordered"`
+	Status       string `json:"status" dc:"物流状态：created已创建、unknown待核实、ordered已受理、picked_up已揽收、delivered已签收、cancelled已取消、failed明确未受理、exception补寄异常已处置" eg:"ordered"`
 	LastError    string `json:"lastError,omitempty" dc:"仅平台返回最近物流失败诊断；客户和商户响应省略" eg:""`
 	PickedUpAt   int64  `json:"pickedUpAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
 	DeliveredAt  int64  `json:"deliveredAt" dc:"业务时间点，Unix timestamp in milliseconds；0表示尚未发生" eg:"1795996800000"`
@@ -71,6 +71,9 @@ type Service interface {
 	Cancel(context.Context, int64) error
 	// Handover lets the platform record the factory's actual parcel handoff; it never substitutes for a carrier pickup fact.
 	Handover(context.Context, int64) error
+	// ReprintException requires platform logistics and support permissions, a matching ticket and the current version.
+	// Stale or non-reprint requests fail without touching the commercial order or contacting the carrier.
+	ReprintException(ctx context.Context, shipmentID int64, in ExceptionInput) error
 	// Apply records only verified carrier projections and never completes an order automatically.
 	Apply(context.Context, integration.ShipmentResult) error
 	// ProcessPending queries a bounded batch under a 45-second system budget and resends the original request only after explicit provider nonacceptance.
@@ -101,4 +104,20 @@ func ptrTime(v int64) *time.Time {
 	}
 	t := time.UnixMilli(v).UTC()
 	return &t
+}
+
+// ExceptionAction distinguishes reopening booking from closing a verified incident.
+type ExceptionAction string
+
+const (
+	Rebook     ExceptionAction = "rebook"
+	CloseClaim ExceptionAction = "close"
+)
+
+// ExceptionInput contains the optimistic concurrency guard and the operator's finding.
+type ExceptionInput struct {
+	TicketID int64           `json:"ticketId" v:"required|min:1" dc:"原补印工单主键，必须与运单一致" eg:"5"`
+	Version  *int            `json:"version" v:"required|min:0" dc:"当前运单版本，刷新后原样提交" eg:"3"`
+	Action   ExceptionAction `json:"action" v:"required|in:rebook,close" dc:"rebook结束本次运单后另行预约、close异常关闭工单" eg:"rebook"`
+	Reason   string          `json:"reason" v:"required|length:1,500" dc:"核实结果，最多500字，供平台留档，不向客户展示" eg:"顺丰确认丢件，已与客户协商补寄"`
 }

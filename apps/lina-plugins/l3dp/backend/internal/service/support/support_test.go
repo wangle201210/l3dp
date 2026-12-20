@@ -172,7 +172,7 @@ func TestSupportLifecycle(t *testing.T) {
 				t.Fatalf("initial consultation not visible: %+v %v", initial, err)
 			}
 			for _, denied := range []context.Context{merchant, customer, identity(ctx, 520006, "l3dp:orders:read")} {
-				if _, err := svc.UnreadTicket(denied); err == nil {
+				if _, err := svc.UnreadTicket(denied, ticket); err == nil {
 					t.Fatal("unread tickets leaked outside support")
 				}
 				if err := svc.MarkTicketRead(denied, ticket, initial.MessageID); err == nil {
@@ -256,14 +256,25 @@ func TestSupportLifecycle(t *testing.T) {
 			if latest, err := svc.UnreadTicket(operator); err != nil || latest.TicketID != linkedTicket || latest.MessageID != linkedID {
 				t.Fatalf("replays, rollback or operator reply changed attention: %+v %v", latest, err)
 			}
+			for _, ids := range [][]int64{{0}, {-1}, make([]int64, 101)} {
+				if _, err := svc.UnreadTicket(operator, ids...); err == nil {
+					t.Fatal("invalid page accepted")
+				}
+			}
+			if page, err := svc.UnreadTicket(operator, linkedTicket, ticket); err != nil || len(page.Unread) != 2 || page.Unread[linkedTicket] != linkedID || page.Unread[ticket] != initial.MessageID {
+				t.Fatalf("missing page dots: %+v %v", page, err)
+			}
 			if err := svc.MarkTicketRead(operator, linkedTicket, initial.MessageID); err == nil {
 				t.Fatal("another ticket's message was accepted")
 			}
 			if err := svc.MarkTicketRead(operator, linkedTicket, linkedID); err != nil {
 				t.Fatal(err)
 			}
-			if latest, err := svc.UnreadTicket(operator); err != nil || latest != initial {
+			if latest, err := svc.UnreadTicket(operator); err != nil || latest.Attention != initial.Attention {
 				t.Fatalf("reading after-sale cleared consultation: %+v %v", latest, err)
+			}
+			if page, err := svc.UnreadTicket(operator, linkedTicket); err != nil || page.Unread == nil || len(page.Unread) != 0 || page.TicketID != ticket {
+				t.Fatalf("stale dot or incorrect global summary: %+v %v", page, err)
 			}
 			if latest, err := svc.UnreadTicket(readOnly); err != nil || latest.TicketID != linkedTicket {
 				t.Fatalf("read state leaked to another agent: %+v %v", latest, err)
@@ -358,7 +369,7 @@ func TestSupportLifecycle(t *testing.T) {
 			if now, err := svc.PlatformTicket(operator, ticket); err != nil || now.Ticket.UnreadMessageID != 0 || now.EditToken != initialTicket.EditToken {
 				t.Fatalf("cursor regressed or draft invalidated: %+v %v", now, err)
 			}
-			if now, err := svc.PlatformTicket(readOnly, ticket); err != nil || now.Ticket.UnreadMessageID != mid {
+			if now, err := svc.PlatformTicket(readOnly, ticket); err != nil || now.Ticket.UnreadMessageID != mid || now.FirstUnreadMessageID != initial.MessageID {
 				t.Fatalf("other account lost dot: %+v %v", now, err)
 			}
 			message.Content = "changed content"
@@ -373,7 +384,7 @@ func TestSupportLifecycle(t *testing.T) {
 			if err != nil || operatorMessage == mid {
 				t.Fatalf("sender keys collided %d %v", operatorMessage, err)
 			}
-			if latest, err := svc.UnreadTicket(operator); err != nil || latest != baseline {
+			if latest, err := svc.UnreadTicket(operator); err != nil || latest.Attention != baseline.Attention {
 				t.Fatalf("operator reply generated attention: %+v %v", latest, err)
 			}
 			var currentMessage *entity.ServiceMessage

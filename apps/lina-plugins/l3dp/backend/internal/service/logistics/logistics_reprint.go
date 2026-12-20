@@ -5,7 +5,10 @@ package logistics
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -77,6 +80,102 @@ func finishReprint(ctx context.Context, order *entity.Order, row *entity.Shipmen
 		return domain.Database(err)
 	}
 	if changed != 1 {
+		return domain.Conflict()
+	}
+	return nil
+}
+
+// ReprintException serializes the operator decision with booking, carrier callbacks and weekly settlement.
+// A retry against the same shipment fails the version check, even if another parcel is now in transit.
+func (s *serviceImpl) ReprintException(ctx context.Context, id int64, in ExceptionInput) error {
+	in.Reason = strings.TrimSpace(in.Reason)
+	if id <= 0 || in.TicketID <= 0 || in.Version == nil || *in.Version < 0 ||
+		(in.Action != Rebook && in.Action != CloseClaim) || in.Reason == "" ||
+		utf8.RuneCountInString(in.Reason) > 500 || strings.ContainsRune(in.Reason, 0) {
+		return domain.Invalid()
+	}
+	actor, err := s.access.Operator(ctx, "l3dp:logistics:write")
+	if err != nil {
+		return err
+	}
+	if err = s.authorizeTicket(ctx, in.TicketID); err != nil {
+		return err
+	}
+	if _, err = s.access.Operator(ctx, "l3dp:support:write"); err != nil {
+		return err
+	}
+	key := do.Shipment{Id: id, TicketId: in.TicketID}
+	orderID, err := dao.Shipment.Ctx(ctx).Where(key).Fields("order_id").Value()
+	if err != nil {
+		return domain.Database(err)
+	}
+	if orderID.IsNil() {
+		return domain.NotFound()
+	}
+	return dao.Order.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		var order *entity.Order
+		if err := dao.Order.Ctx(ctx).Where(do.Order{Id: orderID.Int64()}).LockUpdate().Scan(&order); err != nil {
+			return domain.Database(err)
+		}
+		if order == nil || order.SettlementId != 0 || domain.AfterSaleDeadline(order.Status, order.DeliveredAt).IsZero() {
+			return domain.Conflict()
+		}
+		var row *entity.Shipment
+		if err := dao.Shipment.Ctx(ctx).Where(key).LockUpdate().Scan(&row); err != nil {
+			return domain.Database(err)
+		}
+		if row == nil || row.OrderId != order.Id || row.Version != *in.Version || row.Status != string(domain.PickedUp) || row.PickedUpAt == nil || row.DeliveredAt != nil {
+			return domain.Conflict()
+		}
+		ticket, err := readyReprint(ctx, order.Id, order.CustomerId, in.TicketID).Fields("id").LockUpdate().Value()
+		if err != nil {
+			return domain.Database(err)
+		}
+		if ticket.IsNil() {
+			return domain.Conflict()
+		}
+		if in.Action == CloseClaim {
+			// Only an explicit resolution sets resolved_at. A real carrier signature sets closed_at alone.
+			now := time.Now().UTC()
+			n, err := readyReprint(ctx, order.Id, order.CustomerId, in.TicketID).Data(do.ServiceTicket{
+				Status: domain.Closed, AfterSaleState: domain.AfterSaleDone, ResolvedAt: &now, ClosedAt: &now,
+				Resolution: "补寄物流异常，平台已核实并关闭工单。如有疑问请联系客服。",
+			}).UpdateAndGetAffected()
+			if err != nil {
+				return domain.Database(err)
+			}
+			if n != 1 {
+				return domain.Conflict()
+			}
+		}
+		return retireReprint(ctx, row, actor, in)
+	})
+}
+
+// retireReprint keeps the private reason and operator in a platform event, outside the SF timeline.
+func retireReprint(ctx context.Context, row *entity.Shipment, actor string, in ExceptionInput) error {
+	payload, err := json.Marshal(struct {
+		Actor  string          `json:"operatorId"`
+		Action ExceptionAction `json:"action"`
+	}{actor, in.Action})
+	if err != nil {
+		return domain.Invalid()
+	}
+	now := time.Now().UTC()
+	_, err = dao.ShipmentEvent.Ctx(ctx).Data(do.ShipmentEvent{
+		ShipmentId: row.Id, Source: platformSource, SourceEventKey: "reprint_exception", EventType: waybillException,
+		EventAt: &now, Description: in.Reason, Payload: string(payload),
+	}).Insert()
+	if err != nil {
+		return domain.Database(err)
+	}
+	n, err := dao.Shipment.Ctx(ctx).Where(do.Shipment{Id: row.Id, Version: row.Version}).Data(do.Shipment{
+		Status: domain.ReprintException, LastError: in.Reason, Version: gdb.Raw("version + 1"),
+	}).UpdateAndGetAffected()
+	if err != nil {
+		return domain.Database(err)
+	}
+	if n != 1 {
 		return domain.Conflict()
 	}
 	return nil

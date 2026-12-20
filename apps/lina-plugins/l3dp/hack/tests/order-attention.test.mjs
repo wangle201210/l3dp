@@ -632,9 +632,9 @@ test("support polls only the visible authorized page, retains dots on failure an
         },
       },
       "./support-client": {
-        getUnreadTicket: (signal) => {
+        getUnreadTicket: (signal, ids) => {
           const result = deferred();
-          requests.push({ ...result, signal });
+          requests.push({ ...result, signal, ids });
           return result.promise;
         },
       },
@@ -683,6 +683,33 @@ test("support polls only the visible authorized page, retains dots on failure an
   requests[4].resolve({ ticketId: 1, messageId: 8 });
   await settle();
   assert.equal(support.latestUnreadTicket.value, undefined);
+  const seen = [];
+  const ids = [17, 18];
+  const unsubscribe = support.observeSupportPage(
+    () => [...ids],
+    (snapshot) => seen.push(snapshot),
+  );
+  m.access.accessToken = "test";
+  hooks.identity();
+  assert.deepEqual(requests[5].ids, ids);
+  requests[5].resolve({
+    ticketId: 99,
+    messageId: 50,
+    unread: { 17: 40, 18: 41 },
+  });
+  await settle();
+  support.refreshSupportAttention();
+  requests[6].resolve({ ticketId: 99, messageId: 50, unread: { 17: 40 } });
+  await settle();
+  support.refreshSupportAttention();
+  ids[0] = 19;
+  requests[7].resolve({ ticketId: 99, messageId: 50, unread: {} });
+  await settle();
+  support.refreshSupportAttention();
+  requests[8].resolve({ ticketId: 0, messageId: 0, unread: {} });
+  await settle();
+  assert.deepEqual(seen, [{ 17: 40, 18: 41 }, { 17: 40 }, {}]);
+  unsubscribe();
   hooks.stop();
   assert.equal(timers.size, 0);
 });

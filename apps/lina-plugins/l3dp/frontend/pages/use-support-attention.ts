@@ -22,6 +22,25 @@ export function refreshSupportAttention() {
   refresh?.();
 }
 
+// Only the currently active support grid contributes a page to the existing summary poll.
+let page:
+  | {
+      ids: () => number[];
+      apply: (unread: Record<number, number>) => void;
+    }
+  | undefined;
+
+export function observeSupportPage(
+  ids: () => number[],
+  apply: (unread: Record<number, number>) => void,
+) {
+  const target = { ids, apply };
+  page = target;
+  return () => {
+    if (page === target) page = undefined;
+  };
+}
+
 export function useSupportAttention() {
   const access = useAccessStore();
   const user = useUserStore();
@@ -62,7 +81,9 @@ export function useSupportAttention() {
     pending = request;
     const timeout = setTimeout(() => request.abort(), 8000);
     try {
-      const result = await getUnreadTicket(request.signal);
+      const target = page;
+      const ids = target?.ids() || [];
+      const result = await getUnreadTicket(request.signal, ids);
       if (
         request.signal.aborted ||
         pending !== request ||
@@ -74,6 +95,15 @@ export function useSupportAttention() {
       if (latest?.messageId !== latestUnreadTicket.value?.messageId) {
         latestUnreadTicket.value = latest;
         project();
+      }
+      // A different visible ticket can change even when the global latest ID stays the same.
+      if (target && target === page && result.unread && ids.length) {
+        const current = target.ids();
+        if (
+          ids.length === current.length &&
+          ids.every((id, i) => id === current[i])
+        )
+          target.apply(result.unread);
       }
     } catch {
       // Keep the last confirmed result until the next successful summary.

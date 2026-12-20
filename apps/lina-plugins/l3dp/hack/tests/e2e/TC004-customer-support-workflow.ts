@@ -147,7 +147,10 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         animations: "disabled",
       });
       const detail = await ui.ticket(ticketId);
-      await expect(ui.ticketDot(ticketId)).toHaveCount(0);
+      await expect(ui.ticketDot(ticketId)).toHaveCount(1);
+      await expect(
+        detail.getByRole("button", { name: /加载更早消息.*有未读/ }),
+      ).toBeVisible();
       await expect(ui.ticketDot(otherTicketId)).toHaveCount(1);
       await expect(detail.locator('input[type="file"]')).toHaveCount(0);
       await expect(
@@ -196,6 +199,8 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         detail.getByText("请问打印材料的区别？", { exact: true }),
       ).toBeVisible();
       await expect(detail.locator("[data-message-id]")).toHaveCount(56);
+      await ui.readConversation();
+      await expect(ui.ticketDot(ticketId)).toHaveCount(0);
       await ui.draftReply("仍在编辑的回复");
       await ui.resolution("仍在编辑的处理草稿");
       const external = await customerApi.post(
@@ -559,6 +564,33 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       await expect(reprintPanel.getByTestId("l3dp-ticket-claim")).toContainText(
         "补寄中",
       );
+      // Picked-up fixtures have a future recovery time. No call to SF is needed.
+      const shipping = reprintPanel.getByTestId("l3dp-order-shipment");
+      const incident = async (attempt: number, action: string) => {
+        execPgSQL(`INSERT INTO plugin_l3dp_shipment (
+          order_id,ticket_id,factory_id,request_no,attempt_no,carrier_product,tracking_no,
+          sender_snapshot,receiver_snapshot,package_snapshot,status,picked_up_at,next_action_at
+        ) VALUES (${orderId},${reprint.id},${factory.id},'INC${fixture.stamp}-${attempt}',${attempt},'2','SF${fixture.stamp}-${attempt}',
+          '{}','{}','{}','picked_up',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + interval '1 day')`);
+        await shipping.getByRole("button", { name: "刷新物流" }).click();
+        await expect(shipping).toContainText(`SF${fixture.stamp}-${attempt}`);
+        await shipping.getByRole("button", { name: "处理补寄异常" }).click();
+        const confirm = shipping.getByRole("button", { name: action });
+        await expect(confirm).toBeDisabled();
+        await shipping
+          .getByPlaceholder("填写核实结果与协商情况，仅平台可见")
+          .fill("核实丢件，平台内部记录");
+        await confirm.click();
+        await adminPage
+          .locator(".ant-popconfirm:visible")
+          .getByRole("button", { name: /确\s*定/ })
+          .click();
+        await expect(shipping).toContainText("核实丢件，平台内部记录");
+        await expect(
+          shipping.getByRole("button", { name: "处理补寄异常" }),
+        ).toHaveCount(0);
+      };
+      await incident(1, "转为待重新寄送");
       const booking = await ui.openReprintBooking();
       await expect(
         booking.locator("input").filter({ visible: true }).first(),
@@ -585,12 +617,111 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         path: fixture.image("operator-reprint"),
         animations: "disabled",
       });
+      await booking.getByRole("button", { name: /取\s*消/ }).click();
+      await expect(booking).toBeHidden();
+      await incident(2, "异常关闭工单");
+      await expect(reprintPanel.getByTestId("l3dp-ticket-claim")).toContainText(
+        "异常关闭",
+      );
+      await expect(
+        shipping.getByRole("button", { name: "预约取件" }),
+      ).toHaveCount(0);
+      const closed = await clientSuccess<{
+        ticket: { afterSaleState: string; resolution: string };
+      }>(actor.api.get(clientPath(`customer/tickets/${reprint.id}`)));
+      expect(closed.ticket.afterSaleState).toBe("stopped");
+      expect(closed.ticket.resolution).not.toContain("平台内部记录");
+      expect(
+        queryPgScalar(
+          `SELECT count(*) FROM plugin_l3dp_shipment WHERE order_id=${orderId} AND status='exception' AND delivered_at IS NULL`,
+        ),
+      ).toBe("2");
+      await adminPage.screenshot({
+        path: fixture.image("operator-exception"),
+        animations: "disabled",
+      });
     } finally {
       if (orderId)
         execPgSQL(
-          `UPDATE plugin_l3dp_model SET archived_at=NULL,archive_storage_path=NULL WHERE archive_storage_path='fixture/${fixture.stamp}'`,
+          `DELETE FROM plugin_l3dp_shipment_event WHERE shipment_id IN (SELECT id FROM plugin_l3dp_shipment WHERE order_id=${orderId});
+          DELETE FROM plugin_l3dp_shipment WHERE order_id=${orderId};
+          UPDATE plugin_l3dp_model SET archived_at=NULL,archive_storage_path=NULL WHERE archive_storage_path='fixture/${fixture.stamp}'`,
         );
       await fixture.dispose();
     }
+  });
+  test("TC-4h: 同轮两张工单来信与跨页已读按当前页双向同步", async ({
+    authenticatedPage: page,
+  }) => {
+    const ui = new L3dpOperationsPage(page);
+    const captures = path.resolve(
+      process.cwd(),
+      "../../temp",
+      new Date()
+        .toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" })
+        .replaceAll("-", ""),
+    );
+    await mkdir(captures, { recursive: true });
+    let lists = 0;
+    const ids = [43, 42, 41];
+    const base = "**" + pluginApiPath("l3dp", "platform/tickets");
+    const unread: Record<number, number> = { 42: 110, 41: 111 };
+    await page.route(base + "?*", (route) => {
+      lists++;
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            items: ids.map((id) => ({
+              id,
+              ticketNo: "T" + id,
+              customerId: id,
+              updatedAt: Date.now(),
+              title: "打印材料咨询" + id,
+              status: "open",
+              kind: "consultation",
+            })),
+            total: ids.length,
+          },
+        },
+      });
+    });
+    await page.route(base + "/unread*", (route) => {
+      const requested = new URL(route.request().url()).searchParams
+        .getAll("ids[]")
+        .map(Number);
+      if (requested.length) expect(requested.sort()).toEqual([41, 42, 43]);
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ticketId: unread[41] ? 41 : 0,
+            messageId: unread[41] || 0,
+            unread: requested.length ? unread : null,
+          },
+        },
+      });
+    });
+    await ui.goto("support");
+    await expect(ui.ticketDot(41)).toBeVisible({ timeout: 13000 });
+    await expect(ui.ticketDot(42)).toBeVisible();
+    await expect(ui.ticketDot(43)).toHaveCount(0);
+    expect((await ui.ticketDot(41).boundingBox())!.y).toBeLessThan(
+      (await ui.ticketDot(42).boundingBox())!.y,
+    );
+    await page.screenshot({
+      path: path.join(captures, Date.now() + "-ticket-same-poll.png"),
+      animations: "disabled",
+    });
+    delete unread[42];
+    await expect(ui.ticketDot(42)).toHaveCount(0, { timeout: 11500 });
+    await expect(ui.ticketDot(41)).toBeVisible();
+    delete unread[41];
+    await expect(ui.ticketDot(41)).toHaveCount(0, { timeout: 11500 });
+    expect(lists).toBe(1);
+    await page.screenshot({
+      path: path.join(captures, Date.now() + "-ticket-cleared.png"),
+      animations: "disabled",
+    });
   });
 });

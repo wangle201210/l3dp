@@ -53,3 +53,18 @@ export const cancelShipment = (id: number) =>
 
 export const recordFactoryHandover = (id: number) =>
   requestClient.put(printingApi(`platform/shipments/${id}/handover`));
+
+// This records a verified incident. Rebooking is always a separate explicit action.
+export const resolveReprintException = (
+  id: number,
+  input: {
+    ticketId: number;
+    version: number;
+    action: "rebook" | "close";
+    reason: string;
+  },
+) =>
+  requestClient.put<void>(
+    printingApi(`platform/shipments/${id}/reprint-exception`),
+    input,
+  );

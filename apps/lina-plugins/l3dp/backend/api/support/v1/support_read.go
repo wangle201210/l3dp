@@ -9,11 +9,12 @@ import (
 
 // PlatformTicketUnreadReq reads the newest outstanding customer message without its content.
 type PlatformTicketUnreadReq struct {
-	g.Meta `path:"/platform/tickets/unread" method:"get" tags:"打印客服" summary:"客服未读提醒" dc:"仅返回当前平台账号未读的最新客户消息与工单编号，不包含正文。" permission:"l3dp:support:read"`
+	g.Meta `path:"/platform/tickets/unread" method:"get" tags:"打印客服" summary:"客服未读提醒" dc:"返回当前平台账号的最新未读及可选的当前页未读工单与客户消息编号，不含正文。" permission:"l3dp:support:read"`
+	IDs    []int64 `json:"ids" dc:"当前页工单主键，以ids[]=1&ids[]=2编码，最多100个，超限或非正数拒绝，省略时只查全局最新未读" eg:"[1,2]"`
 }
 
 // PlatformTicketUnreadRes uses zero IDs when all tickets are read.
-type PlatformTicketUnreadRes struct{ support.Attention }
+type PlatformTicketUnreadRes struct{ support.AttentionSummary }
 
 // PlatformTicketReadReq acknowledges the specific message displayed in a visible ticket.
 type PlatformTicketReadReq struct {

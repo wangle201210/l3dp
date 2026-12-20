@@ -8,10 +8,10 @@ import (
 )
 
 // PlatformTicketUnread checks only the current account's support scope.
-func (c *ControllerV1) PlatformTicketUnread(ctx context.Context, _ *v1.PlatformTicketUnreadReq) (*v1.PlatformTicketUnreadRes, error) {
-	out, err := c.service.UnreadTicket(ctx)
+func (c *ControllerV1) PlatformTicketUnread(ctx context.Context, req *v1.PlatformTicketUnreadReq) (*v1.PlatformTicketUnreadRes, error) {
+	out, err := c.service.UnreadTicket(ctx, req.IDs...)
 	if err != nil {
 		return nil, err
 	}
-	return &v1.PlatformTicketUnreadRes{Attention: out}, nil
+	return &v1.PlatformTicketUnreadRes{AttentionSummary: out}, nil
 }

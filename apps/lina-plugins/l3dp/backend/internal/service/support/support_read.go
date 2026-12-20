@@ -22,25 +22,48 @@ func unreadCondition(user string) (string, error) {
 	return "last_customer_message_id > 0 AND NOT EXISTS (SELECT 1 FROM plugin_l3dp_ticket_read AS seen WHERE seen.ticket_id = plugin_l3dp_service_ticket.id AND seen.user_id = '" + strconv.FormatInt(id, 10) + "' AND seen.seen_message_id >= plugin_l3dp_service_ticket.last_customer_message_id)", nil
 }
 
-// UnreadTicket only reads the two indexed IDs and stops on the first match.
-func (s *serviceImpl) UnreadTicket(ctx context.Context) (Attention, error) {
+// UnreadTicket keeps the navigation lookup indexed and fetches all visible unread positions in one batch.
+func (s *serviceImpl) UnreadTicket(ctx context.Context, ids ...int64) (AttentionSummary, error) {
+	var out AttentionSummary
 	user, err := s.access.Operator(ctx, ReadPermission)
 	if err != nil {
-		return Attention{}, err
+		return out, err
+	}
+	if len(ids) > 100 {
+		return out, domain.Invalid()
+	}
+	for _, id := range ids {
+		if id <= 0 {
+			return out, domain.Invalid()
+		}
 	}
 	predicate, err := unreadCondition(user)
 	if err != nil {
-		return Attention{}, err
+		return out, err
 	}
 	var row *entity.ServiceTicket
 	cols := dao.ServiceTicket.Columns()
-	if err = dao.ServiceTicket.Ctx(ctx).Fields(cols.Id, cols.LastCustomerMessageId).Where(predicate).OrderDesc(cols.LastCustomerMessageId).Limit(1).Scan(&row); err != nil {
-		return Attention{}, domain.Database(err)
+	query := dao.ServiceTicket.Ctx(ctx).Fields(cols.Id, cols.LastCustomerMessageId).Where(predicate)
+	if err = query.Clone().OrderDesc(cols.LastCustomerMessageId).Limit(1).Scan(&row); err != nil {
+		return out, domain.Database(err)
+	}
+	if len(ids) > 0 {
+		out.Unread = make(map[int64]int64)
 	}
 	if row == nil {
-		return Attention{}, nil
+		return out, nil
 	}
-	return Attention{TicketID: row.Id, MessageID: row.LastCustomerMessageId}, nil
+	out.Attention = Attention{TicketID: row.Id, MessageID: row.LastCustomerMessageId}
+	if len(ids) > 0 {
+		var matches []entity.ServiceTicket
+		if err = query.WhereIn(cols.Id, ids).Scan(&matches); err != nil {
+			return AttentionSummary{}, domain.Database(err)
+		}
+		for _, m := range matches {
+			out.Unread[m.Id] = m.LastCustomerMessageId
+		}
+	}
+	return out, nil
 }
 
 // MarkTicketRead serializes with customer sends. Old acknowledgements can never hide a later message.

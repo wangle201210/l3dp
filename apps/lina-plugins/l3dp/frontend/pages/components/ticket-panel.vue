@@ -6,7 +6,7 @@ import {
   onDeactivated,
   onMounted,
   ref,
-  watch,
+  onBeforeUnmount,
 } from "vue";
 import { useVbenModal } from "@vben/common-ui";
 import { Badge, Button, Flex, Tag } from "ant-design-vue";
@@ -19,6 +19,7 @@ import type { Ticket } from "../support-client";
 import { listTickets } from "../support-client";
 import {
   latestUnreadTicket,
+  observeSupportPage,
   refreshSupportAttention,
 } from "../use-support-attention";
 import TicketDetail from "./ticket-detail.vue";
@@ -114,12 +115,16 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
         query: async (
           { page }: { page: { currentPage: number; pageSize: number } },
           values = {},
-        ) =>
-          listTickets({
+        ) => {
+          stopObserving();
+          return listTickets({
             page: page.currentPage,
             pageSize: page.pageSize,
             ...values,
-          }),
+          });
+        },
+        querySuccess: observePage,
+        queryError: observePage,
       },
     },
     id: "l3dp-service-ticket-grid",
@@ -145,29 +150,58 @@ onMounted(async () => {
     },
   ]);
 });
-// VXE loads the first page on mount. Only a return from keep-alive needs another query.
+// Ignore late snapshots across queries, tab changes and panel disposal.
 let returning = false;
-onDeactivated(() => {
+let unsubscribe: (() => void) | undefined;
+function stopObserving() {
+  unsubscribe?.();
+  unsubscribe = undefined;
+}
+function observePage() {
+  if (returning || unsubscribe) return;
+  unsubscribe = observeSupportPage(
+    () => visibleRows().map((row) => row.id),
+    applyPage,
+  );
+}
+function visibleRows(): Ticket[] {
+  return ticketsApi.grid.getTableData().fullData as Ticket[];
+}
+function leave() {
   returning = true;
-});
+  stopObserving();
+}
+onDeactivated(leave);
+onBeforeUnmount(leave);
 onActivated(() => {
   if (!returning) return;
   returning = false;
   void ticketsApi.query(ticketsApi.formApi.getLatestSubmissionValues());
 });
-// A new summary updates the corresponding visible row without reloading the grid.
-watch(latestUnreadTicket, (latest) => {
-  if (!latest || returning) return;
-  const row: Pick<Ticket, "unreadMessageId"> | null =
-    ticketsApi.grid.getRowById(latest.ticketId);
-  if (row && latest.messageId > (row.unreadMessageId || 0))
-    row.unreadMessageId = latest.messageId;
-});
+// Only replace local grid data when its order changes, preserving VXE filters, page and loading state.
+function applyPage(unread: Record<number, number>) {
+  const rows = visibleRows();
+  for (const row of rows) {
+    if (row.unreadMessageId !== unread[row.id])
+      row.unreadMessageId = unread[row.id];
+  }
+  reorder(rows);
+}
+function reorder(rows: Ticket[]) {
+  const sorted = [...rows].sort(
+    (a, b) =>
+      (b.unreadMessageId || 0) - (a.unreadMessageId || 0) || b.id - a.id,
+  );
+  if (sorted.some((row, index) => row.id !== rows[index]?.id))
+    void ticketsApi.grid.loadData(sorted);
+}
 function read(id: number, messageId: number) {
   const row: Pick<Ticket, "unreadMessageId"> | null =
     ticketsApi.grid.getRowById(id);
-  if (row?.unreadMessageId && row.unreadMessageId <= messageId)
+  if (row?.unreadMessageId && row.unreadMessageId <= messageId) {
     row.unreadMessageId = undefined;
+    reorder(visibleRows());
+  }
   refreshSupportAttention();
 }
 function detail(id: number) {

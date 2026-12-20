@@ -4,9 +4,11 @@ package integrationtest
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gogf/gf/v2/database/gdb"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
@@ -59,20 +61,25 @@ func TestAfterSaleShipping(t *testing.T) {
 					MessageInput:   support.MessageInput{ClientMessageKey: f.code, Content: "请补印受损件"},
 				})
 				requireNoError(t, err)
-				decide := func(state domain.AfterSaleState) {
-					t.Helper()
-					claim, err := cases.PlatformTicket(f.ctx, ticketID)
-					requireNoError(t, err)
-					requireNoError(t, cases.Decide(f.ctx, ticketID, support.Decision{EditToken: claim.EditToken, State: state, Resolution: "已核实"}))
-				}
-				decide(domain.AfterSaleApproved)
+				// Check the SQL lock order in both operations without scheduling-dependent sleeps.
+				claim, err := cases.PlatformTicket(f.ctx, ticketID)
+				requireNoError(t, err)
+				checkClaimLocks(t, f.ctx, func(ctx context.Context) error {
+					_, err := cases.CustomerSend(ctx, ticketID, support.MessageInput{ClientMessageKey: f.code + "-extra", Content: "补充破损说明"})
+					return err
+				})
+				checkClaimLocks(t, f.ctx, func(ctx context.Context) error {
+					return cases.Decide(ctx, ticketID, support.Decision{EditToken: claim.EditToken, State: domain.AfterSaleApproved, Resolution: "已核实"})
+				})
 				_, err = f.logistics.Create(f.ctx, order.ID, input)
 				requireCode(t, err, domain.CodeConflict)
 				input.TicketID = ticketID
 				input.PickupStart = time.Now().Add(time.Hour).UnixMilli()
 				_, err = f.logistics.Create(f.ctx, order.ID, input)
 				requireCode(t, err, domain.CodeConflict)
-				decide(domain.AfterSaleReady)
+				claim, err = cases.PlatformTicket(f.ctx, ticketID)
+				requireNoError(t, err)
+				requireNoError(t, cases.Decide(f.ctx, ticketID, support.Decision{EditToken: claim.EditToken, State: domain.AfterSaleReady}))
 				unauthorized, err := logistics.New(shippingOnly{f.actor}, f.orders, f.remote)
 				requireNoError(t, err)
 				_, err = unauthorized.Create(f.ctx, order.ID, input)
@@ -169,9 +176,26 @@ func TestAfterSaleShipping(t *testing.T) {
 					t.Fatal("replacement touched original commercial timeline")
 				}
 				if status == domain.Completed {
-					historical := time.Now().UTC().AddDate(0, 0, -25)
+					zone, err := time.LoadLocation("Asia/Shanghai")
+					requireNoError(t, err)
+					local := time.Now().In(zone)
+					day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, zone)
+					cutoff := day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
+					historical := cutoff.UTC().AddDate(0, 0, -12)
 					_, err = dao.Order.Ctx(f.ctx).Where(do.Order{Id: order.ID}).Data(do.Order{DeliveredAt: &historical, CompletedAt: &historical}).Update()
 					requireNoError(t, err)
+					// Recovery must skip a reprint closed this week even without an earlier statement.
+					requireNoError(t, f.finance.GenerateClosedWeek(f.ctx))
+					assertRows(t, dao.Settlement.Ctx(f.ctx).Where(do.Settlement{ShopId: f.actor.shop}), 0)
+					// Move only business timestamps. Monday midnight belongs to the following period.
+					closed := cutoff.UTC().AddDate(0, 0, -7)
+					_, err = dao.ServiceTicket.Ctx(f.ctx).Where(do.ServiceTicket{Id: ticketID}).Data(do.ServiceTicket{ClosedAt: &closed}).Update()
+					requireNoError(t, err)
+					earlier, err := f.finance.Generate(f.ctx, f.actor.shop, cutoff.AddDate(0, 0, -14).Format(time.DateOnly))
+					requireNoError(t, err)
+					if earlier.OrderCount != 0 || earlier.CommissionFen != 0 {
+						t.Fatalf("reprint settled before its closing period: %+v", earlier)
+					}
 					sheet, err := f.finance.Generate(f.ctx, f.actor.shop, "")
 					requireNoError(t, err)
 					if sheet.OrderCount != 1 || sheet.CommissionFen != order.CommissionAmountFen {
@@ -186,4 +210,105 @@ func TestAfterSaleShipping(t *testing.T) {
 			})
 		})
 	}
+}
+
+// checkClaimLocks guards against deadlocks between a customer message and an operator decision.
+func checkClaimLocks(t *testing.T, ctx context.Context, run func(context.Context) error) {
+	t.Helper()
+	statements, err := gdb.CatchSQL(ctx, run)
+	requireNoError(t, err)
+	var locked []string
+	for _, sql := range statements {
+		sql = strings.ToLower(strings.ReplaceAll(sql, `"`, ""))
+		if strings.Contains(sql, "for update") {
+			locked = append(locked, sql)
+		}
+	}
+	if len(locked) < 2 || !strings.Contains(locked[0], "from "+dao.Order.Table()+" ") || !strings.Contains(locked[1], "from "+dao.ServiceTicket.Table()+" ") {
+		t.Fatalf("expected order lock before ticket lock, got %v", locked)
+	}
+}
+
+// TestReprintException covers both outcomes with isolated carrier fixtures. Late delivery
+// on the retired tracking number must not finish a second attempt or falsify receipt.
+func TestReprintException(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		order := sfPendingShipmentOrder(t, f, "exception-original")
+		at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+		in := logistics.Request{Product: "2", Package: []byte(`{"weightKg":"0.12","parcelQty":1,"cargoName":"模型"}`), PickupStart: at.Add(-time.Hour).UnixMilli()}
+		original, err := f.logistics.Create(f.ctx, order.ID, in)
+		requireNoError(t, err)
+		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(original, domain.Delivered, at)))
+		order = f.order(t, order.ID)
+		cases, err := support.New(f.actor, transactionUsers{}, orderactivity.New())
+		requireNoError(t, err)
+		detail, err := f.orders.Get(f.ctx, order.ID, ordering.Customer)
+		requireNoError(t, err)
+		ticketID, err := cases.Create(f.ctx, support.CreateInput{
+			OrderID: order.ID, Kind: support.AfterSale, Title: "补寄异常", AfterSaleType: domain.AfterSaleReprint,
+			AfterSaleItems: []support.ClaimLine{{OrderItemID: detail.Items[0].ID, Quantity: 1}},
+			MessageInput:   support.MessageInput{ClientMessageKey: f.code, Content: "请补印受损件"},
+		})
+		requireNoError(t, err)
+		for _, state := range []domain.AfterSaleState{domain.AfterSaleApproved, domain.AfterSaleReady} {
+			claim, e := cases.PlatformTicket(f.ctx, ticketID)
+			requireNoError(t, e)
+			requireNoError(t, cases.Decide(f.ctx, ticketID, support.Decision{EditToken: claim.EditToken, State: state}))
+		}
+		unauthorized, err := logistics.New(shippingOnly{f.actor}, f.orders, f.remote)
+		requireNoError(t, err)
+		in.TicketID = ticketID
+		parcel, err := f.logistics.Create(f.ctx, order.ID, in)
+		requireNoError(t, err)
+		incident := logistics.ExceptionInput{TicketID: ticketID, Version: &parcel.Version, Action: logistics.Rebook, Reason: "仅平台可见的核查单号"}
+		requireCode(t, f.logistics.ReprintException(f.ctx, original.ID, incident), domain.CodeNotFound)
+		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
+		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(parcel, domain.PickedUp, at)))
+		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
+		read := func() logistics.Shipment {
+			t.Helper()
+			info, e := f.logistics.GetForTicket(f.ctx, order.ID, ticketID, ordering.Platform)
+			requireNoError(t, e)
+			return info.Shipment
+		}
+		parcel = read()
+		requireCode(t, unauthorized.ReprintException(f.ctx, parcel.ID, incident), domain.CodeDenied)
+		blank := incident
+		blank.Reason = "   "
+		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, blank), domain.CodeInvalid)
+		requireNoError(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident))
+		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
+		assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: parcel.ID, Description: incident.Reason}), 1)
+		if len(f.remote.shipments) != 2 || read().Status != string(domain.ReprintException) {
+			t.Fatal("rebooking was not explicit")
+		}
+		next, err := f.logistics.Create(f.ctx, order.ID, in)
+		requireNoError(t, err)
+		if next.ID == parcel.ID || next.RequestNo == parcel.RequestNo {
+			t.Fatal("retired booking reused")
+		}
+		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(parcel, domain.Delivered, at)))
+		assertRows(t, dao.ServiceTicket.Ctx(f.ctx).Where(do.ServiceTicket{Id: ticketID, AfterSaleState: domain.AfterSaleReady}), 1)
+		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(next, domain.PickedUp, at)))
+		next = read()
+		incident.Version = &next.Version
+		incident.Action = logistics.CloseClaim
+		requireNoError(t, f.logistics.ReprintException(f.ctx, next.ID, incident))
+		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(next, domain.Delivered, at)))
+		claim, err := cases.CustomerTicket(f.ctx, ticketID)
+		requireNoError(t, err)
+		if claim.Ticket.AfterSaleState != domain.AfterSaleStopped || claim.Ticket.ClosedAt == 0 || claim.Ticket.Resolution == incident.Reason {
+			t.Fatal("incorrect incident projection")
+		}
+		shown, err := f.logistics.GetForTicket(f.ctx, order.ID, ticketID, ordering.Customer)
+		requireNoError(t, err)
+		if shown.Shipment.DeliveredAt != 0 || shown.Shipment.LastError != "" || shown.Shipment.Status != string(domain.ReprintException) {
+			t.Fatal("customer sees a private note or a false signature")
+		}
+		_, err = f.logistics.Create(f.ctx, order.ID, in)
+		requireCode(t, err, domain.CodeConflict)
+		if current := f.order(t, order.ID); current.Version != order.Version || current.DeliveredAt != order.DeliveredAt || current.CommissionAmountFen != order.CommissionAmountFen {
+			t.Fatal("commercial order changed")
+		}
+	})
 }

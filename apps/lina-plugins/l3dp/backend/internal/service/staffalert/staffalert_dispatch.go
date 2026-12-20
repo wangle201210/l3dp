@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -131,7 +132,11 @@ func recentWork(ctx context.Context, kind Kind, from, to time.Time) ([]work, err
 		if kind == Reprint {
 			q = q.Where(do.ServiceTicket{AfterSaleType: domain.AfterSaleReprint, AfterSaleState: domain.AfterSalePending})
 		} else {
-			q = q.Where("after_sale_type", "")
+			// Replies do not change ticket status. Only the original consultation
+			// needs a template, subsequent messages use the conversation badge.
+			replies := dao.ServiceMessage.Ctx(ctx).Fields("id").
+				Where("ticket_id = " + dao.ServiceTicket.Table() + ".id").WhereNotNull("operator_id")
+			q = q.Where("after_sale_type", "").WhereNotExists(replies)
 		}
 		if err := q.OrderDesc("created_at").OrderDesc("id").Limit(scanLimit).Scan(&rows); err != nil {
 			return nil, domain.Database(err)
@@ -147,37 +152,72 @@ func recentWork(ctx context.Context, kind Kind, from, to time.Time) ([]work, err
 	return result, nil
 }
 
-// One bounded receipt map per category/revision. Its bits are specific to the
-// recipient ordering in this revision. No OpenID, access token or message is cached.
-type receipts map[int64]uint32
+// deliveryState holds at most 100 receipt masks and 20 opaque route identifiers.
+// The continuation point advances even when the provider timed out on every attempt.
+type deliveryState struct {
+	Routes    []string
+	Done      map[int64]uint32
+	LastID    int64
+	LastRoute string
+}
 
-// dispatchRule retries only missing recipients. Stop using the old recipient list on a configuration change.
-func (s *serviceImpl) dispatchRule(ctx context.Context, cfg Config, rule Rule, now time.Time) error {
-	from := now.Add(-lookback)
-	if since := time.UnixMilli(cfg.EnabledSince); since.After(from) {
-		from = since
+// resume remaps receipt bits after edits by consent identity, never by position alone.
+// Re-enabling a recipient starts a new route, independent of the prior subscription.
+func (d deliveryState) resume(rows []work, rule Rule, since map[string]int64) (deliveryState, int) {
+	next := deliveryState{Done: make(map[int64]uint32, len(rows))}
+	start := 0
+	for index, id := range rule.Recipients {
+		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", id, since[id])))
+		route := hex.EncodeToString(hash[:12])
+		next.Routes = append(next.Routes, route)
+		old := slices.Index(d.Routes, route)
+		if old < 0 {
+			continue
+		}
+		for i, row := range rows {
+			if d.Done[row.id]&(1<<old) != 0 {
+				next.Done[row.id] |= 1 << index
+			}
+			if row.id == d.LastID && route == d.LastRoute {
+				start = i*len(rule.Recipients) + index + 1
+			}
+		}
+	}
+	return next, start
+}
+
+// dispatchRule uses one cache key per official account and category across revisions.
+func (s *serviceImpl) dispatchRule(ctx context.Context, cfg storedConfig, rule Rule, now time.Time) error {
+	since := cfg.Since[rule.Kind]
+	from := now
+	for _, id := range rule.Recipients {
+		start := time.Unix(0, since[id])
+		if start.Before(from) {
+			from = start
+		}
+	}
+	if earliest := now.Add(-lookback); from.Before(earliest) {
+		from = earliest
 	}
 	rows, err := recentWork(ctx, rule.Kind, from, now)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	key := fmt.Sprintf("%s-%d-%d-%s", cfg.AppID, cfg.Version, cfg.EnabledSince, rule.Kind)
+	// The database limits the projection to recent work. Within it, give
+	// older items closer to the end of the retry window the first chance.
+	slices.Reverse(rows)
+	key := fmt.Sprintf("%s-%s", cfg.AppID, rule.Kind)
 	item, found, err := s.cache.Get(ctx, receiptNamespace, key)
 	if err != nil {
 		return domain.Unavailable(err)
 	}
-	prior := make(receipts)
+	var prior deliveryState
 	if found && item != nil && json.Unmarshal([]byte(item.Value), &prior) != nil {
 		return domain.Unavailable(nil)
 	}
-	next := make(receipts, len(rows))
-	for _, row := range rows {
-		if prior[row.id] != 0 {
-			next[row.id] = prior[row.id]
-		}
-	}
-	changed, failed := s.sendBatch(ctx, rows, rule, next)
-	if changed {
+	next, start := prior.resume(rows, rule, since)
+	failed := s.sendBatch(ctx, rows, rule, since, &next, start)
+	if next.LastID != 0 {
 		raw, e := json.Marshal(next)
 		if e != nil {
 			return domain.Unavailable(e)
@@ -219,39 +259,42 @@ func templateMessage(rule Rule, row work, recipient string) integration.WechatTe
 	return integration.WechatTemplateMessage{OpenID: recipient, TemplateID: rule.TemplateID, ClientMessageID: hex.EncodeToString(hash[:16]), Data: data}
 }
 
-// sendBatch bounds both the number of outgoing requests and the time spent on one category.
-func (s *serviceImpl) sendBatch(ctx context.Context, rows []work, rule Rule, next receipts) (bool, bool) {
-	changed, failed := false, false
-	remaining := 20
-	for _, row := range rows {
+// sendBatch makes one circular pass at most. A slow recipient cannot monopolize
+// the next tick even if this one runs out of time before any successful delivery.
+func (s *serviceImpl) sendBatch(ctx context.Context, rows []work, rule Rule, since map[string]int64, state *deliveryState, start int) bool {
+	var (
+		failed    bool
+		remaining = 20
+		width     = len(rule.Recipients)
+		size      = len(rows) * width
+	)
+	for offset := range size {
 		if remaining <= 0 || ctx.Err() != nil {
 			break
 		}
-		for index, recipient := range rule.Recipients {
-			mask := uint32(1) << index
-			if next[row.id]&mask != 0 {
+		pos := (start + offset) % size
+		row, index := rows[pos/width], pos%width
+		recipient := rule.Recipients[index]
+		mask := uint32(1) << index
+		if state.Done[row.id]&mask != 0 || row.at.UnixNano() < since[recipient] {
+			continue
+		}
+		remaining--
+		state.LastID, state.LastRoute = row.id, state.Routes[index]
+		msg := templateMessage(rule, row, recipient)
+		attempt, stop := context.WithTimeout(ctx, 4*time.Second)
+		code, e := s.remote.SendWechatTemplate(attempt, msg)
+		stop()
+		if e != nil || code != 0 {
+			failed = true
+			logger.Warningf(ctx, "l3dp WeChat staff reminder failed kind=%s record=%d code=%d", rule.Kind, row.id, code)
+			// Retry temporary failures with the same ID. Stop on a definitive
+			// invalid or unsubscribed recipient or a rejected template.
+			if code != 40003 && code != 43004 && code != 43101 && code != 40037 {
 				continue
 			}
-			if remaining <= 0 || ctx.Err() != nil {
-				break
-			}
-			remaining--
-			msg := templateMessage(rule, row, recipient)
-			attempt, stop := context.WithTimeout(ctx, 4*time.Second)
-			code, e := s.remote.SendWechatTemplate(attempt, msg)
-			stop()
-			if e != nil || code != 0 {
-				failed = true
-				logger.Warningf(ctx, "l3dp WeChat staff reminder failed kind=%s record=%d code=%d", rule.Kind, row.id, code)
-				// Unknown outcomes and temporary failures use the same ID on the next tick.
-				// Do not repeatedly send to an invalid or unsubscribed recipient.
-				if code != 40003 && code != 43004 && code != 43101 && code != 40037 {
-					continue
-				}
-			}
-			next[row.id] |= mask
-			changed = true
 		}
+		state.Done[row.id] |= mask
 	}
-	return changed, failed
+	return failed
 }

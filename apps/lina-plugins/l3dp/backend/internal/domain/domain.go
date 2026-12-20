@@ -42,6 +42,7 @@ const (
 	Ready             Status = "ready"
 	Ordered           Status = "ordered"
 	PickedUp          Status = "picked_up"
+	ReprintException  Status = "exception"
 	Delivered         Status = "delivered"
 	Generated         Status = "generated"
 	Confirmed         Status = "confirmed"

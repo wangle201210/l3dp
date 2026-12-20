@@ -110,7 +110,7 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 				return domain.Database(err)
 			}
 			// The reservation marker and immutable money rows commit or roll back together.
-			result, err := dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereNotExists(openClaims(ctx)).WhereIn("id", ids).Data(do.Order{SettlementId: id}).Update()
+			result, err := dao.Order.Ctx(ctx).Where(do.Order{ShopId: shopID, Status: domain.Completed}).WhereNull("settlement_id").WhereNotExists(blockingClaims(ctx, cutoff)).WhereIn("id", ids).Data(do.Order{SettlementId: id}).Update()
 			if err != nil {
 				return domain.Database(err)
 			}
@@ -131,9 +131,12 @@ func (s *serviceImpl) generate(ctx context.Context, shopID int64, start string, 
 	return out, err
 }
 
-// openClaims is rechecked after locking the candidate orders to cover a concurrent last-second submission.
-func openClaims(ctx context.Context) *gdb.Model {
-	return dao.ServiceTicket.Ctx(ctx).Fields("id").Where("order_id = "+dao.Order.Table()+".id").WhereIn("after_sale_state", domain.ActiveClaims())
+// blockingClaims requires every reprint to have closed before the exclusive period end.
+// Recheck the same cutoff after locking so late decisions cannot backdate a settlement.
+func blockingClaims(ctx context.Context, cutoff time.Time) *gdb.Model {
+	return dao.ServiceTicket.Ctx(ctx).Fields("id").Where("order_id = "+dao.Order.Table()+".id").
+		Where(do.ServiceTicket{AfterSaleType: domain.AfterSaleReprint}).
+		Where("(status <> ? OR closed_at IS NULL OR closed_at >= ?)", domain.Closed, cutoff)
 }
 
 // settlementCandidates first narrows by the partial order indexes. A pre-marker settlement
@@ -142,7 +145,7 @@ func settlementCandidates(ctx context.Context, cutoff time.Time) *gdb.Model {
 	reserved := dao.SettlementItem.Ctx(ctx).Fields("order_id").Where("order_id = " + dao.Order.Table() + ".id")
 	return dao.Order.Ctx(ctx).Where(do.Order{Status: domain.Completed}).WhereNull("settlement_id").
 		WhereNotNull("shop_id").WhereLT("completed_at", cutoff).WhereLTE("delivered_at", cutoff.Add(-domain.AfterSaleWindow)).
-		WhereNotExists(openClaims(ctx)).WhereNotExists(reserved)
+		WhereNotExists(blockingClaims(ctx, cutoff)).WhereNotExists(reserved)
 }
 
 // unsettledOrders keeps the locked eligibility check and reservation batches on the same cutoff and unique-reservation predicate.

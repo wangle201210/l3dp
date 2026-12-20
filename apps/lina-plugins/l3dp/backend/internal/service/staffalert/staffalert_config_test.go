@@ -156,7 +156,7 @@ func TestAlertConfiguration(t *testing.T) {
 	if err != nil || saved.EnabledSince < earliest || saved.Version != 1 || api.calls != 1 || store.writes != 1 || store.locked {
 		t.Fatalf("save failed: %+v %v", saved, err)
 	}
-	loaded, err := s.load(ctx)
+	loaded, err := s.Get(ctx)
 	if err != nil || !reflect.DeepEqual(saved, loaded) {
 		t.Fatal("read-back mismatch", err)
 	}
@@ -245,7 +245,7 @@ func TestAlertTemplateMatching(t *testing.T) {
 	}
 }
 
-// TestAlertConfigLoad fails closed on a mismatched AppID or malformed stored document.
+// TestAlertConfigLoad fails closed on a malformed stored document.
 func TestAlertConfigLoad(t *testing.T) {
 	s, store, _ := configService()
 	c := enabledConfig()
@@ -255,10 +255,68 @@ func TestAlertConfigLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"null", "{}", "{", string(raw) + "{}", strings.Replace(string(raw), "wx-test", "wx-other", 1), strings.Replace(string(raw), "{", `{"appSecret":"test",`, 1)} {
+	for _, value := range []string{"null", "{}", "{", string(raw) + "{}", strings.Replace(string(raw), "{", `{"appSecret":"test",`, 1)} {
 		store.value = value
 		if _, err := s.load(t.Context()); !bizerr.Is(err, domain.CodeUnavailable) {
 			t.Fatal("corrupt settings loaded", err)
 		}
+	}
+}
+
+// TestAccountRotation ensures no staff, enabled rules or credentials cross an account change.
+func TestAccountRotation(t *testing.T) {
+	for _, app := range []string{"", "wx-test"} {
+		s, _, _ := configService()
+		s.appID = app
+		config := enabledConfig()
+		if app == "" {
+			config = defaultConfig(app)
+		}
+		before, err := s.Update(t.Context(), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.appID = "wx-other"
+		fresh, err := s.Get(t.Context())
+		expected := defaultConfig(s.appID)
+		expected.Version = before.Version
+		if err != nil || !reflect.DeepEqual(fresh, expected) {
+			t.Fatalf("settings from %q leaked after account change: %+v %v", app, fresh, err)
+		}
+		if err = s.Dispatch(t.Context()); err != nil {
+			t.Fatal("account change did not disable old routes", err)
+		}
+		fresh.Staff = []Member{{Name: "新员工", OpenID: "oExampleNewStaffOpenId"}}
+		saved, err := s.Update(t.Context(), fresh)
+		if err != nil || saved.Version != before.Version+1 {
+			t.Fatal("reconfiguration blocked", err)
+		}
+		if _, err = s.Update(t.Context(), fresh); !bizerr.Is(err, domain.CodeConflict) {
+			t.Fatal("stale settings accepted")
+		}
+	}
+}
+
+// TestRecipientActivation preserves only uninterrupted consent for the same event kind.
+func TestRecipientActivation(t *testing.T) {
+	cfg := enabledConfig()
+	first := time.Unix(1800000000, 0)
+	later := first.Add(time.Minute)
+	a, b := cfg.Staff[0].OpenID, cfg.Staff[1].OpenID
+	old := publish(storedConfig{}, cfg, first)
+	cfg.Rules[0].Recipients = []string{b, a}
+	cfg.Rules[1].Enabled = false
+	cfg.Staff[0].Name = "新姓名"
+	updated := publish(old, cfg, later)
+	if updated.Since[Painting][a] != first.UnixNano() || updated.Since[Painting][b] != later.UnixNano() || updated.Since[Paid] != nil {
+		t.Fatal("new subscription affected an unrelated recipient")
+	}
+	cfg.Rules[0].Recipients = []string{b}
+	cfg.Rules[1].Enabled = true
+	removed := publish(updated, cfg, later.Add(time.Second))
+	cfg.Rules[0].Recipients = []string{b, a}
+	rejoined := publish(removed, cfg, later.Add(2*time.Second))
+	if removed.Since[Painting][a] != 0 || rejoined.Since[Painting][a] != later.Add(2*time.Second).UnixNano() || rejoined.Since[Paid][b] != later.Add(time.Second).UnixNano() {
+		t.Fatal("reactivating a recipient backfilled the opt-out period")
 	}
 }

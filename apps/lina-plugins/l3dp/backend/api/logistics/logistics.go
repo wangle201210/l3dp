@@ -11,6 +11,7 @@ import (
 )
 
 type ILogisticsV1 interface {
+	ReprintException(ctx context.Context, req *v1.ReprintExceptionReq) (res *v1.ReprintExceptionRes, err error)
 	PlatformGet(ctx context.Context, req *v1.PlatformGetReq) (res *v1.PlatformGetRes, err error)
 	MerchantGet(ctx context.Context, req *v1.MerchantGetReq) (res *v1.MerchantGetRes, err error)
 	CustomerGet(ctx context.Context, req *v1.CustomerGetReq) (res *v1.CustomerGetRes, err error)

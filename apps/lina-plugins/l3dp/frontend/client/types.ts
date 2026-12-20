@@ -246,7 +246,13 @@ export interface Shipment {
 }
 export interface Ticket {
   afterSaleType?: "reprint";
-  afterSaleState?: "pending" | "approved" | "ready" | "done" | "rejected";
+  afterSaleState?:
+    | "pending"
+    | "approved"
+    | "ready"
+    | "done"
+    | "stopped"
+    | "rejected";
   afterSaleItems?: Array<{
     orderItemId: number;
     modelId: number;

@@ -79,6 +79,16 @@ let latestRequest: { generation: number; promise: Promise<void> } | undefined;
 let opened = false;
 let loaded = false;
 let lastRead = 0;
+const firstUnread = ref(0);
+const unseenHistory = computed(
+  () =>
+    firstUnread.value > lastRead &&
+    nextBeforeId.value > firstUnread.value &&
+    firstUnread.value > 0,
+);
+const displayed = new Set<number>();
+let pendingRead = 0;
+let readTimer: number | undefined;
 let readRequest: AbortController | undefined;
 let observer: IntersectionObserver | undefined;
 
@@ -94,6 +104,10 @@ function stopView() {
   opened = false;
   loaded = false;
   lastRead = 0;
+  firstUnread.value = 0;
+  displayed.clear();
+  pendingRead = 0;
+  window.clearTimeout(readTimer);
   observer?.disconnect();
   observer = undefined;
   readRequest?.abort();
@@ -123,50 +137,86 @@ async function observeUnread(follow = false) {
   observer?.disconnect();
   observer = undefined;
   const messageId = ticket.value?.unreadMessageId;
-  if (!messageId || messageId <= lastRead || missingPages.length || readRequest)
-    return;
-  const item = timeline.value?.querySelector(
-    `[data-message-id="${messageId}"]`,
+  if (!messageId || messageId <= lastRead || missingPages.length) return;
+  // An initial page can contain only the tail of the unread range. Never advance past unseen customers.
+  const unread = chronological.value.filter(
+    (entry) =>
+      entry.senderType === "customer" &&
+      entry.ticketId === id &&
+      entry.id >= firstUnread.value &&
+      entry.id > lastRead &&
+      entry.id <= messageId,
   );
-  if (
-    !item ||
-    !messages.value.some(
-      (entry) =>
-        entry.id === messageId &&
-        entry.senderType === "customer" &&
-        entry.ticketId === id,
-    )
-  )
-    return;
-  if (follow) item.scrollIntoView({ block: "nearest" });
-  observer = new IntersectionObserver(([entry], source) => {
+  if (unread.at(-1)?.id !== messageId) return;
+  const items = new Map<number, HTMLElement>();
+  for (const el of timeline.value?.querySelectorAll<HTMLElement>(
+    "[data-message-id]",
+  ) || []) {
+    items.set(Number(el.dataset.messageId), el);
+  }
+  if (unread.some((entry) => !items.has(entry.id))) return;
+  observer = new IntersectionObserver((entries, source) => {
     if (
-      !entry?.isIntersecting ||
       source !== observer ||
       document.hidden ||
       !current(id, generation) ||
-      ticket.value?.unreadMessageId !== messageId ||
-      readRequest ||
-      messageId <= lastRead
+      ticket.value?.unreadMessageId !== messageId
     )
       return;
-    source.disconnect();
-    void acknowledge(id, generation, messageId);
+    for (const entry of entries) {
+      if (entry.isIntersecting)
+        displayed.add(Number((entry.target as HTMLElement).dataset.messageId));
+    }
+    if (unseenHistory.value) return;
+    let through = 0;
+    for (const entry of unread) {
+      if (!displayed.has(entry.id)) break;
+      through = entry.id;
+    }
+    if (through <= lastRead || through <= pendingRead) return;
+    pendingRead = through;
+    window.clearTimeout(readTimer);
+    if (through === messageId) void acknowledge(id, generation);
+    else
+      readTimer = window.setTimeout(
+        () => void acknowledge(id, generation),
+        300,
+      );
   });
-  observer.observe(item);
+  let scroll = follow;
+  for (const entry of unread) {
+    const item = items.get(entry.id)!;
+    if (scroll && !displayed.has(entry.id)) {
+      item.scrollIntoView({ block: "nearest" });
+      scroll = false;
+    }
+    observer.observe(item);
+  }
 }
-async function acknowledge(id: number, generation: number, messageId: number) {
+async function acknowledge(id: number, generation: number) {
+  if (!current(id, generation) || readRequest || pendingRead <= lastRead)
+    return;
+  if (document.hidden) {
+    pendingRead = 0;
+    return;
+  }
+  const messageId = pendingRead;
   const request = new AbortController();
   readRequest = request;
   try {
     await markTicketRead(id, messageId, request.signal);
     if (!current(id, generation)) return;
     lastRead = messageId;
-    emit("read", id, messageId);
+    if (messageId >= (ticket.value?.unreadMessageId || 0))
+      emit("read", id, messageId);
   } catch {
-    // Keep the dot. The next successful conversation poll retries a visible unread message.
+    // A failed PUT keeps its dot. Re-evaluate visible messages on the next successful poll.
+    if (current(id, generation) && pendingRead === messageId) pendingRead = 0;
   } finally {
-    if (readRequest === request) readRequest = undefined;
+    if (readRequest === request) {
+      readRequest = undefined;
+      if (pendingRead > lastRead) void acknowledge(id, generation);
+    }
   }
 }
 function schedule(id: number, generation: number) {
@@ -341,6 +391,8 @@ async function refresh(id: number, generation: number, hydrateForm = false) {
       const list = timeline.value;
       const atEnd =
         !list || list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+      firstUnread.value =
+        result.firstUnreadMessageId || result.ticket.unreadMessageId || 0;
       ticket.value = result.ticket;
       mergeMessages(updates.messages);
       if (!hadMessages) nextBeforeId.value = result.nextBeforeId;
@@ -516,7 +568,7 @@ async function more() {
     if (!current(id, generation)) return;
     mergeMessages(result.messages);
     nextBeforeId.value = result.nextBeforeId;
-    void observeUnread();
+    void observeUnread(true);
   } finally {
     if (current(id, generation)) loadingOlder.value = false;
   }
@@ -564,7 +616,9 @@ async function more() {
               size="small"
               :loading="loadingOlder"
               @click="more"
-              >加载更早消息</Button
+              >{{
+                unseenHistory ? "加载更早消息（有未读）" : "加载更早消息"
+              }}</Button
             >
           </div>
           <div
@@ -673,7 +727,7 @@ async function more() {
         <OrderShipment
           v-if="
             ticket.afterSaleType === 'reprint' &&
-            ['ready', 'done'].includes(ticket.afterSaleState || '')
+            ['ready', 'done', 'stopped'].includes(ticket.afterSaleState || '')
           "
           :key="ticket.id"
           :order-id="ticket.orderId"
@@ -682,7 +736,7 @@ async function more() {
             ticket.afterSaleState === 'ready' ? 'pending_shipment' : 'completed'
           "
           :merchant="false"
-          @reload="reloadState"
+          @reload="claimUpdated(ticket.id)"
         />
       </div>
     </template>

@@ -78,7 +78,7 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if err != nil {
 			return err
 		}
-		if err := shipmentScope(ctx, orderID, in.TicketID).WhereNot("status", domain.Cancelled).Scan(&row); err != nil {
+		if err := shipmentScope(ctx, orderID, in.TicketID).WhereNotIn("status", []domain.Status{domain.Cancelled, domain.ReprintException}).Scan(&row); err != nil {
 			return domain.Database(err)
 		}
 		if row != nil {
@@ -292,7 +292,7 @@ func (s *serviceImpl) queryShipment(ctx context.Context, row *entity.Shipment) (
 
 // recoverShipment retries creation only after an authenticated query explicitly confirms the original request was not accepted.
 func (s *serviceImpl) recoverShipment(ctx context.Context, row *entity.Shipment) (Shipment, error) {
-	if dispatchPending(row) || row.Status == string(domain.Cancelled) {
+	if dispatchPending(row) || row.Status == string(domain.Cancelled) || row.Status == string(domain.ReprintException) {
 		return Shipment{}, domain.Conflict()
 	}
 	result, err := s.queryShipment(ctx, row)

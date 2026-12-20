@@ -1545,39 +1545,62 @@ test("a rejected shipment cancellation refreshes both shipment and parent order"
   assert.deepEqual(notices, []);
 });
 
-test("support badges update only the relevant row and keep newer messages without a periodic grid reload", async () => {
+test("support page reconciles all rows, including other-tab reads, without polling the grid", async () => {
   const hooks = {},
-    row = { id: 17 };
+    row = { id: 17 },
+    other = { id: 18 };
   let queries = 0,
-    summaries = 0;
+    summaries = 0,
+    rows = [other, row],
+    reloads = 0;
   const fixture = component("pages/components/ticket-panel.vue", ["read"], {
     __lifecycle: {
       activated: (cb) => (hooks.activate = cb),
       deactivated: (cb) => (hooks.deactivate = cb),
-      watch: (cb) => (hooks.summary = cb),
     },
     "../support-client": {
       listTickets: async () => {
         queries++;
-        return { items: [row] };
+        return { items: rows };
       },
     },
     "../use-support-attention": {
       latestUnreadTicket: { value: undefined },
       refreshSupportAttention: () => summaries++,
+      observeSupportPage: (ids, apply) => {
+        hooks.summary = apply;
+        hooks.ids = ids;
+        return () => {
+          hooks.summary = undefined;
+        };
+      },
     },
   });
-  fixture.grids[0].api.grid.getRowById = (id) => (row.id === id ? row : null);
+  const grid = fixture.grids[0];
+  grid.api.grid.getRowById = (id) => rows.find((r) => r.id === id);
+  grid.api.grid.getTableData = () => ({ fullData: rows });
+  grid.api.grid.loadData = (sorted) => {
+    reloads++;
+    rows = sorted;
+  };
   hooks.activate();
-  hooks.summary({ ticketId: 17, messageId: 47 });
-  hooks.summary({ ticketId: 18, messageId: 48 });
+  grid.options.gridOptions.proxyConfig.ajax.querySuccess();
+  hooks.summary({ 17: 47, 18: 46 });
+  assert.equal(row.unreadMessageId, 47);
+  assert.equal(other.unreadMessageId, 46);
+  assert.deepEqual([...hooks.ids()], [17, 18]);
+  hooks.summary({ 17: 47 });
+  assert.equal(other.unreadMessageId, undefined);
+  assert.equal(reloads, 1);
   fixture.bindings.read(17, 46);
   assert.equal(row.unreadMessageId, 47);
   fixture.bindings.read(17, 47);
   assert.equal(row.unreadMessageId, undefined);
+  assert.deepEqual([...hooks.ids()], [18, 17]);
   assert.equal(summaries, 2);
   assert.equal(queries, 0);
   hooks.deactivate();
+  assert.equal(hooks.summary, undefined);
   hooks.activate();
   await settle();
   assert.equal(queries, 1);
@@ -1595,10 +1618,13 @@ test("support acknowledges only the displayed customer message, retries failures
       __lifecycle: { watch: (cb) => (changeUser = cb) },
       __observer: class {
         constructor(cb) {
-          this.show = (isIntersecting = true) => cb([{ isIntersecting }], this);
+          this.show = (isIntersecting = true) =>
+            cb([{ target: this.item, isIntersecting }], this);
           observers.push(this);
         }
-        observe() {}
+        observe(item) {
+          this.item = item;
+        }
         disconnect() {}
       },
       "../../shared/conversation-pages": conversationPages(),
@@ -1621,7 +1647,11 @@ test("support acknowledges only the displayed customer message, retries failures
   );
   const modal = fixture.modals[0],
     b = fixture.bindings;
-  b.timeline.value = { querySelector: () => ({ scrollIntoView() {} }) };
+  b.timeline.value = {
+    querySelectorAll: () => [
+      { dataset: { messageId: unreadMessageId }, scrollIntoView() {} },
+    ],
+  };
   modal.data = { id: 7 };
   await modal.options.onOpenChange(true);
   assert.equal(observers.length, 0, "loading the DTO is not a read");
@@ -1661,6 +1691,79 @@ test("support acknowledges only the displayed customer message, retries failures
     [7, 42],
     [7, 54],
   ]);
+});
+
+test("a long conversation needs continuous visibility across the earlier page before advancing the cursor", async () => {
+  const calls = [],
+    observers = [];
+  const f = component(
+    "pages/components/ticket-detail.vue",
+    ["timeline", "more", "unseenHistory"],
+    {
+      __observer: class {
+        items = new Map();
+        constructor(cb) {
+          this.show = (id) =>
+            cb([{ target: this.items.get(id), isIntersecting: true }], this);
+          observers.push(this);
+        }
+        observe(item) {
+          this.items.set(item.dataset.messageId, item);
+        }
+        disconnect() {}
+      },
+      "../../shared/conversation-pages": conversationPages(),
+      "#/api/system/user": { userList: async () => ({ items: [] }) },
+      "../support-client": {
+        getTicket: async () => ({
+          ticket: { id: 7, unreadMessageId: 53, status: "processing" },
+          firstUnreadMessageId: 1,
+          editToken: "sample",
+          messages: Array.from({ length: 50 }, (_, n) => ({
+            id: 53 - n,
+            senderType: "customer",
+            ticketId: 7,
+          })),
+          nextBeforeId: 4,
+        }),
+        olderMessages: async () => ({
+          messages: [1, 2, 3].map((id) => ({
+            id,
+            ticketId: 7,
+            senderType: id === 2 ? "operator" : "customer",
+          })),
+          nextBeforeId: 0,
+        }),
+        markTicketRead: async (id, mid) => {
+          calls.push([id, mid]);
+        },
+      },
+    },
+  );
+  const modal = f.modals[0],
+    b = f.bindings;
+  b.timeline.value = {
+    querySelectorAll: () =>
+      Array.from({ length: 53 }, (_, n) => ({
+        dataset: { messageId: n + 1 },
+        scrollIntoView() {},
+      })),
+  };
+  modal.data = { id: 7 };
+  await modal.options.onOpenChange(true);
+  modal.options.onOpened();
+  await settle();
+  assert.equal(b.unseenHistory.value, true);
+  for (let n = 4; n <= 53; n++) observers[0].show(n);
+  assert.deepEqual(calls, []);
+  await b.more();
+  await settle();
+  assert.equal(b.unseenHistory.value, false);
+  observers[1].show(3);
+  assert.deepEqual(calls, []);
+  observers[1].show(1);
+  await settle();
+  assert.deepEqual(calls, [[7, 53]]);
 });
 
 test("an acknowledged operator reply only clears the text that was actually sent", async () => {

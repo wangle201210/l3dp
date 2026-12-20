@@ -41,8 +41,18 @@ onUnmounted(() => request?.abort());
       <Button size="small" :loading="loading" @click="load">刷新物流</Button>
     </Flex>
     <Alert v-if="error" :message="error" type="warning" />
+    <Alert
+      v-if="ticket.afterSaleState === 'stopped'"
+      type="warning"
+      message="本次补寄已结束，未登记签收"
+    />
+    <Alert
+      v-else-if="detail?.shipment?.status === 'exception'"
+      type="info"
+      message="补寄物流异常，等待平台重新寄送"
+    />
     <template
-      v-if="
+      v-else-if="
         detail?.shipment?.trackingNo && detail.shipment.status !== 'cancelled'
       "
     >

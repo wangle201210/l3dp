@@ -101,6 +101,10 @@ func applyLocked(ctx context.Context, order *entity.Order, row *entity.Shipment,
 	if row.TrackingNo != "" && result.TrackingNo != "" && row.TrackingNo != result.TrackingNo {
 		return domain.Conflict()
 	}
+	if row.Status == string(domain.ReprintException) {
+		// Late tracking belongs to the retired parcel. It must never close a replacement booking.
+		return persistRoutes(ctx, row.Id, result.Events)
+	}
 	if row.Status == string(domain.Cancelled) && result.State != string(domain.Cancelled) {
 		return domain.Conflict()
 	}

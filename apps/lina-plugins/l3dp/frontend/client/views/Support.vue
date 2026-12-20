@@ -64,6 +64,8 @@ function progress(ticket: Ticket) {
   switch (ticket.afterSaleState) {
     case "approved":
       return "补印中";
+    case "stopped":
+      return "补寄异常已关闭";
     case "done":
       return "补印件已签收";
     case "pending":
@@ -417,7 +419,9 @@ onUnmounted(() => {
         <template #renderItem="{ item: t }">
           <List.Item :data-testid="`l3dp-h5-ticket-${t.id}`">
             <ListItemMeta
-              :description="`${t.ticketNo} · ${date(t.createdAt)}${t.orderId ? ` · 订单 ${t.orderNo || '—'}` : ''}`"
+              :description="`${t.ticketNo} · ${date(t.createdAt)}${
+                t.orderId ? ` · 订单 ${t.orderNo || '—'}` : ''
+              }`"
             >
               <template #avatar>
                 <Avatar class="avatar-blue" shape="square">
@@ -533,11 +537,13 @@ onUnmounted(() => {
             <template #extra
               ><Tag
                 :color="
-                  selected.ticket.afterSaleState === 'rejected'
+                  ['rejected', 'stopped'].includes(
+                    selected.ticket.afterSaleState || '',
+                  )
                     ? 'error'
                     : selected.ticket.afterSaleState === 'done'
-                      ? 'success'
-                      : 'blue'
+                    ? 'success'
+                    : 'blue'
                 "
                 >{{ progress(selected.ticket) }}</Tag
               ></template
@@ -563,7 +569,8 @@ onUnmounted(() => {
                 v-if="
                   selected.ticket.afterSaleType === 'reprint' &&
                   (selected.ticket.afterSaleState === 'ready' ||
-                    selected.ticket.afterSaleState === 'done')
+                    selected.ticket.afterSaleState === 'done' ||
+                    selected.ticket.afterSaleState === 'stopped')
                 "
                 :key="selected.ticket.id"
                 :ticket="selected.ticket"
@@ -574,7 +581,9 @@ onUnmounted(() => {
             v-if="selected.ticket.resolution"
             :message="selected.ticket.resolution"
             :type="
-              selected.ticket.afterSaleState === 'rejected'
+              ['rejected', 'stopped'].includes(
+                selected.ticket.afterSaleState || '',
+              )
                 ? 'warning'
                 : 'success'
             "

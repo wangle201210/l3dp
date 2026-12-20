@@ -69,6 +69,23 @@ export class L3dpOperationsPage {
   async loadEarlierMessages() {
     await this.dialog.getByRole("button", { name: "加载更早消息" }).click();
   }
+  async readConversation() {
+    const messages = this.dialog.locator("[data-message-id]");
+    const count = await messages.count();
+    for (let i = 0; i < count; i++) {
+      await messages.nth(i).scrollIntoViewIfNeeded();
+      await messages
+        .nth(i)
+        .evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+    }
+  }
   async revealMessage(content: string) {
     await this.dialog
       .getByText(content, { exact: true })

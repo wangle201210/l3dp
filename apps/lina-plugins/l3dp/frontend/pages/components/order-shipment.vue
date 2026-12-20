@@ -8,6 +8,7 @@ import {
   Button,
   Empty,
   Flex,
+  Input,
   message,
   Popconfirm,
   Skeleton,
@@ -25,6 +26,7 @@ import {
   getShipment,
   retryShipment,
   recordFactoryHandover,
+  resolveReprintException,
 } from "../logistics-client";
 import ShipmentCreateModal from "./shipment-create-modal.vue";
 
@@ -46,6 +48,17 @@ const canWrite = computed(
     (!props.ticketId ||
       (props.orderStatus === "pending_shipment" &&
         detail.value?.shipment.status !== "delivered")),
+);
+const reason = ref("");
+const resolving = ref(false);
+const canResolve = computed(
+  () =>
+    canWrite.value &&
+    !!props.ticketId &&
+    hasAccessByCodes(["l3dp:support:write"]) &&
+    detail.value?.shipment.status === "picked_up" &&
+    !!detail.value.shipment.pickedUpAt &&
+    !detail.value.shipment.deliveredAt,
 );
 const loading = ref(false);
 const busy = ref(false);
@@ -73,6 +86,10 @@ async function load() {
       useDictStore().getDictOptionsAsync("l3dp_shipment_event"),
     ]);
     if (current !== readSequence) return;
+    if (detail.value?.shipment.id !== shipment.shipment.id) {
+      reason.value = "";
+      resolving.value = false;
+    }
     detail.value = shipment;
     statuses.value = statusOptions;
     eventTypes.value = eventOptions;
@@ -93,6 +110,38 @@ async function refresh() {
       props.orderStatus === "pending_shipment")
   )
     emit("reload");
+}
+async function resolveException(action: "rebook" | "close") {
+  const parcel = detail.value?.shipment;
+  if (
+    !parcel ||
+    !canResolve.value ||
+    !props.ticketId ||
+    busy.value ||
+    loading.value
+  )
+    return;
+  const note = reason.value.trim();
+  if (!note) return message.warning("请填写核实结果");
+  busy.value = true;
+  try {
+    await resolveReprintException(parcel.id, {
+      ticketId: props.ticketId,
+      version: parcel.version,
+      action,
+      reason: note,
+    });
+    resolving.value = false;
+    reason.value = "";
+    message.success(
+      action === "rebook"
+        ? "原运单已结束，请重新预约取件"
+        : "补印工单已异常关闭",
+    );
+  } finally {
+    await saved();
+    busy.value = false;
+  }
 }
 function create() {
   createApi.setData({
@@ -124,8 +173,8 @@ async function act(action: "retry" | "cancel" | "handover") {
       action === "retry"
         ? "顺丰受理状态已核对"
         : action === "cancel"
-          ? "顺丰已确认取消寄件"
-          : "已登记工厂交件，揽收以顺丰回执为准",
+        ? "顺丰已确认取消寄件"
+        : "已登记工厂交件，揽收以顺丰回执为准",
     );
   } catch (error) {
     // A failed route query can still persist a verified waybill. Cancellation can also discover delivery.
@@ -150,7 +199,10 @@ async function act(action: "retry" | "cancel" | "handover") {
             !loading &&
             !failed &&
             detail &&
-            (!detail.shipment.id || detail.shipment.status === 'cancelled')
+            !busy &&
+            (!detail.shipment.id ||
+              detail.shipment.status === 'cancelled' ||
+              (ticketId && detail.shipment.status === 'exception'))
           "
           size="small"
           type="primary"
@@ -191,7 +243,11 @@ async function act(action: "retry" | "cancel" | "handover") {
               {{ detail.shipment.requestNo }}
             </div>
           </div>
-          <Flex v-if="canWrite" wrap="wrap" gap="small" align="center"
+          <Flex
+            v-if="canWrite && detail.shipment.status !== 'exception'"
+            wrap="wrap"
+            gap="small"
+            align="center"
             ><Popconfirm
               v-if="
                 !detail.shipment.handedOverAt &&
@@ -222,8 +278,50 @@ async function act(action: "retry" | "cancel" | "handover") {
               ><Button size="small" danger :loading="busy"
                 >取消寄件</Button
               ></Popconfirm
-            ></Flex
-          >
+            >
+            <Button
+              v-if="canResolve"
+              size="small"
+              :disabled="busy"
+              @click="resolving = !resolving"
+            >
+              {{ resolving ? "收起异常处理" : "处理补寄异常" }}
+            </Button>
+          </Flex>
+        </Flex>
+        <Flex v-if="resolving && canResolve" vertical gap="small">
+          <Alert
+            type="warning"
+            show-icon
+            message="请先向顺丰核实丢件或退回，并与客户确认处理方式。此操作不会取消顺丰运单。"
+          />
+          <Input.TextArea
+            v-model:value="reason"
+            :rows="2"
+            :maxlength="500"
+            :disabled="busy"
+            placeholder="填写核实结果与协商情况，仅平台可见"
+          />
+          <Space wrap>
+            <Popconfirm
+              title="结束本次运单并保留补印工单？之后需另行预约取件。"
+              :disabled="busy || !reason.trim()"
+              @confirm="resolveException('rebook')"
+            >
+              <Button type="primary" :disabled="busy || !reason.trim()"
+                >转为待重新寄送</Button
+              >
+            </Popconfirm>
+            <Popconfirm
+              title="确认已与客户协商，无需再补寄？关闭后将结束售后，按正常规则参与周结。"
+              :disabled="busy || !reason.trim()"
+              @confirm="resolveException('close')"
+            >
+              <Button danger :disabled="busy || !reason.trim()"
+                >异常关闭工单</Button
+              >
+            </Popconfirm>
+          </Space>
         </Flex>
         <TypographyText v-if="detail.shipment.handedOverAt" type="secondary">
           工厂交件登记：{{ formatTimestamp(detail.shipment.handedOverAt) }}
@@ -254,7 +352,10 @@ async function act(action: "retry" | "cancel" | "handover") {
             </p></TimelineItem
           ></Timeline
         >
-        <TypographyText v-else type="secondary">
+        <TypographyText
+          v-else-if="detail.shipment.status !== 'exception'"
+          type="secondary"
+        >
           {{
             ticketId
               ? "暂无物流轨迹。补印件签收后将自动关闭该工单。"

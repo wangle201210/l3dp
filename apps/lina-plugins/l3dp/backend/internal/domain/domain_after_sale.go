@@ -20,6 +20,7 @@ const (
 	AfterSaleApproved AfterSaleState = "approved"
 	AfterSaleReady    AfterSaleState = "ready"
 	AfterSaleDone     AfterSaleState = "done"
+	AfterSaleStopped  AfterSaleState = "stopped"
 	AfterSaleRejected AfterSaleState = "rejected"
 )
 
