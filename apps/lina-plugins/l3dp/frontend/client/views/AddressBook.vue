@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { onMounted, onBeforeUnmount, reactive, ref, watch } from "vue";
 import {
   Alert,
   Avatar,
@@ -20,8 +20,13 @@ import {
   Tag,
   message,
 } from "ant-design-vue";
-import { PlusOutlined, EnvironmentOutlined } from "@ant-design/icons-vue";
-import { api, errorText } from "../client";
+import {
+  PlusOutlined,
+  EnvironmentOutlined,
+  WechatOutlined,
+} from "@ant-design/icons-vue";
+import { api, errorText, wechat } from "../client";
+import { chooseWechatAddress } from "../wechat-address";
 import type { Address } from "../types";
 import { shippingAddressIssue } from "../../shared/shipping-address";
 const screens = Grid.useBreakpoint();
@@ -42,6 +47,48 @@ const form = reactive<Omit<Address, "digest">>({
   address: "",
   isDefault: false,
 });
+const importing = ref(false);
+const imported = ref(false);
+let picker: AbortController | undefined;
+function stopPicker() {
+  picker?.abort();
+  picker = undefined;
+  importing.value = false;
+}
+watch(
+  open,
+  (shown) => {
+    if (!shown) stopPicker();
+  },
+  { flush: "sync" },
+);
+onBeforeUnmount(stopPicker);
+
+async function importAddress() {
+  if (!wechat || !open.value || importing.value || saving.value || form.id)
+    return;
+  const request = new AbortController();
+  picker = request;
+  const original = JSON.stringify(form);
+  importing.value = true;
+  formError.value = "";
+  try {
+    const contact = await chooseWechatAddress(request.signal);
+    if (!contact || picker !== request || !open.value) return;
+    if (original !== JSON.stringify(form)) {
+      formError.value =
+        "地址已编辑，已保留当前内容。如需使用微信地址，请重新导入。";
+      return;
+    }
+    Object.assign(form, contact);
+    imported.value = true;
+  } catch {
+    if (picker === request)
+      formError.value = "暂时无法导入微信地址，请手动填写或重试。";
+  } finally {
+    if (picker === request) stopPicker();
+  }
+}
 async function load() {
   loading.value = true;
   try {
@@ -55,6 +102,8 @@ async function load() {
   }
 }
 function edit(item?: Address) {
+  stopPicker();
+  imported.value = false;
   Object.assign(
     form,
     item
@@ -83,6 +132,8 @@ function edit(item?: Address) {
   open.value = true;
 }
 async function save() {
+  if (saving.value || !open.value) return;
+  stopPicker();
   formError.value = shippingAddressIssue(
     form.receiverName,
     form.receiverPhone,
@@ -181,10 +232,24 @@ onMounted(load);
     <Modal
       v-model:open="open"
       centered
-      :title="form.id ? '编辑收货地址' : '新增收货地址'"
+      :title="
+        form.id ? '编辑收货地址' : imported ? '请核对微信收货地址' : '新增收货地址'
+      "
       :footer="null"
-      ><Flex vertical gap="middle"
-        ><Alert
+      ><Flex vertical gap="middle">
+        <Button
+          v-if="wechat && !form.id"
+          block
+          type="primary"
+          ghost
+          :loading="importing"
+          :disabled="saving"
+          data-testid="l3dp-h5-address-wechat"
+          @click="importAddress"
+        >
+          <template #icon><WechatOutlined /></template>从微信导入收货地址
+        </Button>
+        <Alert
           v-if="formError"
           :message="formError"
           type="error"

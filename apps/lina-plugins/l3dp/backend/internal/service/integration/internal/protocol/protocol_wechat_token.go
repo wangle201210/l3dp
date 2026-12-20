@@ -1,4 +1,4 @@
-// This file coalesces official-account stable token requests across plugin instances using the host cache and lock.
+// This file coalesces official-account stable token and JS-SDK ticket requests across plugin instances using the host cache and lock.
 // Reference: https://developers.weixin.qq.com/doc/service/api/base/api_getstableaccesstoken.html
 
 package protocol
@@ -19,7 +19,10 @@ import (
 )
 
 // Separate global application credentials from end-user OAuth grants and payment-provider tokens.
-const wechatTokenNamespace = "wechat-stable-token"
+const (
+	wechatTokenNamespace  = "wechat-stable-token"
+	wechatTicketNamespace = "wechat-jsapi-ticket"
+)
 
 // validWechatToken applies the same constraints on cache reads and provider responses.
 func validWechatToken(value string) bool {
@@ -27,7 +30,13 @@ func validWechatToken(value string) bool {
 }
 
 // wechatToken never force-refreshes an app-wide credential. Rotation changes both cache and lock scopes.
-func (s *Client) wechatToken(ctx context.Context, rejected string) (token string, code int, err error) {
+func (s *Client) wechatToken(ctx context.Context, rejected string) (string, int, error) {
+	return s.wechatCredential(ctx, wechatTokenNamespace, rejected)
+}
+
+// wechatCredential scopes both the shared cache and lease per credential type.
+// Fetching a JS-SDK ticket may itself require a stable token, never the reverse.
+func (s *Client) wechatCredential(ctx context.Context, namespace, rejected string) (token string, code int, err error) {
 	c := s.config.Wechat
 	if strings.TrimSpace(c.AppID) == "" || strings.TrimSpace(c.AppSecret) == "" {
 		return "", 0, domain.Unavailable(nil)
@@ -38,8 +47,11 @@ func (s *Client) wechatToken(ctx context.Context, rejected string) (token string
 		name   = "wechat:" + key[:32]
 		held   bool
 	)
+	if namespace == wechatTicketNamespace {
+		name = "wx-ticket:" + key[:32]
+	}
 	for {
-		item, found, e := s.cache.Get(ctx, wechatTokenNamespace, key)
+		item, found, e := s.cache.Get(ctx, namespace, key)
 		if e != nil {
 			return "", 0, domain.Unavailable(nil)
 		}
@@ -47,6 +59,9 @@ func (s *Client) wechatToken(ctx context.Context, rejected string) (token string
 			return item.Value, 0, nil
 		}
 		if held {
+			if namespace == wechatTicketNamespace {
+				return s.fetchWechatTicket(ctx, key)
+			}
 			return s.fetchWechatToken(ctx, key)
 		}
 		ticket, e := s.lock.Acquire(ctx, lockcap.AcquireInput{Name: name, Lease: min(max(2*s.config.Timeout, lockcap.DefaultLease), lockcap.MaxLease)})
@@ -100,10 +115,15 @@ func (s *Client) fetchWechatToken(ctx context.Context, key string) (string, int,
 	if reply.Code != 0 || reply.Seconds <= 0 || reply.Seconds > 7200 || !validWechatToken(reply.Token) {
 		return "", reply.Code, domain.Unavailable(nil)
 	}
-	ttl := time.Duration(reply.Seconds) * time.Second
+	return s.storeWechatCredential(ctx, wechatTokenNamespace, key, reply.Token, reply.Seconds)
+}
+
+// storeWechatCredential reserves a safety window before the provider's credential expiry.
+func (s *Client) storeWechatCredential(ctx context.Context, namespace, key, value string, seconds int) (string, int, error) {
+	ttl := time.Duration(seconds) * time.Second
 	ttl -= min(5*time.Minute, ttl/10)
-	if _, err = s.cache.Set(ctx, wechatTokenNamespace, key, reply.Token, ttl); err != nil {
+	if _, err := s.cache.Set(ctx, namespace, key, value, ttl); err != nil {
 		return "", 0, domain.Unavailable(nil)
 	}
-	return reply.Token, 0, nil
+	return value, 0, nil
 }

@@ -43,8 +43,7 @@ func (c *testCache) Set(_ context.Context, ns, key, value string, ttl time.Durat
 type testLock struct {
 	lockcap.Service
 	mu   sync.Mutex
-	held bool
-	name string
+	held map[string]bool
 }
 
 func (l *testLock) Acquire(_ context.Context, in lockcap.AcquireInput) (*lockcap.AcquireOutput, error) {
@@ -53,21 +52,22 @@ func (l *testLock) Acquire(_ context.Context, in lockcap.AcquireInput) (*lockcap
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.held {
+	if l.held[in.Name] {
 		return &lockcap.AcquireOutput{}, nil
 	}
-	l.held = true
-	l.name = in.Name
+	if l.held == nil {
+		l.held = make(map[string]bool)
+	}
+	l.held[in.Name] = true
 	return &lockcap.AcquireOutput{Acquired: true, Ticket: "opaque-test-ticket"}, nil
 }
 func (l *testLock) Release(_ context.Context, in lockcap.ReleaseInput) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.held || in.Name != l.name || in.Ticket != "opaque-test-ticket" {
+	if !l.held[in.Name] || in.Ticket != "opaque-test-ticket" {
 		return gerror.New("lock release must match the acquired scope and ticket")
 	}
-	l.held = false
-	l.name = ""
+	delete(l.held, in.Name)
 	return nil
 }
 

@@ -40,4 +40,5 @@ type ICatalogV1 interface {
 	ShopCreate(ctx context.Context, req *v1.ShopCreateReq) (res *v1.ShopCreateRes, err error)
 	ShopUpdate(ctx context.Context, req *v1.ShopUpdateReq) (res *v1.ShopUpdateRes, err error)
 	ShopDelete(ctx context.Context, req *v1.ShopDeleteReq) (res *v1.ShopDeleteRes, err error)
+	WechatAddressSignature(ctx context.Context, req *v1.WechatAddressSignatureReq) (res *v1.WechatAddressSignatureRes, err error)
 }

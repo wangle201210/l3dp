@@ -46,6 +46,8 @@ type CallbackResult struct {
 
 // Service keeps identity verification, session issuance and one-time SPA delivery with their official owners.
 type Service interface {
+	// AddressSignature checks customer access and the exact configured H5 origin and path before requesting a JS-SDK signature.
+	AddressSignature(ctx context.Context, pageURL string) (integration.WechatAddressConfig, error)
 	// Authorize issues a ten-minute browser-bound state and a fixed same-origin callback URL.
 	Authorize(context.Context, string, string) (Authorization, error)
 	// Callback verifies state before exchanging the code; its URL contains only an owner-issued handoff.

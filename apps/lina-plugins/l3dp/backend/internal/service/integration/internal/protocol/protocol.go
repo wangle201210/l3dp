@@ -27,6 +27,14 @@ type WechatConfig struct {
 	IdentityBaseURL string `json:"identityBaseUrl"`
 }
 
+// WechatAddressConfig supplies the public parameters expected by wx.config.
+type WechatAddressConfig struct {
+	AppID     string `json:"appId" dc:"公众号应用 ID" eg:"wx1234567890abcdef"`
+	Timestamp int64  `json:"timestamp" dc:"微信 JS-SDK 签名时间，Unix timestamp in milliseconds" eg:"1414587457000"`
+	NonceStr  string `json:"nonceStr" dc:"微信 JS-SDK 签名随机串" eg:"Wm3WZYTPz0wzccnW"`
+	Signature string `json:"signature" dc:"当前页面的微信 JS-SDK 签名" eg:"0f9de62fce790f9a083d5c99e95740ceb90c27ed"`
+}
+
 // WechatTemplate is the selected template definition, excluding provider examples.
 type WechatTemplate struct {
 	ID      string `json:"template_id"`

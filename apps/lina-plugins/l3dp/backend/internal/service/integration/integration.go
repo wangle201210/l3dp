@@ -18,6 +18,9 @@ type Config = protocol.Config
 // WechatConfig defines official-account OAuth and messaging settings.
 type WechatConfig = protocol.WechatConfig
 
+// WechatAddressConfig contains only the public JS-SDK configuration for choosing an address.
+type WechatAddressConfig = protocol.WechatAddressConfig
+
 // WechatTemplate describes a configured business notification without sample data.
 type WechatTemplate = protocol.WechatTemplate
 
@@ -102,6 +105,8 @@ type Service interface {
 	WechatProfile(context.Context, string) (Identity, error)
 	// WechatOAuthIdentity exchanges one official-account OAuth code without returning provider credentials.
 	WechatOAuthIdentity(context.Context, string) (Identity, error)
+	// WechatAddressSignature signs the exact fragment-free H5 URL validated by the caller.
+	WechatAddressSignature(context.Context, string) (WechatAddressConfig, error)
 	// WechatTemplates lists account business templates for authorized configuration only.
 	// Missing credentials, permission errors and malformed replies are not empty lists.
 	WechatTemplates(context.Context) ([]WechatTemplate, error)

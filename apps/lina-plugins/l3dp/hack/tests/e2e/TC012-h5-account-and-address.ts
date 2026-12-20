@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import { test, expect } from "@host-tests/fixtures/auth";
 import { config } from "@host-tests/fixtures/config";
 import { L3dpClientPage } from "../pages/l3dp-client";
@@ -468,5 +470,139 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await page.evaluate((key) => localStorage.getItem(key), sessionKey),
     ).toBeNull();
     await expect(ui.item("login-password")).toHaveValue("");
+  });
+
+  test("TC-12j: 微信地址仅回填当前表单，取消和失败保留草稿，确认才保存", async ({
+    page,
+  }) => {
+    const ui = new L3dpClientPage(page);
+    const output = path.resolve(
+      process.cwd(),
+      "../../temp",
+      new Date()
+        .toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" })
+        .replaceAll("-", ""),
+    );
+    await mkdir(output, { recursive: true });
+    const writes: unknown[] = [];
+    const signed: string[] = [];
+    const saved: unknown[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "l3dp.h5.session",
+        JSON.stringify({ accessToken: "mock", refreshToken: "mock-r" }),
+      );
+      if (location.hash !== "#/plain")
+        Object.defineProperty(navigator, "userAgent", {
+          value: "iPhone MicroMessenger/8.0.49",
+        });
+    });
+    await page.route(
+      "https://res.wx.qq.com/open/js/jweixin-1.6.0.js",
+      (route) =>
+        route.fulfill({
+          contentType: "application/javascript",
+          body: `
+      let n=0;
+      window.wx={
+        config(c){if(c.jsApiList.join()!=="openAddress"||c.timestamp!==1234567890)throw Error("bad config")},
+        ready(cb){cb()}, error(){},
+        openAddress(o){
+          if(++n===1)return o.cancel();
+          if(n===2)return o.fail();
+          if(n===3){window.finishPicker=()=>o.success({userName:"旧请求",telNumber:"13800000000",provinceName:"A",cityName:"B",detailInfo:"C"});return;}
+          o.success({userName:"张先生",telNumber:"+86 138-0000-0001",provinceName:"四川省",cityName:"成都市",countryName:"青羊区",detailInfo:"青羊街1号",postalCode:"610000"});
+        }
+      }`,
+        }),
+    );
+    await page.route("**/api/v1/**", async (route) => {
+      const req = route.request(),
+        p = new URL(req.url()).pathname;
+      let data: unknown = { items: [], list: [] };
+      if (p.endsWith("/user/profile"))
+        data = { id: 1, username: "13900000000", nickname: "小张" };
+      if (p.endsWith("/customer/registration"))
+        data = { customerId: 1, registeredAt: 1, shopId: 0 };
+      if (p.endsWith("/customer/wechat/address-signatures")) {
+        signed.push(req.postDataJSON().pageUrl);
+        data = {
+          appId: "wx-mock",
+          signature: "mock",
+          nonceStr: "mock",
+          timestamp: 1234567890000,
+        };
+      }
+      if (p.endsWith("/customer/addresses")) {
+        if (req.method() === "POST") {
+          const input = req.postDataJSON();
+          writes.push(input);
+          saved.push({ ...input, id: 7, digest: "mock" });
+          data = { id: 7 };
+        } else data = { items: saved };
+      }
+      return route.fulfill({ json: { code: 0, data } });
+    });
+    await page.goto(
+      new URL("/x/l3dp/h5?from=wx%2Btest#/address", ui.origin).href,
+    );
+    await ui.item("address-add").click();
+    const choose = ui.item("address-wechat");
+    await ui.item("address-name").fill("手填草稿");
+    await choose.click();
+    await expect.poll(() => signed.length).toBe(1);
+    await expect(choose).not.toHaveClass(/loading/);
+    await expect(ui.item("address-name")).toHaveValue("手填草稿");
+    await choose.click();
+    await expect(page.getByText(/暂时无法导入微信地址/)).toBeVisible();
+    await expect(ui.item("address-name")).toHaveValue("手填草稿");
+    await ui.capture(
+      path.join(output, Date.now() + "-wechat-address-failure.png"),
+    );
+    await choose.click();
+    await page.waitForFunction(() => "finishPicker" in window);
+    await page.keyboard.press("Escape");
+    await expect(choose).toBeHidden();
+    await ui.item("address-add").click();
+    await page.evaluate(() =>
+      (window as Window & { finishPicker?: () => void }).finishPicker?.(),
+    );
+    await expect(ui.item("address-name")).toHaveValue("");
+    await choose.click();
+    await expect(ui.item("address-name")).toHaveValue("张先生");
+    await expect(ui.item("address-district")).toHaveValue("青羊区");
+    await expect(ui.item("address-phone")).toHaveValue("13800000001");
+    expect(writes).toHaveLength(0);
+    expect(signed).toEqual([
+      new URL("/x/l3dp/h5?from=wx%2Btest", ui.origin).href,
+    ]);
+    await ui.capture(
+      path.join(output, Date.now() + "-wechat-address-selected.png"),
+    );
+    await ui.item("address-detail").fill("青羊街1号2栋");
+    await ui.saveAddress();
+    await expect(ui.item("address-7")).toContainText("青羊街1号2栋");
+    expect(writes).toEqual([
+      {
+        receiverName: "张先生",
+        receiverPhone: "13800000001",
+        province: "四川省",
+        city: "成都市",
+        district: "青羊区",
+        address: "青羊街1号2栋",
+        isDefault: true,
+      },
+    ]);
+    await ui.item("address-edit-7").click();
+    await expect(choose).toHaveCount(0);
+    await page.goto(new URL("/x/l3dp/h5?mode=plain#/plain", ui.origin).href);
+    await page.evaluate(() => {
+      location.hash = "/address";
+    });
+    await ui.item("address-add").click();
+    await expect(ui.item("address-name")).toBeVisible();
+    await expect(choose).toHaveCount(0);
+    expect(signed).toHaveLength(1);
   });
 });
