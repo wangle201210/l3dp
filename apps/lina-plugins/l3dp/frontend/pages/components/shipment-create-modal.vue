@@ -10,6 +10,8 @@ import { createShipment } from "../logistics-client";
 const emit = defineEmits<{ saved: [] }>();
 const orderId = ref(0);
 const ticketId = ref<number>();
+// Freeze the previous booking at form open. A stale form cannot claim a newer attempt.
+const previousShipmentId = ref<number>();
 const selectedProduct = ref<string>();
 const dictStore = useDictStore();
 const [Form, formApi] = useVbenForm({
@@ -74,11 +76,13 @@ const [Modal, modalApi] = useVbenModal({
     const data = modalApi.getData<{
       orderId: number;
       ticketId?: number;
+      previousShipmentId?: number;
       shippingProduct?: string;
       shippingWeightG?: number;
     }>();
     orderId.value = data.orderId;
     ticketId.value = data.ticketId;
+    previousShipmentId.value = data.previousShipmentId;
     selectedProduct.value = data.shippingProduct;
     await formApi.resetForm();
     const products = await dictStore.getDictOptionsAsync("l3dp_sf_product");
@@ -112,7 +116,12 @@ const [Modal, modalApi] = useVbenModal({
     modalApi.lock(true);
     try {
       const shipment = await createShipment(orderId.value, {
-        ...(ticketId.value ? { ticketId: ticketId.value } : {}),
+        ...(ticketId.value
+          ? {
+              ticketId: ticketId.value,
+              previousShipmentId: previousShipmentId.value,
+            }
+          : {}),
         product: selectedProduct.value || values.product,
         package: {
           weightKg: values.weightKg,
@@ -137,7 +146,9 @@ const [Modal, modalApi] = useVbenModal({
       const code = (error as { errorCode?: string })?.errorCode;
       if (code === "L3DP_INVALID") return;
       message.warning(
-        "预约提交未确认，请核对寄件状态。如需更改，请先取消原预约再重新提交。",
+        ticketId.value && code === "L3DP_CONFLICT"
+          ? "补寄状态已变化，请核对最新运单后再操作。"
+          : "预约提交未确认，请核对寄件状态。如需更改，请先取消原预约再重新提交。",
       );
       emit("saved");
       modalApi.close();

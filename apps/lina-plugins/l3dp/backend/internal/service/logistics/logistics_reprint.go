@@ -70,6 +70,27 @@ func allowBooking(ctx context.Context, order *entity.Order, ticketID int64) erro
 	return nil
 }
 
+// checkBookingRound runs under the order lock. Only the most recently retired parcel
+// can authorize a new booking. Never dispatch an old form against a newer round.
+func checkBookingRound(ctx context.Context, orderID int64, in Request) error {
+	if in.PreviousShipmentID < 0 || (in.TicketID == 0 && in.PreviousShipmentID != 0) {
+		return domain.Invalid()
+	}
+	if in.TicketID == 0 {
+		return nil
+	}
+	previous, err := shipmentScope(ctx, orderID, in.TicketID).Fields("id").
+		WhereIn("status", []domain.Status{domain.Cancelled, domain.ReprintException}).
+		OrderDesc("id").Limit(1).Value()
+	if err != nil {
+		return domain.Database(err)
+	}
+	if previous.Int64() != in.PreviousShipmentID {
+		return domain.Conflict()
+	}
+	return nil
+}
+
 // finishReprint commits the first valid carrier signature and ticket closure in one transaction.
 func finishReprint(ctx context.Context, order *entity.Order, row *entity.Shipment) error {
 	now := time.Now().UTC()
@@ -121,10 +142,16 @@ func (s *serviceImpl) ReprintException(ctx context.Context, id int64, in Excepti
 			return domain.Conflict()
 		}
 		var row *entity.Shipment
-		if err := dao.Shipment.Ctx(ctx).Where(key).LockUpdate().Scan(&row); err != nil {
+		// A second decision is safe only before any subsequent booking. Check
+		// this under the same order lock as Create, including for stale browsers.
+		if err := shipmentScope(ctx, order.Id, in.TicketID).OrderDesc("id").Limit(1).LockUpdate().Scan(&row); err != nil {
 			return domain.Database(err)
 		}
-		if row == nil || row.OrderId != order.Id || row.Version != *in.Version || row.Status != string(domain.PickedUp) || row.PickedUpAt == nil || row.DeliveredAt != nil {
+		if row == nil || row.Id != id || row.Version != *in.Version || row.PickedUpAt == nil || row.DeliveredAt != nil {
+			return domain.Conflict()
+		}
+		closingRebook := row.Status == string(domain.ReprintException) && in.Action == CloseClaim
+		if row.Status != string(domain.PickedUp) && !closingRebook {
 			return domain.Conflict()
 		}
 		ticket, err := readyReprint(ctx, order.Id, order.CustomerId, in.TicketID).Fields("id").LockUpdate().Value()
@@ -135,11 +162,10 @@ func (s *serviceImpl) ReprintException(ctx context.Context, id int64, in Excepti
 			return domain.Conflict()
 		}
 		if in.Action == CloseClaim {
-			// Only an explicit resolution sets resolved_at. A real carrier signature sets closed_at alone.
+			// Preserve the approval note. Only manual closure sets resolved_at in addition to closed_at.
 			now := time.Now().UTC()
 			n, err := readyReprint(ctx, order.Id, order.CustomerId, in.TicketID).Data(do.ServiceTicket{
 				Status: domain.Closed, AfterSaleState: domain.AfterSaleDone, ResolvedAt: &now, ClosedAt: &now,
-				Resolution: "补寄物流异常，平台已核实并关闭工单。如有疑问请联系客服。",
 			}).UpdateAndGetAffected()
 			if err != nil {
 				return domain.Database(err)
@@ -161,9 +187,14 @@ func retireReprint(ctx context.Context, row *entity.Shipment, actor string, in E
 	if err != nil {
 		return domain.Invalid()
 	}
+	// A follow-up closure must preserve the initial decision, operator and private note.
+	eventKey := "reprint_exception"
+	if row.Status == string(domain.ReprintException) {
+		eventKey = "reprint_exception_closed"
+	}
 	now := time.Now().UTC()
 	_, err = dao.ShipmentEvent.Ctx(ctx).Data(do.ShipmentEvent{
-		ShipmentId: row.Id, Source: platformSource, SourceEventKey: "reprint_exception", EventType: waybillException,
+		ShipmentId: row.Id, Source: platformSource, SourceEventKey: eventKey, EventType: waybillException,
 		EventAt: &now, Description: in.Reason, Payload: string(payload),
 	}).Insert()
 	if err != nil {

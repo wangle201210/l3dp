@@ -2,6 +2,13 @@
 import { requestClient } from "#/api/request";
 import { printingApi } from "./catalog-client";
 
+// Use this account-specific preset only when WeChat returns the exact template and schema.
+export const newOrderTemplate = "UohfdqWkiouz0IvC5nqWtJ9LKG3WuW6aIIvXvm_NsWg";
+export const newOrderFields: Record<string, string> = {
+  character_string2: "reference",
+  thing3: "task",
+  time6: "submittedAt",
+};
 export const categories = {
   painting: "待上色报价",
   paid: "支付成功待审图",
@@ -44,22 +51,35 @@ export const saveSettings = (input: Settings) =>
   requestClient.put<Settings>(endpoint(), input, { silentErrorMessage: true });
 
 // Never map untrusted customer text into a notification.
-export function choices(key: string, kind: Category) {
+export function choices(key: string, kind: Category, templateId?: string) {
+  const preset = templateId === newOrderTemplate;
   const order = kind === "painting" || kind === "paid";
   switch (key.replace(/\d+$/, "")) {
     case "thing":
     case "short_thing":
       return [
-        { value: "task", label: "待办事项" },
+        { value: "task", label: preset ? "事项名称" : "待办事项" },
         { value: "service", label: "服务名称（3D打印）" },
       ];
     case "time":
-      return [{ value: "time", label: "发生时间" }];
+      return preset
+        ? [
+            { value: "submittedAt", label: "提交时间" },
+            { value: "time", label: "发生时间" },
+          ]
+        : [
+            { value: "time", label: "发生时间" },
+            { value: "submittedAt", label: "提交时间" },
+          ];
     case "character_string":
       return [
         {
           value: "reference",
-          label: order ? "订单号" : "工单号（不含前缀 T）",
+          label: preset
+            ? "业务编号"
+            : order
+              ? "订单号"
+              : "工单号（不含前缀 T）",
         },
       ];
     case "amount":

@@ -21,6 +21,7 @@ test.describe("TC-31 微信提醒配置", () => {
         fullPage: true,
       });
     const base = "**" + pluginApiPath("l3dp", "platform/wechat-alerts");
+    const presetId = "UohfdqWkiouz0IvC5nqWtJ9LKG3WuW6aIIvXvm_NsWg";
     const openId = "oTestOnlyLocalEmployee01";
     const staff = [{ name: "小张", openId }];
     const rules = ["painting", "paid", "consultation", "reprint"].map(
@@ -56,6 +57,15 @@ test.describe("TC-31 微信提醒配置", () => {
               data: {
                 items: [
                   {
+                    id: presetId,
+                    title: "新订单通知",
+                    fields: [
+                      { key: "character_string2", label: "订单号" },
+                      { key: "thing3", label: "订单类型" },
+                      { key: "time6", label: "下单时间" },
+                    ],
+                  },
+                  {
                     id: "test-template",
                     title: "待办通知",
                     fields: [
@@ -76,6 +86,19 @@ test.describe("TC-31 微信提醒配置", () => {
     await expect(page.getByText("加载菜单中...", { exact: true })).toHaveCount(
       0,
     );
+    for (const kind of ["paid", "consultation", "reprint"]) {
+      await expect(ui.event(kind)).toContainText("新订单通知");
+      await expect(
+        ui.event(kind).getByTestId("field-character_string2"),
+      ).toContainText("业务编号");
+      await expect(ui.event(kind).getByTestId("field-thing3")).toContainText(
+        "事项名称",
+      );
+      await expect(ui.event(kind).getByTestId("field-time6")).toContainText(
+        "提交时间",
+      );
+      await expect(ui.event(kind).getByRole("switch")).not.toBeChecked();
+    }
     await shot("initial");
     const other = "oTestOnlyLocalEmployee02";
     await ui.add("小王", other);
@@ -93,6 +116,16 @@ test.describe("TC-31 微信提醒配置", () => {
       fields: { thing1: "service", time2: "time" },
       recipients: [other],
     });
+    for (const r of config.rules.slice(2)) {
+      expect(r.templateId).toBe(presetId);
+      expect(r.fields).toEqual({
+        character_string2: "reference",
+        thing3: "task",
+        time6: "submittedAt",
+      });
+      expect(r.enabled).toBe(false);
+      expect(r.recipients).toEqual([]);
+    }
     await shot("saved");
     conflict = true;
     await ui.save();

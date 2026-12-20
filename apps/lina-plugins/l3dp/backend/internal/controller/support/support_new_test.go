@@ -23,8 +23,8 @@ func (routeService) CustomerTicket(ctx context.Context, id int64) (service.Detai
 }
 
 // UnreadTicket distinguishes the static summary route from the ticket ID route.
-func (routeService) UnreadTicket(_ context.Context, ids ...int64) (service.AttentionSummary, error) {
-	if len(ids) != 2 || ids[0] != 17 || ids[1] != 19 {
+func (routeService) UnreadTicket(_ context.Context, q service.Query) (service.AttentionSummary, error) {
+	if q.Page != 2 || q.PageSize != 10 || q.Status != service.Open || q.Keyword != "PLA" || q.Kind != service.Consultation || q.OrderNo != "O123" {
 		return service.AttentionSummary{}, domain.Invalid()
 	}
 	return service.AttentionSummary{Attention: service.Attention{TicketID: 17, MessageID: 83}, Unread: map[int64]int64{19: 82}}, nil
@@ -84,7 +84,7 @@ func TestRouteBinding(t *testing.T) {
 	}
 
 	recorder = httptest.NewRecorder()
-	server.ServeHTTP(recorder, httptest.NewRequest("GET", "/x/l3dp/api/v1/platform/tickets/unread?ids[]=17&ids[]=19", nil).WithContext(t.Context()))
+	server.ServeHTTP(recorder, httptest.NewRequest("GET", "/x/l3dp/api/v1/platform/tickets/unread?page=2&pageSize=10&keyword=PLA&status=open&kind=consultation&orderNo=O123", nil).WithContext(t.Context()))
 	var latest service.AttentionSummary
 	if err = json.Unmarshal(recorder.Body.Bytes(), &latest); err != nil || latest.TicketID != 17 || latest.MessageID != 83 || latest.Unread[19] != 82 {
 		t.Fatalf("unread route: %s %v", recorder.Body, err)

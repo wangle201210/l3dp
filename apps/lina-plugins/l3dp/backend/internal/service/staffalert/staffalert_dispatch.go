@@ -7,6 +7,7 @@ package staffalert
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,18 +29,20 @@ import (
 
 // A short overlap tolerates transaction latency and restarts without backfilling historical traffic.
 const (
-	lookback         = 8 * time.Minute
-	scanLimit        = 100
-	dispatchLock     = configLockName
-	receiptNamespace = "wechat-staff-sent"
+	lookback            = 8 * time.Minute
+	scanLimit           = 100
+	dispatchLock        = configLockName
+	receiptNamespace    = "wechat-staff-sent"
+	invalidTemplateCode = 40037
 )
 
 // work is a minimal projection; free-form customer fields never enter template rendering.
 type work struct {
-	id        int64
-	reference string
-	at        time.Time
-	amount    int64
+	id          int64
+	reference   string
+	at          time.Time // event clock for dispatch eligibility
+	submittedAt time.Time // original order or ticket submission
+	amount      int64
 }
 
 // Dispatch is registered once through the host scheduler. One failed WeChat call
@@ -121,8 +124,8 @@ func recentWork(ctx context.Context, kind Kind, from, to time.Time) ([]work, err
 			if kind == Paid {
 				at = row.PaidAt
 			}
-			if at != nil {
-				result = append(result, work{row.Id, row.OrderNo, *at, row.PaidAmountFen})
+			if at != nil && row.CreatedAt != nil {
+				result = append(result, work{id: row.Id, reference: row.OrderNo, at: *at, submittedAt: *row.CreatedAt, amount: row.PaidAmountFen})
 			}
 		}
 	case Consultation, Reprint:
@@ -143,7 +146,7 @@ func recentWork(ctx context.Context, kind Kind, from, to time.Time) ([]work, err
 		}
 		for _, row := range rows {
 			if row.CreatedAt != nil {
-				result = append(result, work{row.Id, strings.TrimPrefix(row.TicketNo, "T"), *row.CreatedAt, 0})
+				result = append(result, work{id: row.Id, reference: strings.TrimPrefix(row.TicketNo, "T"), at: *row.CreatedAt, submittedAt: *row.CreatedAt})
 			}
 		}
 	default:
@@ -152,31 +155,41 @@ func recentWork(ctx context.Context, kind Kind, from, to time.Time) ([]work, err
 	return result, nil
 }
 
-// deliveryState holds at most 100 receipt masks and 20 opaque route identifiers.
-// The continuation point advances even when the provider timed out on every attempt.
+// Each mask stores terminal outcomes in the low maxStaff bits and template
+// rejections in the next maxStaff bits. One mask per record keeps the 100 × 20
+// receipt cache within 4096 bytes without storing identifiers or message content.
 type deliveryState struct {
 	Routes    []string
-	Done      map[int64]uint32
+	Template  string
+	Outcomes  map[int64]uint64 `json:"mask"`
 	LastID    int64
 	LastRoute string
+}
+
+// receiptDigest uses the same 96-bit identity budget for templates and staff routes.
+func receiptDigest(value string) string {
+	hash := sha256.Sum256([]byte(value))
+	return base64.RawURLEncoding.EncodeToString(hash[:12])
 }
 
 // resume remaps receipt bits after edits by consent identity, never by position alone.
 // Re-enabling a recipient starts a new route, independent of the prior subscription.
 func (d deliveryState) resume(rows []work, rule Rule, since map[string]int64) (deliveryState, int) {
-	next := deliveryState{Done: make(map[int64]uint32, len(rows))}
+	next := deliveryState{Outcomes: make(map[int64]uint64, len(rows)), Template: receiptDigest(rule.TemplateID)}
 	start := 0
 	for index, id := range rule.Recipients {
-		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", id, since[id])))
-		route := hex.EncodeToString(hash[:12])
+		route := receiptDigest(fmt.Sprintf("%s/%d", id, since[id]))
 		next.Routes = append(next.Routes, route)
 		old := slices.Index(d.Routes, route)
 		if old < 0 {
 			continue
 		}
 		for i, row := range rows {
-			if d.Done[row.id]&(1<<old) != 0 {
-				next.Done[row.id] |= 1 << index
+			mask := d.Outcomes[row.id]
+			if mask&(1<<old) != 0 {
+				next.Outcomes[row.id] |= 1 << index
+			} else if d.Template == next.Template && mask&(1<<(maxStaff+old)) != 0 {
+				next.Outcomes[row.id] |= 1 << (maxStaff + index)
 			}
 			if row.id == d.LastID && route == d.LastRoute {
 				start = i*len(rule.Recipients) + index + 1
@@ -245,10 +258,13 @@ func templateMessage(rule Rule, row work, recipient string) integration.WechatTe
 	case Reprint:
 		task, status = "受损件补印申请", "待审核"
 	}
+	zone := time.FixedZone("CST", 8*3600)
+	const layout = "2006年01月02日 15:04"
 	values := map[string]string{
-		"time":   row.at.In(time.FixedZone("CST", 8*3600)).Format("2006年01月02日 15:04"),
-		"amount": fmt.Sprintf("%d.%02d元", row.amount/100, row.amount%100),
-		"id":     strconv.FormatInt(row.id, 10), "reference": row.reference,
+		"time":        row.at.In(zone).Format(layout),
+		"submittedAt": row.submittedAt.In(zone).Format(layout),
+		"amount":      fmt.Sprintf("%d.%02d元", row.amount/100, row.amount%100),
+		"id":          strconv.FormatInt(row.id, 10), "reference": row.reference,
 		"task": task, "status": status, "service": "3D打印",
 	}
 	data := make(map[string]string, len(rule.Fields))
@@ -275,8 +291,8 @@ func (s *serviceImpl) sendBatch(ctx context.Context, rows []work, rule Rule, sin
 		pos := (start + offset) % size
 		row, index := rows[pos/width], pos%width
 		recipient := rule.Recipients[index]
-		mask := uint32(1) << index
-		if state.Done[row.id]&mask != 0 || row.at.UnixNano() < since[recipient] {
+		mask := uint64(1) << index
+		if state.Outcomes[row.id]&(mask|mask<<maxStaff) != 0 || row.at.UnixNano() < since[recipient] {
 			continue
 		}
 		remaining--
@@ -288,13 +304,17 @@ func (s *serviceImpl) sendBatch(ctx context.Context, rows []work, rule Rule, sin
 		if e != nil || code != 0 {
 			failed = true
 			logger.Warningf(ctx, "l3dp WeChat staff reminder failed kind=%s record=%d code=%d", rule.Kind, row.id, code)
-			// Retry temporary failures with the same ID. Stop on a definitive
-			// invalid or unsubscribed recipient or a rejected template.
-			if code != 40003 && code != 43004 && code != 43101 && code != 40037 {
+			// A template rejection ends only this binding. A new template
+			// must not replay successes or permanent recipient rejections.
+			if code == invalidTemplateCode {
+				state.Outcomes[row.id] |= mask << maxStaff
+				continue
+			}
+			if code != 40003 && code != 43004 && code != 43101 {
 				continue
 			}
 		}
-		state.Done[row.id] |= mask
+		state.Outcomes[row.id] |= mask
 	}
 	return failed
 }

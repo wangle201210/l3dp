@@ -110,6 +110,9 @@ func TestAfterSaleShipping(t *testing.T) {
 				cancellation, err := logistics.New(f.actor, f.orders, &dispatchCarrier{onCancel: func() {}})
 				requireNoError(t, err)
 				requireNoError(t, cancellation.Cancel(f.ctx, first.ID))
+				_, err = f.logistics.Create(f.ctx, order.ID, input)
+				requireCode(t, err, domain.CodeConflict)
+				input.PreviousShipmentID = first.ID
 				// An uncertain replacement must recover on its own request number, never the original.
 				offline, err := logistics.New(f.actor, f.orders, &dispatchCarrier{timeout: true})
 				requireNoError(t, err)
@@ -232,83 +235,112 @@ func checkClaimLocks(t *testing.T, ctx context.Context, run func(context.Context
 // TestReprintException covers both outcomes with isolated carrier fixtures. Late delivery
 // on the retired tracking number must not finish a second attempt or falsify receipt.
 func TestReprintException(t *testing.T) {
-	withTransaction(t, func(t *testing.T, f *transactionFixture) {
-		order := sfPendingShipmentOrder(t, f, "exception-original")
-		at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
-		in := logistics.Request{Product: "2", Package: []byte(`{"weightKg":"0.12","parcelQty":1,"cargoName":"模型"}`), PickupStart: at.Add(-time.Hour).UnixMilli()}
-		original, err := f.logistics.Create(f.ctx, order.ID, in)
-		requireNoError(t, err)
-		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(original, domain.Delivered, at)))
-		order = f.order(t, order.ID)
-		cases, err := support.New(f.actor, transactionUsers{}, orderactivity.New())
-		requireNoError(t, err)
-		detail, err := f.orders.Get(f.ctx, order.ID, ordering.Customer)
-		requireNoError(t, err)
-		ticketID, err := cases.Create(f.ctx, support.CreateInput{
-			OrderID: order.ID, Kind: support.AfterSale, Title: "补寄异常", AfterSaleType: domain.AfterSaleReprint,
-			AfterSaleItems: []support.ClaimLine{{OrderItemID: detail.Items[0].ID, Quantity: 1}},
-			MessageInput:   support.MessageInput{ClientMessageKey: f.code, Content: "请补印受损件"},
+	for _, scenario := range []string{"close-before-rebooking", "rebook-and-close"} {
+		t.Run(scenario, func(t *testing.T) {
+			withTransaction(t, func(t *testing.T, f *transactionFixture) {
+				order := sfPendingShipmentOrder(t, f, "exception-original")
+				at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+				in := logistics.Request{Product: "2", Package: []byte(`{"weightKg":"0.12","parcelQty":1,"cargoName":"模型"}`), PickupStart: at.Add(-time.Hour).UnixMilli()}
+				original, err := f.logistics.Create(f.ctx, order.ID, in)
+				requireNoError(t, err)
+				requireNoError(t, f.logistics.Apply(f.ctx, routeResult(original, domain.Delivered, at)))
+				order = f.order(t, order.ID)
+				cases, err := support.New(f.actor, transactionUsers{}, orderactivity.New())
+				requireNoError(t, err)
+				detail, err := f.orders.Get(f.ctx, order.ID, ordering.Customer)
+				requireNoError(t, err)
+				ticketID, err := cases.Create(f.ctx, support.CreateInput{
+					OrderID: order.ID, Kind: support.AfterSale, Title: "补寄异常", AfterSaleType: domain.AfterSaleReprint,
+					AfterSaleItems: []support.ClaimLine{{OrderItemID: detail.Items[0].ID, Quantity: 1}},
+					MessageInput:   support.MessageInput{ClientMessageKey: f.code, Content: "请补印受损件"},
+				})
+				requireNoError(t, err)
+				for _, state := range []domain.AfterSaleState{domain.AfterSaleApproved, domain.AfterSaleReady} {
+					claim, e := cases.PlatformTicket(f.ctx, ticketID)
+					requireNoError(t, e)
+					requireNoError(t, cases.Decide(f.ctx, ticketID, support.Decision{EditToken: claim.EditToken, State: state, Resolution: "同意按原规格补印"}))
+				}
+				unauthorized, err := logistics.New(shippingOnly{f.actor}, f.orders, f.remote)
+				requireNoError(t, err)
+				in.TicketID = ticketID
+				parcel, err := f.logistics.Create(f.ctx, order.ID, in)
+				requireNoError(t, err)
+				incident := logistics.ExceptionInput{TicketID: ticketID, Version: &parcel.Version, Action: logistics.Rebook, Reason: "仅平台可见的核查单号"}
+				requireCode(t, f.logistics.ReprintException(f.ctx, original.ID, incident), domain.CodeNotFound)
+				requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
+				requireNoError(t, f.logistics.Apply(f.ctx, routeResult(parcel, domain.PickedUp, at)))
+				requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
+				read := func() logistics.Shipment {
+					t.Helper()
+					info, e := f.logistics.GetForTicket(f.ctx, order.ID, ticketID, ordering.Platform)
+					requireNoError(t, e)
+					return info.Shipment
+				}
+				parcel = read()
+				requireCode(t, unauthorized.ReprintException(f.ctx, parcel.ID, incident), domain.CodeDenied)
+				blank := incident
+				blank.Reason = "   "
+				requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, blank), domain.CodeInvalid)
+				requireNoError(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident))
+				requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
+				assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: parcel.ID, Description: incident.Reason}), 1)
+				if len(f.remote.shipments) != 2 || read().Status != string(domain.ReprintException) {
+					t.Fatal("rebooking was not explicit")
+				}
+				// The already submitted request and a different order's shipment cannot start a new round.
+				_, err = f.logistics.Create(f.ctx, order.ID, in)
+				requireCode(t, err, domain.CodeConflict)
+				in.PreviousShipmentID = original.ID
+				_, err = f.logistics.Create(f.ctx, order.ID, in)
+				requireCode(t, err, domain.CodeConflict)
+				if len(f.remote.shipments) != 2 {
+					t.Fatal("stale rebooking reached SF")
+				}
+				in.PreviousShipmentID = parcel.ID
+				retired := read()
+				incident.Version = &retired.Version
+				requireCode(t, f.logistics.ReprintException(f.ctx, retired.ID, incident), domain.CodeConflict)
+				incident.Action = logistics.CloseClaim
+				incident.Reason = "客户确认已无需重寄"
+				next := retired
+				if scenario == "rebook-and-close" {
+					next, err = f.logistics.Create(f.ctx, order.ID, in)
+					requireNoError(t, err)
+					if next.ID == parcel.ID || next.RequestNo == parcel.RequestNo || len(f.remote.shipments) != 3 {
+						t.Fatal("invalid new booking")
+					}
+					requireCode(t, f.logistics.ReprintException(f.ctx, retired.ID, incident), domain.CodeConflict)
+					stale := in
+					stale.PreviousShipmentID = 0
+					_, err = f.logistics.Create(f.ctx, order.ID, stale)
+					requireCode(t, err, domain.CodeConflict)
+					requireNoError(t, f.logistics.Apply(f.ctx, routeResult(parcel, domain.Delivered, at)))
+					assertRows(t, dao.ServiceTicket.Ctx(f.ctx).Where(do.ServiceTicket{Id: ticketID, AfterSaleState: domain.AfterSaleReady}), 1)
+					requireNoError(t, f.logistics.Apply(f.ctx, routeResult(next, domain.PickedUp, at)))
+					next = read()
+					incident.Version = &next.Version
+				}
+				requireNoError(t, f.logistics.ReprintException(f.ctx, next.ID, incident))
+				requireCode(t, f.logistics.ReprintException(f.ctx, next.ID, incident), domain.CodeConflict)
+				assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: next.ID, Description: incident.Reason}), 1)
+				assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: retired.ID, Description: "仅平台可见的核查单号"}), 1)
+				requireNoError(t, f.logistics.Apply(f.ctx, routeResult(next, domain.Delivered, at)))
+				claim, err := cases.CustomerTicket(f.ctx, ticketID)
+				requireNoError(t, err)
+				if claim.Ticket.AfterSaleState != domain.AfterSaleStopped || claim.Ticket.ClosedAt == 0 || claim.Ticket.Resolution != "同意按原规格补印" {
+					t.Fatal("incorrect incident projection")
+				}
+				shown, err := f.logistics.GetForTicket(f.ctx, order.ID, ticketID, ordering.Customer)
+				requireNoError(t, err)
+				if shown.Shipment.DeliveredAt != 0 || shown.Shipment.LastError != "" || shown.Shipment.Status != string(domain.ReprintException) {
+					t.Fatal("customer sees a private note or a false signature")
+				}
+				_, err = f.logistics.Create(f.ctx, order.ID, in)
+				requireCode(t, err, domain.CodeConflict)
+				if current := f.order(t, order.ID); current.Version != order.Version || current.DeliveredAt != order.DeliveredAt || current.CommissionAmountFen != order.CommissionAmountFen {
+					t.Fatal("commercial order changed")
+				}
+			})
 		})
-		requireNoError(t, err)
-		for _, state := range []domain.AfterSaleState{domain.AfterSaleApproved, domain.AfterSaleReady} {
-			claim, e := cases.PlatformTicket(f.ctx, ticketID)
-			requireNoError(t, e)
-			requireNoError(t, cases.Decide(f.ctx, ticketID, support.Decision{EditToken: claim.EditToken, State: state}))
-		}
-		unauthorized, err := logistics.New(shippingOnly{f.actor}, f.orders, f.remote)
-		requireNoError(t, err)
-		in.TicketID = ticketID
-		parcel, err := f.logistics.Create(f.ctx, order.ID, in)
-		requireNoError(t, err)
-		incident := logistics.ExceptionInput{TicketID: ticketID, Version: &parcel.Version, Action: logistics.Rebook, Reason: "仅平台可见的核查单号"}
-		requireCode(t, f.logistics.ReprintException(f.ctx, original.ID, incident), domain.CodeNotFound)
-		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
-		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(parcel, domain.PickedUp, at)))
-		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
-		read := func() logistics.Shipment {
-			t.Helper()
-			info, e := f.logistics.GetForTicket(f.ctx, order.ID, ticketID, ordering.Platform)
-			requireNoError(t, e)
-			return info.Shipment
-		}
-		parcel = read()
-		requireCode(t, unauthorized.ReprintException(f.ctx, parcel.ID, incident), domain.CodeDenied)
-		blank := incident
-		blank.Reason = "   "
-		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, blank), domain.CodeInvalid)
-		requireNoError(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident))
-		requireCode(t, f.logistics.ReprintException(f.ctx, parcel.ID, incident), domain.CodeConflict)
-		assertRows(t, dao.ShipmentEvent.Ctx(f.ctx).Where(do.ShipmentEvent{ShipmentId: parcel.ID, Description: incident.Reason}), 1)
-		if len(f.remote.shipments) != 2 || read().Status != string(domain.ReprintException) {
-			t.Fatal("rebooking was not explicit")
-		}
-		next, err := f.logistics.Create(f.ctx, order.ID, in)
-		requireNoError(t, err)
-		if next.ID == parcel.ID || next.RequestNo == parcel.RequestNo {
-			t.Fatal("retired booking reused")
-		}
-		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(parcel, domain.Delivered, at)))
-		assertRows(t, dao.ServiceTicket.Ctx(f.ctx).Where(do.ServiceTicket{Id: ticketID, AfterSaleState: domain.AfterSaleReady}), 1)
-		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(next, domain.PickedUp, at)))
-		next = read()
-		incident.Version = &next.Version
-		incident.Action = logistics.CloseClaim
-		requireNoError(t, f.logistics.ReprintException(f.ctx, next.ID, incident))
-		requireNoError(t, f.logistics.Apply(f.ctx, routeResult(next, domain.Delivered, at)))
-		claim, err := cases.CustomerTicket(f.ctx, ticketID)
-		requireNoError(t, err)
-		if claim.Ticket.AfterSaleState != domain.AfterSaleStopped || claim.Ticket.ClosedAt == 0 || claim.Ticket.Resolution == incident.Reason {
-			t.Fatal("incorrect incident projection")
-		}
-		shown, err := f.logistics.GetForTicket(f.ctx, order.ID, ticketID, ordering.Customer)
-		requireNoError(t, err)
-		if shown.Shipment.DeliveredAt != 0 || shown.Shipment.LastError != "" || shown.Shipment.Status != string(domain.ReprintException) {
-			t.Fatal("customer sees a private note or a false signature")
-		}
-		_, err = f.logistics.Create(f.ctx, order.ID, in)
-		requireCode(t, err, domain.CodeConflict)
-		if current := f.order(t, order.ID); current.Version != order.Version || current.DeliveredAt != order.DeliveredAt || current.CommissionAmountFen != order.CommissionAmountFen {
-			t.Fatal("commercial order changed")
-		}
-	})
+	}
 }

@@ -6,7 +6,13 @@ export interface TicketAttention {
   ticketId: number;
   messageId: number;
 }
+export interface TicketSummary extends TicketAttention {
+  pageIds: number[] | null;
+  total: number;
+  unread: Record<number, number> | null;
+}
 export interface Ticket {
+  reprintShipmentRevision?: string;
   afterSaleType?: "reprint";
   afterSaleState?:
     | "pending"
@@ -69,13 +75,10 @@ export interface TicketQuery {
   kind?: string;
   orderNo?: string;
 }
-// One content-free summary across all support filters. GET never marks a ticket read.
-export const getUnreadTicket = (signal: AbortSignal, ids: number[]) =>
-  requestClient.get<
-    TicketAttention & { unread: Record<number, number> | null }
-  >(printingApi("platform/tickets/unread"), {
-    params: ids.length ? { ids } : undefined,
-    paramsSerializer: "brackets",
+// The optional page uses exactly the last submitted filters. The menu still observes all tickets.
+export const getUnreadTicket = (signal: AbortSignal, params?: TicketQuery) =>
+  requestClient.get<TicketSummary>(printingApi("platform/tickets/unread"), {
+    params,
     signal,
     silentErrorMessage: true,
   });
@@ -89,10 +92,10 @@ export const markTicketRead = (
     { messageId },
     { signal, silentErrorMessage: true },
   );
-export const listTickets = (params: TicketQuery) =>
+export const listTickets = (params: TicketQuery, signal?: AbortSignal) =>
   requestClient.get<{ items: Ticket[]; total: number }>(
     printingApi("platform/tickets"),
-    { params },
+    { params, signal, silentErrorMessage: !!signal },
   );
 export const getTicket = (id: number) =>
   requestClient.get<{

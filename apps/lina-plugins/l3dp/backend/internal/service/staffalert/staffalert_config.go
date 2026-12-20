@@ -70,7 +70,7 @@ type Rule struct {
 	Enabled    bool              `json:"enabled" dc:"是否向该类接收人发送微信提醒，默认关闭" eg:"false"`
 	TemplateID string            `json:"templateId" dc:"本服务号已选用的业务模板ID，停用时可空" eg:"template_example"`
 	Recipients []string          `json:"recipients" dc:"已配置工作人员的OpenID列表，启用时至少一人" eg:"[]"`
-	Fields     map[string]string `json:"fields" dc:"模板键映射至task事项、service服务名、time时间、reference业务号、amount实付金额（仅支付）、status状态或id编号" eg:"{}"`
+	Fields     map[string]string `json:"fields" dc:"模板键映射至task事项、service服务名、time发生时间、submittedAt提交时间、reference业务编号、amount实付金额（仅支付）、status状态或id编号" eg:"{}"`
 }
 
 // Template exposes the official template's usable fields without sample or literal content.
@@ -123,7 +123,7 @@ func allowedMapping(kind Kind, key, value string) bool {
 	case "thing", "short_thing":
 		return value == "task" || value == "service"
 	case "time":
-		return value == "time"
+		return value == "time" || value == "submittedAt"
 	case "character_string":
 		return value == "reference"
 	case "amount":

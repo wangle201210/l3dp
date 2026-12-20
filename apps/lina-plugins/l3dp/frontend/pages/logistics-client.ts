@@ -26,6 +26,7 @@ export interface ShipmentDetail {
   events: ShipmentEvent[];
 }
 export interface ShipmentInput {
+  previousShipmentId?: number;
   ticketId?: number;
   product: string;
   package: { weightKg: string; parcelQty: number; cargoName: string };

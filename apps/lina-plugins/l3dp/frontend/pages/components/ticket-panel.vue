@@ -15,7 +15,7 @@ import { DictTag } from "#/components/dict";
 import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
-import type { Ticket } from "../support-client";
+import type { Ticket, TicketQuery, TicketSummary } from "../support-client";
 import { listTickets } from "../support-client";
 import {
   latestUnreadTicket,
@@ -27,6 +27,7 @@ const statuses = ref<Array<{ value: string; label: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
 const kinds = ref<Array<{ value: string; label: string }>>([]);
 const [Detail, detailApi] = useVbenModal({ connectedComponent: TicketDetail });
+let submitted: TicketQuery = {};
 const [Tickets, ticketsApi] = useVbenVxeGrid({
   formOptions: {
     schema: [
@@ -117,13 +118,15 @@ const [Tickets, ticketsApi] = useVbenVxeGrid({
           values = {},
         ) => {
           stopObserving();
-          return listTickets({
+          submitted = {
+            ...values,
             page: page.currentPage,
             pageSize: page.pageSize,
-            ...values,
-          });
+          };
+          return listTickets(submitted);
         },
         querySuccess: observePage,
+        // A transient failure must not permanently detach the visible page from the poll.
         queryError: observePage,
       },
     },
@@ -159,10 +162,7 @@ function stopObserving() {
 }
 function observePage() {
   if (returning || unsubscribe) return;
-  unsubscribe = observeSupportPage(
-    () => visibleRows().map((row) => row.id),
-    applyPage,
-  );
+  unsubscribe = observeSupportPage({ query: submitted, apply: applyPage });
 }
 function visibleRows(): Ticket[] {
   return ticketsApi.grid.getTableData().fullData as Ticket[];
@@ -178,30 +178,41 @@ onActivated(() => {
   returning = false;
   void ticketsApi.query(ticketsApi.formApi.getLatestSubmissionValues());
 });
-// Only replace local grid data when its order changes, preserving VXE filters, page and loading state.
-function applyPage(unread: Record<number, number>) {
+// Compare against the globally sorted, filtered page. Fetch full tickets only when
+// membership changed, without triggering VXE's loading mask or resetting filters.
+async function applyPage(snapshot: TicketSummary, signal: AbortSignal) {
+  const { pageIds, unread, total } = snapshot;
+  const pager = ticketsApi.grid.getProxyInfo()?.pager;
+  if (!pager || !pageIds || !unread) return;
   const rows = visibleRows();
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  if (rows.length !== pageIds.length || pageIds.some((id) => !byId.has(id))) {
+    const target = unsubscribe;
+    const page = Math.min(
+      submitted.page || pager.currentPage,
+      Math.max(1, Math.ceil(total / pager.pageSize)),
+    );
+    const query = { ...submitted, page };
+    const result = await listTickets(query, signal);
+    if (signal.aborted || !target || target !== unsubscribe) return;
+    submitted.page = pager.currentPage = page;
+    pager.total = result.total;
+    await ticketsApi.grid.loadData(result.items || []);
+    return;
+  }
+  pager.total = total;
   for (const row of rows) {
     if (row.unreadMessageId !== unread[row.id])
       row.unreadMessageId = unread[row.id];
   }
-  reorder(rows);
-}
-function reorder(rows: Ticket[]) {
-  const sorted = [...rows].sort(
-    (a, b) =>
-      (b.unreadMessageId || 0) - (a.unreadMessageId || 0) || b.id - a.id,
-  );
-  if (sorted.some((row, index) => row.id !== rows[index]?.id))
-    void ticketsApi.grid.loadData(sorted);
+  if (pageIds.some((id, i) => id !== rows[i]?.id))
+    await ticketsApi.grid.loadData(pageIds.map((id) => byId.get(id)!));
 }
 function read(id: number, messageId: number) {
   const row: Pick<Ticket, "unreadMessageId"> | null =
     ticketsApi.grid.getRowById(id);
-  if (row?.unreadMessageId && row.unreadMessageId <= messageId) {
+  if (row?.unreadMessageId && row.unreadMessageId <= messageId)
     row.unreadMessageId = undefined;
-    reorder(visibleRows());
-  }
   refreshSupportAttention();
 }
 function detail(id: number) {

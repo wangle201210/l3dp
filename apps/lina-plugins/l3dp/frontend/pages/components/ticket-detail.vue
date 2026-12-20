@@ -732,6 +732,7 @@ async function more() {
           :key="ticket.id"
           :order-id="ticket.orderId"
           :ticket-id="ticket.id"
+          :shipment-revision="ticket.reprintShipmentRevision"
           :order-status="
             ticket.afterSaleState === 'ready' ? 'pending_shipment' : 'completed'
           "

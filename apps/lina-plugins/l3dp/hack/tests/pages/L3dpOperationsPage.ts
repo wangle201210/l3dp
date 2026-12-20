@@ -14,6 +14,18 @@ export class L3dpOperationsPage {
   ticketDot(id: number) {
     return this.page.getByTestId(`l3dp-ticket-unread-${id}`);
   }
+  ticketEntry(id: number) {
+    return this.page
+      .getByTestId(`l3dp-ticket-open-${id}`)
+      .filter({ visible: true });
+  }
+  async ticketPage(index: number) {
+    await this.page
+      .getByTestId("l3dp-support-panel")
+      .locator(".vxe-pager--num-btn:visible")
+      .filter({ hasText: new RegExp(`^${index}$`) })
+      .click();
+  }
   async openSupportFromOverview() {
     await this.supportShortcut.click();
     await new L3dpNavigationPage(this.page).ready("support");

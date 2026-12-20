@@ -556,7 +556,7 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       const reprint = await submit("reprint");
       await ui.goto("support");
       const reprintPanel = await ui.ticket(reprint.id);
-      await ui.claimAction("approve");
+      await ui.claimAction("approve", "同意按原规格补印");
       await expect(reprintPanel.getByTestId("l3dp-ticket-claim")).toContainText(
         "补印中",
       );
@@ -619,7 +619,22 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       });
       await booking.getByRole("button", { name: /取\s*消/ }).click();
       await expect(booking).toBeHidden();
-      await incident(2, "异常关闭工单");
+      await shipping
+        .getByRole("button", { name: "无需重寄，直接结案" })
+        .click();
+      await expect(
+        shipping.getByRole("button", { name: "转为待重新寄送" }),
+      ).toHaveCount(0);
+      const close = shipping.getByRole("button", { name: "异常关闭工单" });
+      await expect(close).toBeDisabled();
+      await shipping
+        .getByPlaceholder("填写核实结果与协商情况，仅平台可见")
+        .fill("已与客户确认无需重寄");
+      await close.click();
+      await adminPage
+        .locator(".ant-popconfirm:visible")
+        .getByRole("button", { name: /确\s*定/ })
+        .click();
       await expect(reprintPanel.getByTestId("l3dp-ticket-claim")).toContainText(
         "异常关闭",
       );
@@ -630,12 +645,18 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
         ticket: { afterSaleState: string; resolution: string };
       }>(actor.api.get(clientPath(`customer/tickets/${reprint.id}`)));
       expect(closed.ticket.afterSaleState).toBe("stopped");
-      expect(closed.ticket.resolution).not.toContain("平台内部记录");
+      expect(closed.ticket.resolution).toBe("同意按原规格补印");
+      await expect(shipping).toContainText("已与客户确认无需重寄");
+      expect(
+        queryPgScalar(
+          `SELECT count(*) FROM plugin_l3dp_shipment_event e JOIN plugin_l3dp_shipment s ON s.id=e.shipment_id WHERE s.order_id=${orderId} AND e.source='platform' AND e.event_type='exception'`,
+        ),
+      ).toBe("2");
       expect(
         queryPgScalar(
           `SELECT count(*) FROM plugin_l3dp_shipment WHERE order_id=${orderId} AND status='exception' AND delivered_at IS NULL`,
         ),
-      ).toBe("2");
+      ).toBe("1");
       await adminPage.screenshot({
         path: fixture.image("operator-exception"),
         animations: "disabled",
@@ -666,13 +687,22 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
     const ids = [43, 42, 41];
     const base = "**" + pluginApiPath("l3dp", "platform/tickets");
     const unread: Record<number, number> = { 42: 110, 41: 111 };
+    const visible = (route: Route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const size = Number(params.get("pageSize"));
+      const offset = (Number(params.get("page")) - 1) * size;
+      return [...ids]
+        .sort((a, b) => (unread[b] || 0) - (unread[a] || 0) || b - a)
+        .slice(offset, offset + size);
+    };
     await page.route(base + "?*", (route) => {
       lists++;
       return route.fulfill({
         json: {
           code: 0,
           data: {
-            items: ids.map((id) => ({
+            items: visible(route).map((id) => ({
+              unreadMessageId: lists === 1 ? undefined : unread[id],
               id,
               ticketNo: "T" + id,
               customerId: id,
@@ -687,17 +717,20 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
       });
     });
     await page.route(base + "/unread*", (route) => {
-      const requested = new URL(route.request().url()).searchParams
-        .getAll("ids[]")
-        .map(Number);
-      if (requested.length) expect(requested.sort()).toEqual([41, 42, 43]);
+      const pageIds = visible(route);
+      const latest = ids.find((id) => unread[id]) || 0;
+      const messages = Object.fromEntries(
+        pageIds.filter((id) => unread[id]).map((id) => [id, unread[id]]),
+      );
       return route.fulfill({
         json: {
           code: 0,
           data: {
-            ticketId: unread[41] ? 41 : 0,
-            messageId: unread[41] || 0,
-            unread: requested.length ? unread : null,
+            ticketId: latest,
+            messageId: unread[latest] || 0,
+            unread: messages,
+            pageIds,
+            total: ids.length,
           },
         },
       });
@@ -721,6 +754,23 @@ test.describe("TC-4 l3dp 客服工单闭环", () => {
     expect(lists).toBe(1);
     await page.screenshot({
       path: path.join(captures, Date.now() + "-ticket-cleared.png"),
+      animations: "disabled",
+    });
+    // Ten slots: #33 is on page two until an incoming message moves it ahead of #34.
+    ids.push(40, 39, 38, 37, 36, 35, 34, 33);
+    await expect(ui.ticketEntry(34)).toBeVisible({ timeout: 12000 });
+    await expect(ui.ticketEntry(33)).toHaveCount(0);
+    unread[33] = 112;
+    await expect(ui.ticketDot(33)).toBeVisible({ timeout: 12000 });
+    await expect(ui.ticketEntry(34)).toHaveCount(0);
+    delete unread[33];
+    await expect(ui.ticketEntry(34)).toBeVisible({ timeout: 12000 });
+    await expect(ui.ticketEntry(33)).toHaveCount(0);
+    await ui.ticketPage(2);
+    await expect(ui.ticketEntry(33)).toBeVisible();
+    await expect(ui.ticketEntry(34)).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(captures, Date.now() + "-ticket-second-page.png"),
       animations: "disabled",
     });
   });

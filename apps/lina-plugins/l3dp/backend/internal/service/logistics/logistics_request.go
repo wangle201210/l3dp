@@ -74,6 +74,9 @@ func (s *serviceImpl) Create(ctx context.Context, orderID int64, in Request) (Sh
 		if err := allowBooking(ctx, o, in.TicketID); err != nil {
 			return err
 		}
+		if err := checkBookingRound(ctx, orderID, in); err != nil {
+			return err
+		}
 		product, err := bookingProduct(o.PricingSnapshot, in.Product)
 		if err != nil {
 			return err

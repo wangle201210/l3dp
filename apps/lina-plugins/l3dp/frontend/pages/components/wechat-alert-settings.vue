@@ -22,6 +22,8 @@ import {
   choices,
   getSettings,
   getTemplates,
+  newOrderTemplate,
+  newOrderFields,
   saveSettings,
   type Category,
   type Rule,
@@ -50,6 +52,24 @@ const byId = computed(
   () => new Map(templates.value.map((item) => [item.id, item])),
 );
 
+// Settings and template requests complete independently. Preserve saved choices and unsaved edits.
+const cleared = new Set<Category>();
+function applyPreset() {
+  const template = byId.value.get(newOrderTemplate);
+  if (
+    !template ||
+    template.fields.length !== Object.keys(newOrderFields).length ||
+    !template.fields.every(({ key }) => Object.hasOwn(newOrderFields, key))
+  )
+    return;
+  for (const rule of model.value?.rules || []) {
+    if (rule.templateId === newOrderTemplate) {
+      for (const [key, value] of Object.entries(newOrderFields))
+        rule.fields[key] ??= value;
+    } else if (!rule.templateId && !cleared.has(rule.kind))
+      chooseTemplate(rule, newOrderTemplate);
+  }
+}
 function accept(input: Settings) {
   // Keep only editable fields. Server-owned activation timestamps never round-trip.
   model.value = {
@@ -72,6 +92,7 @@ function accept(input: Settings) {
     fields: { ...rule.fields },
     recipients: [...rule.recipients],
   }));
+  applyPreset();
 }
 async function load() {
   if (reading.value || saving.value) return;
@@ -79,7 +100,10 @@ async function load() {
   error.value = "";
   try {
     const result = await getSettings(controller.signal);
-    if (!controller.signal.aborted) accept(result);
+    if (!controller.signal.aborted) {
+      cleared.clear();
+      accept(result);
+    }
   } catch {
     error.value = "配置读取失败，请重新读取。";
   } finally {
@@ -92,6 +116,7 @@ async function refreshTemplates() {
   try {
     const result = await getTemplates(controller.signal);
     templates.value = result.items || [];
+    applyPreset();
     templateError.value = templates.value.length
       ? ""
       : "服务号尚无可用业务模板";
@@ -186,11 +211,18 @@ function options(rule: Rule) {
 }
 function chooseTemplate(rule: Rule, id?: string) {
   if (rule.templateId === id) return;
+  if (id) cleared.delete(rule.kind);
+  else cleared.add(rule.kind);
   rule.templateId = id || "";
   rule.fields = {};
   for (const field of byId.value.get(rule.templateId)?.fields || []) {
-    const allowed = choices(field.key, rule.kind);
-    if (allowed.length === 1) rule.fields[field.key] = allowed[0]!.value;
+    if (id === newOrderTemplate && Object.hasOwn(newOrderFields, field.key)) {
+      rule.fields[field.key] = newOrderFields[field.key]!;
+      continue;
+    }
+    const allowed = choices(field.key, rule.kind, rule.templateId);
+    if (allowed.length === 1 || allowed[0]?.value === "time")
+      rule.fields[field.key] = allowed[0]!.value;
   }
 }
 function validation(rule: Rule) {
@@ -373,7 +405,7 @@ async function save() {
                   :aria-label="field.label || field.key"
                   v-model:value="rule.fields[field.key]"
                   :disabled="reading || saving"
-                  :options="choices(field.key, rule.kind)"
+                  :options="choices(field.key, rule.kind, rule.templateId)"
                   placeholder="选择字段内容"
                   :data-testid="'field-' + field.key"
                 />

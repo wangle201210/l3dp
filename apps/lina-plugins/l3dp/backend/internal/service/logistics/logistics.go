@@ -14,11 +14,12 @@ import (
 
 // Request accepts package facts and a contracted carrier product, never an arbitrary waybill or recipient.
 type Request struct {
-	TicketID    int64           `json:"ticketId" v:"min:0" dc:"已完成补印待寄件的工单主键，省略或0只预约原订单" eg:"5"`
-	Product     string          `json:"product" dc:"下单已选顺丰产品时可省略，提交时必须一致（2标快、1特快）。无产品快照的历史订单须填写合同产品编码" eg:"2"`
-	Package     json.RawMessage `json:"package" dc:"单件包裹申报：weightKg为正数千克字符串，最多3位小数；parcelQty固定1；cargoName为非空货物名称，UTF-8不超过128字节" eg:"{\"weightKg\":\"0.125\",\"parcelQty\":1,\"cargoName\":\"打印模型\"}"`
-	PickupStart int64           `json:"pickupStart" v:"required|min:1" dc:"必填预约取件开始时间，Unix timestamp in milliseconds；必须大于0" eg:"1795996800000"`
-	PickupEnd   int64           `json:"pickupEnd" dc:"预约取件结束时间，Unix timestamp in milliseconds；0表示不指定" eg:"1796000400000"`
+	PreviousShipmentID int64           `json:"previousShipmentId" v:"min:0" dc:"补印重新预约须携带该工单上一张已取消或异常结束的运单主键。首次预约与原单寄件省略或传0，过期请求拒绝。" eg:"12"`
+	TicketID           int64           `json:"ticketId" v:"min:0" dc:"已完成补印待寄件的工单主键，省略或0只预约原订单" eg:"5"`
+	Product            string          `json:"product" dc:"下单已选顺丰产品时可省略，提交时必须一致（2标快、1特快）。无产品快照的历史订单须填写合同产品编码" eg:"2"`
+	Package            json.RawMessage `json:"package" dc:"单件包裹申报：weightKg为正数千克字符串，最多3位小数；parcelQty固定1；cargoName为非空货物名称，UTF-8不超过128字节" eg:"{\"weightKg\":\"0.125\",\"parcelQty\":1,\"cargoName\":\"打印模型\"}"`
+	PickupStart        int64           `json:"pickupStart" v:"required|min:1" dc:"必填预约取件开始时间，Unix timestamp in milliseconds；必须大于0" eg:"1795996800000"`
+	PickupEnd          int64           `json:"pickupEnd" dc:"预约取件结束时间，Unix timestamp in milliseconds；0表示不指定" eg:"1796000400000"`
 }
 
 // Shipment exposes only route-visible facts and safe operator diagnostics.
@@ -54,7 +55,7 @@ type Detail struct {
 // Service owns commercial correlation while cryptographic and carrier-specific protocol work remains in integration.
 type Service interface {
 	// Create freezes the authorized order's sender/receiver and respects its purchased delivery product.
-	// Only identical booking terms reuse a live request.
+	// Reprints must reference the last retired shipment. Only identical terms in the same round reuse a live request.
 	// Changed terms require confirmed cancellation first and return a conflict without contacting SF.
 	Create(context.Context, int64, Request) (Shipment, error)
 	// Get returns only the authorized original delivery, including after a replacement is shipped.
@@ -118,6 +119,6 @@ const (
 type ExceptionInput struct {
 	TicketID int64           `json:"ticketId" v:"required|min:1" dc:"原补印工单主键，必须与运单一致" eg:"5"`
 	Version  *int            `json:"version" v:"required|min:0" dc:"当前运单版本，刷新后原样提交" eg:"3"`
-	Action   ExceptionAction `json:"action" v:"required|in:rebook,close" dc:"rebook结束本次运单后另行预约、close异常关闭工单" eg:"rebook"`
+	Action   ExceptionAction `json:"action" v:"required|in:rebook,close" dc:"rebook结束本次运单后另行预约、close异常关闭工单（含待重寄时改为结案）" eg:"rebook"`
 	Reason   string          `json:"reason" v:"required|length:1,500" dc:"核实结果，最多500字，供平台留档，不向客户展示" eg:"顺丰确认丢件，已与客户协商补寄"`
 }

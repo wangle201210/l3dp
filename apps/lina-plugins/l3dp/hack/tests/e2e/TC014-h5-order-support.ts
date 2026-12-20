@@ -425,6 +425,8 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
       orderNo: order.orderNo,
       title: "受损件补印申请",
       ticketNo: "T123",
+      reprintShipmentRevision: "",
+      resolution: "",
       status: "open",
       afterSaleType: "reprint",
       afterSaleState: "pending",
@@ -436,6 +438,8 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
         quantity: i ? 1 : 2,
       })),
     };
+    const parcel = { trackingNo: "SF8888", status: "picked_up" };
+    let reprintLoads = 0;
     const submits: Array<{
       afterSaleItems: unknown[];
       afterSaleType: string;
@@ -469,15 +473,16 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
       if (p.endsWith("/l3dp_shipment_status"))
         data = { list: [{ label: "已揽收", value: "picked_up" }] };
       if (p.endsWith("/customer/orders/31")) data = detail;
-      if (p.endsWith("/customer/orders/31/shipment"))
+      if (p.endsWith("/customer/orders/31/shipment")) {
+        const replacement = url.searchParams.get("ticketId") === "8";
+        if (replacement) reprintLoads++;
         data = {
-          shipment: {
-            trackingNo:
-              url.searchParams.get("ticketId") === "8" ? "SF8888" : "SF0000",
-            status: "picked_up",
-          },
+          shipment: replacement
+            ? parcel
+            : { trackingNo: "SF0000", status: "picked_up" },
           events: [{ at: stamp, description: "快件已揽收" }],
         };
+      }
       if (p.endsWith("/customer/tickets/8"))
         data = {
           ticket,
@@ -537,6 +542,7 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
     order.status = "shipped";
     lines[0].reprintAvailable = false;
     ticket.afterSaleState = "ready";
+    ticket.reprintShipmentRevision = "71:picked_up";
     ticket.afterSaleItems = ticket.afterSaleItems.slice(1);
     await ui.orderDirect(order.id);
     await ui.requestReprint([2]);
@@ -552,6 +558,26 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
     ]);
     await capture("reprint");
     await ui.bounds();
+    // The current ticket and both parcels are in the same state. Only the shipment identity changes.
+    const beforeSwap = reprintLoads;
+    parcel.trackingNo = "SF9999";
+    ticket.reprintShipmentRevision = "72:picked_up";
+    await expect(ui.item("reprint-shipment")).toContainText("SF9999", {
+      timeout: 12000,
+    });
+    expect(reprintLoads).toBe(beforeSwap + 1);
+    await capture("rebook");
+    // A refresh during the interval between exception handling and the next poll cannot promise a new booking.
+    parcel.status = "exception";
+    await ui
+      .item("reprint-status")
+      .getByRole("button", { name: "刷新物流" })
+      .click();
+    await expect(ui.item("reprint-status")).toContainText("本次补寄物流异常");
+    await expect(ui.item("reprint-status")).not.toContainText(
+      "等待平台重新寄送",
+    );
+    ticket.reprintShipmentRevision = "72:exception";
     detail.afterSaleDeadline = Date.now() - 1;
     await ui.orderDirect(order.id);
     await expect(ui.item("detail-complete")).toBeVisible();
@@ -560,10 +586,17 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
     await ui.reloadOrder();
     await ui.item("reprint-progress").click();
     await expect(ui.item("reprint-status")).toContainText("补寄中");
+    await expect(ui.item("reprint-status")).toContainText("本次补寄物流异常");
     ticket.afterSaleState = "stopped";
     ticket.status = "closed";
-    await page.reload();
-    await expect(ui.item("reprint-status")).toContainText("补寄异常已关闭");
+    ticket.resolution = "审核说明保留";
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(ui.item("reprint-status")).toContainText("补寄异常已关闭", {
+      timeout: 12000,
+    });
+    await expect(page.getByText("审核说明保留")).toBeVisible();
     await expect(ui.item("reprint-status")).toContainText("未登记签收");
     await expect(ui.item("reprint-shipment")).toHaveCount(0);
     await capture("closed");

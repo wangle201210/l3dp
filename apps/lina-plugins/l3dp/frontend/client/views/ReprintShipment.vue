@@ -10,7 +10,7 @@ const error = ref("");
 const loading = ref(false);
 let request: AbortController | undefined;
 
-// The ticket can change state on a conversation poll. Refresh on transition or explicit action only.
+// Overlapping manual and conversation refreshes may resolve out of order.
 async function load() {
   request?.abort();
   const controller = new AbortController();
@@ -31,14 +31,36 @@ async function load() {
     if (request === controller) loading.value = false;
   }
 }
-watch(() => props.ticket.afterSaleState, load, { immediate: true });
+// Reuse the existing conversation poll. A new waybill can still be in the same state.
+watch(
+  () => props.ticket,
+  (ticket, previous) => {
+    const changed =
+      ticket.afterSaleState !== previous?.afterSaleState ||
+      ticket.reprintShipmentRevision !== previous?.reprintShipmentRevision;
+    if (changed) {
+      request?.abort();
+      detail.value = undefined;
+      error.value = "";
+    }
+    if (ticket.afterSaleState === "stopped") return;
+    if (changed || (error.value && !loading.value)) void load();
+  },
+  { immediate: true },
+);
 onUnmounted(() => request?.abort());
 </script>
 <template>
   <Flex vertical gap="middle">
     <Flex justify="space-between" align="center" wrap="wrap" gap="small">
       <strong>补印件物流</strong>
-      <Button size="small" :loading="loading" @click="load">刷新物流</Button>
+      <Button
+        v-if="ticket.afterSaleState !== 'stopped'"
+        size="small"
+        :loading="loading"
+        @click="load"
+        >刷新物流</Button
+      >
     </Flex>
     <Alert v-if="error" :message="error" type="warning" />
     <Alert
@@ -49,7 +71,7 @@ onUnmounted(() => request?.abort());
     <Alert
       v-else-if="detail?.shipment?.status === 'exception'"
       type="info"
-      message="补寄物流异常，等待平台重新寄送"
+      message="本次补寄物流异常，请以工单最新状态为准"
     />
     <template
       v-else-if="

@@ -18,6 +18,7 @@ import (
 // bindingService captures both commercial and ticket scope at the controller boundary.
 type bindingService struct {
 	service.Service
+	previous          int64
 	view              ordering.View
 	orderID, ticketID int64
 }
@@ -36,6 +37,7 @@ func (s *bindingService) Get(ctx context.Context, id int64, view ordering.View) 
 // Create observes a platform request including its embedded shipment input.
 func (s *bindingService) Create(_ context.Context, id int64, in service.Request) (service.Shipment, error) {
 	s.orderID, s.ticketID, s.view = id, in.TicketID, ordering.Platform
+	s.previous = in.PreviousShipmentID
 	return service.Shipment{}, nil
 }
 
@@ -66,6 +68,12 @@ func TestShipmentRouteBinding(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	req := httptest.NewRequest("POST", "/x/l3dp/api/v1/platform/orders/7/shipment", strings.NewReader(`{"ticketId":91,"previousShipmentId":72,"pickupStart":123}`)).WithContext(t.Context())
+	req.Header.Set("Content-Type", "application/json")
+	server.ServeHTTP(httptest.NewRecorder(), req)
+	if spy.previous != 72 || spy.ticketID != 91 {
+		t.Fatal("rebooking guard not bound")
+	}
 	for _, tc := range []struct {
 		method, path, body string
 		orderID, ticketID  int64

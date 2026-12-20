@@ -41,15 +41,15 @@ type Service interface {
 	CustomerTickets(ctx context.Context, query Query) (Page[Ticket], error)
 	// PlatformTickets requires platform read permission before applying database-side filters.
 	PlatformTickets(ctx context.Context, query Query) (Page[Ticket], error)
-	// UnreadTicket checks platform read access and returns the newest unread ticket, or zero IDs when none remain. Up to 100 optional visible ticket IDs get their unread positions.
-	UnreadTicket(ctx context.Context, ids ...int64) (AttentionSummary, error)
+	// UnreadTicket checks platform read access and returns the newest unread ticket, or zero IDs when none remain. PageSize 1–100 also returns the filtered page in global unread order. Zero omits the page.
+	UnreadTicket(ctx context.Context, q Query) (AttentionSummary, error)
 	// MarkTicketRead advances only the authorized operator's position. A missing ticket or foreign/non-customer message is rejected.
 	MarkTicketRead(ctx context.Context, ticketID, messageID int64) error
 	// Create atomically creates a customer-owned ticket and first message. Replays return its ID, changed payloads conflict.
 	Create(ctx context.Context, input CreateInput) (int64, error)
 	// CustomerTicket returns one owned ticket and its latest bounded message page; inaccessible IDs report not found.
 	CustomerTicket(ctx context.Context, id int64) (Detail, error)
-	// PlatformTicket returns a visible case and messages after platform read authorization.
+	// PlatformTicket requires support read access and includes a reprint revision only with order read access.
 	PlatformTicket(ctx context.Context, id int64) (Detail, error)
 	// CustomerMessages reads an older owned conversation page before a message ID; zero starts at the latest page.
 	CustomerMessages(ctx context.Context, id, beforeID int64, limit int) (MessagePage, error)
@@ -141,11 +141,15 @@ type Attention struct {
 // AttentionSummary pairs the global navigation dot with a bounded snapshot for the visible page.
 type AttentionSummary struct {
 	Attention
-	Unread map[int64]int64 `json:"unread" dc:"当前页未读工单主键到最新客户消息主键的映射，已读或不存在的工单不返回，未请求页数据时为空" eg:"{}"`
+	PageIDs []int64         `json:"pageIds" dc:"筛选后按未读优先排序的当前页工单编号，未请求分页时为空" eg:"[14,12]"`
+	Total   int             `json:"total" dc:"筛选后工单总数，未请求分页时为0" eg:"12"`
+	Unread  map[int64]int64 `json:"unread" dc:"当前页未读工单主键到最新客户消息主键的映射，已读或不存在的工单不返回，未请求页数据时为空" eg:"{}"`
 }
 
 // Ticket is a business projection with Unix millisecond timestamps.
 type Ticket struct {
+	ReprintShipmentRevision string `json:"reprintShipmentRevision,omitempty" dc:"仅补印工单详情返回，最新运单或物流状态变化时更新。未预约或无订单读取权限时省略" eg:"91:picked_up"`
+
 	AfterSaleType   domain.AfterSaleType  `json:"afterSaleType,omitempty" dc:"reprint免费补印，普通沟通省略" eg:"reprint"`
 	AfterSaleState  domain.AfterSaleState `json:"afterSaleState,omitempty" dc:"pending待审核、approved已通过、ready补寄中、done已签收、stopped异常关闭、rejected已驳回，普通沟通省略" eg:"pending"`
 	AfterSaleItems  json.RawMessage       `json:"afterSaleItems,omitempty" dc:"受损件明细，含原订单行、文件名、材料、数量" eg:"[]"`

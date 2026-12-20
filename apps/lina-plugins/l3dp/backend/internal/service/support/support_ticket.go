@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -66,27 +67,26 @@ func (s *serviceImpl) PlatformTickets(ctx context.Context, q Query) (Page[Ticket
 	if err != nil {
 		return Page[Ticket]{}, err
 	}
-	m := dao.ServiceTicket.Ctx(ctx)
-	if q.CustomerID > 0 {
-		m = m.Where(do.ServiceTicket{CustomerId: q.CustomerID})
-	}
-	if q.AssignedTo != "" {
-		m = m.Where(do.ServiceTicket{AssignedTo: q.AssignedTo})
-	}
-	return s.tickets(ctx, m, q, user)
+	return s.tickets(ctx, dao.ServiceTicket.Ctx(ctx), q, user)
 }
 
-// tickets uses a count, bounded page and one related-order batch, with no per-row database or host calls.
-func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query, user string) (Page[Ticket], error) {
+// ticketScope keeps list and attention predicates identical. Customer scope is supplied before filtering.
+func ticketScope(ctx context.Context, m *gdb.Model, q Query, platform bool) (*gdb.Model, error) {
+	if platform && q.CustomerID > 0 {
+		m = m.Where(do.ServiceTicket{CustomerId: q.CustomerID})
+	}
+	if platform && q.AssignedTo != "" {
+		m = m.Where(do.ServiceTicket{AssignedTo: q.AssignedTo})
+	}
 	if q.Status != "" {
 		if !validStatus(q.Status) {
-			return Page[Ticket]{}, domain.Invalid()
+			return nil, domain.Invalid()
 		}
 		m = m.Where(do.ServiceTicket{Status: q.Status})
 	}
 	if q.Kind != "" {
 		if !validKind(q.Kind) {
-			return Page[Ticket]{}, domain.Invalid()
+			return nil, domain.Invalid()
 		}
 		m = m.Where(do.ServiceTicket{Kind: q.Kind})
 	}
@@ -99,6 +99,20 @@ func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query, user s
 	}
 	if q.Keyword != "" {
 		m = m.WhereLike(dao.ServiceTicket.Columns().Title, "%"+strings.TrimSpace(q.Keyword)+"%")
+	}
+	return m, nil
+}
+
+// rankedTickets applies the same deterministic order before paging both full rows and ID projections.
+func rankedTickets(m *gdb.Model, fields, predicate string) *gdb.Model {
+	return m.Fields(fields + ", CASE WHEN " + predicate + " THEN last_customer_message_id ELSE 0 END AS unread_message_id").OrderDesc("unread_message_id")
+}
+
+// tickets uses a count, bounded page and one related-order batch, with no per-row database or host calls.
+func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query, user string) (Page[Ticket], error) {
+	m, err := ticketScope(ctx, m, q, user != "")
+	if err != nil {
+		return Page[Ticket]{}, err
 	}
 	var rows []struct {
 		entity.ServiceTicket
@@ -114,7 +128,7 @@ func (s *serviceImpl) tickets(ctx context.Context, m *gdb.Model, q Query, user s
 		if err != nil {
 			return Page[Ticket]{}, err
 		}
-		m = m.Fields("plugin_l3dp_service_ticket.*, CASE WHEN " + predicate + " THEN last_customer_message_id ELSE 0 END AS unread_message_id").OrderDesc("unread_message_id")
+		m = rankedTickets(m, "plugin_l3dp_service_ticket.*", predicate)
 	}
 	if err = m.Page(max(q.Page, 1), min(max(q.PageSize, 1), 100)).OrderDesc(dao.ServiceTicket.Columns().Id).Scan(&rows); err != nil {
 		return Page[Ticket]{}, domain.Database(err)
@@ -238,6 +252,33 @@ func (s *serviceImpl) PlatformTicket(ctx context.Context, id int64) (Detail, err
 	return s.detail(ctx, id, true)
 }
 
+// reprintRevision only queries a single authorized detail. A carrier recheck can
+// increment the row version even if neither the parcel nor its state has changed.
+func (s *serviceImpl) reprintRevision(ctx context.Context, ticket Ticket, platform bool) (string, error) {
+	if ticket.AfterSaleType != domain.AfterSaleReprint || ticket.OrderNo == "" ||
+		(ticket.AfterSaleState != domain.AfterSaleReady && ticket.AfterSaleState != domain.AfterSaleDone && ticket.AfterSaleState != domain.AfterSaleStopped) {
+		return "", nil
+	}
+	if platform {
+		if _, err := s.access.Operator(ctx, "l3dp:orders:read"); err != nil {
+			if bizerr.Is(err, domain.CodeDenied) {
+				return "", nil
+			}
+			return "", err
+		}
+	}
+	var parcel *entity.Shipment
+	err := dao.Shipment.Ctx(ctx).Fields("id,status").Where(do.Shipment{OrderId: ticket.OrderID, TicketId: ticket.ID}).
+		OrderDesc("id").Limit(1).Scan(&parcel)
+	if err != nil {
+		return "", domain.Database(err)
+	}
+	if parcel == nil {
+		return "", nil
+	}
+	return fmt.Sprintf("%d:%s", parcel.Id, parcel.Status), nil
+}
+
 // detail assembles a ticket and up to 50 messages in a fixed number of database queries.
 func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Detail, error) {
 	row, err := s.ticket(ctx, id, platform, false, false)
@@ -254,6 +295,10 @@ func (s *serviceImpl) detail(ctx context.Context, id int64, platform bool) (Deta
 		return Detail{}, err
 	}
 	ticket.OrderNo = numbers[orderLink{orderID: row.OrderId, customerID: row.CustomerId}]
+	ticket.ReprintShipmentRevision, err = s.reprintRevision(ctx, ticket, platform)
+	if err != nil {
+		return Detail{}, err
+	}
 	out := Detail{Ticket: ticket, MessagePage: page}
 	if platform {
 		out.EditToken = ticketEditToken(row)

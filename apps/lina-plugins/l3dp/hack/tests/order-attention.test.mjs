@@ -632,9 +632,9 @@ test("support polls only the visible authorized page, retains dots on failure an
         },
       },
       "./support-client": {
-        getUnreadTicket: (signal, ids) => {
+        getUnreadTicket: (signal, query) => {
           const result = deferred();
-          requests.push({ ...result, signal, ids });
+          requests.push({ ...result, signal, query });
           return result.promise;
         },
       },
@@ -684,14 +684,14 @@ test("support polls only the visible authorized page, retains dots on failure an
   await settle();
   assert.equal(support.latestUnreadTicket.value, undefined);
   const seen = [];
-  const ids = [17, 18];
-  const unsubscribe = support.observeSupportPage(
-    () => [...ids],
-    (snapshot) => seen.push(snapshot),
-  );
+  const query = { page: 2, pageSize: 10, status: "open" };
+  const unsubscribe = support.observeSupportPage({
+    query,
+    apply: async (snapshot) => seen.push(snapshot.unread),
+  });
   m.access.accessToken = "test";
   hooks.identity();
-  assert.deepEqual(requests[5].ids, ids);
+  assert.deepEqual(requests[5].query, query);
   requests[5].resolve({
     ticketId: 99,
     messageId: 50,
@@ -702,14 +702,18 @@ test("support polls only the visible authorized page, retains dots on failure an
   requests[6].resolve({ ticketId: 99, messageId: 50, unread: { 17: 40 } });
   await settle();
   support.refreshSupportAttention();
-  ids[0] = 19;
-  requests[7].resolve({ ticketId: 99, messageId: 50, unread: {} });
+  unsubscribe();
+  const detach = support.observeSupportPage({
+    query: { ...query, page: 1 },
+    apply: async (snapshot) => seen.push(snapshot.unread),
+  });
+  requests[7].resolve({ ticketId: 99, messageId: 50, unread: { 19: 42 } });
   await settle();
   support.refreshSupportAttention();
   requests[8].resolve({ ticketId: 0, messageId: 0, unread: {} });
   await settle();
   assert.deepEqual(seen, [{ 17: 40, 18: 41 }, { 17: 40 }, {}]);
-  unsubscribe();
+  detach();
   hooks.stop();
   assert.equal(timers.size, 0);
 });

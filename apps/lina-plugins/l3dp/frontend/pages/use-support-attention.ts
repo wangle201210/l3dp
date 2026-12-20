@@ -11,7 +11,12 @@ import {
 import { useAccess } from "@vben/access";
 import { useAccessStore, useTabbarStore, useUserStore } from "@vben/stores";
 import { createNavigationDot } from "./use-order-attention";
-import { getUnreadTicket, type TicketAttention } from "./support-client";
+import {
+  getUnreadTicket,
+  type TicketAttention,
+  type TicketQuery,
+  type TicketSummary,
+} from "./support-client";
 
 const path = "/l3dp/support";
 export const latestUnreadTicket = ref<TicketAttention>();
@@ -23,18 +28,13 @@ export function refreshSupportAttention() {
 }
 
 // Only the currently active support grid contributes a page to the existing summary poll.
-let page:
-  | {
-      ids: () => number[];
-      apply: (unread: Record<number, number>) => void;
-    }
-  | undefined;
+interface SupportPage {
+  query: TicketQuery;
+  apply: (snapshot: TicketSummary, signal: AbortSignal) => Promise<void>;
+}
+let page: SupportPage | undefined;
 
-export function observeSupportPage(
-  ids: () => number[],
-  apply: (unread: Record<number, number>) => void,
-) {
-  const target = { ids, apply };
+export function observeSupportPage(target: SupportPage) {
   page = target;
   return () => {
     if (page === target) page = undefined;
@@ -82,8 +82,7 @@ export function useSupportAttention() {
     const timeout = setTimeout(() => request.abort(), 8000);
     try {
       const target = page;
-      const ids = target?.ids() || [];
-      const result = await getUnreadTicket(request.signal, ids);
+      const result = await getUnreadTicket(request.signal, target?.query);
       if (
         request.signal.aborted ||
         pending !== request ||
@@ -96,15 +95,8 @@ export function useSupportAttention() {
         latestUnreadTicket.value = latest;
         project();
       }
-      // A different visible ticket can change even when the global latest ID stays the same.
-      if (target && target === page && result.unread && ids.length) {
-        const current = target.ids();
-        if (
-          ids.length === current.length &&
-          ids.every((id, i) => id === current[i])
-        )
-          target.apply(result.unread);
-      }
+      // Page membership can change even when the latest global message stays the same.
+      if (target && target === page) await target.apply(result, request.signal);
     } catch {
       // Keep the last confirmed result until the next successful summary.
     } finally {

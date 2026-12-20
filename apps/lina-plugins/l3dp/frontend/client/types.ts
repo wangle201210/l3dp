@@ -245,6 +245,7 @@ export interface Shipment {
   events: Array<{ type: string; at: number; description: string }>;
 }
 export interface Ticket {
+  reprintShipmentRevision?: string;
   afterSaleType?: "reprint";
   afterSaleState?:
     | "pending"

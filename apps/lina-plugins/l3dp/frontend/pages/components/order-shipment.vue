@@ -33,6 +33,7 @@ import ShipmentCreateModal from "./shipment-create-modal.vue";
 const props = defineProps<{
   orderId: number;
   ticketId?: number;
+  shipmentRevision?: string;
   orderStatus: string;
   shippingProduct?: string;
   shippingWeightG?: number;
@@ -51,13 +52,16 @@ const canWrite = computed(
 );
 const reason = ref("");
 const resolving = ref(false);
+const awaitingRebook = computed(
+  () => detail.value?.shipment.status === "exception",
+);
 const canResolve = computed(
   () =>
     canWrite.value &&
     !!props.ticketId &&
     hasAccessByCodes(["l3dp:support:write"]) &&
-    detail.value?.shipment.status === "picked_up" &&
-    !!detail.value.shipment.pickedUpAt &&
+    (detail.value?.shipment.status === "picked_up" || awaitingRebook.value) &&
+    !!detail.value?.shipment.pickedUpAt &&
     !detail.value.shipment.deliveredAt,
 );
 const loading = ref(false);
@@ -75,6 +79,19 @@ watch(
   () => load(),
   { immediate: true },
 );
+// A change made in another session is reflected by the existing ticket poll.
+watch(
+  () => props.shipmentRevision,
+  (revision) => {
+    const parcel = detail.value?.shipment;
+    if (
+      revision &&
+      revision !== `${parcel?.id}:${parcel?.status}` &&
+      !busy.value
+    )
+      void load();
+  },
+);
 async function load() {
   const current = ++readSequence;
   loading.value = true;
@@ -86,7 +103,10 @@ async function load() {
       useDictStore().getDictOptionsAsync("l3dp_shipment_event"),
     ]);
     if (current !== readSequence) return;
-    if (detail.value?.shipment.id !== shipment.shipment.id) {
+    if (
+      detail.value?.shipment.id !== shipment.shipment.id ||
+      detail.value?.shipment.status !== shipment.shipment.status
+    ) {
       reason.value = "";
       resolving.value = false;
     }
@@ -116,6 +136,7 @@ async function resolveException(action: "rebook" | "close") {
   if (
     !parcel ||
     !canResolve.value ||
+    (awaitingRebook.value && action !== "close") ||
     !props.ticketId ||
     busy.value ||
     loading.value
@@ -147,6 +168,9 @@ function create() {
   createApi.setData({
     orderId: props.orderId,
     ticketId: props.ticketId,
+    previousShipmentId: props.ticketId
+      ? detail.value?.shipment.id || 0
+      : undefined,
     shippingProduct: detail.value?.shippingProduct || props.shippingProduct,
     shippingWeightG: props.shippingWeightG,
   });
@@ -173,8 +197,8 @@ async function act(action: "retry" | "cancel" | "handover") {
       action === "retry"
         ? "顺丰受理状态已核对"
         : action === "cancel"
-        ? "顺丰已确认取消寄件"
-        : "已登记工厂交件，揽收以顺丰回执为准",
+          ? "顺丰已确认取消寄件"
+          : "已登记工厂交件，揽收以顺丰回执为准",
     );
   } catch (error) {
     // A failed route query can still persist a verified waybill. Cancellation can also discover delivery.
@@ -243,11 +267,7 @@ async function act(action: "retry" | "cancel" | "handover") {
               {{ detail.shipment.requestNo }}
             </div>
           </div>
-          <Flex
-            v-if="canWrite && detail.shipment.status !== 'exception'"
-            wrap="wrap"
-            gap="small"
-            align="center"
+          <Flex v-if="canWrite" wrap="wrap" gap="small" align="center"
             ><Popconfirm
               v-if="
                 !detail.shipment.handedOverAt &&
@@ -262,7 +282,9 @@ async function act(action: "retry" | "cancel" | "handover") {
               ></Popconfirm
             ><Button
               v-if="
-                !['delivered', 'cancelled'].includes(detail.shipment.status)
+                !['delivered', 'cancelled', 'exception'].includes(
+                  detail.shipment.status,
+                )
               "
               size="small"
               :loading="busy"
@@ -285,7 +307,13 @@ async function act(action: "retry" | "cancel" | "handover") {
               :disabled="busy"
               @click="resolving = !resolving"
             >
-              {{ resolving ? "收起异常处理" : "处理补寄异常" }}
+              {{
+                resolving
+                  ? "收起异常处理"
+                  : awaitingRebook
+                    ? "无需重寄，直接结案"
+                    : "处理补寄异常"
+              }}
             </Button>
           </Flex>
         </Flex>
@@ -293,7 +321,11 @@ async function act(action: "retry" | "cancel" | "handover") {
           <Alert
             type="warning"
             show-icon
-            message="请先向顺丰核实丢件或退回，并与客户确认处理方式。此操作不会取消顺丰运单。"
+            :message="
+              awaitingRebook
+                ? '请确认客户已同意不再补寄，并填写结案原因。'
+                : '请先向顺丰核实丢件或退回，并与客户确认处理方式。此操作不会取消顺丰运单。'
+            "
           />
           <Input.TextArea
             v-model:value="reason"
@@ -304,6 +336,7 @@ async function act(action: "retry" | "cancel" | "handover") {
           />
           <Space wrap>
             <Popconfirm
+              v-if="!awaitingRebook"
               title="结束本次运单并保留补印工单？之后需另行预约取件。"
               :disabled="busy || !reason.trim()"
               @confirm="resolveException('rebook')"

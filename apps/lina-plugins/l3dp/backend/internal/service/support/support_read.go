@@ -23,19 +23,14 @@ func unreadCondition(user string) (string, error) {
 }
 
 // UnreadTicket keeps the navigation lookup indexed and fetches all visible unread positions in one batch.
-func (s *serviceImpl) UnreadTicket(ctx context.Context, ids ...int64) (AttentionSummary, error) {
+func (s *serviceImpl) UnreadTicket(ctx context.Context, q Query) (AttentionSummary, error) {
 	var out AttentionSummary
 	user, err := s.access.Operator(ctx, ReadPermission)
 	if err != nil {
 		return out, err
 	}
-	if len(ids) > 100 {
+	if q.PageSize < 0 || q.PageSize > 100 || (q.PageSize > 0 && (q.Page < 1 || q.Page > int(^uint(0)>>1)/q.PageSize)) {
 		return out, domain.Invalid()
-	}
-	for _, id := range ids {
-		if id <= 0 {
-			return out, domain.Invalid()
-		}
 	}
 	predicate, err := unreadCondition(user)
 	if err != nil {
@@ -44,23 +39,41 @@ func (s *serviceImpl) UnreadTicket(ctx context.Context, ids ...int64) (Attention
 	var row *entity.ServiceTicket
 	cols := dao.ServiceTicket.Columns()
 	query := dao.ServiceTicket.Ctx(ctx).Fields(cols.Id, cols.LastCustomerMessageId).Where(predicate)
-	if err = query.Clone().OrderDesc(cols.LastCustomerMessageId).Limit(1).Scan(&row); err != nil {
+	if err = query.OrderDesc(cols.LastCustomerMessageId).Limit(1).Scan(&row); err != nil {
 		return out, domain.Database(err)
 	}
-	if len(ids) > 0 {
-		out.Unread = make(map[int64]int64)
+	if row != nil {
+		out.Attention = Attention{TicketID: row.Id, MessageID: row.LastCustomerMessageId}
 	}
-	if row == nil {
+	if q.PageSize == 0 {
 		return out, nil
 	}
-	out.Attention = Attention{TicketID: row.Id, MessageID: row.LastCustomerMessageId}
-	if len(ids) > 0 {
-		var matches []entity.ServiceTicket
-		if err = query.WhereIn(cols.Id, ids).Scan(&matches); err != nil {
-			return AttentionSummary{}, domain.Database(err)
+	scope, err := ticketScope(ctx, dao.ServiceTicket.Ctx(ctx), q, true)
+	if err != nil {
+		return AttentionSummary{}, err
+	}
+	var matches []struct {
+		ID              int64
+		UnreadMessageID int64 `orm:"unread_message_id"`
+		Total           int
+	}
+	// One ID-only page, no conversations, order joins or per-ticket lookups.
+	if err = rankedTickets(scope, "id, COUNT(*) OVER() AS total", predicate).OrderDesc(cols.Id).Page(q.Page, q.PageSize).Scan(&matches); err != nil {
+		return AttentionSummary{}, domain.Database(err)
+	}
+	out.Unread = make(map[int64]int64)
+	out.PageIDs = make([]int64, 0, len(matches))
+	for _, m := range matches {
+		out.Total = m.Total
+		out.PageIDs = append(out.PageIDs, m.ID)
+		if m.UnreadMessageID > 0 {
+			out.Unread[m.ID] = m.UnreadMessageID
 		}
-		for _, m := range matches {
-			out.Unread[m.Id] = m.LastCustomerMessageId
+	}
+	if len(matches) == 0 && q.Page > 1 {
+		// A filter edit can remove the last row on a later page.
+		if out.Total, err = scope.Count(); err != nil {
+			return AttentionSummary{}, domain.Database(err)
 		}
 	}
 	return out, nil

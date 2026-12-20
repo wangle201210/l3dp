@@ -41,18 +41,19 @@ func (c *deliveryCache) Set(_ context.Context, ns, key, value string, ttl time.D
 	return &cachecap.CacheItem{Value: value}, nil
 }
 
-// offlineWechat rejects a single recipient once and records only synthetic messages.
+// offlineWechat can inject a provider rejection for one recipient and records only synthetic messages.
 type offlineWechat struct {
 	integration.Service
 	messages []integration.WechatTemplateMessage
 	failed   string
+	code     int
 }
 
 func (w *offlineWechat) SendWechatTemplate(_ context.Context, in integration.WechatTemplateMessage) (int, error) {
 	w.messages = append(w.messages, in)
 	if in.OpenID == w.failed && in.Data["thing1"] == "待上色报价" {
 		w.failed = ""
-		return 0, domain.Unavailable(nil)
+		return w.code, domain.Unavailable(nil)
 	}
 	return 0, nil
 }
@@ -292,6 +293,48 @@ func TestDispatchContinuation(t *testing.T) {
 	}
 }
 
+// TestDispatchTemplateReplacement simulates a template removed between two sends.
+// Only that rejection is released on replacement, even if recipients are reordered.
+func TestDispatchTemplateReplacement(t *testing.T) {
+	var (
+		cfg      = enabledConfig()
+		rule     = cfg.Rules[0]
+		rejected = cfg.Staff[1].OpenID
+		since    = map[string]int64{cfg.Staff[0].OpenID: 1, rejected: 1}
+		rows     = []work{{id: 1, at: time.Unix(0, 2)}}
+		sink     = &offlineWechat{failed: rejected, code: 40037}
+		svc      = &serviceImpl{remote: sink}
+		prior    deliveryState
+	)
+	rule.Recipients = append(rule.Recipients, rejected)
+	run := func() {
+		t.Helper()
+		next, start := prior.resume(rows, rule, since)
+		svc.sendBatch(t.Context(), rows, rule, since, &next, start)
+		raw, err := json.Marshal(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prior = deliveryState{}
+		if err = json.Unmarshal(raw, &prior); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	slices.Reverse(rule.Recipients)
+	run()
+	if len(sink.messages) != 2 || sink.messages[1].OpenID != rejected {
+		t.Fatal("retried the rejected template or lost a recipient")
+	}
+	rule.TemplateID = "replacement"
+	run()
+	run()
+	if len(sink.messages) != 3 || sink.messages[2].TemplateID != rule.TemplateID ||
+		sink.messages[2].OpenID != rejected || sink.messages[2].ClientMessageID != sink.messages[1].ClientMessageID {
+		t.Fatalf("expected exactly one retry to the rejected recipient, got %d total sends", len(sink.messages))
+	}
+}
+
 // TestDispatchCutoff protects new routes from earlier work, including changes within the same millisecond.
 func TestDispatchCutoff(t *testing.T) {
 	var (
@@ -326,12 +369,34 @@ func TestDeliveryStateCapacity(t *testing.T) {
 	}
 	state, _ := (deliveryState{}).resume(rows, rule, since)
 	for _, row := range rows {
-		state.Done[row.id] = (1 << maxStaff) - 1
+		state.Outcomes[row.id] = ((1 << maxStaff) - 1) << maxStaff
 	}
 	state.LastID = rows[0].id
 	state.LastRoute = state.Routes[0]
 	data, err := json.Marshal(state)
 	if err != nil || len(data) > 4096 || strings.Contains(string(data), "xxxxxxxx") {
 		t.Fatalf("invalid receipt cache payload: bytes=%d, error=%v", len(data), err)
+	}
+}
+
+// TestNewOrderTemplate keeps payment eligibility on the payment clock while showing the original submission.
+func TestNewOrderTemplate(t *testing.T) {
+	const content = "订单号:{{character_string2.DATA}}\n订单类型:{{thing3.DATA}}\n下单时间:{{time6.DATA}}\n"
+	fields := parseFields(content)
+	if len(fields) != 3 {
+		t.Fatal("unrecognized template fields")
+	}
+	submitted := time.Date(2026, 12, 20, 2, 15, 0, 0, time.UTC)
+	for kind, name := range map[Kind]string{Paid: "支付成功待审图", Painting: "待上色报价", Consultation: "新客服咨询", Reprint: "受损件补印申请"} {
+		rule := Rule{Kind: kind, TemplateID: "order-notice", Fields: map[string]string{"character_string2": "reference", "thing3": "task", "time6": "submittedAt"}}
+		for _, field := range fields {
+			if !allowedMapping(kind, field.Key, rule.Fields[field.Key]) {
+				t.Fatal("mapping rejected", kind, field.Key)
+			}
+		}
+		msg := templateMessage(rule, work{id: 42, reference: "B123", at: submitted.Add(time.Hour), submittedAt: submitted}, "employee")
+		if len(msg.Data) != 3 || msg.Data["character_string2"] != "B123" || msg.Data["thing3"] != name || msg.Data["time6"] != "2026年12月20日 10:15" {
+			t.Fatal("incorrect template projection", kind, msg.Data)
+		}
 	}
 }

@@ -1455,6 +1455,43 @@ test("a slow notice page cannot overwrite a later page or advance the pager afte
   assert.equal(b.page.value, 3);
 });
 
+test("a reprint booking keeps the retired shipment selected when its form opened", async () => {
+  const sent = [];
+  const order = component(
+    "pages/components/order-shipment.vue",
+    ["create", "detail"],
+    {
+      __props: {
+        orderId: 7,
+        ticketId: 8,
+        orderStatus: "pending_shipment",
+        merchant: false,
+      },
+    },
+  );
+  const modal = component("pages/components/shipment-create-modal.vue", [], {
+    "../logistics-client": {
+      createShipment: async (id, input) => {
+        sent.push([id, input.ticketId, input.previousShipmentId]);
+        return { status: "ordered" };
+      },
+    },
+  });
+  order.bindings.detail.value = { shipment: { id: 17, status: "exception" } };
+  order.bindings.create();
+  modal.modals[0].data = order.modals[0].data;
+  await modal.modals[0].options.onOpenChange(true);
+  order.bindings.detail.value = { shipment: { id: 19, status: "exception" } };
+  modal.setValues({
+    cargoName: "补印件",
+    weightKg: "0.2",
+    pickupStart: "1795996800000",
+    product: "2",
+  });
+  await modal.modals[0].options.onConfirm();
+  assert.deepEqual(sent, [[7, 8, 17]]);
+});
+
 test("manual logistics refresh propagates confirmed pickup and delivery to the parent", async () => {
   for (const [status, orderStatus, expected] of [
     ["ordered", "pending_shipment", 0],
@@ -1567,9 +1604,10 @@ test("support page reconciles all rows, including other-tab reads, without polli
     "../use-support-attention": {
       latestUnreadTicket: { value: undefined },
       refreshSupportAttention: () => summaries++,
-      observeSupportPage: (ids, apply) => {
-        hooks.summary = apply;
-        hooks.ids = ids;
+      observeSupportPage: ({ apply }) => {
+        hooks.summary = (unread, pageIds) =>
+          apply({ unread, pageIds, total: 2 }, new AbortController().signal);
+        hooks.ids = () => rows.map((r) => r.id);
         return () => {
           hooks.summary = undefined;
         };
@@ -1577,6 +1615,9 @@ test("support page reconciles all rows, including other-tab reads, without polli
     },
   });
   const grid = fixture.grids[0];
+  grid.api.grid.getProxyInfo = () => ({
+    pager: { total: 2, pageSize: 10, currentPage: 1 },
+  });
   grid.api.grid.getRowById = (id) => rows.find((r) => r.id === id);
   grid.api.grid.getTableData = () => ({ fullData: rows });
   grid.api.grid.loadData = (sorted) => {
@@ -1585,17 +1626,18 @@ test("support page reconciles all rows, including other-tab reads, without polli
   };
   hooks.activate();
   grid.options.gridOptions.proxyConfig.ajax.querySuccess();
-  hooks.summary({ 17: 47, 18: 46 });
+  await hooks.summary({ 17: 47, 18: 46 }, [17, 18]);
   assert.equal(row.unreadMessageId, 47);
   assert.equal(other.unreadMessageId, 46);
   assert.deepEqual([...hooks.ids()], [17, 18]);
-  hooks.summary({ 17: 47 });
+  await hooks.summary({ 17: 47 }, [17, 18]);
   assert.equal(other.unreadMessageId, undefined);
   assert.equal(reloads, 1);
   fixture.bindings.read(17, 46);
   assert.equal(row.unreadMessageId, 47);
   fixture.bindings.read(17, 47);
   assert.equal(row.unreadMessageId, undefined);
+  await hooks.summary({}, [18, 17]);
   assert.deepEqual([...hooks.ids()], [18, 17]);
   assert.equal(summaries, 2);
   assert.equal(queries, 0);
@@ -1604,6 +1646,86 @@ test("support page reconciles all rows, including other-tab reads, without polli
   hooks.activate();
   await settle();
   assert.equal(queries, 1);
+});
+
+test("support page evicts read tickets across pages and rejects an old correction after filters change", async () => {
+  let page;
+  const queries = [],
+    stale = deferred();
+  const fixture = component("pages/components/ticket-panel.vue", [], {
+    "../support-client": {
+      listTickets: async (params, signal) => {
+        queries.push({ ...params });
+        if (!signal && params.keyword === "PETG") throw new Error("offline");
+        if (!signal)
+          return {
+            items: [{ id: 1, unreadMessageId: 24 }, { id: 3 }],
+            total: 3,
+          };
+        if (queries.length === 3) return stale.promise;
+        return { items: [{ id: 3 }, { id: 2 }], total: 3 };
+      },
+    },
+    "../use-support-attention": {
+      observeSupportPage: (target) => {
+        page = target;
+        return () => {
+          page = undefined;
+        };
+      },
+    },
+  });
+  const grid = fixture.grids[0];
+  const pager = { currentPage: 1, pageSize: 2, total: 3 };
+  grid.api.grid.getProxyInfo = () => ({ pager });
+  grid.api.grid.getTableData = () => ({ fullData: grid.data });
+  grid.api.grid.loadData = (items) => {
+    grid.data = items;
+  };
+  const ajax = grid.options.gridOptions.proxyConfig.ajax;
+  grid.data = (
+    await ajax.query({ page: pager }, { keyword: "PLA", kind: "consultation" })
+  ).items;
+  ajax.querySuccess();
+  const signal = new AbortController().signal;
+  await page.apply({ pageIds: [3, 2], unread: {}, total: 3 }, signal);
+  assert.deepEqual(
+    grid.data.map((r) => r.id),
+    [3, 2],
+  );
+  assert.deepEqual(queries[1], {
+    keyword: "PLA",
+    kind: "consultation",
+    page: 1,
+    pageSize: 2,
+  });
+  await page.apply({ pageIds: [3, 2], unread: {}, total: 4 }, signal);
+  assert.equal(pager.total, 4);
+  assert.equal(queries.length, 2);
+  const old = page.apply(
+    { pageIds: [1, 3], unread: { 1: 27 }, total: 4 },
+    signal,
+  );
+  grid.data = (await ajax.query({ page: pager }, { keyword: "ABS" })).items;
+  ajax.querySuccess();
+  stale.resolve({ items: [{ id: 4 }], total: 1 });
+  await old;
+  assert.deepEqual(
+    grid.data.map((r) => r.id),
+    [1, 3],
+  );
+  assert.equal(page.query.keyword, "ABS");
+  await assert.rejects(
+    ajax.query({ page: pager }, { keyword: "PETG" }),
+    /offline/,
+  );
+  ajax.queryError();
+  assert.equal(page.query.keyword, "PETG");
+  await page.apply({ pageIds: [3, 2], unread: {}, total: 3 }, signal);
+  assert.deepEqual(
+    grid.data.map((r) => r.id),
+    [3, 2],
+  );
 });
 
 test("support acknowledges only the displayed customer message, retries failures and ignores late visibility events", async () => {
