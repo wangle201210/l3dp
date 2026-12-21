@@ -20,84 +20,106 @@ interface Contact {
   version: number;
   name: string;
   position: string;
-  phone: string;
-  email: string;
+  phone?: string;
+  email?: string;
+  hasAvatar: boolean;
   hasQrcode: boolean;
   configured: boolean;
 }
 defineProps<{ paintingOrderNo?: string }>();
 const open = defineModel<boolean>("open", { required: true });
-const loading = ref(false),
-  imageLoading = ref(false);
+const loading = ref(false);
 const contact = ref<Contact | null>(null);
-const error = ref(""),
-  imageError = ref(""),
-  imageURL = ref("");
+const error = ref("");
 let generation = 0;
 let controller: AbortController | undefined;
-let imageController: AbortController | undefined;
+const {
+  url: avatarURL,
+  stop: stopAvatar,
+  load: loadAvatar,
+} = useContactImage("avatar");
+const {
+  url: imageURL,
+  error: imageError,
+  pending: imageLoading,
+  stop: stopQRCode,
+  load: loadImage,
+} = useContactImage("qrcode");
 // Display text as text unless it is a syntactically valid phone/address; never turn arbitrary configured text into a URI.
 const phoneHref = computed(() =>
   /^\+?[0-9][0-9 ()-]{4,30}$/.test(contact.value?.phone || "")
-    ? `tel:${contact.value!.phone.replace(/[ ()-]/g, "")}`
+    ? `tel:${contact.value!.phone!.replace(/[ ()-]/g, "")}`
     : undefined,
 );
 const emailHref = computed(() =>
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/.test(
     contact.value?.email || "",
   )
-    ? `mailto:${encodeURIComponent(contact.value!.email).replace(/%40/g, "@")}`
+    ? `mailto:${encodeURIComponent(contact.value!.email!).replace(/%40/g, "@")}`
     : undefined,
 );
 
-function releaseImage() {
-  if (imageURL.value) URL.revokeObjectURL(imageURL.value);
-  imageURL.value = "";
+function useContactImage(kind: "qrcode" | "avatar") {
+  const url = ref(""),
+    error = ref(""),
+    pending = ref(false);
+  let request: AbortController | undefined;
+  function stop() {
+    request?.abort();
+    request = undefined;
+    if (url.value) URL.revokeObjectURL(url.value);
+    url.value = error.value = "";
+    pending.value = false;
+  }
+  async function load() {
+    stop();
+    if (
+      !open.value ||
+      !contact.value?.configured ||
+      !(kind === "avatar" ? contact.value.hasAvatar : contact.value.hasQrcode)
+    )
+      return;
+    const current = new AbortController();
+    request = current;
+    pending.value = true;
+    try {
+      const response = await api<Response>(`customer/account-manager/${kind}`, {
+        signal: current.signal,
+        responseReturn: "response",
+      });
+      const blob = await response.blob();
+      if (
+        !["image/png", "image/jpeg", "image/webp"].includes(
+          blob.type.split(";")[0] || "",
+        ) ||
+        blob.size < 1 ||
+        blob.size > 5 * 1024 * 1024
+      )
+        throw new Error(
+          kind === "avatar"
+            ? "头像暂时无法显示"
+            : "微信二维码暂时无法显示，请重试",
+        );
+      if (!open.value || current.signal.aborted) return;
+      url.value = URL.createObjectURL(blob);
+    } catch (e) {
+      if (open.value && !current.signal.aborted) error.value = errorText(e);
+    } finally {
+      if (request === current) {
+        pending.value = false;
+        request = undefined;
+      }
+    }
+  }
+  return { url, error, pending, stop, load };
 }
 function stop() {
   generation++;
   controller?.abort();
-  imageController?.abort();
   controller = undefined;
-  imageController = undefined;
-  releaseImage();
+  stopAvatar();
+  stopQRCode();
   loading.value = false;
-  imageLoading.value = false;
-}
-async function loadImage(observed = generation) {
-  if (!open.value || !contact.value?.hasQrcode) return;
-  imageController?.abort();
-  const request = new AbortController();
-  imageController = request;
-  imageLoading.value = true;
-  imageError.value = "";
-  releaseImage();
-  try {
-    const response = await api<Response>("customer/account-manager/qrcode", {
-      signal: request.signal,
-      responseReturn: "response",
-    });
-    const blob = await response.blob();
-    if (
-      !["image/png", "image/jpeg", "image/webp"].includes(
-        blob.type.split(";")[0] || "",
-      ) ||
-      blob.size < 1 ||
-      blob.size > 5 * 1024 * 1024
-    )
-      throw new Error("微信二维码暂时无法显示，请重试");
-    if (!open.value || observed !== generation || request.signal.aborted)
-      return;
-    imageURL.value = URL.createObjectURL(blob);
-  } catch (e) {
-    if (open.value && observed === generation && !request.signal.aborted)
-      imageError.value = errorText(e);
-  } finally {
-    if (imageController === request) {
-      imageLoading.value = false;
-      imageController = undefined;
-    }
-  }
 }
 async function load() {
   stop();
@@ -116,7 +138,8 @@ async function load() {
     if (!open.value || observed !== generation || request.signal.aborted)
       return;
     contact.value = result;
-    if (result.configured && result.hasQrcode) void loadImage(observed);
+    void loadAvatar();
+    void loadImage();
   } catch (e) {
     if (open.value && observed === generation && !request.signal.aborted)
       error.value = errorText(e);
@@ -188,7 +211,11 @@ onBeforeUnmount(stop);
         />
         <template v-else-if="contact?.configured">
           <Flex align="center" gap="middle">
-            <Avatar class="avatar-teal" size="large"
+            <Avatar
+              class="avatar-teal"
+              size="large"
+              :src="avatarURL || undefined"
+              alt="客户经理头像"
               ><template #icon><UserOutlined /></template
             ></Avatar>
             <Flex vertical
@@ -199,35 +226,34 @@ onBeforeUnmount(stop);
             >
           </Flex>
           <Descriptions
-            v-if="!paintingOrderNo || !contact.hasQrcode"
+            v-if="
+              (contact.phone || contact.email) &&
+              (!paintingOrderNo || !contact.hasQrcode)
+            "
             :column="1"
             size="small"
           >
-            <DescriptionsItem label="手机"
-              ><Typography.Text
-                v-if="contact.phone"
-                :copyable="{ text: contact.phone }"
+            <DescriptionsItem v-if="contact.phone" label="手机"
+              ><Typography.Text :copyable="{ text: contact.phone }"
                 ><Typography.Link v-if="phoneHref" :href="phoneHref">{{
                   contact.phone
                 }}</Typography.Link
                 ><span v-else>{{ contact.phone }}</span></Typography.Text
-              ><span v-else>暂未填写</span></DescriptionsItem
+              ></DescriptionsItem
             >
-            <DescriptionsItem label="邮箱"
-              ><Typography.Text
-                v-if="contact.email"
-                :copyable="{ text: contact.email }"
+            <DescriptionsItem v-if="contact.email" label="邮箱"
+              ><Typography.Text :copyable="{ text: contact.email }"
                 ><Typography.Link v-if="emailHref" :href="emailHref">{{
                   contact.email
                 }}</Typography.Link
                 ><span v-else>{{ contact.email }}</span></Typography.Text
-              ><span v-else>暂未填写</span></DescriptionsItem
+              ></DescriptionsItem
             >
           </Descriptions>
           <Alert
             v-if="paintingOrderNo && !contact.hasQrcode"
             type="warning"
-            message="微信二维码暂未配置，请通过上方联系方式或订单内客服沟通。"
+            message="微信二维码暂未配置，请通过订单内客服沟通。"
           />
           <Flex v-if="contact.hasQrcode" vertical align="center" gap="small">
             <Typography.Text strong>

@@ -32,6 +32,10 @@ import {
 } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import {
+  canScheduleShipment,
+  expectedShipmentText,
+} from "../../shared/expected-shipment";
 import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { downloadBlob } from "#/utils/download";
@@ -44,6 +48,7 @@ import {
   markOrderRead,
   progressOrder,
 } from "../order-client";
+import OrderExpectedShipment from "./order-expected-shipment.vue";
 import OrderShipment from "./order-shipment.vue";
 import OrderReviewModal from "./order-review-modal.vue";
 import OrderFactoryModal from "./order-factory-modal.vue";
@@ -106,6 +111,9 @@ const statuses = ref<Array<{ value: string; label: string }>>([]);
 const products = ref<Array<{ value: string; label: string }>>([]);
 const displayStatuses = computed(() => statusTags(statuses.value));
 const eventTypes = ref<Array<{ value: string; label: string }>>([]);
+const shipmentText = computed(
+  () => detail.value && expectedShipmentText(detail.value.order),
+);
 const hasOrderActions = computed(() => {
   if (merchant.value || !detail.value) return false;
   const order = detail.value.order;
@@ -451,12 +459,30 @@ async function changed(id = activeOrderId) {
             <span>{{ formatTimestamp(detail.order.createdAt) }} 下单</span>
             <span>客户 #{{ detail.order.customerId }}</span>
             <span>{{ detail.order.shopName || "平台直客" }}</span>
+            <span
+              v-if="shipmentText"
+              class="font-medium text-primary"
+              data-testid="l3dp-expected-ship-detail"
+              >{{ shipmentText }}</span
+            >
           </div>
         </div>
-        <Button v-if="!merchant" type="link" @click="refresh()">
-          <template #icon><IconifyIcon icon="lucide:refresh-cw" /></template>
-          刷新详情
-        </Button>
+        <Flex v-if="!merchant" align="center" wrap="wrap" gap="small">
+          <OrderExpectedShipment
+            v-if="
+              canScheduleShipment(detail.order.status) &&
+              hasAccessByCodes(['l3dp:orders:write'])
+            "
+            :key="`${detail.order.id}:${detail.order.version}`"
+            :order="detail.order"
+            :disabled="saving || !!loadError"
+            @saved="changed"
+          />
+          <Button type="link" @click="refresh()">
+            <template #icon><IconifyIcon icon="lucide:refresh-cw" /></template>
+            刷新详情
+          </Button>
+        </Flex>
       </div>
       <div>
         <div

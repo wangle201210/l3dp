@@ -675,6 +675,90 @@ test("failed upload resets busy state; leaving the page aborts and ignores late 
   assert.equal(fixture.notices.length, 0);
 });
 
+test("expected shipment saves future Beijing minutes once, clears explicitly and ignores stale results", async () => {
+  class Clock extends Date {
+    static now() {
+      return Date.parse("2026-12-26T14:00:00Z");
+    }
+  }
+  const shipment = {};
+  const source = readFileSync(
+    new URL("../../frontend/shared/expected-shipment.ts", import.meta.url),
+    "utf8",
+  );
+  vm.runInNewContext(
+    ts.transpileModule(source, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+      },
+    }).outputText,
+    { exports: shipment, Date: Clock },
+  );
+  const target = {
+    ...order(15).order,
+    status: "producing",
+    expectedShipAt: Date.parse("2026-12-26T15:00:00Z"),
+  };
+  assert.equal(shipment.expectedShipmentText(target), "预计12月26日23点前发出");
+  assert.equal(
+    shipment.expectedShipmentText({
+      ...target,
+      expectedShipAt: Date.parse("2026-12-31T16:05:00Z"),
+    }),
+    "预计2027年1月1日0点5分前发出",
+  );
+  for (const status of ["shipped", "completed", "cancelled", "expired"])
+    assert.equal(shipment.expectedShipmentText({ ...target, status }), "");
+  assert.equal(
+    shipment.expectedShipmentText({ ...target, expectedShipAt: 0 }),
+    "",
+  );
+  const requests = [];
+  const pending = deferred();
+  const fixture = component(
+    "pages/components/order-expected-shipment.vue",
+    ["save"],
+    {
+      __props: { order: target, disabled: false },
+      __clock: Clock,
+      "../../shared/expected-shipment": shipment,
+      "../order-client": {
+        setExpectedShipment: (value, deadline) => {
+          requests.push([value, deadline]);
+          if (requests.length === 3) return pending.promise;
+        },
+      },
+    },
+  );
+  const modal = fixture.modals[0];
+  const { rules } = fixture.forms[0].schema[0];
+  for (const invalid of [undefined, "", "2026-12-26 22:00", "2027-02-29 23:00"])
+    assert.equal(rules.safeParse(invalid).success, false);
+  assert.equal(rules.safeParse("2026-12-26 22:01").success, true);
+  await modal.options.onOpenChange(true);
+  await Promise.all([modal.options.onConfirm(), modal.options.onConfirm()]);
+  assert.deepEqual(requests, [[target, target.expectedShipAt]]);
+  await modal.options.onOpenChange(false);
+  await modal.options.onOpenChange(true);
+  await fixture.bindings.save(true);
+  assert.deepEqual(requests[1], [target, 0]);
+  await modal.options.onOpenChange(false);
+  await modal.options.onOpenChange(true);
+  fixture.setValues({ deadline: "2027-01-01 00:05" });
+  const stale = modal.options.onConfirm();
+  await settle();
+  assert.deepEqual(requests[2], [target, Date.parse("2026-12-31T16:05:00Z")]);
+  await modal.options.onOpenChange(false);
+  pending.resolve();
+  await stale;
+  assert.deepEqual(fixture.events, [
+    ["saved", 15],
+    ["saved", 15],
+  ]);
+  assert.equal(modal.closes, 2);
+});
+
 test("first order opening works before lazy child modal APIs expose close", async () => {
   const fixture = component("pages/components/order-detail.vue", ["detail"], {
     "../order-client": { getOrder: async (_merchant, id) => order(id) },

@@ -54,6 +54,9 @@ func project(r *entity.Order, view View) Order {
 		receiver = json.RawMessage(`{}`)
 	}
 	out := Order{ID: r.Id, OrderNo: r.OrderNo, CustomerID: r.CustomerId, ShopID: r.ShopId, FactoryID: r.FactoryId, Status: r.Status, ReviewStatus: r.ReviewStatus, ReviewNote: r.ReviewNote, GoodsAmountFen: r.GoodsAmountFen, PaidGoodsAmountFen: r.PaidGoodsAmountFen, ShippingAmountFen: r.ShippingAmountFen, RushAmountFen: r.RushAmountFen, FeesSnapshot: json.RawMessage(r.PricingSnapshot), TotalAmountFen: r.TotalAmountFen, PaidAmountFen: r.PaidAmountFen, CommissionRateBps: r.CommissionRateBps, CommissionAmountFen: r.CommissionAmountFen, Receiver: receiver, Version: r.Version, CreatedAt: domain.Milli(r.CreatedAt), PaidAt: domain.Milli(r.PaidAt), ReviewedAt: domain.Milli(r.ReviewedAt), AssignedAt: domain.Milli(r.AssignedAt), ProductionStartedAt: domain.Milli(r.ProductionStartedAt), ProductionFinishedAt: domain.Milli(r.ProductionFinishedAt), DeliveredAt: domain.Milli(r.DeliveredAt), CompletedAt: domain.Milli(r.CompletedAt), Remark: r.Remark}
+	if acceptsEstimate(r.Status) {
+		out.ExpectedShipAt = domain.Milli(r.ExpectedShipAt)
+	}
 	out.Painting = r.Painting
 	out.PaintingAmountFen = r.PaintingAmountFen
 	if r.Painting && view != Merchant {
@@ -285,8 +288,8 @@ func (s *serviceImpl) Get(ctx context.Context, id int64, view View) (Detail, err
 	var log []*entity.OrderEvent
 	timeline := dao.OrderEvent.Ctx(ctx).Fields("event_type,from_status,to_status,actor_type,note,created_at").Where(do.OrderEvent{OrderId: id})
 	if view != Platform {
-		// Keep reconciliation and attention events private before selecting the latest public events.
-		timeline = timeline.WhereNotIn("event_type", []domain.EventType{domain.EventRefundAttention, domain.EventRefundReconciled})
+		// Keep reconciliation, attention and superseded shipment estimates private before selecting the latest public events.
+		timeline = timeline.WhereNotIn("event_type", []domain.EventType{domain.EventRefundAttention, domain.EventRefundReconciled, domain.EventExpectedShipment})
 	}
 	if err = timeline.OrderDesc("id").Limit(100).Scan(&log); err != nil {
 		return Detail{}, domain.Database(err)

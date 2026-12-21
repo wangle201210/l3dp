@@ -8,6 +8,9 @@ export interface AccountManager {
   position: string;
   phone: string;
   email: string;
+  hidePhone: boolean;
+  hideEmail: boolean;
+  avatarFileId: string;
   qrcodeFileId: string;
 }
 export const getAccountManager = (signal?: AbortSignal) =>
@@ -21,16 +24,24 @@ export const saveAccountManager = (manager: AccountManager) =>
     manager,
     { silentErrorMessage: true },
   );
-export const uploadManagerQRCode = (file: File, signal?: AbortSignal) => {
+export type ManagerImage = "avatar" | "qrcode";
+export const uploadManagerImage = (
+  kind: ManagerImage,
+  file: File,
+  signal?: AbortSignal,
+) => {
   return requestClient.upload<{ fileId: string }>(
-    printingApi("platform/account-manager/qrcode"),
+    printingApi(`platform/account-manager/${kind}`),
     { file },
     { signal, silentErrorMessage: true },
   );
 };
-export async function getManagerQRCode(signal?: AbortSignal) {
+export async function getManagerImage(
+  kind: ManagerImage,
+  signal?: AbortSignal,
+) {
   const result = await requestClient.download<Blob>(
-    printingApi("platform/account-manager/qrcode"),
+    printingApi(`platform/account-manager/${kind}`),
     { signal, silentErrorMessage: true },
   );
   if (
@@ -41,6 +52,6 @@ export async function getManagerQRCode(signal?: AbortSignal) {
     result.size < 1 ||
     result.size > 5 * 1024 * 1024
   )
-    throw new Error("微信二维码读取失败，请重试");
+    throw new Error("图片读取失败，请重试");
   return result;
 }

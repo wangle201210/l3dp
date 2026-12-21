@@ -63,6 +63,7 @@ type OrderColumns struct {
 	PaintingFileIds         string // 本人上传的私有效果图标识数组，最多三张
 	PaintingAmountFen       string // 整单上色费（分），不参与分佣
 	PaintingQuotedAt        string // 平台确认上色费时刻，作为上色订单付款期限起点
+	ExpectedShipAt          string // 平台预计发货截止时间，未填写或已清空时为空
 }
 
 // orderColumns holds the columns for the table plugin_l3dp_order.
@@ -109,6 +110,7 @@ var orderColumns = OrderColumns{
 	PaintingFileIds:         "painting_file_ids",
 	PaintingAmountFen:       "painting_amount_fen",
 	PaintingQuotedAt:        "painting_quoted_at",
+	ExpectedShipAt:          "expected_ship_at",
 }
 
 // NewOrderDao creates and returns a new DAO object for table data access.

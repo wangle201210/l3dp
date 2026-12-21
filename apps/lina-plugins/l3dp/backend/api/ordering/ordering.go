@@ -11,6 +11,7 @@ import (
 )
 
 type IOrderingV1 interface {
+	ExpectedShipment(ctx context.Context, req *v1.ExpectedShipmentReq) (res *v1.ExpectedShipmentRes, err error)
 	Export(ctx context.Context, req *v1.ExportReq) (res *v1.ExportRes, err error)
 	ReviewModel(ctx context.Context, req *v1.ReviewModelReq) (res *v1.ReviewModelRes, err error)
 	PaintingUpload(ctx context.Context, req *v1.PaintingUploadReq) (res *v1.PaintingUploadRes, err error)

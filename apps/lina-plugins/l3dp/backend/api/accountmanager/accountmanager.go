@@ -11,6 +11,9 @@ import (
 )
 
 type IAccountmanagerV1 interface {
+	UploadAvatar(ctx context.Context, req *v1.UploadAvatarReq) (res *v1.UploadAvatarRes, err error)
+	PlatformAvatar(ctx context.Context, req *v1.PlatformAvatarReq) (res *v1.PlatformAvatarRes, err error)
+	CustomerAvatar(ctx context.Context, req *v1.CustomerAvatarReq) (res *v1.CustomerAvatarRes, err error)
 	Get(ctx context.Context, req *v1.GetReq) (res *v1.GetRes, err error)
 	Update(ctx context.Context, req *v1.UpdateReq) (res *v1.UpdateRes, err error)
 	Public(ctx context.Context, req *v1.PublicReq) (res *v1.PublicRes, err error)

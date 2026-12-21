@@ -34,6 +34,7 @@ func normalize(in Manager, allowEmpty bool) (Manager, error) {
 	in.Position = strings.TrimSpace(in.Position)
 	in.Phone = strings.TrimSpace(in.Phone)
 	in.Email = strings.TrimSpace(in.Email)
+	in.AvatarFileID = strings.TrimSpace(in.AvatarFileID)
 	in.QrcodeFileID = strings.TrimSpace(in.QrcodeFileID)
 	if in.Version < 0 || utf8.RuneCountInString(in.Name) > 64 || utf8.RuneCountInString(in.Position) > 64 || len(in.Phone) > 32 || len(in.Email) > 254 || (!allowEmpty && in.Name == "") {
 		return Manager{}, domain.Invalid()
@@ -62,7 +63,7 @@ func normalize(in Manager, allowEmpty bool) (Manager, error) {
 			return Manager{}, domain.Invalid()
 		}
 	}
-	if in.QrcodeFileID != "" && !validFileID(in.QrcodeFileID) {
+	if (in.QrcodeFileID != "" && !validFileID(in.QrcodeFileID)) || (in.AvatarFileID != "" && !validFileID(in.AvatarFileID)) {
 		return Manager{}, domain.Invalid()
 	}
 	if allowEmpty && in.Name == "" && in != (Manager{}) {
@@ -117,7 +118,17 @@ func (s *serviceImpl) Public(ctx context.Context) (Contact, error) {
 	if err != nil {
 		return Contact{}, err
 	}
-	return Contact{Version: m.Version, Name: m.Name, Position: m.Position, Phone: m.Phone, Email: m.Email, HasQrcode: m.QrcodeFileID != "", Configured: m.Name != ""}, nil
+	out := Contact{
+		Version: m.Version, Name: m.Name, Position: m.Position,
+		HasAvatar: m.AvatarFileID != "", HasQrcode: m.QrcodeFileID != "", Configured: m.Name != "",
+	}
+	if !m.HidePhone {
+		out.Phone = m.Phone
+	}
+	if !m.HideEmail {
+		out.Email = m.Email
+	}
+	return out, nil
 }
 
 // Update serializes a short bounded config write; host SysConfig owns persisted revisions and cross-node cache invalidation.
@@ -150,8 +161,13 @@ func (s *serviceImpl) Update(ctx context.Context, in Manager) (Manager, error) {
 	if current.Version != in.Version || current.Version == math.MaxInt64 {
 		return Manager{}, domain.Conflict()
 	}
+	if in.AvatarFileID != "" && in.AvatarFileID != current.AvatarFileID {
+		if _, err = s.readImage(writeCtx, Avatar, in.AvatarFileID); err != nil {
+			return Manager{}, err
+		}
+	}
 	if in.QrcodeFileID != "" && in.QrcodeFileID != current.QrcodeFileID {
-		if _, err = s.readImage(writeCtx, in.QrcodeFileID); err != nil {
+		if _, err = s.readImage(writeCtx, QRCode, in.QrcodeFileID); err != nil {
 			return Manager{}, err
 		}
 	}

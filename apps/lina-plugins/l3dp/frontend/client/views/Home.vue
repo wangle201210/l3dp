@@ -71,12 +71,6 @@ const technologies = [
     description: "外观手板 · 精细展示模型",
     color: "cyan",
   },
-  {
-    code: "SLM",
-    name: "金属激光熔融",
-    description: "金属零件 · 精密制造",
-    color: "geekblue",
-  },
 ];
 function processColor(code: string) {
   return (

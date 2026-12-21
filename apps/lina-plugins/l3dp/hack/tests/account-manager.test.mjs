@@ -91,6 +91,7 @@ function fixture(file, names, dependencies, canWrite = true) {
   };
   const context = {
     exports: {},
+    defineProps: () => ({}),
     defineModel: (name) => {
       assert.equal(name, "open");
       return mocks.vue.ref(false);
@@ -141,6 +142,9 @@ const manager = (overrides = {}) => ({
   position: "客户服务",
   phone: "13800000000",
   email: "contact@example.test",
+  hidePhone: false,
+  hideEmail: false,
+  avatarFileId: "",
   qrcodeFileId: "77",
   ...overrides,
 });
@@ -153,6 +157,7 @@ function contactFixture(api) {
       "loadImage",
       "stop",
       "contact",
+      "avatarURL",
       "imageURL",
       "error",
       "imageError",
@@ -171,20 +176,7 @@ function contactFixture(api) {
 function adminFixture(client, canWrite = true) {
   return fixture(
     "pages/components/account-manager-form.vue",
-    [
-      "load",
-      "save",
-      "upload",
-      "clearImage",
-      "loadImage",
-      "manager",
-      "qrcodeFileId",
-      "imageURL",
-      "error",
-      "imageError",
-      "saving",
-      "loading",
-    ],
+    ["load", "save", "qr", "avatar", "manager", "error", "saving", "loading"],
     { "../account-manager-client": client },
     canWrite,
   );
@@ -272,8 +264,9 @@ test("admin QR upload is a draft, clear requires save and version conflicts reta
   let conflict = true;
   const f = adminFixture({
     getAccountManager: async () => manager(),
-    getManagerQRCode: async () => new Blob(["old"], { type: "image/png" }),
-    uploadManagerQRCode: async (file) => {
+    getManagerImage: async () => new Blob(["old"], { type: "image/png" }),
+    uploadManagerImage: async (kind, file) => {
+      assert.equal(kind, "qrcode");
       uploads.push(file);
       return { fileId: "78" };
     },
@@ -287,19 +280,19 @@ test("admin QR upload is a draft, clear requires save and version conflicts reta
   await settle();
   f.edit({ name: "编辑后姓名", position: "经理", phone: "13800000001" });
   const file = new Blob(["new"], { type: "image/webp" });
-  await f.upload(file);
+  await f.qr.upload(file);
   assert.equal(uploads.length, 1);
   assert.equal(payloads.length, 0);
   assert.equal(f.manager.value.qrcodeFileId, "77");
-  assert.equal(f.qrcodeFileId.value, "78");
-  f.clearImage();
-  assert.equal(f.qrcodeFileId.value, "");
+  assert.equal(f.qr.fileId.value, "78");
+  f.qr.clear();
+  assert.equal(f.qr.fileId.value, "");
   assert.equal(payloads.length, 0);
   await f.save();
   assert.match(f.error.value, /其他人更新.*编辑已保留/);
   assert.equal(f.manager.value.version, 4);
   assert.equal(f.values().name, "编辑后姓名");
-  assert.equal(f.qrcodeFileId.value, "");
+  assert.equal(f.qr.fileId.value, "");
   assert.equal(payloads[0].version, 4);
   assert.equal(payloads[0].qrcodeFileId, "");
   conflict = false;
@@ -316,7 +309,7 @@ test("admin rejects invalid uploads before owner I/O, preserves failed selection
     uploads = 0;
   const f = adminFixture({
     getAccountManager: async () => manager({ qrcodeFileId: "" }),
-    uploadManagerQRCode: async () => {
+    uploadManagerImage: async () => {
       uploads++;
       throw new Error("unavailable");
     },
@@ -327,12 +320,12 @@ test("admin rejects invalid uploads before owner I/O, preserves failed selection
     },
   });
   await f.load();
-  await f.upload({ type: "image/svg+xml", size: 10 });
-  await f.upload({ type: "image/png", size: 5 * 1024 * 1024 + 1 });
+  await f.qr.upload({ type: "image/svg+xml", size: 10 });
+  await f.qr.upload({ type: "image/png", size: 5 * 1024 * 1024 + 1 });
   assert.equal(uploads, 0);
-  await f.upload({ type: "image/png", size: 30 });
-  assert.match(f.imageError.value, /原来的选择仍保留/);
-  assert.equal(f.qrcodeFileId.value, "");
+  await f.qr.upload({ type: "image/png", size: 30 });
+  assert.match(f.qr.error.value, /原来的选择仍保留/);
+  assert.equal(f.qr.fileId.value, "");
   const first = f.save();
   await f.save();
   await settle();
@@ -363,19 +356,19 @@ test("admin late upload after page disposal cannot publish a file or allocate an
   let signal;
   const f = adminFixture({
     getAccountManager: async () => manager({ qrcodeFileId: "" }),
-    uploadManagerQRCode: async (_file, s) => {
+    uploadManagerImage: async (_kind, _file, s) => {
       signal = s;
       return pending.promise;
     },
   });
   await f.load();
-  const upload = f.upload(new Blob(["new"], { type: "image/png" }));
+  const upload = f.qr.upload(new Blob(["new"], { type: "image/png" }));
   await settle();
   f.hooks.unmounted.forEach((cb) => cb());
   assert.equal(signal.aborted, true);
   pending.resolve({ fileId: "99" });
   await upload;
-  assert.equal(f.qrcodeFileId.value, "");
+  assert.equal(f.qr.fileId.value, "");
   assert.equal(f.created.length, 0);
 });
 
@@ -385,14 +378,14 @@ test("read-only admin can view saved contact while all mutation methods reject c
     {
       getAccountManager: async () => manager({ qrcodeFileId: "" }),
       saveAccountManager: async () => writes++,
-      uploadManagerQRCode: async () => writes++,
+      uploadManagerImage: async () => writes++,
     },
     false,
   );
   await f.load();
   await f.save();
-  await f.upload(new Blob(["img"], { type: "image/png" }));
-  f.clearImage();
+  await f.qr.upload(new Blob(["img"], { type: "image/png" }));
+  f.qr.clear();
   assert.equal(f.manager.value.name, "测试联系人员");
   assert.equal(writes, 0);
 });
@@ -422,4 +415,64 @@ test("admin first load aborted by navigation recovers on activation without repl
   await settle();
   assert.equal(reads, 2);
   assert.equal(f.values().name, "unsaved draft");
+});
+
+test("avatar and contact visibility are independent drafts, saved and removed without losing contact values or QR", async () => {
+  const writes = [];
+  const f = adminFixture({
+    getAccountManager: async () =>
+      manager({ hidePhone: true, avatarFileId: "80" }),
+    getManagerImage: async (kind) => new Blob([kind], { type: "image/png" }),
+    uploadManagerImage: async (kind) => {
+      assert.equal(kind, "avatar");
+      return { fileId: "81" };
+    },
+    saveAccountManager: async (value) => {
+      writes.push(value);
+      return { ...value, version: value.version + 1 };
+    },
+  });
+  await f.load();
+  await settle();
+  assert.equal(f.values().showPhone, false);
+  assert.equal(f.values().showEmail, true);
+  const qr = f.qr.url.value,
+    old = f.avatar.url.value;
+  assert.ok(qr && old && qr !== old);
+  f.edit({ showPhone: true, showEmail: false });
+  await f.avatar.upload(new Blob(["new"], { type: "image/webp" }));
+  assert.equal(writes.length, 0);
+  assert.ok(f.revoked.includes(old));
+  assert.equal(f.qr.url.value, qr);
+  await f.save();
+  assert.equal(writes[0].hidePhone, false);
+  assert.equal(writes[0].hideEmail, true);
+  assert.equal(writes[0].email, manager().email);
+  assert.equal(writes[0].avatarFileId, "81");
+  f.avatar.clear();
+  await f.save();
+  assert.equal(writes[1].avatarFileId, "");
+  assert.equal(writes[1].qrcodeFileId, "77");
+});
+test("customer avatar and QR are independently loaded, released and never reused on a later open", async () => {
+  let enabled = true;
+  const f = contactFixture(async (path) =>
+    path.endsWith("/account-manager")
+      ? contact({ hasAvatar: enabled, phone: undefined, email: undefined })
+      : { blob: async () => new Blob([path], { type: "image/png" }) },
+  );
+  f.open.value = true;
+  await f.load();
+  await settle();
+  const avatar = f.avatarURL.value,
+    qr = f.imageURL.value;
+  assert.ok(avatar && qr && avatar !== qr);
+  assert.equal(f.phoneHref.value, undefined);
+  assert.equal(f.emailHref.value, undefined);
+  enabled = false;
+  await f.load();
+  await settle();
+  assert.equal(f.avatarURL.value, "");
+  assert.ok(f.imageURL.value);
+  assert.ok(f.revoked.includes(avatar) && f.revoked.includes(qr));
 });

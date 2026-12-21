@@ -63,7 +63,6 @@ import {
   label,
   shippingLabel,
   money,
-  percent,
   paintingImageLimit,
   paintingImageIssue,
   query,
@@ -1895,7 +1894,7 @@ onUnmounted(() => {
                         : posts.filter((code) => code !== p.code);
                     }
                   "
-                  >{{ p.name }}（{{ percent(p.rateBps) }}）</Checkbox
+                  >{{ p.name }}</Checkbox
                 >
                 <strong
                   v-if="posts.includes(p.code)"
@@ -1916,7 +1915,7 @@ onUnmounted(() => {
                 <Checkbox
                   v-model:checked="expedited"
                   data-testid="l3dp-h5-expedited"
-                  >加急制作（{{ percent(policy.expeditedRateBps) }}）</Checkbox
+                  >加急制作</Checkbox
                 >
                 <strong v-if="expedited" data-testid="l3dp-h5-preview-rush">
                   <QuoteNumber
@@ -2163,7 +2162,7 @@ onUnmounted(() => {
                     :key="p.code"
                     class="fee-row"
                   >
-                    <span>{{ p.name }}（{{ percent(p.rateBps) }}）</span>
+                    <span>{{ p.name }}</span>
                     <strong :data-testid="`l3dp-h5-quote-post-${p.code}`">{{
                       money(p.amountFen)
                     }}</strong>
@@ -2186,14 +2185,7 @@ onUnmounted(() => {
                     }}</strong>
                   </div>
                   <div class="fee-row">
-                    <span
-                      >制作加急费<template
-                        v-if="quotation.pricingSnapshot.expedited"
-                        >（{{
-                          percent(quotation.pricingSnapshot.expeditedRateBps)
-                        }}）</template
-                      ></span
-                    ><strong data-testid="l3dp-h5-quote-rush">{{
+                    <span>制作加急费</span><strong data-testid="l3dp-h5-quote-rush">{{
                       money(quotation.rushAmountFen)
                     }}</strong>
                   </div>

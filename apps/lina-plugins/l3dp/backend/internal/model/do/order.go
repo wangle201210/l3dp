@@ -55,4 +55,5 @@ type Order struct {
 	PaintingFileIds         any        // 本人上传的私有效果图标识数组，最多三张
 	PaintingAmountFen       any        // 整单上色费（分），不参与分佣
 	PaintingQuotedAt        *time.Time // 平台确认上色费时刻，作为上色订单付款期限起点
+	ExpectedShipAt          *time.Time // 平台预计发货截止时间，未填写或已清空时为空
 }

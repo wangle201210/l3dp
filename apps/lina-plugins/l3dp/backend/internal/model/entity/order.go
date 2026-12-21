@@ -52,4 +52,5 @@ type Order struct {
 	PaintingFileIds         string     `json:"paintingFileIds"         orm:"painting_file_ids"         description:"本人上传的私有效果图标识数组，最多三张"`
 	PaintingAmountFen       int64      `json:"paintingAmountFen"       orm:"painting_amount_fen"       description:"整单上色费（分），不参与分佣"`
 	PaintingQuotedAt        *time.Time `json:"paintingQuotedAt"        orm:"painting_quoted_at"        description:"平台确认上色费时刻，作为上色订单付款期限起点"`
+	ExpectedShipAt          *time.Time `json:"expectedShipAt"          orm:"expected_ship_at"          description:"平台预计发货截止时间，未填写或已清空时为空"`
 }

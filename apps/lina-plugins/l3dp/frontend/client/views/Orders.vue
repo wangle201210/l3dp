@@ -27,6 +27,7 @@ import {
 import {
   CodeSandboxOutlined,
   CarOutlined,
+  ClockCircleOutlined,
   ArrowRightOutlined,
   ReloadOutlined,
 } from "@ant-design/icons-vue";
@@ -40,7 +41,6 @@ import {
   label,
   shippingLabel,
   money,
-  percent,
   paymentNumber,
   query,
   rememberPaymentNumber,
@@ -67,6 +67,7 @@ import CustomerManager from "./CustomerManager.vue";
 import AfterSale from "./AfterSale.vue";
 import PaintingImages from "./PaintingImages.vue";
 import { statusColors } from "../../shared/status-colors";
+import { expectedShipmentText } from "../../shared/expected-shipment";
 const props = defineProps<{
   orderId: number;
   consumePaymentReturn?: (
@@ -131,6 +132,15 @@ const reviewSubmitButtonProps = {
   "data-testid": "l3dp-h5-review-submit",
 };
 const order = computed(() => detail.value?.order);
+const orderCards = computed(() =>
+  (result.value?.items || []).map((o) => ({
+    o,
+    estimate: expectedShipmentText(o),
+  })),
+);
+const detailEstimate = computed(
+  () => order.value && expectedShipmentText(order.value),
+);
 const receiptConfirmed = computed(() => payment.value?.status === "success");
 const pastDeadline = ref(false);
 // A single local timeout retires an open QR code. Only the server confirms expiry or payment.
@@ -581,7 +591,7 @@ onMounted(async () => {
             ></Card
           >
           <Card
-            v-for="o in result?.items || []"
+            v-for="{ o, estimate } in orderCards"
             :key="o.id"
             size="small"
             :data-testid="`l3dp-h5-order-${o.id}`"
@@ -633,6 +643,13 @@ onMounted(async () => {
                     </span>
                     <span class="muted small">{{ date(o.createdAt) }}</span>
                   </Flex>
+                  <Typography.Text
+                    v-if="estimate"
+                    strong
+                    title="预计发货时间（北京时间）"
+                  >
+                    <ClockCircleOutlined /> {{ estimate }}
+                  </Typography.Text>
                 </Flex>
               </Flex>
               <Flex
@@ -728,6 +745,13 @@ onMounted(async () => {
               <span v-else>{{
                 order.reviewNote || "制作与物流进度将在这里更新。"
               }}</span>
+              <Typography.Text
+                v-if="detailEstimate"
+                strong
+                title="预计发货时间（北京时间）"
+              >
+                <ClockCircleOutlined /> {{ detailEstimate }}
+              </Typography.Text>
               <span class="muted small"
                 >{{ order.orderNo }} · {{ date(order.createdAt) }}</span
               >
@@ -942,7 +966,7 @@ onMounted(async () => {
                     justify="space-between"
                     gap="small"
                   >
-                    <span>{{ p.name }}（{{ percent(p.rateBps) }}）</span>
+                    <span>{{ p.name }}</span>
                     <strong>{{ money(p.amountFen) }}</strong>
                   </Flex>
                   <Flex justify="space-between" gap="small">
@@ -954,17 +978,7 @@ onMounted(async () => {
                     ><strong>{{ money(order.shippingAmountFen) }}</strong>
                   </Flex>
                   <Flex justify="space-between" gap="small">
-                    <span
-                      >制作加急费<template
-                        v-if="
-                          order.feesSnapshot?.expedited &&
-                          order.feesSnapshot.expeditedRateBps !== undefined
-                        "
-                        >（{{
-                          percent(order.feesSnapshot.expeditedRateBps)
-                        }}）</template
-                      ></span
-                    ><strong>{{ money(order.rushAmountFen) }}</strong>
+                    <span>制作加急费</span><strong>{{ money(order.rushAmountFen) }}</strong>
                   </Flex>
                   <Flex
                     v-if="order.painting"

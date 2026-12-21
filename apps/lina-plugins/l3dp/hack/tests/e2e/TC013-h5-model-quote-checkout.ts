@@ -250,12 +250,11 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         delivery.getByRole("radio", { name: "顺丰特快" }),
       ).toBeChecked();
       const pricing = await clientSuccess<{
-        expeditedRateBps: number;
         minimumMaterialFen: number;
         postProcesses: Array<{
           code: string;
           enabled: boolean;
-          rateBps: number;
+          name: string;
         }>;
       }>(actor.api.get(clientPath("pricing")));
       const process = pricing.postProcesses.find((p) => p.enabled);
@@ -264,11 +263,15 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           `¥${(pricing.minimumMaterialFen / 100).toFixed(2)}`,
         );
       else await expect(ui.item("minimum-material")).toHaveCount(0);
-      await expect(
-        page.getByText(`加急制作（${pricing.expeditedRateBps / 100}%）`, {
-          exact: true,
-        }),
-      ).toBeVisible();
+      for (const name of [
+        "加急制作",
+        ...pricing.postProcesses.filter((p) => p.enabled).map((p) => p.name),
+      ]) {
+        await expect(
+          page.getByRole("checkbox", { name, exact: true }),
+        ).toBeVisible();
+      }
+      await ui.capture(fixture.image("service-options"));
       if (process) await ui.item(`post-process-${process.code}`).check();
       const quote = await clientSuccess<{
         quoteDigest: string;
@@ -333,6 +336,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
       );
       await fees.click();
+      await expect(ui.item("quote-fees")).not.toContainText("%");
       await expect(fees).toHaveAttribute("aria-expanded", "true");
       for (const [field, fen] of [
         ["base", quote.pricingSnapshot.basePrintingFen],

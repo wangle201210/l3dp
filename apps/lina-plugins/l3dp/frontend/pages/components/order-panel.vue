@@ -18,6 +18,7 @@ import { downloadBlob } from "#/utils/download";
 import { useVbenModal } from "@vben/common-ui";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
 import { DictTag } from "#/components/dict";
+import { expectedShipmentText } from "../../shared/expected-shipment";
 import { statusTags } from "../../shared/status-colors";
 import { useDictStore } from "#/store/dict";
 import { formatTimestamp } from "#/utils/time";
@@ -178,7 +179,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
         field: "status",
         title: "订单状态",
         align: "center",
-        width: props.merchant ? 90 : 110,
+        width: 186,
         slots: { default: "status" },
       },
       {
@@ -549,8 +550,18 @@ async function refreshIdlePage() {
         ><DictTag
           :dicts="displayStatuses"
           :value="row.status"
-          :fallback="row.status" /></template
-      ><template #action="{ row }"
+          :fallback="row.status"
+        />
+        <div
+          v-if="expectedShipmentText(row)"
+          class="l3dp-cell-meta truncate"
+          :title="expectedShipmentText(row)"
+          :data-testid="`l3dp-expected-ship-${row.id}`"
+        >
+          {{ expectedShipmentText(row) }}
+        </div>
+      </template>
+      <template #action="{ row }"
         ><ghost-button
           :data-testid="`l3dp-order-open-${row.id}`"
           @click="detail(row)"

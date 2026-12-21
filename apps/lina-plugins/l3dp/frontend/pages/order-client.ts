@@ -66,6 +66,7 @@ export interface Order {
   assignedAt: number;
   productionStartedAt: number;
   productionFinishedAt: number;
+  expectedShipAt?: number;
   deliveredAt: number;
   completedAt: number;
   remark: string;
@@ -173,6 +174,15 @@ export const markOrderRead = (
     printingApi(`${merchant ? "shop" : "platform"}/orders/${id}/read`),
     { activityVersion },
     { signal, silentErrorMessage: true },
+  );
+// This is a Beijing dispatch deadline, independent of carrier pickup and delivery facts.
+export const setExpectedShipment = (order: Order, expectedShipAt: number) =>
+  requestClient.put<void>(
+    printingApi(`platform/orders/${order.id}/expected-shipment`),
+    {
+      version: order.version,
+      expectedShipAt,
+    },
   );
 export const reviewOrder = (order: Order, approved: boolean, note: string) =>
   requestClient.put(printingApi(`platform/orders/${order.id}/review`), {

@@ -17,7 +17,7 @@ type GetRes struct{ accountmanager.Manager }
 
 // UpdateReq replaces the complete contact card with optimistic version protection.
 type UpdateReq struct {
-	g.Meta `path:"/platform/account-manager" method:"put" tags:"客户经理" summary:"保存客户经理" dc:"姓名必填；其余字段可空，空二维码标识清除发布图片。版本不符拒绝，保存成功版本加1，不创建客户经理账号或分配关系。" permission:"l3dp:account-manager:write"`
+	g.Meta `path:"/platform/account-manager" method:"put" tags:"客户经理" summary:"保存客户经理" dc:"姓名必填，其余字段可空；手机和邮箱可独立隐藏，空图片标识移除对应头像或二维码。版本不符拒绝，保存成功版本加1，不创建客户经理账号或分配关系。" permission:"l3dp:account-manager:write"`
 	accountmanager.Manager
 }
 
@@ -26,7 +26,7 @@ type UpdateRes struct{ accountmanager.Manager }
 
 // PublicReq allows a logged-in ordinary customer before printing registration; administrator and merchant identities remain excluded.
 type PublicReq struct {
-	g.Meta `path:"/customer/account-manager" method:"get" tags:"客户经理" summary:"专属客户经理" dc:"普通登录客户读取全平台共享姓名、岗位、联系方式和二维码可用标记；无需先确认打印注册，不暴露文件或存储标识。"`
+	g.Meta `path:"/customer/account-manager" method:"get" tags:"客户经理" summary:"专属客户经理" dc:"普通登录客户读取全平台共享姓名、岗位、公开的联系方式及头像、二维码可用标记；无需先确认打印注册，不暴露文件或存储标识。"`
 }
 
 // PublicRes contains the read-only contact publication.

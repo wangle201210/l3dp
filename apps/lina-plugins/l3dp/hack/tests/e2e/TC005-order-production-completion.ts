@@ -23,7 +23,7 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       await baseline.dispose();
     }
   });
-  test("TC-5a~f: 审图后拒退、生产签收完成与评价回复保留原文", async ({
+  test("TC-5a~g: 预计发货时间、审图后拒退、生产签收完成与评价回复保留原文", async ({
     adminPage,
   }) => {
     adminPage.setDefaultTimeout(15000);
@@ -45,7 +45,7 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
     try {
       const account = await api.post("user", {
         data: {
-          username: `l3dp_order_${stamp}`,
+          username: `139${String(stamp).slice(-8)}`,
           password: "E2eOrder123",
           nickname: "订单隔离测试客户",
           status: 1,
@@ -58,9 +58,9 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       expect(userId).toBeGreaterThan(0);
       const login = await api.post("auth/login", {
         data: {
-          username: `l3dp_order_${stamp}`,
+          username: `139${String(stamp).slice(-8)}`,
           password: "E2eOrder123",
-          clientType: "web",
+          clientType: "mobile",
         },
       });
       const loginPayload = await login.json();
@@ -130,7 +130,7 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       execPgSQL(
         `INSERT INTO plugin_l3dp_order_item(order_id,model_id,material_id,material_snapshot,quantity,print_spec,estimated_weight_g,unit_amount_fen,goods_amount_fen,pricing_snapshot) VALUES (${orderId},${modelId},${materialId},'{"name":"订单测试PLA","color":"白色"}',1,'{"metrics":{"dimensionsMm":["10","10","10"],"volumeCm3":"1","estimated":true}}',1.24,10000,10000,'{}')`,
       );
-      const detail = await ui.goto(orderId);
+      const detail = await ui.goto(orderId, `E2EORDER${stamp}`);
       const actions = detail.getByTestId("l3dp-order-actions");
       await expect(actions).toContainText("含估算体积，请核对模型原件");
       await expect(detail.getByText("估算体积 1 cm³")).toBeVisible();
@@ -153,6 +153,79 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
         fullPage: true,
         animations: "disabled",
       });
+      // TC-5g: exercise the platform editor on this exact paid order before any production transitions.
+      const endpoint = pluginApiPath(
+        "l3dp",
+        `platform/orders/${orderId}/expected-shipment`,
+      );
+      const tomorrow = new Date(stamp + (24 + 8) * 3600000)
+        .toISOString()
+        .slice(0, 10);
+      const [year, month, day] = tomorrow.split("-").map(Number);
+      const currentYear = new Date(stamp + 8 * 3600000).getUTCFullYear();
+      const prefix = `预计${year === currentYear ? "" : year + "年"}${month}月${day}日`;
+      const firstTime = Date.parse(`${tomorrow}T23:00:00+08:00`);
+      const denied = await customerApi.put(endpoint, {
+        data: { version: 0, expectedShipAt: firstTime },
+      });
+      expect(denied.status()).toBe(403);
+      const estimate = detail.getByTestId("l3dp-expected-ship-detail");
+      const rowEstimate = adminPage
+        .getByTestId(`l3dp-expected-ship-${orderId}`)
+        .filter({ visible: true });
+      await expect(estimate).toHaveCount(0);
+      const steps = [
+        {
+          value: `${tomorrow} 23:00`,
+          text: `${prefix}23点前发出`,
+          expectedShipAt: firstTime,
+        },
+        {
+          value: `${tomorrow} 23:30`,
+          text: `${prefix}23点30分前发出`,
+          expectedShipAt: firstTime + 30 * 60000,
+        },
+        { value: "", text: "", expectedShipAt: 0 },
+      ];
+      for (const [version, step] of steps.entries()) {
+        await ui.openEstimate(steps[version - 1]?.value ?? "");
+        await adminPage.screenshot({
+          path: path.join(
+            captures,
+            `${stamp}-order-estimate-${version}-form.png`,
+          ),
+          animations: "disabled",
+        });
+        expect(await ui.saveEstimate(orderId, step.value)).toEqual({
+          version,
+          expectedShipAt: step.expectedShipAt,
+        });
+        for (const marker of [estimate, rowEstimate]) {
+          if (step.text) await expect(marker).toHaveText(step.text);
+          else await expect(marker).toHaveCount(0);
+        }
+        const customerDetail = await customerApi.get(
+          pluginApiPath("l3dp", `customer/orders/${orderId}`),
+        );
+        const result = await customerDetail.json();
+        expect(result.code, result.message).toBe(0);
+        expect(result.data.order).toMatchObject({
+          status: "pending_review",
+          expectedShipAt: step.expectedShipAt,
+          totalAmountFen: 10000,
+        });
+        await adminPage.screenshot({
+          path: path.join(
+            captures,
+            `${stamp}-order-estimate-${version}-result.png`,
+          ),
+          animations: "disabled",
+        });
+      }
+      const stale = await api.put(endpoint, {
+        data: { version: 0, expectedShipAt: firstTime },
+      });
+      expect((await stale.json()).errorCode).toBe("L3DP_CONFLICT");
       const reviewed = adminPage.waitForResponse(
         (r) =>
           r.url().includes(`/orders/${orderId}/review`) &&
@@ -202,6 +275,9 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       await expect(
         detail.getByText("已发货", { exact: true }).first(),
       ).toBeVisible();
+      await expect(detail.getByTestId("l3dp-expected-ship-edit")).toHaveCount(
+        0,
+      );
       await expect(
         detail.getByRole("button", { name: "确认订单完成", exact: true }),
       ).toHaveCount(0);
@@ -219,6 +295,10 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
         pluginApiPath("l3dp", `platform/orders/${orderId}`),
       );
       let order = (await result.json()).data.order;
+      const tooLate = await api.put(endpoint, {
+        data: { version: order.version, expectedShipAt: firstTime },
+      });
+      expect((await tooLate.json()).errorCode).toBe("L3DP_CONFLICT");
       const premature = await api.put(
         pluginApiPath("l3dp", `platform/orders/${orderId}/completion`),
         { data: { version: order.version } },
@@ -282,7 +362,7 @@ test.describe("TC-5 l3dp 订单审核与生产完成", () => {
       const reviewList = (
         await (
           await api.get(pluginApiPath("l3dp", "platform/reviews"), {
-            params: { orderId, page: 1, pageSize: 20 },
+            params: { orderNo: `E2EORDER${stamp}`, page: 1, pageSize: 20 },
           })
         ).json()
       ).data.items;

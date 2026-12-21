@@ -69,6 +69,7 @@ type Query struct {
 
 // Order is a stable summary with millisecond timestamps and integer-fen values.
 type Order struct {
+	ExpectedShipAt          int64           `json:"expectedShipAt" dc:"预计发货截止时间，Unix timestamp in milliseconds，未设置或已发货、已终止时为0" eg:"1798297200000"`
 	Painting                bool            `json:"painting" dc:"是否要求上色" eg:"true"`
 	PaintingAmountFen       int64           `json:"paintingAmountFen" dc:"确认的整单上色费，整数分，未报价或无上色为0" eg:"2500"`
 	PaintingImageCount      int             `json:"paintingImageCount" dc:"本人及平台可查看的效果图张数，商户始终为0" eg:"2"`
@@ -204,6 +205,9 @@ type Service interface {
 	RequestRefund(context.Context, int64, string) error
 	// Assign changes the current whole-order factory before production and retains history in events.
 	Assign(context.Context, int64, int, int64, string) error
+	// SetExpectedShipment requires platform order-write access and the current unshipped order version.
+	// A future whole minute is expressed as Unix milliseconds. Zero clears the estimate. Stale writes conflict.
+	SetExpectedShipment(ctx context.Context, id int64, version int, expectedShipAt int64) error
 	// Progress accepts only pending_production->producing->pending_shipment operator transitions.
 	Progress(context.Context, int64, int, string) error
 	// Complete requires an actual recorded logistics signature before customer or platform confirmation.

@@ -226,11 +226,11 @@ func TestContactPublication(t *testing.T) {
 		t.Fatalf("initial: %+v %v", initial, err)
 	}
 	data := bitmap(t, false)
-	id, err := svc.Upload(admin, "qrcode.png", bytes.NewReader(data), int64(len(data)))
+	id, err := svc.Upload(admin, QRCode, "qrcode.png", bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = svc.QRCode(customer, false); !bizerr.Is(err, domain.CodeNotFound) {
+	if _, err = svc.PublishedImage(customer, QRCode, false); !bizerr.Is(err, domain.CodeNotFound) {
 		t.Fatalf("unpublished image visible: %v", err)
 	}
 	published, err := svc.Update(admin, Manager{Name: " 联系经理 ", Position: " 服务 ", Phone: "+86 13800000000", Email: "manager@example.com", QrcodeFileID: id})
@@ -253,7 +253,7 @@ func TestContactPublication(t *testing.T) {
 		if platform {
 			ctx = managerActor(t, "read")
 		}
-		picture, err := svc.QRCode(ctx, platform)
+		picture, err := svc.PublishedImage(ctx, QRCode, platform)
 		if err != nil || picture.ContentType != "image/png" || !bytes.Equal(picture.Bytes, data) {
 			t.Fatalf("image: %+v %v", picture, err)
 		}
@@ -271,7 +271,7 @@ func TestContactPublication(t *testing.T) {
 	if err != nil || contact.HasQrcode || contact.Phone != "" || contact.Email != "" {
 		t.Fatalf("optional fields not cleared: %+v %v", contact, err)
 	}
-	if _, err = svc.QRCode(customer, false); !bizerr.Is(err, domain.CodeNotFound) {
+	if _, err = svc.PublishedImage(customer, QRCode, false); !bizerr.Is(err, domain.CodeNotFound) {
 		t.Fatalf("removed image still published: %v", err)
 	}
 	before := rows.value
@@ -292,7 +292,7 @@ func TestContactPermissionsAndValidation(t *testing.T) {
 		if _, err := svc.Update(ctx, Manager{Name: "blocked"}); err == nil {
 			t.Fatalf("%s management write", role)
 		}
-		if _, err := svc.Upload(ctx, "q.png", bytes.NewReader(bitmap(t, false)), 1); err == nil {
+		if _, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(bitmap(t, false)), 1); err == nil {
 			t.Fatalf("%s image upload", role)
 		}
 	}
@@ -336,7 +336,7 @@ func TestRasterValidation(t *testing.T) {
 		if err != nil || mime != sample.mime {
 			t.Fatalf("valid %s rejected: %s %v", sample.name, mime, err)
 		}
-		if _, err = svc.Upload(ctx, sample.name, bytes.NewReader(sample.data), int64(len(sample.data))); err != nil {
+		if _, err = svc.Upload(ctx, QRCode, sample.name, bytes.NewReader(sample.data), int64(len(sample.data))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -344,18 +344,18 @@ func TestRasterValidation(t *testing.T) {
 	binary.BigEndian.PutUint32(oversizedPixels[16:20], 100000)
 	binary.BigEndian.PutUint32(oversizedPixels[29:33], crc32.ChecksumIEEE(oversizedPixels[12:29]))
 	for _, data := range [][]byte{[]byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), []byte("not image"), {}, bitmap(t, false)[:33], bitmap(t, true)[:len(bitmap(t, true))/2], oversizedPixels, bytes.Repeat([]byte("x"), int(MaxImageBytes+1))} {
-		if _, err := svc.Upload(ctx, "q.png", bytes.NewReader(data), 1); !bizerr.Is(err, domain.CodeInvalid) {
+		if _, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(data), 1); !bizerr.Is(err, domain.CodeInvalid) {
 			t.Fatalf("bad raster accepted: bytes=%d %v", len(data), err)
 		}
 	}
-	if _, err := svc.Upload(ctx, "fake.jpg", bytes.NewReader(bitmap(t, false)), 1); !bizerr.Is(err, domain.CodeInvalid) {
+	if _, err := svc.Upload(ctx, QRCode, "fake.jpg", bytes.NewReader(bitmap(t, false)), 1); !bizerr.Is(err, domain.CodeInvalid) {
 		t.Fatal("mismatched image suffix accepted")
 	}
 	if files.uploads != 3 {
 		t.Fatalf("invalid data reached files owner: %d", files.uploads)
 	}
 	storage.fail = true
-	if _, err := svc.Upload(ctx, "q.png", bytes.NewReader(bitmap(t, false)), 1); err == nil {
+	if _, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(bitmap(t, false)), 1); err == nil {
 		t.Fatal("failed storage reported success")
 	}
 }
@@ -387,5 +387,134 @@ func TestContactConcurrentUpdate(t *testing.T) {
 	current, err := svc.Get(managerActor(t, "read"))
 	if err != nil || current.Version != 1 {
 		t.Fatalf("authoritative version: %+v %v", current, err)
+	}
+}
+
+// TestContactVisibility verifies a legacy card defaults to visible and hidden fields never reach customers.
+func TestContactVisibility(t *testing.T) {
+	svc, rows, _, _, storage := managerFixture(t)
+	rows.value = `{"version":7,"name":"经理","phone":"13800000000","email":"contact@example.com","qrcodeFileId":"9"}`
+	var (
+		reader   = managerActor(t, "read")
+		admin    = managerActor(t, "write")
+		customer = managerActor(t, "customer")
+	)
+	original, err := svc.Get(reader)
+	if err != nil || original.HidePhone || original.HideEmail || original.AvatarFileID != "" {
+		t.Fatalf("legacy defaults: %+v %v", original, err)
+	}
+	previous := original
+	for _, flags := range []struct{ phone, email bool }{{false, false}, {true, false}, {false, true}, {true, true}, {false, false}} {
+		draft := previous
+		draft.HidePhone, draft.HideEmail = flags.phone, flags.email
+		saved, err := svc.Update(admin, draft)
+		if err != nil || saved.Version != previous.Version+1 {
+			t.Fatalf("saving visibility: %+v %v", saved, err)
+		}
+		previous, err = svc.Get(reader)
+		if err != nil || previous != saved || previous.Phone != original.Phone || previous.Email != original.Email || previous.HidePhone != flags.phone || previous.HideEmail != flags.email {
+			t.Fatalf("platform lost contact details: %+v %v", previous, err)
+		}
+		published, err := svc.Public(customer)
+		if err != nil || published.HasAvatar || !published.HasQrcode || published.Version != saved.Version || !published.Configured {
+			t.Fatalf("customer card: %+v %v", published, err)
+		}
+		raw, err := json.Marshal(published)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []struct {
+			key, value string
+			hidden     bool
+		}{
+			{"phone", original.Phone, flags.phone},
+			{"email", original.Email, flags.email},
+		} {
+			if strings.Contains(string(raw), `"`+field.key+`"`) == field.hidden || strings.Contains(string(raw), field.value) == field.hidden {
+				t.Fatalf("visibility mismatch for %s: %s", field.key, raw)
+			}
+		}
+	}
+	if storage.reads != 0 {
+		t.Fatal("visibility updates should not reload unchanged images")
+	}
+}
+
+// TestAvatarPublication verifies that only the selected kind and revision are accessible.
+func TestAvatarPublication(t *testing.T) {
+	svc, _, _, files, storage := managerFixture(t)
+	var (
+		admin    = managerActor(t, "write")
+		reader   = managerActor(t, "read")
+		customer = managerActor(t, "customer")
+		avatar   = bitmap(t, true)
+		qr       = bitmap(t, false)
+	)
+	for _, role := range []string{"", "merchant", "read", "customer"} {
+		if _, err := svc.Upload(managerActor(t, role), Avatar, "profile.jpg", bytes.NewReader(avatar), int64(len(avatar))); !bizerr.Is(err, domain.CodeDenied) {
+			t.Fatalf("avatar upload by %q: %v", role, err)
+		}
+	}
+	if _, err := svc.Upload(admin, Avatar, "fake.png", bytes.NewReader(avatar), 1); !bizerr.Is(err, domain.CodeInvalid) || files.uploads != 0 {
+		t.Fatalf("invalid avatar uploaded: %v", err)
+	}
+	avatarID, err := svc.Upload(admin, Avatar, "profile.jpg", bytes.NewReader(avatar), int64(len(avatar)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	qrID, err := svc.Upload(admin, QRCode, "qr.png", bytes.NewReader(qr), int64(len(qr)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.PublishedImage(customer, Avatar, false); !bizerr.Is(err, domain.CodeNotFound) {
+		t.Fatalf("unsaved avatar published: %v", err)
+	}
+	for _, invalid := range []Manager{{Name: "经理", AvatarFileID: qrID}, {Name: "经理", QrcodeFileID: avatarID}, {Name: "经理", AvatarFileID: "../1"}} {
+		if _, err := svc.Update(admin, invalid); err == nil {
+			t.Fatalf("accepted wrong image kind or invalid ID: %+v", invalid)
+		}
+	}
+	saved, err := svc.Update(admin, Manager{Name: "经理", AvatarFileID: avatarID, QrcodeFileID: qrID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card, err := svc.Public(customer); err != nil || !card.HasAvatar || !card.HasQrcode {
+		t.Fatalf("publication: %+v %v", card, err)
+	}
+	before := storage.reads
+	for _, access := range []struct {
+		ctx      context.Context
+		platform bool
+	}{{customer, true}, {reader, false}, {managerActor(t, "merchant"), false}} {
+		if _, err = svc.PublishedImage(access.ctx, Avatar, access.platform); !bizerr.Is(err, domain.CodeDenied) || storage.reads != before {
+			t.Fatalf("unexpected avatar read: %v", err)
+		}
+	}
+	if image, err := svc.PublishedImage(reader, Avatar, true); err != nil || !bytes.Equal(image.Bytes, avatar) {
+		t.Fatalf("platform avatar: %v", err)
+	}
+	saved.AvatarFileID, err = svc.Upload(admin, Avatar, "next.png", bytes.NewReader(qr), int64(len(qr)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image, err := svc.PublishedImage(customer, Avatar, false); err != nil || !bytes.Equal(image.Bytes, avatar) {
+		t.Fatalf("avatar changed before save: %v", err)
+	}
+	saved, err = svc.Update(admin, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image, err := svc.PublishedImage(customer, Avatar, false); err != nil || !bytes.Equal(image.Bytes, qr) {
+		t.Fatalf("saved replacement: %v", err)
+	}
+	saved.AvatarFileID = ""
+	if _, err = svc.Update(admin, saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.PublishedImage(customer, Avatar, false); !bizerr.Is(err, domain.CodeNotFound) {
+		t.Fatalf("removed avatar still visible: %v", err)
+	}
+	if image, err := svc.PublishedImage(customer, QRCode, false); err != nil || !bytes.Equal(image.Bytes, qr) {
+		t.Fatalf("avatar removal affected QR code: %v", err)
 	}
 }

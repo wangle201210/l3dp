@@ -25,8 +25,13 @@ import (
 const (
 	maxImageSide   = 4096
 	maxImagePixels = 16000000
-	imagePrefix    = "account-manager/qrcodes/"
+	imagePrefix    = "account-manager/"
 )
+
+// path keeps the existing qrcodes directory and separates avatars from it.
+func (kind ImageKind) path(id string) string {
+	return imagePrefix + string(kind) + "s/" + id
+}
 
 // validFileID permits only canonical official numeric identifiers, never a logical object path.
 func validFileID(id string) bool {
@@ -62,11 +67,11 @@ func validateImage(data []byte) (string, string, error) {
 }
 
 // Upload does not publish anything: it stores a new immutable candidate; only a successful versioned config update selects it.
-func (s *serviceImpl) Upload(ctx context.Context, filename string, reader io.Reader, size int64) (string, error) {
+func (s *serviceImpl) Upload(ctx context.Context, kind ImageKind, filename string, reader io.Reader, size int64) (string, error) {
 	if _, err := s.access.Operator(ctx, writePermission); err != nil {
 		return "", err
 	}
-	if reader == nil || size < 0 || size > MaxImageBytes || len(filename) > 255 {
+	if (kind != Avatar && kind != QRCode) || reader == nil || size < 0 || size > MaxImageBytes || len(filename) > 255 {
 		return "", domain.Invalid()
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, MaxImageBytes+1))
@@ -89,25 +94,25 @@ func (s *serviceImpl) Upload(ctx context.Context, filename string, reader io.Rea
 	if claimed != extension {
 		return "", domain.Invalid()
 	}
-	file, err := s.files.Upload(ctx, filecap.UploadInput{Filename: "account-manager-qrcode." + extension, BusinessScene: "other", Reader: bytes.NewReader(data), SizeBytes: int64(len(data))})
+	file, err := s.files.Upload(ctx, filecap.UploadInput{Filename: "account-manager-" + string(kind) + "." + extension, BusinessScene: "other", Reader: bytes.NewReader(data), SizeBytes: int64(len(data))})
 	if err != nil {
 		return "", err
 	}
 	if file == nil || !validFileID(string(file.ID)) {
 		return "", domain.Unavailable(nil)
 	}
-	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: imagePrefix + string(file.ID), Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: mime, Overwrite: false}); err != nil {
+	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: kind.path(string(file.ID)), Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: mime, Overwrite: false}); err != nil {
 		return "", domain.Unavailable(err)
 	}
 	return string(file.ID), nil
 }
 
 // readImage reads only a fixed server-derived candidate path, revalidating actual bytes instead of trusting stored MIME metadata.
-func (s *serviceImpl) readImage(ctx context.Context, id string) (Image, error) {
-	if !validFileID(id) {
+func (s *serviceImpl) readImage(ctx context.Context, kind ImageKind, id string) (Image, error) {
+	if (kind != Avatar && kind != QRCode) || !validFileID(id) {
 		return Image{}, domain.NotFound()
 	}
-	object, err := s.storage.Get(ctx, storagecap.GetInput{Path: imagePrefix + id})
+	object, err := s.storage.Get(ctx, storagecap.GetInput{Path: kind.path(id)})
 	if err != nil {
 		return Image{}, domain.Unavailable(err)
 	}
@@ -130,8 +135,8 @@ func (s *serviceImpl) readImage(ctx context.Context, id string) (Image, error) {
 	return Image{Bytes: data, ContentType: mime}, nil
 }
 
-// QRCode has no file-ID argument; an ordinary customer can only obtain the currently configured contact image.
-func (s *serviceImpl) QRCode(ctx context.Context, platform bool) (Image, error) {
+// PublishedImage has no file-ID argument; an ordinary customer can only obtain the currently configured contact image.
+func (s *serviceImpl) PublishedImage(ctx context.Context, kind ImageKind, platform bool) (Image, error) {
 	if platform {
 		if _, err := s.access.Operator(ctx, readPermission); err != nil {
 			return Image{}, err
@@ -145,8 +150,12 @@ func (s *serviceImpl) QRCode(ctx context.Context, platform bool) (Image, error) 
 	if err != nil {
 		return Image{}, err
 	}
-	if m.QrcodeFileID == "" {
-		return Image{}, domain.NotFound()
+	switch kind {
+	case Avatar:
+		return s.readImage(ctx, Avatar, m.AvatarFileID)
+	case QRCode:
+		return s.readImage(ctx, QRCode, m.QrcodeFileID)
+	default:
+		return Image{}, domain.Invalid()
 	}
-	return s.readImage(ctx, m.QrcodeFileID)
 }

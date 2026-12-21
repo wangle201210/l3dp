@@ -602,4 +602,167 @@ test.describe("TC-14 H5本人订单、履约与客服", () => {
     await capture("closed");
     await ui.bounds();
   });
+
+  // Deliberately run outside China so browser-local date formatting cannot accidentally pass.
+  test("TC-14h: 首页打印工艺与客户订单的北京时间预计发货提示", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      timezoneId: "America/Los_Angeles",
+      viewport: { width: 390, height: 844 },
+      locale: "zh-CN",
+    });
+    try {
+      const page = await context.newPage();
+      const ui = new L3dpClientPage(page);
+      const output = path.resolve(
+        process.cwd(),
+        "../../temp",
+        new Date()
+          .toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" })
+          .replaceAll("-", ""),
+      );
+      await mkdir(output, { recursive: true });
+      const shot = (label: string) =>
+        ui.capture(
+          path.join(output, Date.now() + "-h5-ship-" + label + ".png"),
+        );
+      const year = new Date(Date.now() + 8 * 3600000).getUTCFullYear();
+      const deadline = Date.UTC(year, 11, 26, 15);
+      const order = {
+        id: 31,
+        orderNo: "O2026122109521686f531cac7458a62",
+        status: "producing",
+        reviewStatus: "approved",
+        expectedShipAt: deadline,
+        totalAmountFen: 2400,
+        paidAmountFen: 2400,
+        goodsAmountFen: 1600,
+        shippingAmountFen: 800,
+        createdAt: deadline - 86400000,
+        quantity: 2,
+        estimatedWeightG: "32.15",
+        materialNames: ["PLA 标准白"],
+        processCodes: ["fdm"],
+        feesSnapshot: { shippingProduct: "2" },
+        receiver: {
+          name: "小林",
+          province: "四川省",
+          city: "成都市",
+          address: "青羊街1号",
+        },
+      };
+      const other = (id: number, status: string, expectedShipAt?: number) => ({
+        ...order,
+        id,
+        status,
+        orderNo: "O20261221" + id,
+        expectedShipAt,
+      });
+      const orders = [
+        order,
+        other(32, "pending_shipment", deadline + 30 * 60000),
+        other(33, "producing"),
+        other(34, "pending_payment", 0),
+        other(35, "shipped", deadline),
+        other(36, "cancelled", deadline),
+        other(37, "completed", deadline),
+      ];
+      let detailQueries = 0;
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          "l3dp.h5.session",
+          JSON.stringify({ accessToken: "mock", refreshToken: "mock-r" }),
+        ),
+      );
+      await page.route("**/api/v1/**", async (route) => {
+        const p = new URL(route.request().url()).pathname;
+        let data: unknown = { items: [], list: [] };
+        if (p.endsWith("/user/profile"))
+          data = { id: 1, username: "13900000000", nickname: "小林" };
+        if (p.endsWith("/customer/registration"))
+          data = { customerId: 1, registeredAt: 1, shopId: 0 };
+        if (p.endsWith("/l3dp_order_status"))
+          data = {
+            list: [
+              { value: "producing", label: "生产中" },
+              { value: "pending_shipment", label: "待发货" },
+              { value: "shipped", label: "已发货" },
+              { value: "pending_payment", label: "待支付" },
+              { value: "completed", label: "已完成" },
+              { value: "cancelled", label: "已取消" },
+            ],
+          };
+        if (p.endsWith("/l3dp_print_process"))
+          data = { list: [{ value: "fdm", label: "FDM熔融沉积" }] };
+        if (p.endsWith("/l3dp_shipment_status"))
+          data = { list: [{ value: "picked_up", label: "已揽收" }] };
+        if (p.endsWith("/customer/orders"))
+          data = {
+            items: orders,
+            total: orders.length,
+            filteredTotal: orders.length,
+          };
+        if (/\/customer\/orders\/\d+$/.test(p)) {
+          detailQueries++;
+          data = {
+            order,
+            items: [
+              {
+                id: 1,
+                modelId: 42,
+                modelFilename: "支架.stl",
+                quantity: 2,
+                estimatedWeightG: "16.075",
+                goodsAmountFen: 1600,
+                material: { name: "PLA 标准白" },
+                postProcesses: [],
+              },
+            ],
+            events: [],
+          };
+        }
+        if (p.endsWith("/shipment"))
+          data = {
+            shipment: { trackingNo: "SF123456", status: "picked_up" },
+            events: [],
+          };
+        await route.fulfill({ json: { code: 0, data } });
+      });
+      await ui.goto();
+      const home = ui.item("page-home");
+      await expect(home).toContainText("支持打印工艺");
+      await expect(home).toContainText("FDM");
+      await expect(home).toContainText("SLA");
+      await expect(home).not.toContainText("SLM");
+      await shot("home");
+      await ui.nav("orders");
+      await expect(ui.item("order-31")).toContainText("预计12月26日23点前发出");
+      await expect(ui.item("order-32")).toContainText(
+        "预计12月26日23点30分前发出",
+      );
+      for (const item of orders.slice(2))
+        await expect(ui.item("order-" + item.id)).not.toContainText("前发出");
+      expect(detailQueries).toBe(0);
+      await ui.bounds();
+      await shot("list");
+      await ui.order(31);
+      await expect(ui.item("page-orders")).toContainText(
+        "预计12月26日23点前发出",
+      );
+      await ui.bounds();
+      await shot("detail");
+      order.expectedShipAt = 0;
+      await ui.reloadOrder();
+      await expect(ui.item("page-orders")).not.toContainText("前发出");
+      order.status = "shipped";
+      order.expectedShipAt = deadline;
+      await ui.reloadOrder();
+      await expect(ui.item("shipment-summary")).toContainText("SF123456");
+      await expect(ui.item("page-orders")).not.toContainText("前发出");
+      await shot("sent");
+    } finally {
+      await context.close();
+    }
+  });
 });

@@ -13,8 +13,17 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/access"
 )
 
-// MaxImageBytes is the actual-byte limit for a contact QR bitmap, separate from model upload limits.
+// MaxImageBytes is the actual-byte limit for a contact avatar or QR bitmap, separate from model upload limits.
 const MaxImageBytes int64 = 5 * 1024 * 1024
+
+// ImageKind is selected by the fixed route, never by a request file ID or path.
+type ImageKind string
+
+// Avatar and QRCode have separate storage namespaces and cannot share candidate IDs.
+const (
+	Avatar ImageKind = "avatar"
+	QRCode ImageKind = "qrcode"
+)
 
 // Manager is the complete versioned platform editing document; no storage path or private account is exposed.
 type Manager struct {
@@ -23,6 +32,9 @@ type Manager struct {
 	Position     string `json:"position" dc:"岗位，可空，最多64字符" eg:"客户服务"`
 	Phone        string `json:"phone" dc:"手机或联系电话，可空，最多32字符，仅数字、加号、空格和括号连字符，至少5位数字" eg:"13800000000"`
 	Email        string `json:"email" dc:"联系邮箱，可空，最多254字符，不接受显示名称包装" eg:"manager@example.com"`
+	HidePhone    bool   `json:"hidePhone" dc:"是否对客户隐藏联系电话，默认否，隐藏时保留后台号码" eg:"false"`
+	HideEmail    bool   `json:"hideEmail" dc:"是否对客户隐藏邮箱，默认否，隐藏时保留后台邮箱" eg:"true"`
+	AvatarFileID string `json:"avatarFileId" dc:"专用头像上传返回的官方文件标识；空字符串移除已发布头像" eg:"124"`
 	QrcodeFileID string `json:"qrcodeFileId" dc:"专用二维码上传返回的官方文件标识；空字符串清除已发布图片" eg:"123"`
 }
 
@@ -31,8 +43,9 @@ type Contact struct {
 	Version    int64  `json:"version" dc:"当前联系卡版本，初始为0，可用于客户端请求代次识别" eg:"1"`
 	Name       string `json:"name" dc:"已发布姓名；未配置时为空" eg:"客户经理"`
 	Position   string `json:"position" dc:"已发布岗位，可空" eg:"客户服务"`
-	Phone      string `json:"phone" dc:"已发布联系电话，可空" eg:"13800000000"`
-	Email      string `json:"email" dc:"已发布邮箱，可空" eg:"manager@example.com"`
+	Phone      string `json:"phone,omitempty" dc:"已发布联系电话，隐藏或未填写时省略" eg:"13800000000"`
+	Email      string `json:"email,omitempty" dc:"已发布邮箱，隐藏或未填写时省略" eg:"manager@example.com"`
+	HasAvatar  bool   `json:"hasAvatar" dc:"当前发布配置是否包含头像，图片须通过固定客户接口读取" eg:"true"`
 	HasQrcode  bool   `json:"hasQrcode" dc:"当前发布配置是否包含二维码；图片须通过固定客户接口读取" eg:"true"`
 	Configured bool   `json:"configured" dc:"是否已保存客户经理姓名；false表示尚未配置" eg:"true"`
 }
@@ -52,9 +65,10 @@ type Service interface {
 	// Public allows a logged-in ordinary customer without printing registration and exposes no internal image reference.
 	Public(context.Context) (Contact, error)
 	// Upload requires platform write permission and archives one verified raster through official file/storage owners.
-	Upload(context.Context, string, io.Reader, int64) (string, error)
-	// QRCode returns only the currently saved publication; platform chooses read authorization, customer chooses ordinary identity.
-	QRCode(ctx context.Context, platform bool) (Image, error)
+	Upload(context.Context, ImageKind, string, io.Reader, int64) (string, error)
+	// PublishedImage returns only the currently saved avatar or QR code and rejects unset images.
+	// Platform requires read permission, customer requires an ordinary identity.
+	PublishedImage(ctx context.Context, kind ImageKind, platform bool) (Image, error)
 }
 
 // serviceImpl holds the startup-shared official backends and intentionally has no node-local policy/image cache.

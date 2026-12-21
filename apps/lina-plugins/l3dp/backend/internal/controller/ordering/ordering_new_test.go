@@ -24,6 +24,7 @@ type routeOrders struct {
 	query     service.Query
 	decisions []bool
 	quotes    []int64
+	estimates []int64
 }
 
 // Review records every decision reaching the owner, including unintended rejections.
@@ -142,5 +143,26 @@ func TestPaintingQuoteRoute(t *testing.T) {
 	}
 	if !reflect.DeepEqual(owner.quotes, []int64{2300}) {
 		t.Fatalf("accepted quotes %v", owner.quotes)
+	}
+}
+
+// SetExpectedShipment records exact timestamp values forwarded by the bound HTTP route.
+func (s *routeOrders) SetExpectedShipment(_ context.Context, id int64, version int, at int64) error {
+	if id == 7 && version == 0 {
+		s.estimates = append(s.estimates, at)
+	}
+	return nil
+}
+
+// TestExpectedShipmentBinding guards against accidental clears when a field is missing or malformed.
+func TestExpectedShipmentBinding(t *testing.T) {
+	server, owner := newOrderRouteServer(t)
+	for _, body := range []string{`{}`, `{"version":0}`, `{"expectedShipAt":0}`, `{"version":0,"expectedShipAt":null}`, `{"version":0,"expectedShipAt":"0"}`, `{"version":0,"expectedShipAt":0.5}`, `{"version":0,"expectedShipAt":1798297200000}`, `{"version":0,"expectedShipAt":0}`} {
+		req := httptest.NewRequest("PUT", "/x/platform/orders/7/expected-shipment", strings.NewReader(body)).WithContext(t.Context())
+		req.Header.Set("Content-Type", "application/json")
+		server.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if !reflect.DeepEqual(owner.estimates, []int64{1798297200000, 0}) {
+		t.Fatal("unexpected estimate writes", owner.estimates)
 	}
 }

@@ -7,6 +7,7 @@ type EventType string
 
 // Order events describe commercial facts independently of generic request logs.
 const (
+	EventExpectedShipment EventType = "expected_shipment"
 	EventPaintingQuoted   EventType = "painting_quoted"
 	EventCreated          EventType = "created"
 	EventPaid             EventType = "paid"

@@ -50,6 +50,11 @@ func update(ctx context.Context, r *entity.Order, data do.Order, kind domain.Eve
 	if n != 1 {
 		return domain.Conflict()
 	}
+	return recordUpdate(ctx, r, data, kind, note, customerID, operator)
+}
+
+// recordUpdate shares the versioned event key between commercial and scheduling edits.
+func recordUpdate(ctx context.Context, r *entity.Order, data do.Order, kind domain.EventType, note string, customerID int64, operator string) error {
 	to := r.Status
 	if data.Status != nil {
 		status, ok := data.Status.(domain.Status)

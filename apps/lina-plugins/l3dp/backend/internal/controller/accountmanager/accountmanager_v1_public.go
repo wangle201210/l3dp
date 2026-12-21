@@ -4,6 +4,8 @@ package accountmanager
 
 import (
 	"context"
+
+	"github.com/gogf/gf/v2/frame/g"
 	v1 "lina-plugin-l3dp/backend/api/accountmanager/v1"
 )
 
@@ -12,6 +14,10 @@ func (c *ControllerV1) Public(ctx context.Context, req *v1.PublicReq) (*v1.Publi
 	out, err := c.service.Public(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Contact visibility can change independently of the current browser session.
+	if r := g.RequestFromCtx(ctx); r != nil {
+		r.Response.Header().Set("Cache-Control", "private, no-store")
 	}
 	return &v1.PublicRes{Contact: out}, nil
 }

@@ -158,6 +158,7 @@ export interface Order {
   rushAmountFen: number;
   paidAmountFen: number;
   createdAt: number;
+  expectedShipAt?: number;
   paymentExpiresAt: number;
   paidAt: number;
   deliveredAt: number;
