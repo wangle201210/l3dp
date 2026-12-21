@@ -108,7 +108,7 @@ async function submit() {
         "申请期限或可申请件数已变化，请刷新订单核对。如有疑问，请联系客服。";
     else if (e instanceof RequestError && (e.status === 0 || e.status >= 500))
       error.value =
-        "暂未确认提交结果。可重试原申请，或前往帮助与客服查看记录。";
+        "暂未确认提交结果。可重试原申请，或前往“在线客服”查看记录。";
     else error.value = errorText(e);
   } finally {
     saving.value = false;

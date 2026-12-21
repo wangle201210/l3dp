@@ -113,7 +113,7 @@ const title = computed(
       mine: "我的",
       profile: "个人资料",
       address: "收货地址",
-      support: "帮助与客服",
+      support: "在线客服",
       notices: "平台公告",
     })[top.value || "home"] || "闪立造",
 );

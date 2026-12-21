@@ -37,25 +37,21 @@ const shortcuts = [
     route: "quote",
     label: "报价下单",
     icon: CloudUploadOutlined,
-    color: "avatar-blue",
   },
   {
     route: "orders",
     label: "订单追踪",
     icon: FileTextOutlined,
-    color: "avatar-teal",
   },
   {
     route: "address",
     label: "收货地址",
     icon: EnvironmentOutlined,
-    color: "avatar-blue",
   },
   {
     route: "support",
     label: "在线客服",
     icon: CustomerServiceOutlined,
-    color: "avatar-teal",
   },
 ];
 const technologies = [
@@ -139,7 +135,7 @@ onMounted(async () => {
                 :data-testid="`l3dp-h5-home-quick-${item.route}`"
               >
                 <Flex vertical align="center" gap="small">
-                  <Avatar :size="44" shape="square" :class="item.color">
+                  <Avatar :size="44" shape="square" class="avatar-blue">
                     <template #icon><component :is="item.icon" /></template>
                   </Avatar>
                   <TypographyText strong>{{ item.label }}</TypographyText>

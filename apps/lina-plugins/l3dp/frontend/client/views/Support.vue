@@ -394,7 +394,7 @@ onUnmounted(() => {
     <Alert v-if="error" :message="error" type="error" show-icon />
     <Flex :vertical="!screens.sm" gap="middle" justify="space-between">
       <Flex align="center" gap="small">
-        <Avatar class="avatar-teal" size="large">
+        <Avatar class="avatar-blue" size="large">
           <template #icon><CustomerServiceOutlined /></template>
         </Avatar>
         <span>材料咨询、订单进度、售后问题，都可以在这里沟通</span>

@@ -334,6 +334,11 @@ onMounted(async () => {
           <List.Item
             v-for="item in [
               {
+                route: 'manager',
+                label: '专属客户经理',
+                icon: ContactsOutlined,
+              },
+              {
                 route: 'profile',
                 label: '个人资料',
                 icon: UserOutlined,
@@ -348,11 +353,6 @@ onMounted(async () => {
                 label: '在线打印',
                 icon: CloudUploadOutlined,
               },
-              {
-                route: 'support',
-                label: '帮助与客服',
-                icon: CustomerServiceOutlined,
-              },
               ...(capabilities.notices
                 ? [
                     {
@@ -363,9 +363,9 @@ onMounted(async () => {
                   ]
                 : []),
               {
-                route: 'manager',
-                label: '专属客户经理',
-                icon: ContactsOutlined,
+                route: 'support',
+                label: '在线客服',
+                icon: CustomerServiceOutlined,
               },
             ]"
             :key="item.route"
@@ -386,9 +386,7 @@ onMounted(async () => {
             >
               <Avatar
                 :class="
-                  item.route === 'support' || item.route === 'manager'
-                    ? 'avatar-teal'
-                    : 'avatar-blue'
+                  item.route === 'manager' ? 'avatar-teal' : 'avatar-blue'
                 "
                 shape="square"
               >

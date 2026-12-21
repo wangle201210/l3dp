@@ -154,3 +154,61 @@ test("TC-32a: 头像与二维码独立，手机和邮箱按后台开关展示", 
     await fixture.dispose();
   }
 });
+
+test("TC-32b: 首页与我的统一客服入口、图标配色及常用服务顺序", async ({
+  page,
+}) => {
+  const fixture = await ClientFixture.create();
+  const client = new L3dpClientPage(page);
+  let notices = true;
+  await page.route("**/api/v1/plugins/dynamic", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          list: notices
+            ? [{ id: "linapro-content-notice", installed: 1, enabled: 1 }]
+            : [],
+        },
+      },
+    }),
+  );
+  try {
+    const actor = await fixture.actor("shortcuts");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await client.goto();
+    await client.login(actor.username, actor.password);
+    const orders = client.item("home-quick-orders");
+    const support = client.item("home-quick-support");
+    await expect(orders).toHaveAccessibleName("订单追踪");
+    await expect(support).toHaveAccessibleName("在线客服");
+    for (const link of [orders, support]) {
+      await expect(link.locator(".avatar-blue")).toBeVisible();
+    }
+    await client.capture(fixture.image("home-services"));
+    await orders.click();
+    await client.stableURL("orders");
+    await client.nav("home");
+    await support.click();
+    const title = page.getByRole("heading", { name: "在线客服", exact: true });
+    await expect(title).toBeVisible();
+    await client.backToMine();
+    const entries = client.item("page-mine").locator(".mine-service");
+    const primary = ["专属客户经理", "个人资料", "收货地址", "在线打印"];
+    await expect(entries).toHaveText([...primary, "平台公告", "在线客服"]);
+    await expect(
+      client.item("nav-support").locator(".avatar-blue"),
+    ).toBeVisible();
+    await client.capture(fixture.image("mine-services"));
+    await client.nav("support");
+    await expect(title).toBeVisible();
+    await client.capture(fixture.image("support-heading"));
+    await client.backToMine();
+    notices = false;
+    await client.reloadPage("mine");
+    await expect(entries).toHaveText([...primary, "在线客服"]);
+    await client.bounds();
+  } finally {
+    await fixture.dispose();
+  }
+});
