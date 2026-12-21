@@ -153,9 +153,7 @@ export class L3dpClientPage {
   }
   async confirmRegistration() {
     await this.nav("quote");
-    await this.page
-      .getByRole("checkbox", { name: /我确认开通打印服务/ })
-      .check();
+    await this.item("registration-agreement").check();
     await this.item("registration-confirm").click();
     await expect(this.item("model-input")).toBeVisible();
   }

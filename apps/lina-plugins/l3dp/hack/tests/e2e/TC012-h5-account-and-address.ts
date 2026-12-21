@@ -305,7 +305,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     const fixture = await ClientFixture.create();
     try {
       const actor = await fixture.actor("wxback"),
-        ui = new L3dpClientPage(page, config.baseURL);
+        ui = new L3dpClientPage(page);
       await page.setViewportSize({ width: 390, height: 844 });
       await page.addInitScript(() =>
         Object.defineProperty(navigator, "userAgent", {
@@ -347,7 +347,38 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       await expect(ui.item("registration-confirm")).toBeVisible();
       await ui.stableURL("quote");
       expect(new URL(page.url()).search).toBe("");
+      const agreement = ui.item("registration-agreement");
+      const confirm = ui.item("registration-confirm");
+      const guide = ui.item("page-print-guide");
+      const link = ui.item("registration-guide");
+      await expect(agreement).toHaveAccessibleName(
+        /^已阅读并知晓打印须知，\s*确认开通3D打印服务。$/,
+      );
+      await expect(agreement).not.toBeChecked();
+      await expect(confirm).toBeDisabled();
+      await page.setViewportSize({ width: 320, height: 720 });
+      await ui.bounds();
+      await ui.capture(fixture.image("registration-narrow"));
+      await page.setViewportSize({ width: 390, height: 844 });
       await ui.capture(fixture.image("wechat-return-quote"));
+      await link.click();
+      await expect(guide).toBeVisible();
+      await expect(guide.locator("section")).toHaveCount(7);
+      await ui.capture(fixture.image("registration-guide"));
+      await ui.item("guide-done").click();
+      await expect(guide).toBeHidden();
+      await ui.stableURL("quote");
+      await expect(agreement).not.toBeChecked();
+      await expect(confirm).toBeDisabled();
+      await agreement.check();
+      await link.click();
+      await expect(guide).toBeVisible();
+      await page.goBack();
+      await expect(guide).toBeHidden();
+      await ui.stableURL("quote");
+      await expect(agreement).toBeChecked();
+      await expect(confirm).toBeEnabled();
+      await ui.capture(fixture.image("registration-agreed"));
       await ui.confirmRegistration();
       await page.reload();
       await expect(ui.item("model-input")).toBeVisible();

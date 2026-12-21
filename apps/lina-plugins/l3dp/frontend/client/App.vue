@@ -499,9 +499,15 @@ onUnmounted(() => {
             <template #icon><CloudUploadOutlined /></template
             ><template #extra
               ><Space direction="vertical" size="middle"
-                ><Checkbox v-model:checked="agreed"
-                  >我确认开通打印服务，知晓先付款后审图，审图通过后不可自行取消，受损件可在顺丰签收后
-                  72 小时内申请免费补印</Checkbox
+                ><Checkbox
+                  v-model:checked="agreed"
+                  data-testid="l3dp-h5-registration-agreement"
+                  >已阅读并知晓<TypographyLink
+                    href="#/print-guide"
+                    data-testid="l3dp-h5-registration-guide"
+                    @click.stop
+                    >打印须知</TypographyLink
+                  >，<br />确认开通3D打印服务。</Checkbox
                 ><Button
                   type="primary"
                   :disabled="!agreed"
