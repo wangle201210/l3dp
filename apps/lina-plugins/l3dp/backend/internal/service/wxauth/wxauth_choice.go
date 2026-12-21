@@ -78,6 +78,14 @@ func (s *serviceImpl) pending(ctx context.Context, ticket string) (*extidcap.Ver
 	if err != nil || v == nil || v.Provider != Provider || v.PluginID != "l3dp" || v.AppContext != s.config.AppID || !strings.HasPrefix(v.Subject, s.config.AppID+":") {
 		return nil, domain.Denied()
 	}
+	base := bindingBase(v.Subject)
+	generation, err := s.generations.current(ctx, base)
+	if err != nil {
+		return nil, err
+	}
+	if v.Subject != bindingSubject(base, generation) {
+		return nil, domain.Conflict()
+	}
 	return v, nil
 }
 
@@ -91,7 +99,7 @@ func (s *serviceImpl) addProfile(ctx context.Context, state browserState, code s
 	if code != "" && code != "authdeny" {
 		profile, e := s.remote.WechatProfile(ctx, code)
 		if e == nil {
-			if v.Subject != s.config.AppID+":"+profile.OpenID {
+			if !validOpenID(profile.OpenID) || bindingBase(v.Subject) != s.config.AppID+":"+profile.OpenID {
 				return CallbackResult{}, domain.Denied()
 			}
 			v.DisplayName, v.AvatarURL = profile.DisplayName, profile.AvatarURL

@@ -6,6 +6,7 @@ import (
 	"context"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-core/pkg/plugin/capability/sessioncap"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"testing"
 
@@ -96,10 +97,11 @@ func TestLoginTrustBoundaries(t *testing.T) {
 				}
 				return &extlogin.LoginOutput{AccessToken: "host-access", RefreshToken: "host-refresh", PreToken: scenario.preToken}, nil
 			}}
-			svc, err := New(remote, owner, host, ownerGovernance{enabled: scenario.enabled}, &testHandoff{}, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, Config{AppID: "wx-app", AppSecret: "fixture"})
+			svc, err := New(remote, owner, host, ownerGovernance{enabled: scenario.enabled}, &testHandoff{}, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, struct{ usercap.Service }{}, Config{AppID: "wx-app", AppSecret: "fixture"})
 			if err != nil {
 				t.Fatal(err)
 			}
+			svc.(*serviceImpl).generations = &memoryGenerations{}
 			result, err := svc.(*serviceImpl).startLogin(t.Context(), "one-use-code", "")
 			if scenario.wantTokens {
 				if err != nil || result.URL == "" || exchanged != 1 {

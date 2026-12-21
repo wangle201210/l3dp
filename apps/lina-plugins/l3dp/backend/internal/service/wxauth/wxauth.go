@@ -5,9 +5,11 @@ import (
 	"context"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
+	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-core/pkg/plugin/capability/plugincap"
 	"lina-core/pkg/plugin/capability/sessioncap"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-linapro-extlogin-core/backend/cap/extidcap"
@@ -65,24 +67,34 @@ type Service interface {
 }
 
 type serviceImpl struct {
-	access     access.Service
-	sessions   sessioncap.Service
-	locks      lockcap.Service
-	remote     integration.Service
-	identities extidcap.Service
-	login      extlogin.Service
-	plugins    plugincap.Service
-	handoffs   extidcap.HandoffService
-	config     Config
-	now        func() time.Time
+	access             access.Service
+	sessions           sessioncap.Service
+	confirmMissingUser func(ctx context.Context, uid int) error
+	generations        bindingGenerations
+	locks              lockcap.Service
+	remote             integration.Service
+	identities         extidcap.Service
+	login              extlogin.Service
+	plugins            plugincap.Service
+	handoffs           extidcap.HandoffService
+	config             Config
+	now                func() time.Time
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New reuses startup-published owner services; it never creates a token store or account service.
-func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, a access.Service, sessions sessioncap.Service, locks lockcap.Service, c Config) (Service, error) {
-	if r == nil || ids == nil || l == nil || p == nil || h == nil || a == nil || sessions == nil || locks == nil {
-		return nil, gerror.New("web OAuth requires protocol, official identity, host session, governance and owner handoff services")
+func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, a access.Service, sessions sessioncap.Service, locks lockcap.Service, users usercap.Service, c Config) (Service, error) {
+	if r == nil || ids == nil || l == nil || p == nil || h == nil || a == nil || sessions == nil || locks == nil || users == nil {
+		return nil, gerror.New("web OAuth requires protocol, official identity, host session, users, governance and owner handoff services")
 	}
-	return &serviceImpl{access: a, sessions: sessions, locks: locks, remote: r, identities: ids, login: l, plugins: p, handoffs: h, config: c, now: time.Now}, nil
+	// The platform lookup is bound at startup, never to a browser-supplied actor or tenant.
+	platform := bizctxcap.WithCurrentContext(context.Background(), bizctxcap.CurrentContext{PlatformBypass: true})
+	return &serviceImpl{
+		access: a, sessions: sessions, locks: locks, generations: databaseGenerations{},
+		remote: r, identities: ids, login: l, plugins: p, handoffs: h, config: c, now: time.Now,
+		confirmMissingUser: func(ctx context.Context, uid int) error {
+			return confirmMissingUser(ctx, platform, users, uid)
+		},
+	}, nil
 }

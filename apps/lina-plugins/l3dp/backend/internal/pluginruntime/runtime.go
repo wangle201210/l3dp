@@ -153,7 +153,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := wxauth.New(remote, ids, h.Auth().ExternalLogin(), h.Plugins(), extidcap.BoundHandoffService(), a, h.Sessions(), h.Lock(), wxauth.Config{AppID: protocolConfig.Wechat.AppID, AppSecret: protocolConfig.Wechat.AppSecret, SiteURL: siteURL})
+	w, err := wxauth.New(remote, ids, h.Auth().ExternalLogin(), h.Plugins(), extidcap.BoundHandoffService(), a, h.Sessions(), h.Lock(), h.Users(), wxauth.Config{AppID: protocolConfig.Wechat.AppID, AppSecret: protocolConfig.Wechat.AppSecret, SiteURL: siteURL})
 	if err != nil {
 		return nil, err
 	}

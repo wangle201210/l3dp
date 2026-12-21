@@ -4,6 +4,7 @@ package wxauth
 
 import (
 	"context"
+	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
 	"lina-core/pkg/plugin/capability/authcap/extlogin/extidspi"
 	"lina-core/pkg/plugin/capability/plugincap"
@@ -36,10 +37,18 @@ func (s *serviceImpl) startLogin(ctx context.Context, code, shop string) (Callba
 	if err != nil {
 		return CallbackResult{}, err
 	}
-	if identity.OpenID == "" {
+	if !validOpenID(identity.OpenID) {
 		return CallbackResult{}, domain.Denied()
 	}
-	principal := extidcap.VerifiedIdentity{Provider: Provider, Subject: s.config.AppID + ":" + identity.OpenID, SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: s.now().UTC()}
+	base := s.config.AppID + ":" + identity.OpenID
+	generation, err := s.generations.current(ctx, base)
+	if err != nil {
+		return CallbackResult{}, err
+	}
+	principal := extidcap.VerifiedIdentity{Provider: Provider, Subject: bindingSubject(base, generation), SubjectKind: extidspi.SubjectKindOpenID, AppContext: s.config.AppID, PluginID: "l3dp", IssuedAt: s.now().UTC()}
+	if generation > 0 {
+		principal.SubjectKind = extidspi.SubjectKindCustom
+	}
 	if identity.UnionID != "" {
 		principal.SecondarySubjects = []extidspi.SecondarySubject{{Kind: extidspi.SubjectKindUnionID, Value: identity.UnionID}}
 	}
@@ -54,7 +63,14 @@ func (s *serviceImpl) startLogin(ctx context.Context, code, shop string) (Callba
 	case extidcap.LoginOutcomeNeedsBind:
 		return s.choice(ctx, shop, principal, false)
 	case extidcap.LoginOutcomeLinked:
-		handoff, err := s.handoff(ctx, principal.Subject)
+		out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: Provider, Subject: principal.Subject})
+		if err != nil {
+			if failure, ok := bizerr.As(err); ok && failure.RuntimeCode() == missingExternalUser {
+				return s.rebindDeleted(ctx, shop, principal, prepared, base, generation)
+			}
+			return CallbackResult{}, err
+		}
+		handoff, err := s.handoff(out)
 		if err != nil {
 			return CallbackResult{}, err
 		}
@@ -66,11 +82,7 @@ func (s *serviceImpl) startLogin(ctx context.Context, code, shop string) (Callba
 }
 
 // handoff leaves session issuance and one-use delivery with their existing owners.
-func (s *serviceImpl) handoff(ctx context.Context, subject string) (string, error) {
-	out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: Provider, Subject: subject})
-	if err != nil {
-		return "", err
-	}
+func (s *serviceImpl) handoff(out *extlogin.LoginOutput) (string, error) {
 	if out == nil || out.AccessToken == "" || out.PreToken != "" {
 		return "", domain.Denied()
 	}

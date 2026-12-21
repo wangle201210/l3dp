@@ -7,6 +7,7 @@ import (
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-core/pkg/plugin/capability/sessioncap"
+	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/service/access"
 	"lina-plugin-l3dp/backend/internal/service/integration"
@@ -49,10 +50,11 @@ func oauthFixture(t *testing.T) (Service, *testHandoff, *int) {
 	host := hostSession{login: func(context.Context, extlogin.LoginInput) (*extlogin.LoginOutput, error) {
 		return &extlogin.LoginOutput{AccessToken: "host-secret-access", RefreshToken: "host-secret-refresh"}, nil
 	}}
-	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
+	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, struct{ usercap.Service }{}, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.(*serviceImpl).generations = &memoryGenerations{}
 	return svc, handoff, calls
 }
 

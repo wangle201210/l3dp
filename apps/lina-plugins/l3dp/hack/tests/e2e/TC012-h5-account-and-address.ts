@@ -388,13 +388,14 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     }
   });
 
-  test("TC-12h: 未关联微信必须绑定手机号，密码错误不绑定；成功后继续使用手机号账号", async ({
+  test("TC-12h: 首次或删号后重新授权微信必须绑定手机号，密码错误不绑定；成功后继续使用手机号账号", async ({
     page,
   }) => {
     const fixture = await ClientFixture.create();
     try {
       const actor = await fixture.actor("首次绑定");
-      const ui = new L3dpClientPage(page, config.baseURL);
+      const ui = new L3dpClientPage(page);
+      await page.setViewportSize({ width: 390, height: 844 });
       const state = "a".repeat(64);
       let binds = 0;
       await page.addInitScript(() => {
@@ -413,11 +414,27 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
           await route.fulfill({ json: { code: 0, data: {} } });
         },
       );
-      await page.goto(
-        new URL("/x/l3dp/h5#/wechat?choice=" + state, ui.origin).href,
+      // The server also returns the normal first-login choice after retiring a deleted account.
+      await page.route(
+        (url) => url.pathname === clientPath("auth/wechat/authorize"),
+        (route) =>
+          route.fulfill({
+            status: 302,
+            headers: { Location: "/x/l3dp/h5#/wechat?choice=" + state },
+          }),
       );
+      await ui.goto();
+      await ui.item("nav-quote").filter({ visible: true }).last().click();
+      await ui.item("open-login").click();
+      await page
+        .getByRole("button", { name: "微信授权登录", exact: true })
+        .click();
       await expect(ui.item("wechat-continue")).toHaveCount(0);
       await expect(ui.item("login-submit")).toHaveText("注册并绑定微信");
+      await expect(page.getByText("微信授权未完成，请重新登录。")).toHaveCount(
+        0,
+      );
+      await ui.capture(fixture.image("wechat-rebind"));
       await ui.item("login-toggle-registration").click();
       await expect(ui.item("login-submit")).toHaveText("验证并绑定微信");
       await ui.login(actor.username, "wrong-pass", false);
