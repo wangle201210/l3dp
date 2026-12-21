@@ -118,7 +118,7 @@ func registerRoutes(ctx context.Context, r pluginhost.HTTPRegistrar, menuFilter 
 	if err != nil {
 		return err
 	}
-	landing, err := h5ctrl.NewV1(assets.EmbeddedFiles)
+	landing, err := h5ctrl.NewV1(assets.EmbeddedFiles, app.SiteURL)
 	if err != nil {
 		return err
 	}

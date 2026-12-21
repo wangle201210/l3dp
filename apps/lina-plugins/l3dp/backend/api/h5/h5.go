@@ -12,4 +12,5 @@ import (
 
 type IH5V1 interface {
 	Landing(ctx context.Context, req *v1.LandingReq) (res *v1.LandingRes, err error)
+	ShareLogo(ctx context.Context, req *v1.ShareLogoReq) (res *v1.ShareLogoRes, err error)
 }

@@ -33,6 +33,7 @@ import (
 
 // Runtime is an assembly-only service graph; business constructors still receive individual explicit dependencies.
 type Runtime struct {
+	SiteURL   string
 	Manager   accountmanager.Service
 	Alerts    staffalert.Service
 	Access    access.Service
@@ -161,7 +162,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared = &Runtime{Alerts: alerts, Manager: manager, Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Painting: pictures, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
+	shared = &Runtime{SiteURL: siteURL, Alerts: alerts, Manager: manager, Access: a, Pricing: prices, Insight: dashboard, Storage: h.Storage(), Catalog: c, Models: m, Orders: o, Painting: pictures, Finance: f, Payment: p, Logistics: l, Waybills: labels, Support: s, Codes: q, Login: w, Protocol: remote}
 	return shared, nil
 }
 

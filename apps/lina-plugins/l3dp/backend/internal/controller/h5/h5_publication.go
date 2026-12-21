@@ -3,6 +3,7 @@
 package h5
 
 import (
+	"html"
 	"io/fs"
 	"strings"
 
@@ -37,4 +38,21 @@ func loadPage(files fs.FS) (string, error) {
 	}
 	page = strings.ReplaceAll(page, `src="./assets/`, `src="`+base+`assets/`)
 	return strings.ReplaceAll(page, `href="./assets/`, `href="`+base+`assets/`), nil
+}
+
+// withShareMetadata supplies an absolute preview URL for readers that never execute JS.
+// Neither the incoming Host header nor any login or payment query enters this snapshot.
+func withShareMetadata(page, siteURL string) string {
+	origin, err := h5url.Site(siteURL)
+	logo := shareLogoPath
+	if err == nil {
+		logo = origin.String() + shareLogoPath
+	}
+	meta := `<meta property="og:type" content="website" />
+    <meta property="og:title" content="闪立造 · 在线3D打印" />
+    <meta property="og:image" content="` + html.EscapeString(logo) + `" />
+    <meta property="og:image:type" content="image/png" />
+    <link rel="image_src" href="` + html.EscapeString(logo) + `" />
+  `
+	return strings.Replace(page, "</head>", meta+"</head>", 1)
 }

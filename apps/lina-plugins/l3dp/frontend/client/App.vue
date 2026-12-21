@@ -58,6 +58,7 @@ import {
 } from "./client";
 import type { Registration, Session } from "./types";
 import { takeWechatReturn } from "./payment";
+import { prepareWechatShare } from "./wechat-address";
 import Home from "./views/Home.vue";
 import PrintGuide from "./views/PrintGuide.vue";
 import Quote from "./views/Quote.vue";
@@ -229,6 +230,8 @@ async function login() {
       pageError.value = await ready();
     } catch (error) {
       pageError.value = errorText(error);
+    } finally {
+      prepareWechatShare();
     }
   } catch (error) {
     if (pending) {
@@ -353,6 +356,7 @@ onMounted(async () => {
     pageError.value = errorText(error);
   } finally {
     starting.value = false;
+    prepareWechatShare();
   }
 });
 onUnmounted(() => {

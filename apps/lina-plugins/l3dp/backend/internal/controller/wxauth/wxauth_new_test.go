@@ -42,7 +42,7 @@ func TestOAuthTypedRouteBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	landing, err := h5ctrl.NewV1(assets.EmbeddedFiles)
+	landing, err := h5ctrl.NewV1(assets.EmbeddedFiles, "https://print.example.invalid")
 	if err != nil {
 		t.Fatal(err)
 	}

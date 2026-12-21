@@ -48,6 +48,8 @@ type CallbackResult struct {
 
 // Service keeps identity verification, session issuance and one-time SPA delivery with their official owners.
 type Service interface {
+	// ShareSignature signs only the configured H5 entry for anonymous visitors. Invalid URLs and unavailable credentials fail closed.
+	ShareSignature(ctx context.Context, pageURL string) (integration.WechatAddressConfig, error)
 	// AddressSignature checks customer access and the exact configured H5 origin and path before requesting a JS-SDK signature.
 	AddressSignature(ctx context.Context, pageURL string) (integration.WechatAddressConfig, error)
 	// Authorize issues a ten-minute browser-bound state and a fixed same-origin callback URL.

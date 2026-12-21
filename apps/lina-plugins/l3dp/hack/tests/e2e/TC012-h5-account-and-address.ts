@@ -582,9 +582,13 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
           body: `
       let n=0;
       window.wx={
-        config(c){if(c.jsApiList.join()!=="openAddress"||c.timestamp!==1234567890)throw Error("bad config")},
+        config(c){
+          if(!c.jsApiList.includes("updateAppMessageShareData")||!c.jsApiList.includes("updateTimelineShareData")||c.timestamp!==1234567890)throw Error("bad config");
+          this.address=c.jsApiList.includes("openAddress");
+        },
         ready(cb){cb()}, error(){},
         openAddress(o){
+          if(!this.address)throw Error("address not enabled");
           if(++n===1)return o.cancel();
           if(n===2)return o.fail();
           if(n===3){window.finishPicker=()=>o.success({userName:"旧请求",telNumber:"13800000000",provinceName:"A",cityName:"B",detailInfo:"C"});return;}
@@ -601,8 +605,12 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
         data = { id: 1, username: "13900000000", nickname: "小张" };
       if (p.endsWith("/customer/registration"))
         data = { customerId: 1, registeredAt: 1, shopId: 0 };
-      if (p.endsWith("/customer/wechat/address-signatures")) {
-        signed.push(req.postDataJSON().pageUrl);
+      if (
+        p.endsWith("/customer/wechat/address-signatures") ||
+        p.endsWith("/auth/wechat/share-signatures")
+      ) {
+        if (p.endsWith("/customer/wechat/address-signatures"))
+          signed.push(req.postDataJSON().pageUrl);
         data = {
           appId: "wx-mock",
           signature: "mock",
@@ -680,5 +688,98 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     await expect(ui.item("address-name")).toBeVisible();
     await expect(choose).toHaveCount(0);
     expect(signed).toHaveLength(1);
+  });
+
+  test("TC-12k: 微信分享使用公开 Logo，只传递商户码，签名失败不阻塞首页", async ({
+    page,
+  }) => {
+    const ui = new L3dpClientPage(page);
+    const output = path.resolve(
+      process.cwd(),
+      "../../temp",
+      new Date()
+        .toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" })
+        .replaceAll("-", ""),
+    );
+    await mkdir(output, { recursive: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const entry = new URL("/x/l3dp/h5", ui.origin);
+    const signed: string[] = [];
+    const cards: unknown[] = [];
+    await page.exposeFunction("captureShareCard", (card: unknown) =>
+      cards.push(card),
+    );
+    await page.addInitScript(() => {
+      if (location.search !== "?from=plain")
+        Object.defineProperty(navigator, "userAgent", {
+          value: "Android MicroMessenger/8.0.49",
+        });
+    });
+    await page.route("https://res.wx.qq.com/open/js/jweixin-1.6.0.js", (r) =>
+      r.fulfill({
+        contentType: "application/javascript",
+        body: `window.wx={
+        config(c){if(c.debug||c.jsApiList.includes("openAddress")||c.timestamp!==1234567890||c.jsApiList.length!==2)throw Error("unexpected SDK configuration");},
+        ready(cb){cb()},error(){},
+        updateAppMessageShareData(card){window.captureShareCard({target:"friend",...card})},
+        updateTimelineShareData(card){window.captureShareCard({target:"timeline",...card})}
+      }`,
+      }),
+    );
+    await page.route("**/auth/wechat/share-signatures", async (route) => {
+      const req = route.request();
+      expect(req.method()).toBe("POST");
+      expect(req.headers().authorization).toBeUndefined();
+      const pageUrl = req.postDataJSON().pageUrl;
+      signed.push(pageUrl);
+      await route.fulfill({
+        json: pageUrl.includes("from=offline")
+          ? { code: 51, errorCode: "L3DP_UNAVAILABLE" }
+          : {
+              code: 0,
+              data: {
+                appId: "wx-mock",
+                signature: "mock",
+                nonceStr: "mock",
+                timestamp: 1234567890000,
+              },
+            },
+      });
+    });
+    const guest = entry.href + "?from=wx%2Btest&shopCode=SHOP_1&scene=2";
+    await page.goto(guest + "#/orders/42");
+    await expect.poll(() => cards.length).toBe(2);
+    expect(signed).toEqual([guest]);
+    const expected = {
+      title: "闪立造 · 在线3D打印",
+      link: entry.href + "?shopCode=SHOP_1",
+      imgUrl: entry.origin + "/x/l3dp/h5-share.png",
+    };
+    expect(cards).toEqual([
+      { target: "friend", ...expected, desc: "" },
+      { target: "timeline", ...expected },
+    ]);
+    await ui.nav("home");
+    expect(signed).toHaveLength(1);
+    await ui.capture(path.join(output, Date.now() + "-wechat-share-home.png"));
+    await page.goto(
+      entry.href +
+        "?from=singlemessage&isappinstalled=0#/wechat?choice=" +
+        "b".repeat(64),
+    );
+    await expect.poll(() => cards.length).toBe(4);
+    expect(cards[2]).toMatchObject({ ...expected, link: entry.href });
+    await page.goto(entry.href + "?from=offline");
+    await expect.poll(() => signed.length).toBe(3);
+    await expect(ui.item("page-home")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await ui.capture(
+      path.join(output, Date.now() + "-wechat-share-fallback.png"),
+    );
+    await page.goto(entry.href + "?from=plain");
+    await expect(ui.item("page-home")).toBeVisible();
+    expect(signed).toHaveLength(3);
+    expect(cards).toHaveLength(4);
+    await ui.bounds();
   });
 });
