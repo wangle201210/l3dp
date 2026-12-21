@@ -233,6 +233,11 @@ onMounted(async () => {
       <section class="home-section">
         <div class="home-section-heading">
           <h2>服务流程</h2>
+          <TypographyLink
+            href="#/print-guide"
+            data-testid="l3dp-h5-home-print-guide"
+            >打印须知 <RightOutlined
+          /></TypographyLink>
         </div>
         <List size="small" :data-source="flow" class="home-list"
           ><template #renderItem="{ item, index }"

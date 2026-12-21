@@ -19,6 +19,8 @@ export class L3dpClientPage {
     });
   }
   item(suffix: string) {
+    // Spin drops its attributes once loading ends. Keep assertions on the persistent page.
+    if (suffix === "page-orders") return this.page.locator(".orders-page");
     return this.page.getByTestId(`l3dp-h5-${suffix}`);
   }
   async stableURL(route?: string) {

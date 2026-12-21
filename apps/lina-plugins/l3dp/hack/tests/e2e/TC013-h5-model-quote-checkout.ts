@@ -26,6 +26,22 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const ui = new L3dpClientPage(page);
       await page.setViewportSize({ width: 390, height: 844 });
       await ui.goto();
+      await ui.item("home-print-guide").click();
+      const guide = ui.item("page-print-guide");
+      await expect(guide).toBeVisible();
+      await expect(guide.locator("section")).toHaveCount(7);
+      await expect(guide.getByText("一、文件格式与上传要求")).toBeInViewport();
+      await ui.capture(fixture.image("guide-overview"));
+      await expect(guide).toContainText("知识产权");
+      await expect(guide).toContainText("禁止在一个文件内放置多个独立模型");
+      await expect(guide).toContainText("审图不通过，平台会自动发起全额退款");
+      await guide.getByText("七、其他说明").scrollIntoViewIfNeeded();
+      await expect(
+        guide.getByText("安全与合规", { exact: true }),
+      ).toBeInViewport();
+      await expect(ui.item("guide-done")).toBeInViewport();
+      await ui.item("guide-done").click();
+      await expect(guide).toBeHidden();
       await ui.login(actor.username, actor.password);
       await ui.nav("quote");
       await expect(ui.item("quote-step")).toContainText("1");
@@ -109,6 +125,21 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await modelSelection.check();
       await expect(ui.item("quote-next")).toBeEnabled();
       await ui.capture(fixture.image("quote-model-ready"));
+      await page.getByRole("link", { name: "模型设计", exact: true }).click();
+      await expect(
+        guide.getByText("壁厚标准", { exact: true }),
+      ).toBeInViewport();
+      await page.goBack();
+      await expect(guide).toBeHidden();
+      await expect(modelSelection).toBeChecked();
+      await page.getByRole("link", { name: "售后说明", exact: true }).click();
+      await expect(
+        guide.getByText("取消及退款", { exact: true }),
+      ).toBeInViewport();
+      await expect(guide).toContainText("72 小时");
+      await ui.item("guide-done").click();
+      await expect(guide).toBeHidden();
+      await expect(modelSelection).toBeChecked();
       const listURL = (url: URL) =>
         url.pathname === clientPath("customer/models") &&
         url.searchParams.get("pageSize") === "100";
@@ -135,23 +166,25 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       const gate = new Promise<void>((resolve) => {
         releaseRefresh = resolve;
       });
-      await page.route(
-        listURL,
-        async (route) => {
-          const response = await route.fetch();
-          const result = await response.json();
-          result.data.items.push({
-            id: model.id + 1,
-            status: "pending",
-            extension: "stl",
-            sizeBytes: 684,
-          });
-          result.data.total++;
-          await gate;
-          await route.fulfill({ response, json: result });
-        },
-        { times: 1 },
-      );
+      // Keep interception active until the delayed response is fulfilled. A one-shot
+      // route can disable interception while the user changes shipping options.
+      let holdingList = false;
+      const holdList = async (route: import("@playwright/test").Route) => {
+        if (holdingList) return route.continue();
+        holdingList = true;
+        const response = await route.fetch();
+        const result = await response.json();
+        result.data.items.push({
+          id: model.id + 1,
+          status: "pending",
+          extension: "stl",
+          sizeBytes: 684,
+        });
+        result.data.total++;
+        await gate;
+        await route.fulfill({ response, json: result });
+      };
+      await page.route(listURL, holdList);
       const refreshStarted = page.waitForRequest((r) =>
         listURL(new URL(r.url())),
       );
@@ -316,12 +349,37 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         );
       await ui.bounds();
       await ui.capture(fixture.image("quote-server-fees"));
+      const read = ui.item("guide-read");
+      await expect(read).toBeChecked();
+      await expect(ui.item("order-submit")).toBeEnabled();
+      await read.uncheck();
+      await expect(ui.item("order-submit")).toBeDisabled();
+      const note = page.getByPlaceholder("可填写包装、装配等需求");
+      await note.fill("请保留配合公差");
+      await ui.item("checkout-print-guide").click();
+      await expect(guide).toBeVisible();
+      await ui.item("guide-done").click();
+      await expect(guide).toBeHidden();
+      await expect(read).not.toBeChecked();
+      await expect(ui.item("quote-step")).toHaveText("3");
+      await expect(note).toHaveValue("请保留配合公差");
+      await expect(ui.item("quote-total")).toHaveText(
+        `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
+      );
+      await expect(
+        ui.item("address-select").locator('input[type="radio"]:checked'),
+      ).toHaveValue(String(address.id));
+      await note.clear();
       // Painting is opt-in and never changes the provisional print price.
       await ui.item("painting-toggle").check();
       await expect(ui.item("painting")).toContainText(
         "下单后请添加专属客服微信",
       );
       await expect(ui.item("order-submit")).toContainText("等待上色报价");
+      await expect(ui.item("order-submit")).toBeDisabled();
+      await ui.capture(fixture.image("guide-unchecked"));
+      await read.check();
+      await expect(ui.item("order-submit")).toBeEnabled();
       await expect(ui.item("quote-total")).toHaveText(
         `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
       );
@@ -451,6 +509,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item("checkout-error")).toContainText(/响应.*完整/);
       releaseRefresh?.();
       const lateList = await refresh.response();
+      await page.unroute(listURL, holdList);
       expect((await lateList?.json()).data.total).toBe(2);
       await expect(ui.item("quote-total")).toHaveText(
         `¥${(quote.totalAmountFen / 100).toFixed(2)}`,

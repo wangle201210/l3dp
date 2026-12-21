@@ -126,6 +126,8 @@ const selected = ref<number[]>([]),
   addressId = ref<number>(),
   remark = ref("");
 const painting = ref(false);
+// The default belongs to this draft only. Keep an explicit opt-out on return or re-quote.
+const guideRead = ref(true);
 const references = ref<UploadFile<string>[]>([]);
 const pendingReferences = computed(
   () =>
@@ -1114,7 +1116,7 @@ async function place() {
   if (!alive || submitting.value || pendingReferences.value) return;
   const revision = account.revision;
   if (!fixedSubmission) {
-    if (!quotation.value || !address.value) return;
+    if (!guideRead.value || !quotation.value || !address.value) return;
     const a = address.value;
     const issue = shippingAddressIssue(
       a.receiverName,
@@ -1444,12 +1446,38 @@ onUnmounted(() => {
               >
             </Flex>
           </Upload.Dragger>
+          <Flex class="card-section" gap="small" justify="center" wrap="wrap">
+            <Button
+              shape="round"
+              size="middle"
+              href="#/print-guide"
+              data-testid="l3dp-h5-upload-print-guide"
+              >打印须知</Button
+            >
+            <Button
+              shape="round"
+              size="middle"
+              href="#/print-guide?section=design"
+              >模型设计</Button
+            >
+            <Button
+              shape="round"
+              size="middle"
+              href="#/print-guide?section=service"
+              >售后说明</Button
+            >
+          </Flex>
           <Alert
             type="info"
             show-icon
             class="card-section"
-            message="STP、STEP 文件需进行格式转换，建议优先上传 STL 文件并核对解析结果"
-          />
+            message="优先选 STL，一个文件一个模型"
+          >
+            <template #description
+              >建议壁厚 ≥1.2 mm，薄处 ≥0.8 mm。STP、STEP
+              转换后请核对尺寸。</template
+            >
+          </Alert>
           <div
             v-if="uploading"
             class="card-section"
@@ -1458,13 +1486,14 @@ onUnmounted(() => {
             data-testid="l3dp-h5-upload-progress"
           >
             <Flex vertical gap="small">
-              <Typography.Text :ellipsis="true">
-                {{
+              <Typography.Text
+                :ellipsis="true"
+                :content="
                   uploadPercent < 100
                     ? `正在上传：${uploadName}`
-                    : "文件已上传，正在登记模型"
-                }}
-              </Typography.Text>
+                    : '文件已上传，正在登记模型'
+                "
+              />
               <Progress :percent="uploadPercent" status="active" />
               <Typography.Text type="secondary">
                 文件上传后自动解析，解析完成后可选择材料
@@ -2061,7 +2090,7 @@ onUnmounted(() => {
                     type="info"
                     show-icon
                     message="下单后请添加专属客服微信"
-                    description="客服根据上色要求单独报价。平台将上色费加入本单后，即可一起支付。"
+                    description="确认需求后通常 30 分钟内报价，刷新订单即可一起支付。手工上色通常需额外 5–7 天。"
                   />
                   <Typography.Text type="secondary"
                     >效果图（选填）· 最多3张 JPG 或
@@ -2178,7 +2207,7 @@ onUnmounted(() => {
               </div>
               <Alert
                 message="先付款，后人工审图"
-                description="审图前可申请全额退款，审图未通过全额退。通过后不可自行取消。受损件可在顺丰签收后 72 小时内申请免费补印。"
+                description="审图结果提交前可申请全额退款，审图未通过全额退。通过后不能取消或退款。运输受损可在顺丰签收后 72 小时内申请免费补印。"
                 type="info"
                 show-icon
               />
@@ -2236,6 +2265,24 @@ onUnmounted(() => {
                 >返回修改</Button
               >
             </Flex>
+            <Flex
+              v-if="step === 2 && quotation"
+              align="center"
+              gap="small"
+              wrap="wrap"
+            >
+              <Checkbox
+                v-model:checked="guideRead"
+                :disabled="submitting || uncertain"
+                data-testid="l3dp-h5-guide-read"
+                >已阅读打印须知</Checkbox
+              >
+              <Typography.Link
+                href="#/print-guide"
+                data-testid="l3dp-h5-checkout-print-guide"
+                >查看须知</Typography.Link
+              >
+            </Flex>
             <Button
               v-if="step === 0"
               type="primary"
@@ -2260,7 +2307,7 @@ onUnmounted(() => {
               type="primary"
               size="large"
               block
-              :disabled="!address || pendingReferences"
+              :disabled="!guideRead || !address || pendingReferences"
               :loading="submitting"
               data-testid="l3dp-h5-order-submit"
               @click="place"

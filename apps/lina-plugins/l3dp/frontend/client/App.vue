@@ -59,6 +59,7 @@ import {
 import type { Registration, Session } from "./types";
 import { takeWechatReturn } from "./payment";
 import Home from "./views/Home.vue";
+import PrintGuide from "./views/PrintGuide.vue";
 import Quote from "./views/Quote.vue";
 import Orders from "./views/Orders.vue";
 import Mine from "./views/Mine.vue";
@@ -83,7 +84,24 @@ if (choice.value) {
   history.replaceState(history.state, "", url);
   if (!/^[a-f0-9]{64}$/.test(choice.value)) choice.value = "";
 }
-const route = ref(location.hash.replace(/^#\/?/, "") || "home");
+// Reading is a separate hash entry. Keep the underlying order draft mounted and scrollable on return.
+const currentRoute = () => location.hash.replace(/^#\/?/, "") || "home";
+const guideRoute = (value: string) => value.split("?")[0] === "print-guide";
+const initialRoute = currentRoute();
+const route = ref(guideRoute(initialRoute) ? "home" : initialRoute);
+const guideOpen = ref(guideRoute(initialRoute));
+const guideSection = ref(
+  new URLSearchParams(initialRoute.split("?")[1]).get("section") || "",
+);
+let guideHasParent = false;
+function closeGuide() {
+  if (!guideOpen.value) return;
+  if (guideHasParent) history.back();
+  else {
+    history.replaceState(history.state, "", "#/home");
+    changed();
+  }
+}
 const scrollArea = ref<HTMLElement>();
 const top = computed(() => route.value.split(/[/?]/)[0]);
 const title = computed(
@@ -131,7 +149,18 @@ watch(
   },
 );
 function changed() {
-  route.value = location.hash.replace(/^#\/?/, "") || "home";
+  const next = currentRoute();
+  if (guideRoute(next)) {
+    guideHasParent = true;
+    guideSection.value =
+      new URLSearchParams(next.split("?")[1]).get("section") || "";
+    guideOpen.value = true;
+    return;
+  }
+  const returning = guideOpen.value && next === route.value;
+  guideOpen.value = false;
+  route.value = next;
+  if (returning) return;
   void nextTick(() => scrollArea.value?.scrollTo({ top: 0 }));
 }
 async function exchangeHandoff(handoff: string) {
@@ -523,6 +552,11 @@ onUnmounted(() => {
           >
         </Flex>
       </main>
+      <PrintGuide
+        :open="guideOpen"
+        :section="guideSection"
+        @close="closeGuide"
+      />
       <LayoutFooter class="app-bottom">
         <nav class="bottom-nav" aria-label="手机导航">
           <Flex align="center">
