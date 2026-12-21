@@ -9,9 +9,9 @@ type UploadReq struct {
 	g.Meta `path:"/platform/account-manager/qrcode" method:"post" mime:"multipart/form-data" tags:"客户经理" summary:"上传客户经理二维码" dc:"单个multipart字段file，实际最多5MiB，仅PNG/JPEG/WebP且校验尺寸像素；返回候选文件标识，保存联系卡后才向客户发布。" permission:"l3dp:account-manager:write"`
 }
 
-// UploadRes contains only the official candidate file identifier.
+// UploadRes contains only the private candidate identifier.
 type UploadRes struct {
-	FileID string `json:"fileId" dc:"官方文件标识，保存联系卡时传qrcodeFileId；未保存前不向客户发布" eg:"123"`
+	FileID string `json:"fileId" dc:"私有图片标识，保存联系卡时传qrcodeFileId；未保存前不向客户发布" eg:"a13da88e50c046f0bb6a30ad5989a186"`
 }
 
 // PlatformQRReq reads only the image selected by the current saved global document.

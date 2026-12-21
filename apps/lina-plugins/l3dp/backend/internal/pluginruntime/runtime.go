@@ -88,7 +88,7 @@ func Resolve(ctx context.Context, h capability.Services) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	manager, err := accountmanager.New(a, h.HostConfig(), h.Lock(), h.Files(), h.Storage())
+	manager, err := accountmanager.New(a, h.HostConfig(), h.Lock(), h.Storage())
 	if err != nil {
 		return nil, err
 	}

@@ -249,9 +249,9 @@ function stop() {
 }
 async function load() {
   if (saving.value || uploading.value) return;
-  stop();
-
-  const observed = generation,
+  // Keep the draft's previews alive until reset() replaces their IDs after a successful read.
+  loadController?.abort();
+  const observed = ++generation,
     request = new AbortController();
   loadController = request;
   loading.value = true;

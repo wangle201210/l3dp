@@ -11,7 +11,7 @@ type UploadAvatarReq struct {
 
 // UploadAvatarRes exposes an opaque candidate ID for the next update.
 type UploadAvatarRes struct {
-	FileID string `json:"fileId" dc:"头像文件标识，保存联系卡时传 avatarFileId，不可用作二维码" eg:"124"`
+	FileID string `json:"fileId" dc:"私有头像标识，保存联系卡时传 avatarFileId，不可用作二维码" eg:"1b4ae712d40c43a89c5d3da041470d92"`
 }
 
 // PlatformAvatarReq reads only the current saved avatar with platform permission.

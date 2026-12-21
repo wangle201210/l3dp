@@ -25,6 +25,7 @@ test("TC-32a: 头像与二维码独立，手机和邮箱按后台开关展示", 
   const platform = "**" + clientPath("platform/account-manager");
   const customer = "**" + clientPath("customer/account-manager");
   const image = { contentType: "image/png", body: png };
+  let failNextRead = false;
   let manager = {
     version: 3,
     name: "小闪",
@@ -43,6 +44,9 @@ test("TC-32a: 头像与二维码独立，手机和邮箱按后台开关展示", 
         const next = route.request().postDataJSON();
         expect(next.version).toBe(manager.version);
         manager = { ...next, version: manager.version + 1 };
+      } else if (failNextRead) {
+        failNextRead = false;
+        return route.fulfill({ json: { code: 1, message: "读取失败" } });
       }
       return route.fulfill({ json: { code: 0, data: manager } });
     });
@@ -65,7 +69,22 @@ test("TC-32a: 头像与二维码独立，手机和邮箱按后台开关展示", 
     await ui.visibility("Phone").click();
     await ui.visibility("Email").click();
     await ui.uploadAvatar(png);
-    await expect(admin.getByAltText("客户经理头像")).toBeVisible();
+    const avatar = admin.getByAltText("客户经理头像");
+    const qr = admin.getByAltText("客户经理微信二维码");
+    await expect(avatar).toBeVisible();
+    await expect(qr).toBeVisible();
+    const avatarUrl = await avatar.getAttribute("src");
+    const qrUrl = await qr.getAttribute("src");
+    failNextRead = true;
+    await ui.reload();
+    await expect(admin.getByText("客户经理资料读取失败，请重试")).toBeVisible();
+    await expect(avatar).toHaveAttribute("src", avatarUrl!);
+    await expect(qr).toHaveAttribute("src", qrUrl!);
+    await admin.screenshot({
+      path: fixture.image("manager-reload-failed"),
+      animations: "disabled",
+      fullPage: true,
+    });
     expect(manager.avatarFileId).toBe("");
     await ui.save();
     await expect.poll(() => manager.version).toBe(4);

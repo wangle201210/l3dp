@@ -5,6 +5,8 @@ package accountmanager
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -16,7 +18,6 @@ import (
 
 	_ "golang.org/x/image/webp"
 	"lina-core/pkg/logger"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/domain"
 )
@@ -33,8 +34,12 @@ func (kind ImageKind) path(id string) string {
 	return imagePrefix + string(kind) + "s/" + id
 }
 
-// validFileID permits only canonical official numeric identifiers, never a logical object path.
+// Only private image IDs and existing numeric references may be used as path segments.
 func validFileID(id string) bool {
+	if len(id) == 32 {
+		_, err := hex.DecodeString(id)
+		return err == nil && id == strings.ToLower(id)
+	}
 	n, err := strconv.ParseInt(id, 10, 64)
 	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
 }
@@ -94,17 +99,16 @@ func (s *serviceImpl) Upload(ctx context.Context, kind ImageKind, filename strin
 	if claimed != extension {
 		return "", domain.Invalid()
 	}
-	file, err := s.files.Upload(ctx, filecap.UploadInput{Filename: "account-manager-" + string(kind) + "." + extension, BusinessScene: "other", Reader: bytes.NewReader(data), SizeBytes: int64(len(data))})
-	if err != nil {
-		return "", err
-	}
-	if file == nil || !validFileID(string(file.ID)) {
-		return "", domain.Unavailable(nil)
-	}
-	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: kind.path(string(file.ID)), Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: mime, Overwrite: false}); err != nil {
+	// Files.Upload also creates a public URL. Keep unpublished and removed images private.
+	var key [16]byte
+	if _, err = rand.Read(key[:]); err != nil {
 		return "", domain.Unavailable(err)
 	}
-	return string(file.ID), nil
+	id := hex.EncodeToString(key[:])
+	if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: kind.path(id), Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: mime, Overwrite: false}); err != nil {
+		return "", domain.Unavailable(err)
+	}
+	return id, nil
 }
 
 // readImage reads only a fixed server-derived candidate path, revalidating actual bytes instead of trusting stored MIME metadata.

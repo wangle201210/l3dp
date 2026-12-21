@@ -9,6 +9,13 @@ export class AccountManagerPage {
   visibility(field: "Phone" | "Email") {
     return this.page.getByTestId("l3dp-manager-show" + field);
   }
+  async reload() {
+    await this.page.getByTestId("l3dp-account-manager-reload").click();
+    await this.page
+      .locator(".ant-popconfirm:visible")
+      .getByRole("button", { name: /确\s*定/ })
+      .click();
+  }
   async uploadAvatar(buffer: Buffer) {
     await this.page
       .getByTestId("l3dp-account-manager-avatar-upload")

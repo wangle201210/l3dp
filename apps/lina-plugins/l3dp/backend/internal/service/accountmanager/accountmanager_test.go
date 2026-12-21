@@ -14,7 +14,6 @@ import (
 	"image/png"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +21,6 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/capmodel"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/hostconfigcap"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-core/pkg/plugin/capability/storagecap"
@@ -123,26 +121,6 @@ func (l *managerLockBackend) Renew(context.Context, lockcap.RenewInput) (*lockca
 	return nil, gerror.New("unexpected renewal")
 }
 
-type managerFiles struct {
-	filecap.Service
-	uploads int
-	data    []byte
-	fail    bool
-}
-
-func (f *managerFiles) Upload(_ context.Context, in filecap.UploadInput) (*filecap.FileInfo, error) {
-	if f.fail {
-		return nil, gerror.New("files unavailable")
-	}
-	data, err := io.ReadAll(in.Reader)
-	if err != nil {
-		return nil, err
-	}
-	f.uploads++
-	f.data = data
-	return &filecap.FileInfo{ID: filecap.FileID(strconv.Itoa(f.uploads)), SizeBytes: int64(len(data))}, nil
-}
-
 type managerStorage struct {
 	storagecap.Service
 	data   map[string][]byte
@@ -185,17 +163,16 @@ func (s *managerStorage) Get(_ context.Context, in storagecap.GetInput) (*storag
 }
 
 // managerFixture constructs fresh shared owners and a real service for every test.
-func managerFixture(t *testing.T) (Service, *managerRows, *managerLockBackend, *managerFiles, *managerStorage) {
+func managerFixture(t *testing.T) (Service, *managerRows, *managerLockBackend, *managerStorage) {
 	t.Helper()
 	rows := &managerRows{}
 	locks := &managerLockBackend{}
-	files := &managerFiles{}
 	storage := &managerStorage{data: map[string][]byte{}}
-	svc, err := New(managerAccess{}, managerConfig{rows: rows}, locks, files, storage)
+	svc, err := New(managerAccess{}, managerConfig{rows: rows}, locks, storage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return svc, rows, locks, files, storage
+	return svc, rows, locks, storage
 }
 func managerActor(t *testing.T, role string) context.Context {
 	t.Helper()
@@ -218,7 +195,7 @@ func bitmap(t *testing.T, jpg bool) []byte {
 
 // TestContactPublication verifies empty initialization, publication isolation, version concurrency and optional field clearing.
 func TestContactPublication(t *testing.T) {
-	svc, rows, locks, files, storage := managerFixture(t)
+	svc, rows, locks, storage := managerFixture(t)
 	admin := managerActor(t, "write")
 	customer := managerActor(t, "customer")
 	initial, err := svc.Public(customer)
@@ -261,8 +238,8 @@ func TestContactPublication(t *testing.T) {
 	if storage.closes != storage.reads {
 		t.Fatalf("unclosed streams: reads=%d closes=%d", storage.reads, storage.closes)
 	}
-	if files.uploads != 1 || !bytes.Equal(files.data, data) {
-		t.Fatal("did not reuse official file owner")
+	if len(storage.data) != 1 || !bytes.Equal(storage.data[QRCode.path(id)], data) {
+		t.Fatal("expected exactly one private QR object")
 	}
 	if _, err = svc.Update(admin, Manager{Version: 1, Name: "only name"}); err != nil {
 		t.Fatal(err)
@@ -283,7 +260,7 @@ func TestContactPublication(t *testing.T) {
 
 // TestContactPermissionsAndValidation proves authorization precedes owner I/O and rejects malformed contact inputs.
 func TestContactPermissionsAndValidation(t *testing.T) {
-	svc, rows, _, files, storage := managerFixture(t)
+	svc, rows, _, storage := managerFixture(t)
 	for _, role := range []string{"", "merchant", "customer"} {
 		ctx := managerActor(t, role)
 		if _, err := svc.Get(ctx); err == nil {
@@ -292,7 +269,7 @@ func TestContactPermissionsAndValidation(t *testing.T) {
 		if _, err := svc.Update(ctx, Manager{Name: "blocked"}); err == nil {
 			t.Fatalf("%s management write", role)
 		}
-		if _, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(bitmap(t, false)), 1); err == nil {
+		if id, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(bitmap(t, false)), 1); !bizerr.Is(err, domain.CodeDenied) || id != "" {
 			t.Fatalf("%s image upload", role)
 		}
 	}
@@ -301,7 +278,7 @@ func TestContactPermissionsAndValidation(t *testing.T) {
 			t.Fatalf("%s accessed customer projection", role)
 		}
 	}
-	if rows.writes != 0 || files.uploads != 0 || storage.reads != 0 {
+	if rows.writes != 0 || len(storage.data) != 0 || storage.reads != 0 {
 		t.Fatal("unauthorized owner operations")
 	}
 	invalid := []Manager{{}, {Name: strings.Repeat("中", 65)}, {Name: "ok", Position: strings.Repeat("a", 65)}, {Name: "ok", Phone: "abc13800000"}, {Name: "ok", Phone: "1234"}, {Name: "ok", Email: "Name <a@example.com>"}, {Name: "ok", Email: "bad"}, {Name: "bad\nname"}, {Name: "ok", QrcodeFileID: "../1"}, {Version: -1, Name: "ok"}}
@@ -321,7 +298,7 @@ func TestContactPermissionsAndValidation(t *testing.T) {
 
 // TestRasterValidation covers actual bytes, mismatched suffixes, declared size bypass and pixel bombs without decoding full images.
 func TestRasterValidation(t *testing.T) {
-	svc, _, _, files, storage := managerFixture(t)
+	svc, _, _, storage := managerFixture(t)
 	ctx := managerActor(t, "write")
 	webp, err := base64.StdEncoding.DecodeString("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=")
 	if err != nil {
@@ -351,18 +328,18 @@ func TestRasterValidation(t *testing.T) {
 	if _, err := svc.Upload(ctx, QRCode, "fake.jpg", bytes.NewReader(bitmap(t, false)), 1); !bizerr.Is(err, domain.CodeInvalid) {
 		t.Fatal("mismatched image suffix accepted")
 	}
-	if files.uploads != 3 {
-		t.Fatalf("invalid data reached files owner: %d", files.uploads)
+	if len(storage.data) != 3 {
+		t.Fatalf("invalid data reached private storage: %d", len(storage.data))
 	}
 	storage.fail = true
-	if _, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(bitmap(t, false)), 1); err == nil {
+	if id, err := svc.Upload(ctx, QRCode, "q.png", bytes.NewReader(bitmap(t, false)), 1); !bizerr.Is(err, domain.CodeUnavailable) || id != "" || len(storage.data) != 3 {
 		t.Fatal("failed storage reported success")
 	}
 }
 
 // TestContactConcurrentUpdate proves two editors on the same revision cannot overwrite each other.
 func TestContactConcurrentUpdate(t *testing.T) {
-	svc, rows, locks, _, _ := managerFixture(t)
+	svc, rows, locks, _ := managerFixture(t)
 	ctx := managerActor(t, "write")
 	var group sync.WaitGroup
 	results := make(chan error, 2)
@@ -392,7 +369,7 @@ func TestContactConcurrentUpdate(t *testing.T) {
 
 // TestContactVisibility verifies a legacy card defaults to visible and hidden fields never reach customers.
 func TestContactVisibility(t *testing.T) {
-	svc, rows, _, _, storage := managerFixture(t)
+	svc, rows, _, storage := managerFixture(t)
 	rows.value = `{"version":7,"name":"经理","phone":"13800000000","email":"contact@example.com","qrcodeFileId":"9"}`
 	var (
 		reader   = managerActor(t, "read")
@@ -442,7 +419,7 @@ func TestContactVisibility(t *testing.T) {
 
 // TestAvatarPublication verifies that only the selected kind and revision are accessible.
 func TestAvatarPublication(t *testing.T) {
-	svc, _, _, files, storage := managerFixture(t)
+	svc, _, _, storage := managerFixture(t)
 	var (
 		admin    = managerActor(t, "write")
 		reader   = managerActor(t, "read")
@@ -455,7 +432,7 @@ func TestAvatarPublication(t *testing.T) {
 			t.Fatalf("avatar upload by %q: %v", role, err)
 		}
 	}
-	if _, err := svc.Upload(admin, Avatar, "fake.png", bytes.NewReader(avatar), 1); !bizerr.Is(err, domain.CodeInvalid) || files.uploads != 0 {
+	if _, err := svc.Upload(admin, Avatar, "fake.png", bytes.NewReader(avatar), 1); !bizerr.Is(err, domain.CodeInvalid) || len(storage.data) != 0 {
 		t.Fatalf("invalid avatar uploaded: %v", err)
 	}
 	avatarID, err := svc.Upload(admin, Avatar, "profile.jpg", bytes.NewReader(avatar), int64(len(avatar)))
@@ -516,5 +493,36 @@ func TestAvatarPublication(t *testing.T) {
 	}
 	if image, err := svc.PublishedImage(customer, QRCode, false); err != nil || !bytes.Equal(image.Bytes, qr) {
 		t.Fatalf("avatar removal affected QR code: %v", err)
+	}
+}
+
+// TestPrivateImageReferences covers publication without a file-center service and preexisting private objects.
+func TestPrivateImageReferences(t *testing.T) {
+	svc, rows, _, storage := managerFixture(t)
+	admin := managerActor(t, "write")
+	customer := managerActor(t, "customer")
+	data := bitmap(t, false)
+	rows.value = `{"version":1,"name":"经理","qrcodeFileId":"74"}`
+	storage.data["account-manager/qrcodes/74"] = data
+	old, err := svc.PublishedImage(customer, QRCode, false)
+	if err != nil || !bytes.Equal(old.Bytes, data) {
+		t.Fatalf("existing QR code: %v", err)
+	}
+	for _, kind := range []ImageKind{Avatar, QRCode} {
+		id, err := svc.Upload(admin, kind, "img.png", bytes.NewReader(data), int64(len(data)))
+		if err != nil || len(id) != 32 || !validFileID(id) || !bytes.Equal(storage.data[kind.path(id)], data) {
+			t.Fatalf("private %s reference: %q %v", kind, id, err)
+		}
+		if strings.Contains(rows.value, id) {
+			t.Fatal("draft changed the published configuration")
+		}
+	}
+	if len(storage.data) != 3 {
+		t.Fatal("expected one private object per upload")
+	}
+	for _, invalid := range []string{"-1", "0", "01", "12/34", strings.Repeat("A", 32), strings.Repeat("a", 31) + "/", strings.Repeat("z", 32)} {
+		if validFileID(invalid) {
+			t.Fatalf("accepted noncanonical ID: %q", invalid)
+		}
 	}
 }

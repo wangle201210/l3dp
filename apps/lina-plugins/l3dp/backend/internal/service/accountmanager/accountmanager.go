@@ -1,4 +1,4 @@
-// Package accountmanager publishes one platform-wide contact card using official configuration, file, storage and lock owners.
+// Package accountmanager publishes one platform-wide contact card using official configuration, private storage and lock owners.
 package accountmanager
 
 import (
@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/gogf/gf/v2/errors/gerror"
-	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/hostconfigcap"
 	"lina-core/pkg/plugin/capability/lockcap"
 	"lina-core/pkg/plugin/capability/storagecap"
@@ -34,8 +33,8 @@ type Manager struct {
 	Email        string `json:"email" dc:"联系邮箱，可空，最多254字符，不接受显示名称包装" eg:"manager@example.com"`
 	HidePhone    bool   `json:"hidePhone" dc:"是否对客户隐藏联系电话，默认否，隐藏时保留后台号码" eg:"false"`
 	HideEmail    bool   `json:"hideEmail" dc:"是否对客户隐藏邮箱，默认否，隐藏时保留后台邮箱" eg:"true"`
-	AvatarFileID string `json:"avatarFileId" dc:"专用头像上传返回的官方文件标识；空字符串移除已发布头像" eg:"124"`
-	QrcodeFileID string `json:"qrcodeFileId" dc:"专用二维码上传返回的官方文件标识；空字符串清除已发布图片" eg:"123"`
+	AvatarFileID string `json:"avatarFileId" dc:"专用头像上传返回的私有图片标识；空字符串移除已发布头像" eg:"1b4ae712d40c43a89c5d3da041470d92"`
+	QrcodeFileID string `json:"qrcodeFileId" dc:"专用二维码上传返回的私有图片标识；空字符串清除已发布图片" eg:"a13da88e50c046f0bb6a30ad5989a186"`
 }
 
 // Contact is the ordinary customer's publication, with only contact fields and image availability.
@@ -64,7 +63,7 @@ type Service interface {
 	Update(context.Context, Manager) (Manager, error)
 	// Public allows a logged-in ordinary customer without printing registration and exposes no internal image reference.
 	Public(context.Context) (Contact, error)
-	// Upload requires platform write permission and archives one verified raster through official file/storage owners.
+	// Upload requires platform write permission and archives one verified raster in plugin-private storage.
 	Upload(context.Context, ImageKind, string, io.Reader, int64) (string, error)
 	// PublishedImage returns only the currently saved avatar or QR code and rejects unset images.
 	// Platform requires read permission, customer requires an ordinary identity.
@@ -76,16 +75,15 @@ type serviceImpl struct {
 	access  access.Service
 	config  hostconfigcap.SysConfigService
 	locks   lockcap.Service
-	files   filecap.Service
 	storage storagecap.Service
 }
 
 var _ Service = (*serviceImpl)(nil)
 
 // New requires explicit official owners; business policy is stored in one SysConfig JSON value.
-func New(a access.Service, h hostconfigcap.Service, l lockcap.Service, f filecap.Service, s storagecap.Service) (Service, error) {
-	if a == nil || h == nil || h.SysConfig() == nil || l == nil || f == nil || s == nil {
-		return nil, gerror.New("account manager requires access, sys_config, lock, files and storage")
+func New(a access.Service, h hostconfigcap.Service, l lockcap.Service, s storagecap.Service) (Service, error) {
+	if a == nil || h == nil || h.SysConfig() == nil || l == nil || s == nil {
+		return nil, gerror.New("account manager requires access, sys_config, lock and storage")
 	}
-	return &serviceImpl{access: a, config: h.SysConfig(), locks: l, files: f, storage: s}, nil
+	return &serviceImpl{access: a, config: h.SysConfig(), locks: l, storage: s}, nil
 }

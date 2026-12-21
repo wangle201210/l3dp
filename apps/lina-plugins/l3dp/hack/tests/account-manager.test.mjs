@@ -303,6 +303,44 @@ test("admin QR upload is a draft, clear requires save and version conflicts reta
   f.hooks.unmounted.forEach((cb) => cb());
 });
 
+test("admin failed reload keeps both image previews attached to the draft until a successful reload", async () => {
+  const retry = deferred(),
+    writes = [];
+  let reads = 0;
+  const f = adminFixture({
+    getAccountManager: async () => (++reads === 2 ? retry.promise : manager()),
+    getManagerImage: async () =>
+      new Blob(["published QR"], { type: "image/png" }),
+    uploadManagerImage: async () => ({ fileId: "81" }),
+    saveAccountManager: async (data) => {
+      writes.push(data);
+      return { ...data, version: 5 };
+    },
+  });
+  await f.load();
+  await f.avatar.upload(new Blob(["draft avatar"], { type: "image/png" }));
+  f.edit({ name: "未保存的经理" });
+  const avatar = f.avatar.url.value,
+    qr = f.qr.url.value;
+  assert.ok(avatar && qr);
+  const reloading = f.load();
+  await f.save();
+  assert.equal(writes.length, 0);
+  retry.reject(new Error("offline"));
+  await reloading;
+  assert.match(f.error.value, /读取失败/);
+  assert.equal(f.avatar.url.value, avatar);
+  assert.equal(f.qr.url.value, qr);
+  assert.deepEqual(f.revoked, []);
+  await f.save();
+  assert.equal(writes[0].name, "未保存的经理");
+  assert.equal(writes[0].avatarFileId, "81");
+  assert.equal(writes[0].qrcodeFileId, "77");
+  await f.load();
+  assert.ok(f.revoked.includes(avatar) && f.revoked.includes(qr));
+  f.hooks.unmounted.forEach((cb) => cb());
+});
+
 test("admin rejects invalid uploads before owner I/O, preserves failed selections and does not save twice", async () => {
   const saving = deferred();
   let writes = 0,
