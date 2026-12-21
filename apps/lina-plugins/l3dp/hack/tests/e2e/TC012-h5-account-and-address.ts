@@ -454,7 +454,7 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
   test("TC-12i: 新手机号注册必须设置密码，绑定失败清除临时会话", async ({
     page,
   }) => {
-    const ui = new L3dpClientPage(page, config.baseURL);
+    const ui = new L3dpClientPage(page);
     const state = "b".repeat(64);
     const username = "13800000001";
     const password = "Example123";
@@ -468,6 +468,16 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
         password,
         email,
       });
+      if (!calls.length) {
+        calls.push("rejected");
+        return route.fulfill({
+          json: {
+            code: 50,
+            message:
+              "INSERT INTO sys_user VALUES ('private-hash', 'private@example.test')",
+          },
+        });
+      }
       calls.push("register");
       await route.fulfill({ json: { code: 0, data: { userId: 3 } } });
     });
@@ -510,10 +520,28 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     ).toBeVisible();
     expect(calls).toEqual([]);
     await ui.login(username, password, false);
+    await expect(ui.item("login-error")).toHaveText(
+      "注册失败，请换个手机号或联系客服。",
+    );
+    await expect(page.getByRole("dialog")).not.toContainText(
+      /INSERT INTO|sys_user|private-hash|private@example/,
+    );
+    await expect(ui.item("login-submit")).toHaveText("注册并绑定微信");
+    await expect(ui.item("login-password")).toHaveValue("");
+    expect(calls).toEqual(["rejected"]);
+    await ui.capture(
+      path.join(
+        process.cwd(),
+        "../../temp",
+        new Date().toISOString().slice(0, 10).replaceAll("-", ""),
+        Date.now() + "-h5-registration-safe-error.png",
+      ),
+    );
+    await ui.login(username, password, false);
     await expect(ui.item("login-error")).toContainText("请重新授权微信");
     await expect
       .poll(() => calls)
-      .toEqual(["register", "login", "bind", "logout"]);
+      .toEqual(["rejected", "register", "login", "bind", "logout"]);
     expect(
       await page.evaluate((key) => localStorage.getItem(key), sessionKey),
     ).toBeNull();

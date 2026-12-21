@@ -281,6 +281,12 @@ export class RequestError extends Error {
 // This Chinese-only client projects the printing owner's stable business codes without adding a translation subsystem.
 const printingErrors: Record<string, string> = {
   AUTH_INVALID_CREDENTIALS: "手机号或密码错误。",
+  AUTH_USER_DISABLED: "账号已停用，请联系客服。",
+  AUTH_TOKEN_INVALID: "登录已过期，请重新登录。",
+  AUTH_TENANT_UNAVAILABLE: "当前账号暂时无法登录，请联系客服。",
+  AUTH_IP_BLACKLISTED: "当前网络无法登录，请联系客服。",
+  AUTH_REGISTER_DISABLED: "暂未开放注册，请联系客服。",
+  AUTH_REGISTER_RATE_LIMITED: "注册过于频繁，请稍后重试。",
   AUTH_REGISTER_USERNAME_EXISTS: "该手机号已注册，请直接登录。",
   AUTH_REGISTER_EMAIL_EXISTS: "该邮箱已被使用，请更换邮箱。",
   L3DP_INVALID: "提交内容有误，请检查后重试。",
@@ -518,13 +524,32 @@ export async function request<T>(
       -1,
     );
   if (!response.ok || !data || data.code !== 0) {
+    // Unstructured host auth errors can contain SQL and credential material.
+    // Only trusted local text and stable codes may leave the auth request boundary.
+    const code = typeof data.errorCode === "string" ? data.errorCode : "";
+    const known = Object.prototype.hasOwnProperty.call(printingErrors, code)
+      ? printingErrors[code]
+      : undefined;
+    if (
+      url.startsWith("/api/v1/auth/") ||
+      url === "/x/linapro-extlogin-core/api/v1/handoff/exchange"
+    ) {
+      const fallback =
+        url === "/api/v1/auth/register"
+          ? "注册失败，请换个手机号或联系客服。"
+          : "登录未成功，请稍后重试或联系客服。";
+      throw new RequestError(
+        known || fallback,
+        response.status,
+        data.code,
+        /^[A-Z][A-Z0-9_]{1,79}$/.test(code) ? code : "",
+      );
+    }
     throw new RequestError(
-      printingErrors[data.errorCode] ||
-        data?.message ||
-        `请求未完成（${response.status}）`,
+      known || data?.message || `请求未完成（${response.status}）`,
       response.status,
       data?.code ?? -1,
-      typeof data?.errorCode === "string" ? data.errorCode : "",
+      code,
       data?.messageParams &&
         typeof data.messageParams === "object" &&
         !Array.isArray(data.messageParams)

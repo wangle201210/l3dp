@@ -1695,6 +1695,44 @@ test("H5 uses the unique mobile login name and sends recovery email and nickname
   );
 });
 
+test("registration and login never surface raw errors or continue after a failed signup", async () => {
+  for (const [registration, errorCode, expected] of [
+    [true, "", "注册失败，请换个手机号或联系客服。"],
+    [true, "AUTH_REGISTER_EMAIL_EXISTS", "该邮箱已被使用，请更换邮箱。"],
+    [true, "AUTH_REGISTER_RATE_LIMITED", "注册过于频繁，请稍后重试。"],
+    [true, "AUTH_REGISTER_DISABLED", "暂未开放注册，请联系客服。"],
+    [false, "AUTH_USER_DISABLED", "账号已停用，请联系客服。"],
+    [false, "UNKNOWN", "登录未成功，请稍后重试或联系客服。"],
+  ]) {
+    const calls = [];
+    const { client } = createClient(async (url) => {
+      calls.push(url);
+      return response(null, 200, {
+        code: 50,
+        errorCode,
+        message: "INSERT INTO sys_user VALUES ('sensitive')",
+        messageParams: { detail: "sensitive" },
+      });
+    });
+    await assert.rejects(
+      client.phoneLogin(
+        "13800138000",
+        "example",
+        registration ? { email: "new@example.test", nickname: "" } : undefined,
+      ),
+      (error) => {
+        assert.equal(error.message, expected);
+        assert.equal(error.errorCode, errorCode);
+        assert.equal(Object.keys(error.messageParams).length, 0);
+        return true;
+      },
+    );
+    assert.deepEqual(calls, [
+      registration ? "/api/v1/auth/register" : "/api/v1/auth/login",
+    ]);
+  }
+});
+
 test("H5 duplicate phone never logs into the existing account", async () => {
   const calls = [];
   const { client } = createClient(async (url) => {
