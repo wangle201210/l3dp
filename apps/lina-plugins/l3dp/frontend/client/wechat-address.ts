@@ -44,7 +44,11 @@ function setShareCard(wx: WechatSDK) {
     link: link.href,
     imgUrl: new URL("/x/l3dp/h5-share.png", location.origin).href,
   };
-  wx.updateAppMessageShareData?.({ ...card, desc: "" });
+  // WeChat reserves a text block beside the thumbnail even when the description is empty.
+  wx.updateAppMessageShareData?.({
+    ...card,
+    desc: "上传模型，在线选材。\n实时报价，顺丰配送。",
+  });
   wx.updateTimelineShareData?.(card);
 }
 

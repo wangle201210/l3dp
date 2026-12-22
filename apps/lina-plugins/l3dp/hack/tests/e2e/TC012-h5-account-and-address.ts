@@ -756,9 +756,22 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
       imgUrl: entry.origin + "/x/l3dp/h5-share.png",
     };
     expect(cards).toEqual([
-      { target: "friend", ...expected, desc: "" },
+      {
+        target: "friend",
+        ...expected,
+        desc: "上传模型，在线选材。\n实时报价，顺丰配送。",
+      },
       { target: "timeline", ...expected },
     ]);
+    for (const selector of [
+      'meta[name="description"]',
+      'meta[property="og:description"]',
+    ]) {
+      await expect(page.locator(selector)).toHaveAttribute(
+        "content",
+        "上传模型，在线选材。实时报价，顺丰配送。",
+      );
+    }
     await ui.nav("home");
     expect(signed).toHaveLength(1);
     await ui.capture(path.join(output, Date.now() + "-wechat-share-home.png"));
