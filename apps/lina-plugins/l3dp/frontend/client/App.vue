@@ -61,6 +61,7 @@ import { takeWechatReturn } from "./payment";
 import { prepareWechatShare } from "./wechat-address";
 import Home from "./views/Home.vue";
 import PrintGuide from "./views/PrintGuide.vue";
+import UploadGuide from "./views/UploadGuide.vue";
 import Quote from "./views/Quote.vue";
 import Orders from "./views/Orders.vue";
 import Mine from "./views/Mine.vue";
@@ -562,7 +563,13 @@ onUnmounted(() => {
           >
         </Flex>
       </main>
+      <UploadGuide
+        v-if="guideSection === 'upload'"
+        :open="guideOpen"
+        @close="closeGuide"
+      />
       <PrintGuide
+        v-else
         :open="guideOpen"
         :section="guideSection"
         @close="closeGuide"

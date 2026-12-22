@@ -1458,7 +1458,15 @@ onUnmounted(() => {
               >
             </Flex>
           </Upload.Dragger>
-          <Flex class="card-section" gap="small" justify="center" wrap="wrap">
+          <nav class="card-section upload-guides" aria-label="打印帮助">
+            <Button
+              type="primary"
+              shape="round"
+              size="middle"
+              href="#/print-guide?section=upload"
+              data-testid="l3dp-h5-upload-instructions"
+              >操作说明</Button
+            >
             <Button
               shape="round"
               size="middle"
@@ -1478,7 +1486,7 @@ onUnmounted(() => {
               href="#/print-guide?section=service"
               >售后说明</Button
             >
-          </Flex>
+          </nav>
           <Alert
             type="info"
             show-icon
@@ -2381,6 +2389,16 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Keep all four shortcuts on one line, including 320px WeChat viewports. */
+.upload-guides {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 92px));
+  justify-content: center;
+  gap: clamp(4px, 1.6vw, 8px);
+}
+.upload-guides .ant-btn {
+  padding-inline: 0;
+}
 .upload-copy {
   padding-inline: 12px;
 }

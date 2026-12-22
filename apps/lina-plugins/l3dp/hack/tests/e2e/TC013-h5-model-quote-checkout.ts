@@ -127,6 +127,13 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await modelSelection.check();
       await expect(ui.item("quote-next")).toBeEnabled();
       await ui.capture(fixture.image("quote-model-ready"));
+      await ui.item("upload-instructions").click();
+      const instructions = ui.item("upload-guide");
+      await instructions.getByText("选中打印", { exact: true }).click();
+      await expect(instructions).toContainText("获取报价");
+      await page.goBack();
+      await expect(instructions).toBeHidden();
+      await expect(modelSelection).toBeChecked();
       await page.getByRole("link", { name: "模型设计", exact: true }).click();
       await expect(
         guide.getByText("壁厚标准", { exact: true }),
@@ -807,6 +814,54 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         await ui.item("guide-done").click();
         await expect(ui.item("page-print-guide")).toBeHidden();
       };
+      const openGuide = async () => {
+        const entry = ui.item("upload-instructions");
+        await expect(entry).toHaveText("操作说明");
+        await expect(entry).toBeVisible();
+        await entry.click();
+        await expect(ui.item("upload-guide")).toBeVisible();
+        await expect(ui.item("instruction-step")).toHaveText("1 / 8");
+      };
+      const guide = ui.item("upload-guide");
+      const checkPicture = async (step: number, title: string) => {
+        await expect(ui.item("instruction-step")).toHaveText(`${step} / 8`);
+        const image = guide.getByRole("img", { name: title, exact: true });
+        await expect
+          .poll(() =>
+            image.evaluate((el) => (el as HTMLImageElement).naturalWidth),
+          )
+          .toBeGreaterThan(1000);
+        await expect(image).toBeInViewport({ ratio: 0.98 });
+      };
+      await ui.capture(fixture.image("instructions-entry"));
+      await openGuide();
+      const dialog = page.locator(".ant-drawer-content").filter({ has: guide });
+      await checkPicture(1, "打开微信里的模型文件");
+      await ui.capture(fixture.image("instructions-first"));
+      await guide.getByRole("img", { name: "打开微信里的模型文件" }).click();
+      await expect(page.locator(".ant-image-preview-img")).toBeVisible();
+      await ui.capture(fixture.image("instructions-zoom"));
+      await page
+        .locator(".ant-image-preview-operations")
+        .getByRole("img", { name: "close" })
+        .click();
+      await expect(page.locator(".ant-image-preview-img")).toBeHidden();
+      for (const [i, title] of [
+        "把文件保存到手机",
+        "进入在线打印",
+        "点击上传区域",
+        "搜索保存的文件",
+        "选择要上传的模型",
+        "等待上传和解析",
+        "勾选模型，确认下单",
+      ].entries()) {
+        await dialog.getByRole("button", { name: /下一步/ }).click();
+        await checkPicture(i + 2, title);
+      }
+      await ui.capture(fixture.image("instructions-last"));
+      await dialog.getByRole("button", { name: "返回上传" }).click();
+      await expect(guide).toBeHidden();
+      await ui.stableURL("quote");
       await revisit();
       await ui.nav("mine");
       await ui.logout();
@@ -824,6 +879,17 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await ui.capture(fixture.image("tour-narrow-confirm"));
       await ui.tourAction("跳过");
       await revisit();
+      await ui.capture(fixture.image("instructions-entry-narrow"));
+      await openGuide();
+      await guide.getByText("上传模型", { exact: true }).click();
+      await checkPicture(3, "进入在线打印");
+      await dialog.getByRole("button", { name: /上一步/ }).click();
+      await checkPicture(2, "把文件保存到手机");
+      await guide.getByText("选中打印", { exact: true }).click();
+      await checkPicture(8, "勾选模型，确认下单");
+      await ui.capture(fixture.image("instructions-narrow"));
+      await page.goBack();
+      await expect(guide).toBeHidden();
       await ui.bounds();
     } finally {
       await fixture.dispose();
