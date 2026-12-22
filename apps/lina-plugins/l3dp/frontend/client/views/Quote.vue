@@ -82,6 +82,7 @@ import {
 import AddressBook from "./AddressBook.vue";
 import BatchMaterialDrawer from "./BatchMaterialDrawer.vue";
 import QuoteNumber from "./QuoteNumber.vue";
+import UploadTour from "./UploadTour.vue";
 import type { PrintSelection } from "./quote-batch-materials";
 import { shippingAddressIssue } from "../../shared/shipping-address";
 import type {
@@ -110,6 +111,7 @@ const step = ref(0),
   submitting = ref(false),
   error = ref("");
 const quoteRoot = ref<HTMLElement>();
+const showUploadTour = ref(false);
 const uploadPercent = ref(0),
   uploadName = ref("");
 let uploadController: AbortController | undefined;
@@ -791,6 +793,7 @@ async function loadModels(registered?: Model) {
   if (!alive || sequence !== modelRequest) return;
   // Selections can change while the historical status request is in flight.
   showModels([...pinned().map((m) => updated.get(m.id) || m), ...recent]);
+  return result.total;
 }
 async function readModelStatuses(rows: Pick<Model, "id">[], sequence: number) {
   const updates = new Map<number, Model>();
@@ -839,7 +842,7 @@ async function reloadModels() {
   clearTimeout(timer);
   polls = 0;
   try {
-    await loadModels();
+    return await loadModels();
   } catch (e) {
     if (alive && step.value === 0) error.value = errorText(e);
   } finally {
@@ -855,6 +858,7 @@ function selectModel(id: number, checked: boolean) {
     : selected.value.filter((value) => value !== id);
 }
 async function upload(file: File) {
+  showUploadTour.value = false;
   if (deleteTarget.value) return false;
   if (uploading.value) {
     message.info("请等待当前文件上传完成");
@@ -1285,7 +1289,7 @@ async function initializeQuote() {
   loading.value = true;
   try {
     await loadMaterialPage(1);
-    await reloadModels();
+    const total = await reloadModels();
     // On a rejected retry, selected historical models may not be among the latest 100.
     const missing = selected.value.filter(
       (id) => !models.value.some((model) => model.id === id),
@@ -1299,6 +1303,7 @@ async function initializeQuote() {
       if (alive && sequence === modelRequest)
         showModels([...older.values(), ...models.value]);
     }
+    return total;
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -1322,7 +1327,15 @@ onMounted(async () => {
     loading.value = false;
     return;
   }
-  await initializeQuote();
+  const total = await initializeQuote();
+  // Only the initial, successful empty list can start onboarding, never a retry or a deletion.
+  showUploadTour.value =
+    alive &&
+    total === 0 &&
+    !models.value.length &&
+    !error.value &&
+    !priceError.value &&
+    !location.hash.startsWith("#/print-guide");
 });
 onUnmounted(() => {
   alive = false;
@@ -1499,7 +1512,7 @@ onUnmounted(() => {
               </Typography.Text>
             </Flex>
           </div>
-          <Card size="small" class="card-section">
+          <Card size="small" class="card-section quote-models">
             <template #title><CodeSandboxOutlined /> 我的模型</template>
             <template #extra>
               <Button
@@ -2311,6 +2324,17 @@ onUnmounted(() => {
         </Card>
       </Spin>
     </Flex>
+    <UploadTour
+      v-if="
+        showUploadTour &&
+        quoteRoot &&
+        account.registration?.customerId &&
+        step === 0 &&
+        !models.length
+      "
+      :root="quoteRoot"
+      :customer-id="account.registration.customerId"
+    />
     <Drawer
       v-model:open="addressOpen"
       title="收货地址"

@@ -186,6 +186,18 @@ export class L3dpClientPage {
       .getByRole("button", { name: /确\s*定/ })
       .click();
   }
+  async tourAction(label: "下一步" | "上一步" | "知道了" | "跳过") {
+    if (label === "跳过") await this.item("tour-skip").click();
+    else
+      await this.page.getByRole("button", { name: label, exact: true }).click();
+  }
+  async uploadFromTour(name: string, buffer: Buffer) {
+    const chooser = this.page.waitForEvent("filechooser");
+    await this.item("model-input").click();
+    await (
+      await chooser
+    ).setFiles({ name, mimeType: "application/octet-stream", buffer });
+  }
   async upload(name: string, buffer: Buffer) {
     await this.item("model-input").locator('input[type="file"]').setInputFiles({
       name,

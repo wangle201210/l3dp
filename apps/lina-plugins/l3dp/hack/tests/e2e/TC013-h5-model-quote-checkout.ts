@@ -700,7 +700,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
     try {
       const actor = await fixture.actor("delete"),
         other = await fixture.actor("other");
-      await fixture.register(actor);
+      const { customerId } = await fixture.register(actor);
       await fixture.register(other);
       await fixture.material();
       const ui = new L3dpClientPage(page);
@@ -719,7 +719,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           r.request().method() === "POST",
       );
       const name = `remove-${fixture.stamp}.stl`;
-      await ui.upload(name, closedCubeSTL);
+      await expect(ui.item("tour-progress")).toHaveText("1/3");
+      await ui.uploadFromTour(name, closedCubeSTL);
+      await expect(ui.item("tour-progress")).toHaveCount(0);
       fixture.files.add(
         (await clientSuccess<{ fileId: string }>(uploaded)).fileId,
       );
@@ -729,6 +731,15 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item(`model-status-${id}`)).toContainText("解析完成", {
         timeout: 100000,
       });
+      // Simulate a fresh browser with no local marker but an existing model.
+      await page.evaluate(
+        (id) => localStorage.removeItem(`l3dp.h5.uploadTour.${id}`),
+        customerId,
+      );
+      await ui.reloadPage("quote");
+      await expect(row).toBeVisible();
+      await expect(ui.item("tour-progress")).toHaveCount(0);
+      await row.getByRole("checkbox").check();
       const url = clientPath(`customer/models/${id}`);
       const { version } = await clientSuccess<{ version: number }>(
         actor.api.get(url),
@@ -744,9 +755,84 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await remove.click();
       await dialog.getByRole("button", { name: "确认删除" }).click();
       await expect(row).toHaveCount(0);
+      await expect(ui.item("tour-progress")).toHaveCount(0);
       await expect(ui.item("quote-next")).toBeDisabled();
       await clientDenied(actor.api.get(url));
       await ui.capture(fixture.image("delete-removed"));
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test("TC-13i: 首次上传逐步引导、跳过、账号切换和再次访问", async ({
+    page,
+  }) => {
+    const fixture = await ClientFixture.create();
+    try {
+      const ui = new L3dpClientPage(page);
+      const first = await fixture.actor("tour1"),
+        second = await fixture.actor("tour2");
+      await fixture.register(first);
+      await fixture.register(second);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await ui.goto();
+      await ui.login(first.username, first.password);
+      await ui.nav("quote");
+      const progress = ui.item("tour-progress");
+      const check = async (step: number, title: string) => {
+        await expect(progress).toHaveText(step + "/3");
+        await expect(page.getByText(title, { exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+        await expect(ui.item("tour-skip")).toBeInViewport({ ratio: 1 });
+        await ui.capture(fixture.image("tour-" + step));
+      };
+      await check(1, "选择模型文件");
+      await ui.tourAction("下一步");
+      await check(2, "查看解析结果");
+      await ui.tourAction("上一步");
+      await expect(progress).toHaveText("1/3");
+      await ui.tourAction("下一步");
+      await ui.tourAction("下一步");
+      await check(3, "选择材料和数量");
+      await ui.tourAction("知道了");
+      await expect(progress).toHaveCount(0);
+      await expect(ui.item("model-input")).toBeInViewport();
+      await expect(ui.item("quote-next")).toBeDisabled();
+      const revisit = async () => {
+        const ready = page.waitForResponse(
+          (r) => new URL(r.url()).pathname === clientPath("customer/models"),
+        );
+        await ui.reloadPage("quote");
+        await ready;
+        await expect(ui.item("model-input")).toBeVisible();
+        await expect(
+          page.getByText("还没有模型，上传第一份图纸吧"),
+        ).toBeVisible();
+        await ui.item("upload-print-guide").click({ timeout: 3000 });
+        await expect(ui.item("page-print-guide")).toBeVisible();
+        await expect(progress).toHaveCount(0);
+        await ui.item("guide-done").click();
+        await expect(ui.item("page-print-guide")).toBeHidden();
+      };
+      await revisit();
+      await ui.nav("mine");
+      await ui.logout();
+      await page.setViewportSize({ width: 320, height: 568 });
+      await ui.login(second.username, second.password);
+      await ui.nav("quote");
+      await expect(progress).toHaveText("1/3");
+      await ui.capture(fixture.image("tour-narrow"));
+      await ui.tourAction("下一步");
+      await expect(progress).toHaveText("2/3");
+      await ui.capture(fixture.image("tour-narrow-models"));
+      await ui.tourAction("下一步");
+      await expect(progress).toHaveText("3/3");
+      await expect(ui.item("tour-skip")).toBeInViewport({ ratio: 1 });
+      await ui.capture(fixture.image("tour-narrow-confirm"));
+      await ui.tourAction("跳过");
+      await revisit();
+      await ui.bounds();
     } finally {
       await fixture.dispose();
     }
