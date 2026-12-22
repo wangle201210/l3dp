@@ -3,6 +3,8 @@ package shopcode
 
 import (
 	"context"
+	"image"
+
 	"github.com/gogf/gf/v2/errors/gerror"
 	"lina-core/pkg/plugin/capability/filecap"
 	"lina-core/pkg/plugin/capability/storagecap"
@@ -29,6 +31,7 @@ type serviceImpl struct {
 	files   filecap.Service
 	storage storagecap.Service
 	config  Config
+	badge   *image.RGBA
 }
 
 var _ Service = (*serviceImpl)(nil)
@@ -43,5 +46,9 @@ func New(a access.Service, f filecap.Service, s storagecap.Service, c Config) (S
 	if a == nil || f == nil || s == nil {
 		return nil, gerror.New("shop code requires business access, official files/storage and H5 deployment configuration")
 	}
-	return &serviceImpl{access: a, files: f, storage: s, config: c}, nil
+	badge, err := shopBadge()
+	if err != nil {
+		return nil, gerror.Wrap(err, "prepare shop QR logo")
+	}
+	return &serviceImpl{access: a, files: f, storage: s, config: c, badge: badge}, nil
 }

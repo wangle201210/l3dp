@@ -149,17 +149,31 @@ func TestH5ShopQRCodeNeedsNoWechatCredentials(t *testing.T) {
 		requireNoError(t, svc.Generate(f.ctx, f.actor.shop))
 		target, err := h5url.Landing("http://127.0.0.1:15667", f.code)
 		requireNoError(t, err)
-		expected, err := qrcode.Encode(target, qrcode.Medium, 512)
+		expected, err := qrcode.New(target, qrcode.Highest)
 		requireNoError(t, err)
 		published, err := svc.Mine(f.ctx)
 		requireNoError(t, err)
-		if !bytes.Equal(files.data, expected) || !bytes.Equal(published.Bytes, expected) || files.filename != f.code+".png" {
+		if !bytes.Equal(files.data, published.Bytes) || published.ContentType != "image/png" || files.filename != f.code+".png" {
 			t.Fatal("ordinary QR target/publication mismatched")
 		}
 		image, err := png.Decode(bytes.NewReader(files.data))
 		requireNoError(t, err)
 		if image.Bounds().Dx() != 512 || image.Bounds().Dy() != 512 {
 			t.Fatal("actual QR bitmap missing")
+		}
+		// The modules outside the badge must match the exact URL generated for this shop.
+		bits := expected.Bitmap()
+		for y, row := range bits {
+			for x, black := range row {
+				cx, cy := (2*x+1)*256/len(bits), (2*y+1)*256/len(bits)
+				if cx >= 200 && cx < 312 && cy >= 200 && cy < 312 {
+					continue
+				}
+				r, g, b, _ := image.At(cx, cy).RGBA()
+				if (r == 0 && g == 0 && b == 0) != black {
+					t.Fatalf("unexpected module at %d,%d", x, y)
+				}
+			}
 		}
 		var shop *entity.Shop
 		requireNoError(t, dao.Shop.Ctx(f.ctx).Where(do.Shop{Id: f.actor.shop}).Scan(&shop))

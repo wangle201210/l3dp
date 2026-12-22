@@ -3,7 +3,10 @@
 package shopcode
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
 	"io"
 	"strings"
 	"testing"
@@ -82,5 +85,53 @@ func TestMineScopedPublication(t *testing.T) {
 				t.Fatal("revoked mapping still read storage")
 			}
 		})
+	}
+}
+
+// TestBrandedShopCode checks the full logo, its white backing and a clear border for short and long codes.
+func TestBrandedShopCode(t *testing.T) {
+	service, err := New(mappedActor{}, struct{ filecap.Service }{}, publicationStorage{}, Config{SiteURL: "https://sly.scyytc.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := service.(*serviceImpl)
+	for _, code := range []string{"A", "SHOP_001", strings.Repeat("x", 32)} {
+		raw, err := s.bitmap(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil || img.Bounds() != image.Rect(0, 0, 512, 512) {
+			t.Fatalf("invalid shop PNG: %v", err)
+		}
+		var mark, word int
+		for y := range 512 {
+			for x := range 512 {
+				r, g, b, a := img.At(x, y).RGBA()
+				white := r == 65535 && g == 65535 && b == 65535 && a == 65535
+				if min(x, y, 511-x, 511-y) < 32 && !white {
+					t.Fatalf("missing outer white margin at %d,%d", x, y)
+				}
+				if x >= 219 && x < 293 && (y == 216 || y == 295) && !white {
+					t.Fatal("missing white logo backing")
+				}
+				if b > r+8000 && b > g {
+					if x < 203 || x >= 309 || y < 203 || y >= 309 {
+						t.Fatal("brand color outside central panel")
+					}
+					if x < 256 {
+						mark++
+					} else {
+						word++
+					}
+				}
+			}
+		}
+		if mark < 200 || word < 80 {
+			t.Fatalf("logo or text missing: %d, %d", mark, word)
+		}
+	}
+	if _, err = s.bitmap("BAD&shopCode=X"); err == nil {
+		t.Fatal("invalid shop code accepted")
 	}
 }

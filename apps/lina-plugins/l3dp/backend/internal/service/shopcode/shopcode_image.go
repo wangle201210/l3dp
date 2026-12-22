@@ -35,8 +35,8 @@ func validFileID(id string) bool {
 	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
 }
 
-// bitmap is also used to verify an old unversioned publication before serving it.
-func (s *serviceImpl) bitmap(code string) ([]byte, error) {
+// legacyBitmap verifies pre-versioning copies using their original encoding.
+func (s *serviceImpl) legacyBitmap(code string) ([]byte, error) {
 	target, err := h5url.Landing(s.config.SiteURL, code)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (s *serviceImpl) Mine(ctx context.Context) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	expected, err := s.bitmap(row.Code)
+	expected, err := s.legacyBitmap(row.Code)
 	if err != nil || !bytes.Equal(image.Bytes, expected) {
 		return Image{}, domain.NotFound()
 	}
