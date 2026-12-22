@@ -20,13 +20,14 @@ async function denied(response: APIResponse) {
 }
 
 test.describe("TC-33 客户账号绑定管理", () => {
-  test("TC-33a: 普通客户无权操作，超级管理员取消后确认释放手机号，停用原账号并保留客户", async ({
+  test("TC-33a: 普通客户无权操作，超级管理员取消后确认释放手机号和邮箱，停用原账号并保留客户", async ({
     adminPage,
   }) => {
     const fixture = await ClientFixture.create();
     const ui = new CustomerAccountPage(adminPage);
     try {
-      const actor = await fixture.actor("释放");
+      const email = `tc33-${fixture.stamp}@example.com`;
+      const actor = await fixture.actor("释放", email);
       const id = (await fixture.register(actor)).customerId;
       const url = account(id);
       const read = () =>
@@ -61,10 +62,16 @@ test.describe("TC-33 客户账号绑定管理", () => {
       await ui.capture("unbound");
       await ui.action("release").click();
       await expect(ui.confirmation).toContainText("停用");
+      await expect(ui.confirmation).toContainText("邮箱");
       await ui.capture("release-confirm");
       await ui.respond("取消");
       await expect(ui.confirmation).toBeHidden();
       expect(await read()).toEqual(initial);
+      expect(
+        queryPgScalar(
+          `SELECT count(*) FROM sys_user WHERE id=${actor.id} AND email='${email}'`,
+        ),
+      ).toBe("1");
 
       await ui.action("release").click();
       const [response] = await Promise.all([
@@ -77,7 +84,7 @@ test.describe("TC-33 客户账号绑定管理", () => {
       ]);
       expect(response.request().postDataJSON()).toEqual(data);
       expect((await response.json()).code).toBe(0);
-      await expect(ui.modal).toContainText("手机号已释放，原账号已停用");
+      await expect(ui.modal).toContainText("手机号和邮箱已释放，原账号已停用");
       await expect(ui.action("release")).toBeHidden();
       await ui.capture("released");
       expect(
@@ -89,23 +96,27 @@ test.describe("TC-33 客户账号绑定管理", () => {
         ),
       ).toBe("1");
       await denied(await fixture.admin.post(url + "/release", { data }));
-      // A new account can reclaim the phone, but not the archived customer or their attribution.
-      const fresh = await clientSuccess<{ id: number }>(
-        fixture.admin.post("user", {
+      // Use the H5 registration endpoint, which checks email availability even for disabled users.
+      const fresh = await clientSuccess<{ userId: number }>(
+        fixture.admin.post("auth/register", {
           data: {
             username: actor.username,
             password: actor.password,
             nickname: "H5重新注册",
-            roleIds: [],
-            status: 1,
+            email,
           },
         }),
       );
-      fixture.userIds.push(fresh.id);
-      expect(fresh.id).not.toBe(actor.id);
+      fixture.userIds.push(fresh.userId);
+      expect(fresh.userId).not.toBe(actor.id);
       expect(
         queryPgScalar(
-          `SELECT count(*) FROM plugin_l3dp_customer WHERE host_user_id='${fresh.id}'`,
+          `SELECT count(*) FROM sys_user WHERE id=${fresh.userId} AND username='${actor.username}' AND email='${email}' AND status=1`,
+        ),
+      ).toBe("1");
+      expect(
+        queryPgScalar(
+          `SELECT count(*) FROM plugin_l3dp_customer WHERE host_user_id='${fresh.userId}'`,
         ),
       ).toBe("0");
       expect(await read()).toMatchObject({
@@ -114,7 +125,7 @@ test.describe("TC-33 客户账号绑定管理", () => {
       });
       expect(
         queryPgScalar(
-          `SELECT count(*) FROM plugin_l3dp_customer c JOIN sys_user u ON c.host_user_id=u.id::text WHERE c.id=${id} AND u.id=${actor.id} AND u.status=0 AND u.username<>'${actor.username}' AND u.deleted_at IS NULL`,
+          `SELECT count(*) FROM plugin_l3dp_customer c JOIN sys_user u ON c.host_user_id=u.id::text WHERE c.id=${id} AND u.id=${actor.id} AND u.status=0 AND u.email='' AND u.username<>'${actor.username}' AND u.deleted_at IS NULL`,
         ),
       ).toBe("1");
     } finally {

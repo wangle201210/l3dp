@@ -30,6 +30,7 @@ func (a accountActor) Operator(context.Context, string) (string, error) { return
 type accountHost struct {
 	usercap.Service
 	user           usercap.UserInfo
+	email          string
 	elevated, fail bool
 }
 
@@ -43,6 +44,9 @@ func (h *accountHost) Get(_ context.Context, id usercap.UserID) (*usercap.UserIn
 func (h *accountHost) Update(_ context.Context, in usercap.UpdateInput) error {
 	if h.fail || in.ID != h.user.ID || in.Status == nil || in.Username == nil {
 		return errors.New("host update rejected")
+	}
+	if in.Email != nil {
+		h.email = *in.Email
 	}
 	h.user.Status, h.user.Username = *in.Status, *in.Username
 	return nil
@@ -94,7 +98,8 @@ func TestCustomerAccountLifecycle(t *testing.T) {
 	}
 	svc, _, _ := oauthFixture(t)
 	s := svc.(*serviceImpl)
-	host := &accountHost{user: usercap.UserInfo{ID: "810000008", Username: "13800000000", TenantID: "0", Status: statusflag.EnabledValue}}
+	const originalEmail = "recovery@example.com"
+	host := &accountHost{email: originalEmail, user: usercap.UserInfo{ID: "810000008", Username: "13800000000", TenantID: "0", Status: statusflag.EnabledValue}}
 	s.identities, err = extidcap.ResolveService(host)
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +147,7 @@ func TestCustomerAccountLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	direct, err := s.CustomerAccount(ctx, actor.id)
-	if err != nil || direct.WechatBound || direct.WechatBoundAt != 0 || direct.Mobile != view.Mobile || sessions.revoked != 1 {
+	if err != nil || direct.WechatBound || direct.WechatBoundAt != 0 || direct.Mobile != view.Mobile || host.email != originalEmail || sessions.revoked != 1 {
 		t.Fatal("incorrect unlink", direct, err)
 	}
 	if _, err = s.CustomerOpenID(ctx, actor.id, view.Version); err == nil {
@@ -166,7 +171,7 @@ func TestCustomerAccountLifecycle(t *testing.T) {
 		t.Fatal("ignored write failure")
 	}
 	current, err := s.CustomerAccount(ctx, actor.id)
-	if err != nil || current != rebound || sessions.revoked != 1 {
+	if err != nil || current != rebound || host.email != originalEmail || sessions.revoked != 1 {
 		t.Fatal("partial write after rollback", current, err)
 	}
 	host.fail = false
@@ -175,7 +180,7 @@ func TestCustomerAccountLifecycle(t *testing.T) {
 		t.Fatal("committed release must report failed session revocation", err)
 	}
 	released, err := s.CustomerAccount(ctx, actor.id)
-	if err != nil || !released.Released || released.Mobile != "" || released.WechatBound || sessions.revoked != 1 || host.user.Status != statusflag.Disabled {
+	if err != nil || !released.Released || released.Mobile != "" || host.email != "" || released.WechatBound || sessions.revoked != 1 || host.user.Status != statusflag.Disabled {
 		t.Fatal("release", released, err)
 	}
 	if g, e := s.generations.current(ctx, base); e != nil || g != 2 {

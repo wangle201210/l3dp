@@ -110,7 +110,7 @@ async function act(action: "copy" | "unbind" | "release") {
     await releaseCustomerAccount(id, current.version, releaseMobile);
     if (signal.aborted) return;
     message.success(
-      releaseMobile ? "手机号已释放，原账号已停用" : "已解除微信绑定",
+      releaseMobile ? "手机号和邮箱已释放，原账号已停用" : "已解除微信绑定",
     );
     emit("reload");
   } catch (cause) {
@@ -205,7 +205,7 @@ async function act(action: "copy" | "unbind" | "release") {
           v-if="account.released"
           type="info"
           show-icon
-          message="手机号已释放，原账号已停用。历史订单和模型仍保留在原账号下。"
+          message="手机号和邮箱已释放，原账号已停用。历史订单和模型仍保留在原账号下。"
         />
         <Flex
           v-else-if="account.mobile || account.wechatBound"
@@ -226,7 +226,7 @@ async function act(action: "copy" | "unbind" | "release") {
               <div class="max-w-72">
                 客户 #{{ customer.id }} 将退出登录，此微信可重新绑定。
                 <template v-if="account.mobile"
-                  >原手机号和密码仍可使用。</template
+                  >手机号、密码和找回密码的邮箱保持不变。</template
                 >
               </div>
             </template>
@@ -239,7 +239,7 @@ async function act(action: "copy" | "unbind" | "release") {
           </Popconfirm>
           <Popconfirm
             v-if="account.mobile"
-            title="确认释放手机号并停用原账号？"
+            title="确认释放手机号和邮箱并停用原账号？"
             placement="topRight"
             ok-text="确认释放"
             cancel-text="取消"
@@ -251,7 +251,7 @@ async function act(action: "copy" | "unbind" | "release") {
               <div class="max-w-72">
                 客户 #{{ customer.id }} 的手机号
                 {{ account.mobile }}
-                将可重新注册。已绑定的微信会同时解绑，原账号将退出登录。历史订单、模型和邮箱保留在原账号。
+                和找回密码的邮箱将可重新注册。微信会同时解绑，原账号将退出登录。历史订单和模型保留在原账号。
               </div>
             </template>
             <Button
@@ -259,7 +259,7 @@ async function act(action: "copy" | "unbind" | "release") {
               :loading="busy === 'release'"
               :disabled="!!busy"
               data-testid="l3dp-customer-account-release"
-              >释放手机号</Button
+              >释放手机号和邮箱</Button
             >
           </Popconfirm>
         </Flex>

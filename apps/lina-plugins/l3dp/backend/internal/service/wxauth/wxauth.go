@@ -53,7 +53,7 @@ type Service interface {
 	CustomerAccount(ctx context.Context, customerID int64) (Account, error)
 	// CustomerOpenID discloses an active OpenID only when the reviewed version still matches.
 	CustomerOpenID(ctx context.Context, customerID int64, version string) (string, error)
-	// ReleaseAccount retires a binding and optionally the login name. A stale account returns a conflict.
+	// ReleaseAccount retires a binding and optionally the login name and recovery email. A stale account returns a conflict.
 	ReleaseAccount(ctx context.Context, customerID int64, version string, releaseMobile bool) error
 	// ShareSignature signs only the configured H5 entry for anonymous visitors. Invalid URLs and unavailable credentials fail closed.
 	ShareSignature(ctx context.Context, pageURL string) (integration.WechatAddressConfig, error)

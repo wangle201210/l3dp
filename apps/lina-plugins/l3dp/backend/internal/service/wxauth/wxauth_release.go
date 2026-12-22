@@ -88,9 +88,10 @@ func (s *serviceImpl) ReleaseAccount(ctx context.Context, id int64, version stri
 		}
 		var (
 			name     = releasedName(target)
+			email    = ""
 			disabled = statusflag.Disabled
 		)
-		if e = s.users.Update(ctx, usercap.UpdateInput{ID: state.user.ID, Username: &name, Status: &disabled}); e != nil {
+		if e = s.users.Update(ctx, usercap.UpdateInput{ID: state.user.ID, Username: &name, Email: &email, Status: &disabled}); e != nil {
 			return domain.Unavailable(nil)
 		}
 		updated, e := s.users.Get(ctx, state.user.ID)

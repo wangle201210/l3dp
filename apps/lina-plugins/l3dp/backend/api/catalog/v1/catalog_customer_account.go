@@ -30,10 +30,10 @@ type CustomerOpenIDRes struct {
 
 // CustomerReleaseReq is a versioned, explicitly confirmed lifecycle command.
 type CustomerReleaseReq struct {
-	g.Meta        `path:"/platform/customers/{id}/account/release" method:"post" tags:"客户" summary:"释放客户登录绑定" dc:"仅解除微信关联，或同时释放登录手机号并停用原账号。保留原客户历史订单、模型和归属。" permission:"*:*:*"`
+	g.Meta        `path:"/platform/customers/{id}/account/release" method:"post" tags:"客户" summary:"释放客户登录绑定" dc:"仅解除微信关联，或同时释放登录手机号和找回密码邮箱并停用原账号。保留原客户历史订单、模型和归属。" permission:"*:*:*"`
 	ID            int64  `json:"id" in:"path" v:"required|min:1" dc:"客户业务主键" eg:"12"`
 	Version       string `json:"version" v:"required|length:64,64" dc:"二次确认时的绑定版本" eg:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
-	ReleaseMobile *bool  `json:"releaseMobile" v:"required" dc:"为真时同时释放登录手机号并停用原账号，为假仅解绑微信" eg:"false"`
+	ReleaseMobile *bool  `json:"releaseMobile" v:"required" dc:"为真时同时释放登录手机号和找回密码邮箱并停用原账号，为假仅解绑微信" eg:"false"`
 }
 
 // CustomerReleaseRes acknowledges a committed release.
