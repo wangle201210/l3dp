@@ -4,6 +4,7 @@ package wxauth
 import (
 	"context"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
 	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/lockcap"
@@ -48,6 +49,12 @@ type CallbackResult struct {
 
 // Service keeps identity verification, session issuance and one-time SPA delivery with their official owners.
 type Service interface {
+	// CustomerAccount reads one masked account for a platform operator. Missing or inaccessible accounts fail closed.
+	CustomerAccount(ctx context.Context, customerID int64) (Account, error)
+	// CustomerOpenID discloses an active OpenID only when the reviewed version still matches.
+	CustomerOpenID(ctx context.Context, customerID int64, version string) (string, error)
+	// ReleaseAccount retires a binding and optionally the login name. A stale account returns a conflict.
+	ReleaseAccount(ctx context.Context, customerID int64, version string, releaseMobile bool) error
 	// ShareSignature signs only the configured H5 entry for anonymous visitors. Invalid URLs and unavailable credentials fail closed.
 	ShareSignature(ctx context.Context, pageURL string) (integration.WechatAddressConfig, error)
 	// AddressSignature checks customer access and the exact configured H5 origin and path before requesting a JS-SDK signature.
@@ -69,6 +76,9 @@ type Service interface {
 }
 
 type serviceImpl struct {
+	users              usercap.Service
+	biz                bizctxcap.Service
+	authz              authz.Service
 	access             access.Service
 	sessions           sessioncap.Service
 	confirmMissingUser func(ctx context.Context, uid int) error
@@ -86,14 +96,14 @@ type serviceImpl struct {
 var _ Service = (*serviceImpl)(nil)
 
 // New reuses startup-published owner services; it never creates a token store or account service.
-func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, a access.Service, sessions sessioncap.Service, locks lockcap.Service, users usercap.Service, c Config) (Service, error) {
-	if r == nil || ids == nil || l == nil || p == nil || h == nil || a == nil || sessions == nil || locks == nil || users == nil {
+func New(r integration.Service, ids extidcap.Service, l extlogin.Service, p plugincap.Service, h extidcap.HandoffService, a access.Service, sessions sessioncap.Service, locks lockcap.Service, users usercap.Service, biz bizctxcap.Service, authorization authz.Service, c Config) (Service, error) {
+	if r == nil || ids == nil || l == nil || p == nil || h == nil || a == nil || sessions == nil || locks == nil || users == nil || biz == nil || authorization == nil {
 		return nil, gerror.New("web OAuth requires protocol, official identity, host session, users, governance and owner handoff services")
 	}
 	// The platform lookup is bound at startup, never to a browser-supplied actor or tenant.
 	platform := bizctxcap.WithCurrentContext(context.Background(), bizctxcap.CurrentContext{PlatformBypass: true})
 	return &serviceImpl{
-		access: a, sessions: sessions, locks: locks, generations: databaseGenerations{},
+		users: users, biz: biz, authz: authorization, access: a, sessions: sessions, locks: locks, generations: databaseGenerations{},
 		remote: r, identities: ids, login: l, plugins: p, handoffs: h, config: c, now: time.Now,
 		confirmMissingUser: func(ctx context.Context, uid int) error {
 			return confirmMissingUser(ctx, platform, users, uid)

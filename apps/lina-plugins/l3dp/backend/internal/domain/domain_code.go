@@ -9,6 +9,7 @@ import (
 
 // Codes are stable identifiers; deployment language resources may translate their fallbacks.
 var (
+	CodeSessionRevokePending   = bizerr.MustDefine("L3DP_SESSION_REVOKE_PENDING", "Account change saved but session revocation is incomplete", gcode.CodeInvalidOperation)
 	CodeInvalid                = bizerr.MustDefine("L3DP_INVALID", "Invalid printing request", gcode.CodeInvalidParameter)
 	CodeDenied                 = bizerr.MustDefine("L3DP_DENIED", "Printing resource access denied", gcode.CodeNotAuthorized)
 	CodeNotFound               = bizerr.MustDefine("L3DP_NOT_FOUND", "Printing resource not found", gcode.CodeNotFound)

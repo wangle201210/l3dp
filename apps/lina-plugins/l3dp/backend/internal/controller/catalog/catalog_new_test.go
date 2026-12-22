@@ -53,8 +53,14 @@ func TestFactorySuggestionRouteBinding(t *testing.T) {
 // newCatalogRouteServer binds real request parsing to a test-local catalog.
 func newCatalogRouteServer(t *testing.T) (*ghttp.Server, *suggestionRoutes) {
 	t.Helper()
+	return catalogServer(t, struct{ wxauth.Service }{})
+}
+
+// catalogServer binds the protected catalog group with a test identity owner.
+func catalogServer(t *testing.T, login wxauth.Service) (*ghttp.Server, *suggestionRoutes) {
+	t.Helper()
 	svc := &suggestionRoutes{}
-	controller, err := NewV1(svc, routeCodes{}, struct{ wxauth.Service }{})
+	controller, err := NewV1(svc, routeCodes{}, login)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +127,48 @@ func TestShopCommissionBinding(t *testing.T) {
 		for _, bad := range []string{"null", "true", "123.9", "-0.5", `"broken"`, `"0"`, "9223372036854775808"} {
 			save(`,"version":0,"commissionRateBps":`+bad, -1)
 			save(`,"version":`+bad+`,"commissionRateBps":0`, -1)
+		}
+	}
+}
+
+// accountRoutes records explicit JSON choices without mutating any account.
+type accountRoutes struct {
+	wxauth.Service
+	calls []bool
+}
+
+func (s *accountRoutes) ReleaseAccount(_ context.Context, id int64, version string, phone bool) error {
+	if id == 7 && version == strings.Repeat("a", 64) {
+		s.calls = append(s.calls, phone)
+	}
+	return nil
+}
+
+// TestReleaseChoice only accepts a real boolean and checks the super-admin gate on every route.
+func TestReleaseChoice(t *testing.T) {
+	for _, dto := range []any{v1.CustomerAccountReq{}, v1.CustomerOpenIDReq{}, v1.CustomerReleaseReq{}} {
+		if reflect.TypeOf(dto).Field(0).Tag.Get("permission") != "*:*:*" {
+			t.Fatalf("missing privileged gate on %T", dto)
+		}
+	}
+	login := &accountRoutes{}
+	server, _ := catalogServer(t, login)
+	for _, value := range []string{"false", "true", "null", `"false"`, `"yes"`, "0", "1", ""} {
+		login.calls = nil
+		body := `{"version":"` + strings.Repeat("a", 64) + `"`
+		if value != "" {
+			body += `,"releaseMobile":` + value
+		}
+		req := httptest.NewRequest("POST", "/x/l3dp/api/v1/platform/customers/7/account/release", strings.NewReader(body+"}")).WithContext(t.Context())
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, req)
+		if value == "false" || value == "true" {
+			if response.Code != 200 || len(login.calls) != 1 || login.calls[0] != (value == "true") {
+				t.Errorf("choice %s lost: %d %v", value, response.Code, login.calls)
+			}
+		} else if response.Code != 400 || len(login.calls) != 0 {
+			t.Errorf("accepted invalid choice %q", value)
 		}
 	}
 }

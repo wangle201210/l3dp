@@ -4,8 +4,9 @@ package wxauth
 import (
 	"context"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"lina-core/pkg/plugin/capability/authcap/authz"
 	"lina-core/pkg/plugin/capability/authcap/extlogin"
-	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-core/pkg/plugin/capability/bizctxcap"
 	"lina-core/pkg/plugin/capability/sessioncap"
 	"lina-core/pkg/plugin/capability/usercap"
 	"lina-plugin-l3dp/backend/internal/domain"
@@ -45,12 +46,12 @@ func oauthFixture(t *testing.T) (Service, *testHandoff, *int) {
 		if in.Identity.Subject != "wx-app:verified-openid" {
 			t.Fatal("unverified subject")
 		}
-		return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeLinked}, nil
+		return &extidcap.LoginPrepareResult{Outcome: extidcap.LoginOutcomeLinked, UserID: 8}, nil
 	}}
 	host := hostSession{login: func(context.Context, extlogin.LoginInput) (*extlogin.LoginOutput, error) {
 		return &extlogin.LoginOutput{AccessToken: "host-secret-access", RefreshToken: "host-secret-refresh"}, nil
 	}}
-	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, struct{ access.Service }{}, struct{ sessioncap.Service }{}, struct{ lockcap.Service }{}, struct{ usercap.Service }{}, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
+	svc, err := New(remote, owner, host, ownerGovernance{enabled: true}, handoff, struct{ access.Service }{}, struct{ sessioncap.Service }{}, choiceLocks{}, struct{ usercap.Service }{}, struct{ bizctxcap.Service }{}, struct{ authz.Service }{}, Config{AppID: "wx-app", AppSecret: "server-secret-only", SiteURL: "https://print.example.invalid"})
 	if err != nil {
 		t.Fatal(err)
 	}

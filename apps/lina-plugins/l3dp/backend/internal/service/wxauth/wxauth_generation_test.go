@@ -133,7 +133,7 @@ func rebindFixture(t *testing.T, mode string) (*serviceImpl, *rebindOwner, *rebi
 }
 
 func TestDeletedAccountRebind(t *testing.T) {
-	ctx := t.Context()
+	ctx, actor := choiceCustomer(t)
 	s, owner, users, hand := rebindFixture(t, "deleted")
 	auth, err := s.Authorize(ctx, "SHOP_1", "")
 	if err != nil {
@@ -159,7 +159,7 @@ func TestDeletedAccountRebind(t *testing.T) {
 	}
 	now := time.Now().Add(time.Second)
 	session := &choiceSession{info: sessioncap.SessionInfo{UserID: "8", ClientType: "mobile", Username: "13800000000", LoginAt: &now}}
-	s.access, s.sessions, s.locks = choiceActor{}, session, choiceLocks{}
+	s.access, s.sessions, s.locks, s.users = actor, session, choiceLocks{}, mobileUsers{}
 	ticket := result.Choice.Value
 	if err = s.Bind(ctx, ticket, choiceState(ticket)); err != nil {
 		t.Fatal(err)

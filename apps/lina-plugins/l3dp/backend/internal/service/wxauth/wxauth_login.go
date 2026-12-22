@@ -63,6 +63,11 @@ func (s *serviceImpl) startLogin(ctx context.Context, code, shop string) (Callba
 	case extidcap.LoginOutcomeNeedsBind:
 		return s.choice(ctx, shop, principal, false)
 	case extidcap.LoginOutcomeLinked:
+		unlock, err := s.lockLinkedLogin(ctx, prepared.UserID, base, generation)
+		if err != nil {
+			return CallbackResult{}, err
+		}
+		defer unlock()
 		out, err := s.login.LoginByVerifiedIdentity(ctx, extlogin.LoginInput{Provider: Provider, Subject: principal.Subject})
 		if err != nil {
 			if failure, ok := bizerr.As(err); ok && failure.RuntimeCode() == missingExternalUser {

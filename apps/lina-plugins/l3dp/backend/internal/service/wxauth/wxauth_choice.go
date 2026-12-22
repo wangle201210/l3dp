@@ -13,9 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"lina-core/pkg/logger"
+	"github.com/gogf/gf/v2/database/gdb"
 	"lina-core/pkg/plugin/capability/authcap/token"
-	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-core/pkg/plugin/capability/usercap"
+	"lina-core/pkg/statusflag"
+	"lina-plugin-l3dp/backend/internal/dao"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/h5url"
 	"lina-plugin-l3dp/backend/internal/service/access"
@@ -176,32 +178,40 @@ func (s *serviceImpl) Bind(ctx context.Context, ticket, state string) error {
 	if err != nil || uid <= 0 || session.UserID != id {
 		return domain.Denied()
 	}
-	if _, err = s.access.Customer(ctx); err != nil {
+	customerID, err := s.access.Customer(ctx)
+	if err != nil {
 		return err
 	}
-	name := "wxbind:" + id
-	guard, err := s.locks.Acquire(ctx, lockcap.AcquireInput{Name: name, Lease: time.Minute})
+	unlock, err := s.lockAccount(ctx, id)
 	if err != nil {
-		return domain.Unavailable(err)
+		return err
 	}
-	if guard == nil || !guard.Acquired {
+	defer unlock()
+	// The session may have been prepared just before a release.
+	user, err := s.users.Get(ctx, usercap.UserID(id))
+	if err != nil || user == nil || string(user.ID) != id || user.Username != session.Username || user.Status != statusflag.EnabledValue {
+		return domain.Denied()
+	}
+	linked, err := s.currentLink(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if linked != nil {
 		return domain.Conflict()
 	}
-	defer func() {
-		if e := s.locks.Release(context.WithoutCancel(ctx), lockcap.ReleaseInput{Name: name, Ticket: guard.Ticket}); e != nil {
-			logger.Warningf(ctx, "l3dp WeChat binding lock release failed: %v", e)
+	return dao.Customer.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
+		current, e := s.checkChoice(ctx, ticket, state)
+		if e != nil {
+			return e
 		}
-	}()
-	links, err := s.identities.Linkage().ListByUser(ctx, uid)
-	if err != nil {
-		return err
-	}
-	for _, l := range links {
-		if l.Provider == Provider && l.AppContext == s.config.AppID {
+		if current.Subject != v.Subject {
 			return domain.Conflict()
 		}
-	}
-	return s.identities.Linkage().BindByTicket(ctx, uid, ticket)
+		if e = s.identities.Linkage().BindByTicket(ctx, uid, ticket); e != nil {
+			return e
+		}
+		return recordAccountEvent(ctx, customerID, id, accountBind, v.Subject)
+	})
 }
 
 // ProfileAuthorization anchors the second consent to the authenticated account's existing linkage.
@@ -217,22 +227,19 @@ func (s *serviceImpl) ProfileAuthorization(ctx context.Context) (Authorization, 
 	if err != nil || uid <= 0 {
 		return Authorization{}, domain.Denied()
 	}
-	links, err := s.identities.Linkage().ListByUser(ctx, uid)
+	l, err := s.currentLink(ctx, uid)
 	if err != nil {
 		return Authorization{}, err
 	}
-	for _, l := range links {
-		if l.Provider != Provider || l.AppContext != s.config.AppID || l.UserID != uid {
-			continue
-		}
-		issued, err := s.identities.Ticket().IssueVerifiedTicket(ctx, extidcap.VerifiedIdentity{Provider: Provider, PluginID: "l3dp", Subject: l.Subject, SubjectKind: l.SubjectKind, AppContext: l.AppContext, IssuedAt: s.now()})
-		if err != nil {
-			return Authorization{}, err
-		}
-		if issued == nil || issued.TicketID == "" {
-			return Authorization{}, domain.Unavailable(nil)
-		}
-		return s.authorize(ctx, "", issued.TicketID, uid)
+	if l == nil {
+		return Authorization{}, domain.Denied()
 	}
-	return Authorization{}, domain.Denied()
+	issued, err := s.identities.Ticket().IssueVerifiedTicket(ctx, extidcap.VerifiedIdentity{Provider: Provider, PluginID: "l3dp", Subject: l.Subject, SubjectKind: l.SubjectKind, AppContext: l.AppContext, IssuedAt: s.now()})
+	if err != nil {
+		return Authorization{}, err
+	}
+	if issued == nil || issued.TicketID == "" {
+		return Authorization{}, domain.Unavailable(nil)
+	}
+	return s.authorize(ctx, "", issued.TicketID, uid)
 }

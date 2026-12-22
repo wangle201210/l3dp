@@ -91,6 +91,15 @@ export interface Customer {
   boundAt: number;
   remark: string;
 }
+// Account details are permission-gated and loaded only for the open customer.
+export interface CustomerAccount {
+  mobile: string;
+  wechatBound: boolean;
+  maskedOpenId: string;
+  wechatBoundAt: number;
+  released: boolean;
+  version: string;
+}
 export interface Member {
   id: number;
   shopId: number;
@@ -218,6 +227,33 @@ export const listCustomers = (params: CatalogQuery) =>
   requestClient.get<PageResult<Customer>>(printingApi("platform/customers"), {
     params,
   });
+export const getCustomerAccount = (id: number, signal: AbortSignal) =>
+  requestClient.get<CustomerAccount>(
+    printingApi(`platform/customers/${id}/account`),
+    {
+      signal,
+      silentErrorMessage: true,
+    },
+  );
+export const getCustomerOpenId = (
+  id: number,
+  version: string,
+  signal: AbortSignal,
+) =>
+  requestClient.get<{ openId: string }>(
+    printingApi(`platform/customers/${id}/account/openid`),
+    { params: { version }, signal, silentErrorMessage: true },
+  );
+export const releaseCustomerAccount = (
+  id: number,
+  version: string,
+  releaseMobile: boolean,
+) =>
+  requestClient.post<void>(
+    printingApi(`platform/customers/${id}/account/release`),
+    { version, releaseMobile },
+    { silentErrorMessage: true },
+  );
 
 // Only display conversion is performed here; all payable and commission amounts come from the server.
 export function fenToYuan(value: number | string) {

@@ -8,7 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gogf/gf/v2/database/gdb"
 	"lina-core/pkg/plugin/capability/lockcap"
+	"lina-core/pkg/plugin/capability/usercap"
+	"lina-plugin-l3dp/backend/internal/dao"
+	"lina-plugin-l3dp/backend/internal/model/do"
+
 	"lina-core/pkg/plugin/capability/sessioncap"
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/service/access"
@@ -72,10 +77,40 @@ func (o *choiceOwner) BindByTicket(ctx context.Context, uid int, id string) erro
 	return err
 }
 
-type choiceActor struct{ access.Service }
+type choiceActor struct {
+	access.Service
+	id int64
+}
 
-func (choiceActor) User(context.Context) (string, error)    { return "8", nil }
-func (choiceActor) Customer(context.Context) (int64, error) { return 10, nil }
+// A real rollback-only customer holds the binding event for successful ticket tests.
+func choiceCustomer(t *testing.T) (context.Context, choiceActor) {
+	t.Helper()
+	setupGenerationDB(t)
+	tx, err := dao.Customer.DB().Begin(context.WithoutCancel(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if e := tx.Rollback(); e != nil {
+			t.Error(e)
+		}
+	})
+	ctx := gdb.WithTX(t.Context(), tx)
+	id, err := dao.Customer.Ctx(ctx).Data(do.Customer{HostUserId: "810000008"}).InsertAndGetId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, choiceActor{id: id}
+}
+
+type mobileUsers struct{ usercap.Service }
+
+func (mobileUsers) Get(_ context.Context, id usercap.UserID) (*usercap.UserInfo, error) {
+	return &usercap.UserInfo{ID: id, Username: "13800000000", Status: 1, TenantID: "0"}, nil
+}
+
+func (choiceActor) User(context.Context) (string, error)      { return "8", nil }
+func (a choiceActor) Customer(context.Context) (int64, error) { return a.id, nil }
 
 type choiceSession struct {
 	sessioncap.Service
@@ -103,13 +138,17 @@ func TestFirstLoginChoice(t *testing.T) {
 	for _, mode := range []string{"missing-phone", "web", "bind", "stale", "wrong-user", "different-wechat", "already-linked", "refusal"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
+			var actor choiceActor
+			if mode == "bind" || mode == "refusal" {
+				ctx, actor = choiceCustomer(t)
+			}
 			svc, hand, _ := oauthFixture(t)
 			s := svc.(*serviceImpl)
 			owner := &choiceOwner{}
 			s.identities = owner
 			now := time.Now().Add(time.Second)
 			session := &choiceSession{info: sessioncap.SessionInfo{UserID: "8", ClientType: "mobile", Username: "13800000000", LoginAt: &now}}
-			s.access, s.sessions, s.locks = choiceActor{}, session, choiceLocks{}
+			s.access, s.sessions, s.locks, s.users = actor, session, choiceLocks{}, mobileUsers{}
 			back, err := s.startLogin(ctx, "provider-code", "SHOP_1")
 			if err != nil || back.Choice == nil || !back.Choice.HttpOnly || hand.got != nil || strings.Contains(back.URL, "owner") || !strings.Contains(back.URL, "shopCode=SHOP_1") {
 				t.Fatal("account created or ticket exposed before choice", err)

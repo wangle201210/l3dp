@@ -1,12 +1,33 @@
 <script setup lang="ts">
 import { createPagerConfig, useGridLayout } from "../use-grid-layout";
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { useAccess } from "@vben/access";
 import { useVbenModal } from "@vben/common-ui";
+import { useAccessStore, useUserStore } from "@vben/stores";
+import { Space } from "ant-design-vue";
 import { useVbenVxeGrid } from "#/adapter/vxe-table";
+import { useTenantStore } from "#/store/tenant";
 import { formatTimestamp } from "#/utils/time";
 import { fenToYuan, listCustomers } from "../catalog-client";
 import CustomerModels from "./customer-models.vue";
+import CustomerAccount from "./customer-account.vue";
 
+const { hasAccessByCodes } = useAccess();
+const access = useAccessStore();
+const tenant = useTenantStore();
+const user = useUserStore();
+// The host adds this wildcard to the built-in super administrator's access codes.
+const canManageAccounts = computed(
+  () =>
+    !!access.accessToken &&
+    !!user.userInfo?.userId &&
+    tenant.isPlatform &&
+    !tenant.isImpersonation &&
+    hasAccessByCodes(["*:*:*"]),
+);
+const [Account, accountApi] = useVbenModal({
+  connectedComponent: CustomerAccount,
+});
 const [Models, modelsApi] = useVbenModal({
   connectedComponent: CustomerModels,
 });
@@ -63,7 +84,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       },
       {
         field: "boundAt",
-        title: "首次绑定时间",
+        title: "商户绑定时间",
         width: 180,
         formatter: ({ cellValue }: { cellValue: number | string }) =>
           cellValue ? formatTimestamp(cellValue) : "—",
@@ -77,7 +98,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
       {
         field: "action",
         title: "操作",
-        width: 100,
+        width: canManageAccounts.value ? 176 : 100,
         align: "center",
         fixed: "right",
         slots: { default: "action" },
@@ -131,12 +152,25 @@ useGridLayout(panel, () => {
           ></span
         ><span v-else class="text-muted-foreground">平台直客</span></template
       >
-      <template #action="{ row }"
-        ><ghost-button @click="modelsApi.setData({ customer: row }).open()"
-          >模型</ghost-button
-        ></template
-      >
+      <template #action="{ row }">
+        <Space :size="8">
+          <ghost-button @click="modelsApi.setData({ customer: row }).open()"
+            >模型</ghost-button
+          >
+          <ghost-button
+            v-if="canManageAccounts"
+            :data-testid="`l3dp-customer-account-${row.id}`"
+            @click="accountApi.setData({ customer: row }).open()"
+            >账号绑定</ghost-button
+          >
+        </Space>
+      </template>
     </Grid>
     <Models />
+    <Account
+      v-if="canManageAccounts"
+      :key="user.userInfo?.userId"
+      @reload="gridApi.query(gridApi.formApi.getLatestSubmissionValues())"
+    />
   </div>
 </template>
