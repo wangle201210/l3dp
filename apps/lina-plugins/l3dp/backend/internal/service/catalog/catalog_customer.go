@@ -57,7 +57,7 @@ func (s *serviceImpl) Customers(ctx context.Context, q Query) (Page[Customer], e
 	return Page[Customer]{Items: items, Total: total}, nil
 }
 
-// BindShop serializes attribution against an active shop and updates only a never-bound customer.
+// BindShop shares the registration row lock. Confirmation freezes both shop and direct attribution.
 func (s *serviceImpl) BindShop(ctx context.Context, code string) (PublicCustomer, error) {
 	cid, err := s.access.Customer(ctx)
 	if err != nil {
@@ -72,6 +72,11 @@ func (s *serviceImpl) BindShop(ctx context.Context, code string) (PublicCustomer
 		if row == nil {
 			return domain.NotFound()
 		}
+		if row.ShopId == 0 && row.RegisteredAt != nil {
+			// A registered direct customer never resolves the newly scanned shop.
+			out = PublicCustomer{ID: row.Id}
+			return nil
+		}
 		if row.ShopId == 0 {
 			var shop *entity.Shop
 			if err := dao.Shop.Ctx(ctx).Where(do.Shop{Code: strings.TrimSpace(code), Status: domain.Active}).LockUpdate().Scan(&shop); err != nil {
@@ -81,7 +86,9 @@ func (s *serviceImpl) BindShop(ctx context.Context, code string) (PublicCustomer
 				return domain.NotFound()
 			}
 			now := time.Now().UTC()
-			r, err := dao.Customer.Ctx(ctx).Where(do.Customer{Id: cid}).WhereNull("shop_id").Data(do.Customer{ShopId: shop.Id, BoundAt: &now}).Update()
+			r, err := dao.Customer.Ctx(ctx).Where(do.Customer{Id: cid}).
+				WhereNull("shop_id").WhereNull("registered_at").
+				Data(do.Customer{ShopId: shop.Id, BoundAt: &now}).Update()
 			if err = changed(r, err); err != nil {
 				return err
 			}

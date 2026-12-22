@@ -56,7 +56,8 @@ type Service interface {
 	DeleteMaterial(context.Context, int64) error
 	// Customers lists platform customer attribution without exposing host authentication storage.
 	Customers(context.Context, Query) (Page[Customer], error)
-	// BindShop atomically assigns the authenticated customer's first active shop code and returns the permanent result.
+	// BindShop binds an unregistered customer's first active shop or reports an invalid code.
+	// Already attributed customers keep their shop. Registered direct customers keep zero shop and binding time.
 	BindShop(context.Context, string) (PublicCustomer, error)
 	// Registration reads confirmation and attribution without creating a customer or changing the first scanned shop.
 	Registration(context.Context) (Registration, error)
@@ -194,7 +195,7 @@ type Material struct {
 type Customer struct {
 	ID                 int64  `json:"id" dc:"客户业务主键" eg:"1"`
 	HostUserID         string `json:"hostUserId" dc:"官方usercap用户域标识，仅平台客户列表返回" eg:"1001"`
-	ShopID             int64  `json:"shopId" dc:"首次有效扫码永久绑定的商户主键；0表示尚未绑定" eg:"1"`
+	ShopID             int64  `json:"shopId" dc:"注册前首次有效扫码绑定的商户主键；0表示未绑定，已注册且为0时为平台直客" eg:"1"`
 	ShopName           string `json:"shopName" dc:"永久归属商户名称；未绑定时为空字符串" eg:"速立印大学城店"`
 	BoundAt            int64  `json:"boundAt" dc:"首次绑定时间，Unix timestamp in milliseconds；未绑定时为0" eg:"1796006400000"`
 	Remark             string `json:"remark" dc:"平台内部业务备注，不返回客户接口" eg:"联系前请确认课程安排"`
@@ -208,9 +209,9 @@ type Customer struct {
 // PublicCustomer exposes only the authenticated customer's immutable shop attribution.
 type PublicCustomer struct {
 	ID       int64  `json:"id" dc:"当前客户的业务主键" eg:"1"`
-	ShopID   int64  `json:"shopId" dc:"首次有效扫码永久绑定的商户主键" eg:"1"`
-	ShopName string `json:"shopName" dc:"永久归属商户名称" eg:"速立印大学城店"`
-	BoundAt  int64  `json:"boundAt" dc:"首次绑定时间，Unix timestamp in milliseconds" eg:"1796006400000"`
+	ShopID   int64  `json:"shopId" dc:"注册前首次有效扫码绑定的商户主键，平台直客为0" eg:"1"`
+	ShopName string `json:"shopName" dc:"永久归属商户名称，平台直客为空字符串" eg:"速立印大学城店"`
+	BoundAt  int64  `json:"boundAt" dc:"首次绑定时间，Unix timestamp in milliseconds；平台直客为0" eg:"1796006400000"`
 }
 
 // MemberInput assigns one account's shop scope; host roles remain host-owned.

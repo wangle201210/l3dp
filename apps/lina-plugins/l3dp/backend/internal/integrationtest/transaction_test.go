@@ -14,6 +14,7 @@ import (
 	"lina-plugin-l3dp/backend/internal/domain"
 	"lina-plugin-l3dp/backend/internal/model/do"
 	"lina-plugin-l3dp/backend/internal/model/entity"
+	"lina-plugin-l3dp/backend/internal/service/catalog"
 	"lina-plugin-l3dp/backend/internal/service/integration"
 	"lina-plugin-l3dp/backend/internal/service/logistics"
 	"lina-plugin-l3dp/backend/internal/service/ordering"
@@ -228,6 +229,33 @@ func TestQuoteAndIdempotencyGuards(t *testing.T) {
 		if merchant.Items[0].ModelFilename != "" || merchant.Items[1].ModelFilename != "" {
 			t.Fatal("customer filename exposed to merchant")
 		}
+	})
+}
+
+// TestDirectOrderAfterShopScan verifies that a late scan cannot grant the shop order access or commission.
+func TestDirectOrderAfterShopScan(t *testing.T) {
+	withTransaction(t, func(t *testing.T, f *transactionFixture) {
+		customers, err := catalog.New(f.other, transactionUsers{}, &qrFiles{})
+		requireNoError(t, err)
+		_, err = customers.RegisterCustomer(f.ctx)
+		requireNoError(t, err)
+		_, err = customers.BindShop(f.ctx, f.code)
+		requireNoError(t, err)
+
+		// Use this fixture's models and address under the direct customer's identity.
+		_, err = dao.Model.Ctx(f.ctx).WhereIn("id", f.models).Data(do.Model{CustomerId: f.other.customer}).Update()
+		requireNoError(t, err)
+		orders, err := ordering.New(f.other, f.quotes, orderactivity.New(), f.payments, transactionUsers{}, transactionPictures{})
+		requireNoError(t, err)
+		input := f.selection("direct-after-scan")
+		input.AddressID, input.AddressDigest = f.otherAddressID, f.otherAddressDigest
+		order, err := orders.Place(f.ctx, input)
+		requireNoError(t, err)
+		if order.CustomerID != f.other.customer || order.ShopID != 0 || order.CommissionRateBps != 0 {
+			t.Fatalf("late scan changed direct order attribution: %+v", order)
+		}
+		_, err = f.orders.Get(f.ctx, order.ID, ordering.Merchant)
+		requireCode(t, err, domain.CodeNotFound)
 	})
 }
 

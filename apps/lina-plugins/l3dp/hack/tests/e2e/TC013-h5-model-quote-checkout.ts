@@ -19,7 +19,9 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
     try {
       const actor = await fixture.actor("quote"),
         other = await fixture.actor("other");
-      await fixture.register(actor);
+      const direct = await fixture.register(actor);
+      expect(direct.registeredAt).toBeGreaterThan(0);
+      expect(direct.shopId).toBe(0);
       await fixture.register(other);
       const material = await fixture.material(),
         address = await fixture.address(actor);
@@ -454,62 +456,51 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
           body: "{",
         });
       });
-      // The quote tab is already open when another page scans and cannot reach the shop API.
+      // Scanning a shop in a second tab cannot move a direct customer or block checkout.
       const shop = await fixture.shop("Cross");
       const scanPage = await page.context().newPage();
       const scanner = new L3dpClientPage(scanPage);
-      const binding = `**${clientPath("customer/shop")}`;
+      let bindingRequests = 0;
+      scanPage.on("request", (request) => {
+        if (new URL(request.url()).pathname === clientPath("customer/shop"))
+          bindingRequests++;
+      });
       try {
-        // A verified checkout in the other tab must block even before this profile loads.
-        await scanPage.route(
-          "**/api/v1/user/profile",
-          (route) => route.abort("failed"),
-          { times: 1 },
-        );
-        const oldCode = `Missing${fixture.stamp}`;
-        await scanner.goto("home", oldCode);
-        await expect(scanPage.getByText(/网络连接中断/)).toBeVisible();
-        await ui.checkout(address.id);
-        await expect(ui.item("checkout-error")).toContainText(
-          "尚未确认门店归属",
-        );
-        expect(submittedBodies).toHaveLength(0);
-        await scanPage.route(binding, (route) => route.abort("failed"));
-        await scanner.goto("home", oldCode);
-        await expect(scanPage.getByText(/网络连接中断/)).toBeVisible();
-        await ui.checkout(address.id);
-        await expect(ui.item("checkout-error")).toContainText(
-          "尚未确认门店归属",
-        );
-        expect(submittedBodies).toHaveLength(0);
-        await expect(ui.item("quote-back")).toBeEnabled();
-        await ui.capture(fixture.image("checkout-pending-shop"));
-        await scanPage.unroute(binding);
-        const rejected = scanPage.waitForResponse(
+        const registration = scanPage.waitForResponse(
           (response) =>
-            new URL(response.url()).pathname === clientPath("customer/shop") &&
-            response.request().postDataJSON()?.shopCode === oldCode,
-        );
-        const retried = scanPage.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname === clientPath("customer/shop") &&
-            response.request().postDataJSON()?.shopCode === shop.code,
+            new URL(response.url()).pathname ===
+            clientPath("customer/registration"),
         );
         await scanner.goto("home", shop.code);
-        expect((await (await rejected).json()).errorCode).toBe(
-          "L3DP_NOT_FOUND",
+        expect(await clientSuccess<typeof direct>(registration)).toEqual(
+          direct,
         );
-        expect((await clientSuccess<{ shopId: number }>(retried)).shopId).toBe(
-          shop.id,
+        await expect(scanPage).not.toHaveURL(/shopCode=/);
+        expect(bindingRequests).toBe(0);
+        // An older client can still send the PUT. It must receive the same direct attribution.
+        const unchanged = await clientSuccess<{
+          id: number;
+          shopId: number;
+          boundAt: number;
+        }>(
+          actor.api.put(clientPath("customer/shop"), {
+            data: { shopCode: shop.code },
+          }),
         );
-        const bound = await clientSuccess<{ shopId: number }>(
-          actor.api.get(clientPath("customer/registration")),
-        );
-        expect(bound.shopId).toBe(shop.id);
+        expect(unchanged).toMatchObject({
+          id: direct.customerId,
+          shopId: 0,
+          boundAt: 0,
+        });
+        expect(
+          await clientSuccess<typeof direct>(
+            actor.api.get(clientPath("customer/registration")),
+          ),
+        ).toEqual(direct);
       } finally {
         await scanPage.close();
       }
-      await ui.item("order-submit").click();
+      await ui.checkout(address.id);
       await expect(ui.item("checkout-error")).toContainText(/响应.*完整/);
       releaseRefresh?.();
       const lateList = await refresh.response();
@@ -580,11 +571,12 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         `¥${(quote.totalAmountFen / 100).toFixed(2)}`,
       );
       const details = await clientSuccess<{
-        order: { status: string; paidAmountFen: number };
+        order: { status: string; paidAmountFen: number; shopId: number };
         items: Array<{ modelId: number; quantity: number }>;
       }>(actor.api.get(clientPath(`customer/orders/${order.id}`)));
       expect(details.order.status).toBe("pending_payment");
       expect(details.order.paidAmountFen).toBe(0);
+      expect(details.order.shopId).toBe(0);
       expect(details.items).toEqual([
         expect.objectContaining({ modelId: model.id, quantity: 2 }),
       ]);

@@ -17,7 +17,7 @@ import (
 type Registration struct {
 	CustomerID   int64 `json:"customerId" dc:"当前客户业务主键，首次访问尚无业务档案时为0" eg:"1"`
 	RegisteredAt int64 `json:"registeredAt" dc:"确认注册时刻，Unix timestamp in milliseconds；0表示尚未确认，不得上传模型或下单" eg:"1795996800000"`
-	ShopID       int64 `json:"shopId" dc:"首次扫码永久归属商户主键；未绑定时为0" eg:"1"`
+	ShopID       int64 `json:"shopId" dc:"注册前首次有效扫码绑定的商户主键；0表示未绑定，注册确认后固定为平台直客" eg:"1"`
 	BoundAt      int64 `json:"boundAt" dc:"首次绑定时刻，Unix timestamp in milliseconds；未绑定为0" eg:"1795996800000"`
 }
 
@@ -42,7 +42,7 @@ func (s *serviceImpl) Registration(ctx context.Context) (Registration, error) {
 	return registrationProjection(row), nil
 }
 
-// RegisterCustomer preserves an existing first-scan binding and replays its original confirmation timestamp.
+// RegisterCustomer freezes the current shop or direct attribution and replays the original confirmation timestamp.
 func (s *serviceImpl) RegisterCustomer(ctx context.Context) (Registration, error) {
 	id, err := s.access.Customer(ctx)
 	if err != nil {

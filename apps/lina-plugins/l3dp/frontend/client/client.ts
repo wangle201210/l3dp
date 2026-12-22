@@ -572,16 +572,23 @@ export function query(values: Record<string, unknown>) {
   }
   return params.toString();
 }
+// Confirmation also freezes a direct customer with no shop.
+function attributionFixed(registration: Registration | null) {
+  return (
+    !!registration && (registration.shopId > 0 || registration.registeredAt > 0)
+  );
+}
+
 // A failed account read cannot distinguish a direct customer from a saved scan.
 export function shopBindingPending() {
-  if (account.registration?.shopId) return false;
+  if (attributionFixed(account.registration)) return false;
   return !account.profile || !account.registration || !!pendingShopCode.value;
 }
 
 export class ShopBindingError extends Error {}
 
 function checkOrderBinding() {
-  if (account.registration?.shopId) return;
+  if (attributionFixed(account.registration)) return;
   const id = account.profile?.id;
   if (shopBindingPending() || !id || !Number.isSafeInteger(id))
     throw new ShopBindingError("尚未确认门店归属，请先重新确认。");
@@ -700,7 +707,7 @@ export async function loadAccount() {
   account.registration = registration;
   // Bound retries per load. Further scans stay pending and keep checkout blocked.
   for (let attempt = 0; pendingShopCode.value && attempt < 2; attempt++) {
-    if (registration.shopId) {
+    if (attributionFixed(registration)) {
       clearShopCode(pendingShopCode.value, true);
       return;
     }
@@ -729,12 +736,12 @@ export async function loadAccount() {
       throw error;
     }
     if (account.revision !== revision) return;
-    if (!bound?.shopId) throw new Error("尚未确认门店归属，请先重新确认。");
-    account.shopName = bound.shopName;
+    // A concurrent registration can win the row lock and keep this customer direct.
     const confirmed = await api<Registration>("customer/registration");
     if (account.revision !== revision) return;
-    if (confirmed.shopId !== bound.shopId)
+    if (!attributionFixed(confirmed) || confirmed.shopId !== bound?.shopId)
       throw new Error("尚未确认门店归属，请先重新确认。");
+    account.shopName = confirmed.shopId ? bound.shopName : "";
     account.registration = confirmed;
     clearShopCode(shopCode, true);
     return;

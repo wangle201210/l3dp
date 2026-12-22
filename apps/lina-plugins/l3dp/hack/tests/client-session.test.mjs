@@ -853,7 +853,7 @@ test("invalid shop codes are removed without losing the login, account or dictio
           if (url === "/api/v1/user/profile")
             return response({ username: "13800138000", nickname: "客户" });
           if (url.endsWith("customer/registration"))
-            return response({ customerId: 7, shopId: 0, registeredAt: 1 });
+            return response({ customerId: 7, shopId: 0, registeredAt: 0 });
           if (url.endsWith("customer/shop")) {
             bindings++;
             return response(null, 200, { code: 51, errorCode });
@@ -903,7 +903,7 @@ test("blocked tab storage preserves landing scans, checkout and payment referenc
         if (url.endsWith("/user/profile"))
           return response({ id: 17, username: "13800138000" });
         if (url.endsWith("/customer/registration"))
-          return response({ customerId: 9, registeredAt: 1, shopId });
+          return response({ customerId: 9, registeredAt: 0, shopId });
         if (url.endsWith("/customer/shop")) {
           scans.push(JSON.parse(options.body).shopCode);
           shopId = 72;
@@ -925,6 +925,7 @@ test("blocked tab storage preserves landing scans, checkout and payment referenc
       assert.equal(client.pendingShopCode.value, "");
       assert.equal(new URL(location.href).searchParams.has("shopCode"), false);
       assert.ok(!pageStorage.get("l3dp.h5.shopCode"));
+      client.account.registration.registeredAt = 1;
       const checkout = { idempotencyKey: "original", items: [{}] };
       client.rememberCheckout(checkout);
       assert.equal(client.resumeCheckout(), checkout);
@@ -980,7 +981,7 @@ test("transient shop failures retain attribution intent while dictionaries still
             return response({
               customerId: 7,
               shopId: bound ? 71 : 0,
-              registeredAt: 1,
+              registeredAt: 0,
             });
           if (url.endsWith("customer/shop")) {
             if (failing) {
@@ -1114,7 +1115,7 @@ test("a second scan waits for the first valid shop, including across a failed re
         if (url.endsWith("user/profile"))
           return response({ id: 17, username: "13800138000" });
         if (url.endsWith("customer/registration"))
-          return response({ customerId: 9, shopId, registeredAt: 1 });
+          return response({ customerId: 9, shopId, registeredAt: 0 });
         if (url.endsWith("customer/shop")) {
           const code = JSON.parse(options.body).shopCode;
           attempted.push(code);
@@ -1157,7 +1158,7 @@ test("a second scan waits for the first valid shop, including across a failed re
   }
 });
 
-test("an open checkout sees another tab's failed scan before sending an order", async () => {
+test("an unregistered account cannot bypass a pending scan in another tab", async () => {
   let online = false;
   let bound = false;
   let orders = 0;
@@ -1167,7 +1168,7 @@ test("an open checkout sees another tab's failed scan before sending an order", 
     if (url.endsWith("customer/registration"))
       return response({
         customerId: 4,
-        registeredAt: 1,
+        registeredAt: 0,
         shopId: bound ? 71 : 0,
       });
     if (url.endsWith("customer/shop")) {
@@ -1194,7 +1195,7 @@ test("an open checkout sees another tab's failed scan before sending an order", 
   assert.equal((await submit()).id, 1);
 });
 
-test("a scan blocks other checkouts even before the account lookup resolves or if it fails", async () => {
+test("a registered direct customer can order while another tab scans, fails and retries", async () => {
   const profile = deferred();
   let offline = false,
     bound = 0,
@@ -1226,19 +1227,19 @@ test("a scan blocks other checkouts even before the account lookup resolves or i
     shopCode: "A",
   });
   const loading = scan.client.loadAccount();
-  await assert.rejects(submit(), checkout.client.ShopBindingError);
+  assert.equal((await submit()).shopId, 0);
   profile.resolve(response(null, 503));
   await assert.rejects(loading);
-  await assert.rejects(submit(), checkout.client.ShopBindingError);
-  assert.equal(orders, 0);
+  assert.equal((await submit()).shopId, 0);
+  assert.equal(orders, 2);
   offline = false;
   const reopened = createClient(transport, {
     storage: checkout.storage,
     shopCode: "B",
   });
   await reopened.client.loadAccount();
-  assert.deepEqual(calls, ["A"]);
-  assert.equal((await submit()).shopId, 71);
+  assert.deepEqual(calls, []);
+  assert.equal((await submit()).shopId, 0);
   assert.equal(checkout.storage.size, 1);
 });
 
@@ -1281,7 +1282,7 @@ test("an expired login before profile verification retains the fresh scan throug
   assert.equal(client.account.registration.shopId, 11);
 });
 
-test("a scan during token refresh blocks automatic order retransmission", async () => {
+test("a new scan during token refresh cannot block a registered direct order", async () => {
   let attempts = 0;
   const { client, storage } = createClient(async (url) => {
     if (url === "/api/v1/user/profile")
@@ -1292,16 +1293,14 @@ test("a scan during token refresh blocks automatic order retransmission", async 
       storage.set("l3dp.h5.shopCode.17", "shop-A");
       return response({ ...originalSession, accessToken: "renewed" });
     }
-    if (url.endsWith("customer/orders") && ++attempts === 1)
-      return response(null, 401);
+    if (url.endsWith("customer/orders"))
+      return ++attempts === 1 ? response(null, 401) : response({ id: 10 });
     throw new Error(url);
   });
   await client.loadAccount();
-  await assert.rejects(
-    client.api("customer/orders", { method: "POST" }),
-    client.ShopBindingError,
-  );
-  assert.equal(attempts, 1);
+  const order = await client.api("customer/orders", { method: "POST" });
+  assert.equal(order.id, 10);
+  assert.equal(attempts, 2);
 });
 
 test("a failed profile or registration read cannot silently fall back to a direct order", async () => {
@@ -1336,7 +1335,7 @@ test("a registration outage preserves a verified scan until the server rejects t
     if (url.endsWith("customer/registration"))
       return offline
         ? response(null, 503)
-        : response({ customerId: 4, registeredAt: 1, shopId: 0 });
+        : response({ customerId: 4, registeredAt: 0, shopId: 0 });
     if (url.endsWith("customer/shop")) {
       bindings++;
       return response(null, 200, { code: 51, errorCode: "L3DP_NOT_FOUND" });
@@ -1366,7 +1365,7 @@ test("direct orders and permanently bound accounts do not wait for another scan"
         if (url.endsWith("customer/orders")) return response({ id: 10 });
         return response({});
       },
-      { shopCode: shopId ? "another-shop" : "" },
+      { shopCode: "another-shop" },
     );
     await client.loadAccount();
     assert.equal(client.shopBindingPending(), false);
@@ -1374,6 +1373,42 @@ test("direct orders and permanently bound accounts do not wait for another scan"
     assert.equal(client.account.registration.shopId, shopId);
     const order = await client.api("customer/orders", { method: "POST" });
     assert.equal(order.id, 10);
+  }
+});
+
+test("a zero-shop response clears pending scans only after concurrent direct registration is confirmed", async () => {
+  for (const registeredAt of [0, 1]) {
+    let writes = 0;
+    const { client, storage, location } = createClient(
+      async (url) => {
+        if (url.endsWith("user/profile"))
+          return response({ id: 17, username: "13800138000" });
+        if (url.endsWith("customer/registration"))
+          return response({
+            customerId: 4,
+            shopId: 0,
+            registeredAt: writes ? registeredAt : 0,
+          });
+        if (url.endsWith("customer/shop")) {
+          writes++;
+          return response({ id: 4, shopId: 0, shopName: "", boundAt: 0 });
+        }
+        throw Error(url);
+      },
+      { href: "https://client.example/x/l3dp/h5?shopCode=new#/quote" },
+    );
+    storage.set("l3dp.h5.shopCode.17", "prior");
+    if (registeredAt) {
+      await client.loadAccount();
+      assert.equal(client.account.registration.registeredAt, 1);
+      assert.equal(client.account.registration.shopId, 0);
+      assert.equal(new URL(location.href).searchParams.has("shopCode"), false);
+    } else {
+      await assert.rejects(client.loadAccount(), /尚未确认门店归属/);
+    }
+    assert.equal(writes, 1);
+    assert.equal(client.shopBindingPending(), !registeredAt);
+    assert.equal(storage.has("l3dp.h5.shopCode.17"), !registeredAt);
   }
 });
 

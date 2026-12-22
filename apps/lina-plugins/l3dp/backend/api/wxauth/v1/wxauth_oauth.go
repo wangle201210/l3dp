@@ -7,7 +7,7 @@ import "github.com/gogf/gf/v2/frame/g"
 type AuthorizeReq struct {
 	g.Meta   `path:"/auth/wechat/authorize" method:"get" tags:"微信" summary:"公众号网页授权" dc:"返回302至微信静默或资料授权页，使用限时HttpOnly cookie绑定state；仅保留规范商户码，不接受任意返回地址。" mime:"text/html"`
 	Profile  bool   `json:"profile" in:"query" dc:"默认false使用静默登录，true单独申请微信昵称和头像" eg:"false"`
-	ShopCode string `json:"shopCode" in:"query" v:"length:0,32" dc:"可选商户来源码；登录后首次有效扫码即可永久绑定，业务注册前也可绑定，注册不改变归属" eg:"SHOP_001"`
+	ShopCode string `json:"shopCode" in:"query" v:"length:0,32" dc:"可选商户来源码；仅在确认打印业务注册前首次有效扫码可绑定商户，注册后扫码不改变归属" eg:"SHOP_001"`
 }
 
 // AuthorizeRes is an HTTP redirect, with no host/provider token in its URL.

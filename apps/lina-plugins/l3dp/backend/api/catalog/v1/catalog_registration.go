@@ -9,7 +9,7 @@ import (
 
 // RegistrationGetReq reads only the current user's printing registration state.
 type RegistrationGetReq struct {
-	g.Meta `path:"/customer/registration" method:"get" tags:"客户注册" summary:"注册状态" dc:"微信登录后查询本人是否已确认注册及首次商户归属；读取不会创建档案。"`
+	g.Meta `path:"/customer/registration" method:"get" tags:"客户注册" summary:"注册状态" dc:"登录后查询本人的打印业务注册状态和商户归属。已注册且无归属商户时为平台直客，读取不会创建档案。"`
 }
 
 // RegistrationGetRes returns the caller's safe registration projection.
@@ -17,7 +17,7 @@ type RegistrationGetRes struct{ catalog.Registration }
 
 // RegistrationCreateReq confirms registration without requiring another password, phone or nickname.
 type RegistrationCreateReq struct {
-	g.Meta `path:"/customer/registration" method:"post" tags:"客户注册" summary:"确认注册" dc:"微信登录后主动确认注册，再允许上传及下单；重复确认返回原确认时刻，不改商户。昵称可选并通过宿主PUT /user/profile维护，收货电话独立填写。"`
+	g.Meta `path:"/customer/registration" method:"post" tags:"客户注册" summary:"确认注册" dc:"登录后主动确认打印业务注册，再允许上传及下单。确认时未绑定商户的客户永久保留平台直客身份；重复确认返回原确认时刻和归属。昵称可选并通过宿主PUT /user/profile维护，收货电话独立填写。"`
 }
 
 // RegistrationCreateRes returns the immutable confirmation and current permanent attribution.

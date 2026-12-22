@@ -47,9 +47,9 @@ type CustomersReq struct {
 // CustomersRes contains a bounded business profile page.
 type CustomersRes struct{ catalog.Page[catalog.Customer] }
 
-// BindReq binds the current customer's first active shop, never an arbitrary customer.
+// BindReq binds the current customer before registration or returns their permanent attribution.
 type BindReq struct {
-	g.Meta   `path:"/customer/shop" method:"put" tags:"客户" summary:"首次扫码绑定商户" dc:"首次赋值永久有效，重复调用返回原商户，不支持改绑。"`
+	g.Meta   `path:"/customer/shop" method:"put" tags:"客户" summary:"首次扫码绑定商户" dc:"仅确认打印业务注册前可首次绑定有效商户。已绑定时返回原商户；已注册的平台直客扫码仍返回本人，商户主键和绑定时间均为0。"`
 	ShopCode string `json:"shopCode" v:"required|length:1,32" dc:"扫描获得的商户业务编码" eg:"SHOP001"`
 }
 
