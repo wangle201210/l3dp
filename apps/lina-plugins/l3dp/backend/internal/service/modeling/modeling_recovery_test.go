@@ -254,7 +254,7 @@ func TestModelSDKRuntimeFailureRemainsPending(t *testing.T) {
 
 // TestModelPlatformOutagesKeepRetrying proves infrastructure failures do not consume the source-specific failure budget.
 func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
-	for _, scenario := range []string{"storage", "missing-source", "storage-timeout", "empty-archive", "archive-mismatch", "sdk-runtime-error"} {
+	for _, scenario := range []string{"storage", "missing-source", "storage-timeout", "empty-archive", "archive-mismatch", "wrong-digest", "wrong-size", "sdk-runtime-error"} {
 		t.Run(scenario, func(t *testing.T) {
 			config := Config{ParseTimeout: time.Second}
 			withRecoveryModel(t, "cube.stl", []byte(cubeSTL), config, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
@@ -268,11 +268,21 @@ func TestModelPlatformOutagesKeepRetrying(t *testing.T) {
 				if scenario == "storage-timeout" {
 					storage.readFailure = context.DeadlineExceeded
 				}
-				if scenario == "archive-mismatch" || scenario == "empty-archive" {
+				if scenario == "wrong-size" {
+					// With the correct digest, a size mismatch alone must still block SDK execution.
+					if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{SizeBytes: len(cubeSTL) + 1}).Update(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if scenario == "archive-mismatch" || scenario == "empty-archive" || scenario == "wrong-digest" {
 					row := recoveryModelRow(t, ctx, model.ID)
 					data := []byte(cubeSTL + "\n")
-					if scenario == "empty-archive" {
+					switch scenario {
+					case "empty-archive":
 						data = nil
+					case "wrong-digest":
+						data = []byte(cubeSTL)
+						data[0] ^= 1
 					}
 					storage.Service.(*testStorage).data[row.ArchiveStoragePath] = data
 				}

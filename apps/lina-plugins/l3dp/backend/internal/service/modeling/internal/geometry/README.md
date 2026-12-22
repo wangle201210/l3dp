@@ -1,12 +1,14 @@
 # In-process geometry SDK
 
-The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7`](https://github.com/wangle201210/volume3D/tree/a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
+The plugin backend calls `volume3D.Calculate` directly for `STL`, `STP` and `STEP`, linking the SDK into the `lina` application. The pinned revision is [`bcee36807015bdbb04b35acd677e26cc45c8af44`](https://github.com/wangle201210/volume3D/tree/bcee36807015bdbb04b35acd677e26cc45c8af44). The adapter passes already verified source bytes without copying them into a child process. Model ownership, private archives, persisted claims, registration and quotation remain in the existing modeling service and official capabilities.
 
 ## Measurements and limits
 
 The build requires `Go 1.26+`, mandatory `CGO`, `Gmsh 4.15.2` / `OpenCASCADE` and `Manifold 3.3.2`. In strict mode, Manifold validates mesh solids and measures their union; Gmsh imports CAD solids and merges them only in strict mode. STL explicitly assumes millimeters; STP/STEP use declared source units. Output preserves decimal round-trip precision for cubic-centimeter volume and millimeter dimensions, including thin positive solids. These measurements describe solid geometry rather than slicer infill, supports or material changes.
 
 The single-source ceiling remains `100 MiB` (`104857600` bytes), with `500 MiB` (`524288000` bytes) per order counted across distinct models. The configured triangle budget remains independent. File calculation timeouts or invalid measurements use the existing two-second/five-second retries and three-file-failure limit. Storage and SDK runtime faults retain increasing minute-based platform backoff, capped at 15 minutes per interval; they do not consume file-failure attempts. Immediate dispatch and minute-based recovery remain owned by the modeling service and official scheduler.
+
+Seekable uploads are hashed and archived as streams. The parser checks the stored size and digest before measuring the source. Non-strict binary `STL` measurement reads triangle records directly and checks for degenerate faces before allocating topology maps. A degenerate face rules out the closed-shell fast path, but the estimate still includes every original face. Strict measurement and repair still expand the mesh, so process memory can exceed the file size limit.
 
 The plugin defaults to fast STL measurement. Set `model.strictSTL: true` in the plugin configuration and restart the backend for strict validation of subsequent parses. A single closed shell with consistent winding, paired edges and a plausible volume is priced using absolute signed volume. Its parser version ends in `-fast`. Skipping intersection tests may overestimate or underestimate volume. Manual review remains necessary. `STP` and `STEP` are unaffected.
 
@@ -50,4 +52,4 @@ Database-dependent cases require a dedicated installed schema and use `L3DP_TEST
 
 Browser previews remain independent: authorized source files are decoded and displayed by browser Web Workers, with OpenCascade WebAssembly for STP/STEP. Preview meshes never supply quotation measurements, and the server does not generate a preview mesh or derived cache.
 
-The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7/THIRD_PARTY_NOTICES.md).
+The SDK is `GPL-3.0-or-later`; Gmsh and Manifold retain their upstream licenses. The image includes `volume3D-LICENSE`, `volume3D-NOTICE`, `volume3D-THIRD_PARTY_NOTICES.md`, `Gmsh-LICENSE.txt` and `Manifold-Apache-2.0.txt`. See the pinned SDK's [third-party notices](https://github.com/wangle201210/volume3D/blob/bcee36807015bdbb04b35acd677e26cc45c8af44/THIRD_PARTY_NOTICES.md).

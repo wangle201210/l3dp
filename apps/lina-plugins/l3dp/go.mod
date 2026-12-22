@@ -10,7 +10,7 @@ require (
 	github.com/benoitkugler/pdf v0.0.17
 	github.com/gogf/gf/contrib/drivers/pgsql/v2 v2.10.0
 	github.com/gogf/gf/v2 v2.10.1
-	github.com/wangle201210/volume3D v0.0.0-20261218025045-a19342ed4bd8
+	github.com/wangle201210/volume3D v0.0.0-20261222134922-bcee36807015
 	lina-core v0.0.0
 )
 

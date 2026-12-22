@@ -50,7 +50,7 @@ make dev LINA_CORE_PORT=19120 LINA_VBEN_PORT=15667
 
 从`v0.14.0`起，付款期限固定为下单后72小时，原`orders.paymentTTL`配置不再生效。升级执行`013-l3dp-order-expiry.sql`后，每分钟核对到期订单，确认未付款并关闭活动支付后标记为“已失效”。已有待付款订单也从原下单时刻计算，原截止时间更早的仍保留。查单异常时停止接受新付款并继续核实。客户、商户和平台在“失效订单”页签查看各自权限范围内的订单。
 
-三种源格式均使用[进程内SDK适配器](backend/internal/service/modeling/internal/geometry/README.zh-CN.md)。插件直接将已核验的原件字节传给固定提交`a19342ed4bd8a4cfac099d3a3adf2b8878ecf2c7`的`volume3D.Calculate`。主程序构建依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，仅生成一个`lina`应用可执行程序，原生库和许可说明随镜像打包。本地`macOS`开发应准备干净的固定SDK检出目录，通过临时`modfile`将SDK依赖指向该目录，不修改模块缓存。
+三种源格式均使用[进程内SDK适配器](backend/internal/service/modeling/internal/geometry/README.zh-CN.md)。插件直接将已核验的原件字节传给固定提交`bcee36807015bdbb04b35acd677e26cc45c8af44`的`volume3D.Calculate`。主程序构建依赖`Go 1.26+`、`CGO`、`Gmsh 4.15.2`/`OpenCASCADE`及`Manifold 3.3.2`，仅生成一个`lina`应用可执行程序，原生库和许可说明随镜像打包。本地`macOS`开发应准备干净的固定SDK检出目录，通过临时`modfile`将SDK依赖指向该目录，不修改模块缓存。
 
 插件默认使用快速计量。在插件配置中设置`model.strictSTL: true`后重启后端可启用严格校验。此设置只影响后续解析。
 

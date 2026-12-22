@@ -3,6 +3,7 @@
 package modeling
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"io"
 	"lina-core/pkg/bizerr"
 	"lina-core/pkg/plugin/capability/storagecap"
 	"lina-plugin-l3dp/backend/internal/dao"
@@ -175,6 +177,9 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 	if !geometry.ValidFormat(row.Extension) {
 		return geometry.Metrics{}, domain.Invalid()
 	}
+	if row.SizeBytes <= 0 || row.SizeBytes > s.config.MaxBytes {
+		return geometry.Metrics{}, domain.Unavailable(domain.Conflict())
+	}
 	readCtx, cancelRead := context.WithTimeout(ctx, s.config.ParseTimeout)
 	defer cancelRead()
 	source, err := s.storage.Get(readCtx, storagecap.GetInput{Path: row.ArchiveStoragePath})
@@ -184,10 +189,21 @@ func (s *serviceImpl) parseArchived(ctx context.Context, row *entity.Model) (geo
 	if source == nil || !source.Found || source.Body == nil {
 		return geometry.Metrics{}, domain.Unavailable(nil)
 	}
-	data, err := readSource(source.Body, s.config.MaxBytes)
+	// Buffer.ReadFrom needs MinRead spare bytes even at EOF. Keep room for a
+	// one-byte overflow probe so neither valid nor oversized streams grow the buffer.
+	buf := bytes.NewBuffer(make([]byte, 0, row.SizeBytes+1+bytes.MinRead))
+	n, err := buf.ReadFrom(io.LimitReader(source.Body, row.SizeBytes+1))
+	closeErr := source.Body.Close()
 	if err != nil {
 		return geometry.Metrics{}, domain.Unavailable(err)
 	}
+	if closeErr != nil {
+		return geometry.Metrics{}, domain.Unavailable(closeErr)
+	}
+	if n != row.SizeBytes {
+		return geometry.Metrics{}, domain.Unavailable(domain.Conflict())
+	}
+	data := buf.Bytes()
 	hash := sha256.Sum256(data)
 	if hex.EncodeToString(hash[:]) != row.Sha256 {
 		return geometry.Metrics{}, domain.Unavailable(domain.Conflict())

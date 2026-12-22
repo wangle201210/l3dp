@@ -3,10 +3,7 @@
 package modeling
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -83,14 +80,13 @@ func (s *serviceImpl) Register(ctx context.Context, fileID string) (Model, error
 	if !geometry.ValidFormat(extension) {
 		return Model{}, domain.Invalid()
 	}
-	return s.registerSource(ctx, cid, fileID, filename, extension, data)
+	return s.registerSource(ctx, cid, fileID, filename, extension, bufferedSource(data))
 }
 
 // registerSource serializes uploads with checkout and retention. The customer lock
 // also covers first uploads where there is no model row to lock yet.
-func (s *serviceImpl) registerSource(ctx context.Context, cid int64, fileID, filename, extension string, data []byte) (Model, error) {
-	digest := sha256.Sum256(data)
-	hash := hex.EncodeToString(digest[:])
+func (s *serviceImpl) registerSource(ctx context.Context, cid int64, fileID, filename, extension string, source modelSource) (Model, error) {
+	hash := source.hash
 	var result *entity.Model
 	err := dao.Model.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
 		var owner *entity.Customer
@@ -109,21 +105,21 @@ func (s *serviceImpl) registerSource(ctx context.Context, cid int64, fileID, fil
 		switch {
 		case row == nil:
 			path := fmt.Sprintf("models/%d/%s/source.%s", cid, hash, extension)
-			if _, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Sha256: hash, Extension: extension, ArchiveStoragePath: path, ArchivedAt: &now}).Insert(); err != nil {
+			if _, err := dao.Model.Ctx(ctx).Data(do.Model{CustomerId: cid, SourceFileId: fileID, SourceFilename: filename, SizeBytes: source.size, Sha256: hash, Extension: extension, ArchiveStoragePath: path, ArchivedAt: &now}).Insert(); err != nil {
 				return domain.Database(err)
 			}
-			if err := s.ensureModelArchive(ctx, path, data, digest); err != nil {
+			if err := s.ensureModelArchive(ctx, path, source); err != nil {
 				return err
 			}
 		case row.ArchivedAt == nil || (row.ParseStatus == string(domain.Failed) && (row.Extension != extension ||
 			(extension == string(geometry.STL) && !s.config.StrictSTL && row.ParseVersion != geometry.Version && row.SourceFailureCount == 0))):
 			// Retry a geometry rejection once on re-upload after a parser upgrade.
 			// Keep exhausted execution budgets and current-version failures intact.
-			if err := s.recoverFailedRegistration(ctx, row, fileID, filename, extension, data, digest); err != nil {
+			if err := s.recoverFailedRegistration(ctx, row, fileID, filename, extension, source); err != nil {
 				return err
 			}
 		default:
-			if err := s.restoreArchive(ctx, row, data, digest); err != nil {
+			if err := s.restoreArchive(ctx, row, source); err != nil {
 				return err
 			}
 			// Renew only when bytes are actually supplied. Re-reading the private reference never renews.
@@ -151,8 +147,8 @@ func (s *serviceImpl) registerSource(ctx context.Context, cid int64, fileID, fil
 
 // restoreArchive repairs missing bytes only after matching the owner's archived digest.
 // A replay keeps the model identity, parse budget and any ordered specifications intact.
-func (s *serviceImpl) restoreArchive(ctx context.Context, row *entity.Model, data []byte, digest [sha256.Size]byte) error {
-	if row.ArchiveStoragePath == "" || row.SizeBytes != int64(len(data)) {
+func (s *serviceImpl) restoreArchive(ctx context.Context, row *entity.Model, source modelSource) error {
+	if row.ArchiveStoragePath == "" || row.SizeBytes != source.size {
 		return domain.Conflict()
 	}
 	info, err := s.storage.Stat(ctx, storagecap.StatInput{Path: row.ArchiveStoragePath})
@@ -160,7 +156,7 @@ func (s *serviceImpl) restoreArchive(ctx context.Context, row *entity.Model, dat
 		return domain.Unavailable(err)
 	}
 	if !info.Found {
-		return s.ensureModelArchive(ctx, row.ArchiveStoragePath, data, digest)
+		return s.ensureModelArchive(ctx, row.ArchiveStoragePath, source)
 	}
 	if info.Object == nil || info.Object.Size != row.SizeBytes {
 		return domain.Conflict()
@@ -169,52 +165,57 @@ func (s *serviceImpl) restoreArchive(ctx context.Context, row *entity.Model, dat
 }
 
 // ensureModelArchive preserves one immutable source object and verifies reentrant writes by content.
-func (s *serviceImpl) ensureModelArchive(ctx context.Context, archivePath string, data []byte, digest [sha256.Size]byte) error {
+func (s *serviceImpl) ensureModelArchive(ctx context.Context, archivePath string, source modelSource) error {
 	// Reentrant registration can leave a verified object before the row insert; reuse only identical bytes.
 	stored, err := s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
 	if err != nil {
 		return domain.Unavailable(err)
 	}
-	if stored != nil && stored.Found && stored.Body != nil {
-		original, err := readSource(stored.Body, s.config.MaxBytes)
-		if err != nil {
-			return err
-		}
-		if sha256.Sum256(original) != digest {
-			return domain.Conflict()
-		}
-	} else {
-		if _, err = s.storage.Put(ctx, storagecap.PutInput{Path: archivePath, Body: bytes.NewReader(data), Size: int64(len(data)), ContentType: "application/octet-stream", Overwrite: false}); err != nil {
-			// Another registration may have archived these exact bytes after the initial read.
-			winner, readErr := s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
-			if readErr != nil || winner == nil || !winner.Found || winner.Body == nil {
-				return domain.Unavailable(err)
+	if stored == nil || !stored.Found {
+		body := &io.LimitedReader{R: source.body, N: source.size}
+		out, putErr := s.storage.Put(ctx, storagecap.PutInput{Path: archivePath, Body: body, Size: source.size, ContentType: "application/octet-stream", Overwrite: false})
+		if putErr == nil {
+			if body.N != 0 || (out != nil && out.Object != nil && out.Object.Size != source.size) {
+				return domain.Unavailable(nil)
 			}
-			original, readErr := readSource(winner.Body, s.config.MaxBytes)
-			if readErr != nil {
-				return readErr
-			}
-			if sha256.Sum256(original) != digest {
-				return domain.Conflict()
-			}
+			return nil
 		}
+		// A competing writer may have won. Verify the winner independently, even after a partial Put.
+		stored, err = s.storage.Get(ctx, storagecap.GetInput{Path: archivePath})
+		if err != nil || stored == nil || !stored.Found {
+			return domain.Unavailable(putErr)
+		}
+	}
+	if stored.Body == nil {
+		return domain.Unavailable(nil)
+	}
+	hash, size, err := hashSource(stored.Body, s.config.MaxBytes)
+	closeErr := stored.Body.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return domain.Unavailable(closeErr)
+	}
+	if hash != source.hash || size != source.size {
+		return domain.Conflict()
 	}
 	return nil
 }
 
 // recoverFailedRegistration restores a retired archive or corrects a failed extension under the model lock.
-func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, filename, extension string, data []byte, digest [sha256.Size]byte) error {
+func (s *serviceImpl) recoverFailedRegistration(ctx context.Context, row *entity.Model, fileID, filename, extension string, source modelSource) error {
 	archivePath := row.ArchiveStoragePath
 	if archivePath == "" {
 		archivePath = fmt.Sprintf("models/%d/%s/source.%s", row.CustomerId, row.Sha256, extension)
 	}
-	if err := s.ensureModelArchive(ctx, archivePath, data, digest); err != nil {
+	if err := s.ensureModelArchive(ctx, archivePath, source); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
 	if _, err := dao.Model.Ctx(ctx).Where(do.Model{Id: row.Id, CustomerId: row.CustomerId, Sha256: row.Sha256, ParseStatus: row.ParseStatus, Extension: row.Extension, Version: row.Version}).Data(correctedModelData{
 		Model: do.Model{
-			SourceFileId: fileID, SourceFilename: filename, SizeBytes: int64(len(data)), Extension: extension,
+			SourceFileId: fileID, SourceFilename: filename, SizeBytes: source.size, Extension: extension,
 			ArchiveStoragePath: archivePath, ArchivedAt: &now,
 			ParseStatus: domain.ReviewPending, ParseVersion: "", ParseError: "", BaseMetrics: "{}",
 			PreviewFileId: gdb.Raw("NULL"), AttemptCount: 0, SourceFailureCount: 0, NextActionAt: &now, Version: gdb.Raw("version + 1"),
