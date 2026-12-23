@@ -4,6 +4,7 @@ package geometry
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -144,5 +145,36 @@ func TestDecimalPreservesPositiveMetrics(t *testing.T) {
 		if err != nil || decoded != value || decoded <= 0 || strings.ContainsAny(encoded, "eE") {
 			t.Fatalf("geometry decimal lost precision: %g => %q (%v)", value, encoded, err)
 		}
+	}
+}
+
+// TestBinarySourceBudgetBeforeSDK checks the source count before expensive native work.
+// An ambiguous header must still reach the decoder, as it may belong to ASCII STL.
+func TestBinarySourceBudgetBeforeSDK(t *testing.T) {
+	data := cubeSTL(true)
+	malformed := append([]byte(nil), data...)
+	binary.LittleEndian.PutUint32(malformed[80:], ^uint32(0))
+	for _, tc := range []struct {
+		name         string
+		data         []byte
+		budget       int
+		strict, call bool
+	}{
+		{"fast over", data, 11, false, false},
+		{"strict over", data, 11, true, false},
+		{"exact", data, 12, false, true},
+		{"mismatched length", malformed, 12, false, true},
+		{"ASCII", cubeSTL(false), 12, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			_, err := parseNative(t.Context(), STL, tc.data, Config{MaxTriangles: tc.budget, StrictSTL: tc.strict}, func([]byte, volume3d.Options) (volume3d.Result, error) {
+				called = true
+				return measuredCube(), nil
+			})
+			if called != tc.call || (err == nil) != tc.call || IsRuntimeUnavailable(err) || IsSourceFailure(err) {
+				t.Fatalf("called=%t err=%v", called, err)
+			}
+		})
 	}
 }

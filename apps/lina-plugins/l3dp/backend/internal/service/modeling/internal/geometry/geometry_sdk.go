@@ -4,6 +4,7 @@ package geometry
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"math"
 	"strconv"
@@ -73,6 +74,15 @@ func cadSetupFailure(err error) bool {
 func parseNative(ctx context.Context, format Format, data []byte, config Config, calculate func([]byte, volume3d.Options) (volume3d.Result, error)) (Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return Metrics{}, executionContextError(err)
+	}
+	// A binary STL has an 80-byte header, a uint32 count and 50 bytes per
+	// facet. Trust the count only on an exact length match, as the SDK does.
+	// Keep the post-check below for ASCII STL and all other input formats.
+	if format == STL && len(data) >= 84 {
+		faces := uint64(binary.LittleEndian.Uint32(data[80:84]))
+		if 84+50*faces == uint64(len(data)) && faces > uint64(config.MaxTriangles) {
+			return Metrics{}, gerror.New("source triangle budget exceeded")
+		}
 	}
 	fastCAD := (format == STP || format == STEP) && !config.StrictCAD
 	result, err := calculate(data, volume3d.Options{

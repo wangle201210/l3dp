@@ -11,7 +11,7 @@ import (
 )
 
 // Version identifies the SDK and measurement policy recorded in immutable order snapshots.
-const Version = "volume3d-bcee368-v2"
+const Version = "volume3d-0badf4a-v2"
 
 // EstimateVersion distinguishes bounded STL estimates from measurements of closed solids.
 const EstimateVersion = Version + EstimateSuffix
