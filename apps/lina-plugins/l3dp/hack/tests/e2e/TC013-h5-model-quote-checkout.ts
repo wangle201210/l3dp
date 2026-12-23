@@ -733,6 +733,10 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
         timeout: 100000,
       });
       await expect.poll(() => cachedSources(page)).toBe(1);
+      await page.getByTestId(`l3dp-thumbnail-${id}`).scrollIntoViewIfNeeded();
+      await expect
+        .poll(() => cachedSources(page, "thumbnails"), { timeout: 30000 })
+        .toBe(1);
       // Simulate a fresh browser with no local marker but an existing model.
       await page.evaluate(
         (id) => localStorage.removeItem(`l3dp.h5.uploadTour.${id}`),
@@ -761,6 +765,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item("quote-next")).toBeDisabled();
       await clientDenied(actor.api.get(url));
       await expect.poll(() => cachedSources(page)).toBe(0);
+      await expect.poll(() => cachedSources(page, "thumbnails")).toBe(0);
       await ui.capture(fixture.image("delete-removed"));
     } finally {
       await fixture.dispose();
@@ -902,34 +907,35 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
 });
 
 // Only inspect the entry count in this test's isolated browser context.
-async function cachedSources(page: Page) {
+async function cachedSources(
+  page: Page,
+  table: "sources" | "thumbnails" = "sources",
+) {
   return page.evaluate(
-    () =>
+    (name) =>
       new Promise<number>((resolve, reject) => {
         const open = indexedDB.open("l3dp.h5.preview");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const db = open.result;
-          if (!db.objectStoreNames.contains("sources")) {
+          if (!db.objectStoreNames.contains(name)) {
             db.close();
             reject(new Error("Missing preview store"));
             return;
           }
-          const count = db
-            .transaction("sources")
-            .objectStore("sources")
-            .count();
+          const count = db.transaction(name).objectStore(name).count();
           count.onsuccess = () => resolve(count.result);
           count.onerror = () => reject(count.error);
           db.close();
         };
       }),
+    table,
   );
 }
 
 // Use the real upload and authorized preview stream. The optional local file exercises
 // phone-sized rendering with customer-provided large models without committing originals.
-test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择", async ({
+test("TC-13j: 大模型本地生成缩略图，刷新免解析，预览保留打印选择", async ({
   page,
   adminPage,
 }) => {
@@ -951,9 +957,10 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
       { timeout: 90000 },
     );
     const file = process.env.L3DP_PREVIEW_SAMPLE;
-    let downloads = 0;
-    page.on("request", (r) => {
-      if (new URL(r.url()).pathname.endsWith("/preview")) downloads++;
+    const previewStatuses: number[] = [];
+    page.on("response", (r) => {
+      if (new URL(r.url()).pathname.endsWith("/preview"))
+        previewStatuses.push(r.status());
     });
     if (file) {
       await ui
@@ -973,7 +980,19 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
     });
     const selection = ui.item(`model-${id}`).getByRole("checkbox");
     await expect(selection).toBeChecked();
-    if (sizeBytes > 32 * 1024 * 1024) expect(downloads).toBe(0);
+    const thumbnail = page.getByTestId(`l3dp-thumbnail-${id}`);
+    const readyImage = async () => {
+      await thumbnail.scrollIntoViewIfNeeded();
+      await expect(thumbnail.locator("img")).toHaveJSProperty(
+        "naturalWidth",
+        256,
+        { timeout: 75000 },
+      );
+      await expect.poll(() => cachedSources(page, "thumbnails")).toBe(1);
+    };
+    await readyImage();
+    expect(previewStatuses).toEqual([304]);
+    await ui.capture(fixture.image("generated-thumbnail"));
     const previewPath = clientPath(`customer/models/${id}/preview`);
     const nextPreview = () =>
       page.waitForResponse((r) => new URL(r.url()).pathname === previewPath, {
@@ -1010,8 +1029,25 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
     if (sizeBytes > 32 * 1024 * 1024) {
       // Reload destroys the in-memory Blob. A miss must download once and refill IndexedDB.
       const reopen = async (status: 200 | 304) => {
+        const requests = previewStatuses.length;
+        const workers: string[] = [];
+        const onWorker = (worker: { url(): string }) =>
+          workers.push(worker.url());
+        page.on("worker", onWorker);
         await ui.reloadPage("quote");
         await expect(ui.item(`model-status-${id}`)).toContainText("解析完成");
+        if (status === 304) {
+          await readyImage();
+          expect(
+            workers.filter((url) => url.includes("model-preview-worker")),
+          ).toEqual([]);
+          await ui.capture(fixture.image("cached-thumbnail"));
+        } else {
+          await thumbnail.scrollIntoViewIfNeeded();
+          await expect(thumbnail.locator("img")).toHaveCount(0);
+        }
+        page.off("worker", onWorker);
+        expect(previewStatuses).toHaveLength(requests);
         const next = nextPreview();
         await ui.item(`preview-${id}`).click();
         const response = await next;
@@ -1028,6 +1064,7 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
           .locator(".ant-drawer-close")
           .click();
         await expect(canvas).toHaveCount(0);
+        if (status === 200) await readyImage();
       };
       await reopen(304);
       await page.evaluate(
@@ -1043,6 +1080,7 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
       await ui.nav("mine");
       await ui.logout();
       await expect.poll(() => cachedSources(page)).toBe(0);
+      await expect.poll(() => cachedSources(page, "thumbnails")).toBe(0);
     }
     await new L3dpNavigationPage(adminPage).goto("customers");
     const actions = adminPage

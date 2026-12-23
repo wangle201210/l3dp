@@ -1,8 +1,9 @@
-// H5 original files only. Neither authorization nor display meshes are cached.
+// H5 original files and front-view PNGs. Neither authorization nor display meshes are cached.
 import { maxPreviewBytes } from "../shared/model-preview-file";
 
 const database = "l3dp.h5.preview";
 const store = "sources";
+const images = "thumbnails";
 const capacity = 1024 * 1024 * 1024;
 const lifetime = 100 * 24 * 60 * 60 * 1000;
 type Entry = {
@@ -21,6 +22,7 @@ let recent: Entry | undefined;
 function access<T>(
   mode: IDBTransactionMode,
   run: (files: IDBObjectStore) => IDBRequest<T> | void,
+  name = store,
 ): Promise<T | undefined> {
   return new Promise<T | undefined>((resolve) => {
     let active = true;
@@ -31,21 +33,25 @@ function access<T>(
     };
     const timer = setTimeout(() => finish(), 3000);
     try {
-      const open = indexedDB.open(database, 1);
+      const open = indexedDB.open(database, 2);
       open.onupgradeneeded = () => {
-        const files = open.result.createObjectStore(store, {
-          keyPath: ["owner", "id"],
-        });
-        files.createIndex("age", ["saved", "size"]);
+        // Preserve the original files saved by version 1.
+        for (const table of [store, images]) {
+          if (open.result.objectStoreNames.contains(table)) continue;
+          const files = open.result.createObjectStore(table, {
+            keyPath: ["owner", "id"],
+          });
+          files.createIndex("age", ["saved", "size"]);
+        }
       };
       open.onerror = open.onblocked = () => finish();
       open.onsuccess = () => {
         const db = open.result;
         try {
           if (!active) return;
-          const tx = db.transaction(store, mode);
+          const tx = db.transaction(name, mode);
           tx.onabort = () => finish();
-          const result = run(tx.objectStore(store));
+          const result = run(tx.objectStore(name));
           tx.oncomplete = () => finish(result?.result);
         } catch {
           finish();
@@ -77,35 +83,89 @@ export function rememberPreview(owner: string, id: number, blob: Blob) {
     return;
   }
   recent = entry;
-  void access("readwrite", (files) => {
-    files.put(entry);
-    // Scan metadata only, newest first. IndexedDB serializes writes across tabs.
-    const scan = files.index("age").openKeyCursor(null, "prev");
-    let bytes = 0,
-      count = 0;
-    scan.onsuccess = () => {
-      const cursor = scan.result;
-      if (!cursor) return;
-      const [time, size] = cursor.key as number[];
-      bytes += size;
-      if (++count > 100 || bytes > capacity || time <= saved - lifetime)
-        files.delete(cursor.primaryKey);
-      cursor.continue();
-    };
-  });
+  void save(store, entry, capacity);
+}
+
+function save(
+  name: string,
+  entry: Entry & { version?: string },
+  limit: number,
+) {
+  return access(
+    "readwrite",
+    (files) => {
+      files.put(entry);
+      // Scan metadata only, newest first. IndexedDB serializes writes across tabs.
+      const scan = files.index("age").openKeyCursor(null, "prev");
+      let bytes = 0,
+        count = 0;
+      scan.onsuccess = () => {
+        const cursor = scan.result;
+        if (!cursor) return;
+        const [time, size] = cursor.key as number[];
+        bytes += size;
+        if (++count > 100 || bytes > limit || time <= entry.saved - lifetime)
+          files.delete(cursor.primaryKey);
+        cursor.continue();
+      };
+    },
+    name,
+  );
+}
+
+// The list has already checked ownership and readiness. Only an identical
+// source/version may reuse the bitmap, regardless of source Blob eviction.
+export async function readThumbnail(
+  owner: string,
+  id: number,
+  version: string,
+) {
+  if (!owner) return;
+  const row = await access<Entry & { version: string }>(
+    "readonly",
+    (files) => files.get([owner, id]),
+    images,
+  );
+  if (
+    row?.version !== version ||
+    !(row.saved > Date.now() - lifetime) ||
+    !(row.blob instanceof Blob) ||
+    row.blob.type !== "image/png" ||
+    !row.blob.size
+  )
+    return;
+  return row.blob;
+}
+export function saveThumbnail(
+  owner: string,
+  id: number,
+  version: string,
+  blob: Blob,
+) {
+  if (!owner || blob.type !== "image/png" || !blob.size) return;
+  return save(
+    images,
+    { owner, id, version, saved: Date.now(), size: blob.size, blob },
+    16 * 1024 * 1024,
+  );
 }
 
 export function forgetPreview(owner: string, id?: number) {
   if (!owner) return;
   if (recent?.owner === owner && (id === undefined || recent.id === id))
     recent = undefined;
-  void access("readwrite", (files) => {
-    files.delete(
-      id === undefined
-        ? IDBKeyRange.bound([owner, 0], [owner, Number.MAX_SAFE_INTEGER])
-        : [owner, id],
+  for (const name of [store, images])
+    void access(
+      "readwrite",
+      (files) => {
+        files.delete(
+          id === undefined
+            ? IDBKeyRange.bound([owner, 0], [owner, Number.MAX_SAFE_INTEGER])
+            : [owner, id],
+        );
+      },
+      name,
     );
-  });
 }
 
 export async function localPreview(

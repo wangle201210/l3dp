@@ -183,6 +183,7 @@ function component(
         };
       if (name === "./model-preview-file")
         return {
+          maxPreviewBytes: 100 * 1024 * 1024,
           maxThumbnailBytes: 32 * 1024 * 1024,
           maxThumbnailTriangles: 500_000,
         };
@@ -376,5 +377,76 @@ test("leaving the viewport and hiding the page cancel work before publishing any
   assert.equal(signals[2].aborted, true);
   jobs[2].resolve({});
   await tick();
+  assert.equal(ui.images.length, 0);
+});
+
+test("H5 reads the matching PNG before loading or parsing the original and invalidates on version change", async (t) => {
+  const calls = [],
+    saved = [];
+  const ui = component(t, {
+    load: async (id, signal, localOnly) => {
+      calls.push(localOnly);
+      return {};
+    },
+    parse: async () => {
+      calls.push("parse");
+      return { meshes: [] };
+    },
+  });
+  ui.props.model.sizeBytes = 92 * 1024 * 1024;
+  ui.props.cache = {
+    key: "v1",
+    read: async () => new Blob(["image"]),
+    save: (blob) => saved.push(blob),
+  };
+  ui.show();
+  await ui.flush();
+  assert.equal(ui.images.length, 1);
+  assert.deepEqual(calls, []);
+  ui.props.cache = {
+    ...ui.props.cache,
+    key: "v2",
+    read: async () => undefined,
+  };
+  await ui.flush();
+  assert.deepEqual(calls, [true, "parse"]);
+  assert.equal(saved.length, 1);
+  assert.equal(ui.images.length, 2);
+  assert.equal(ui.revoked.length, 1);
+});
+
+test("H5 skips a missing large local source until the viewer closes, without caching cancelled work", async (t) => {
+  let source,
+    loads = 0,
+    saves = 0;
+  const render = deferred();
+  const ui = component(t, {
+    load: async (id, signal, localOnly) => {
+      assert.equal(localOnly, true);
+      loads++;
+      return source;
+    },
+    render: () => render.promise,
+  });
+  ui.props.model.metrics = { triangles: 500001 };
+  ui.props.cache = {
+    key: "v1",
+    read: async () => undefined,
+    save: () => saves++,
+  };
+  ui.show();
+  await ui.flush();
+  assert.equal(ui.images.length, 0);
+  assert.equal(loads, 1);
+  ui.props.enabled = false;
+  await ui.flush();
+  source = {};
+  ui.props.enabled = true;
+  await ui.flush();
+  assert.equal(loads, 2);
+  ui.close();
+  render.resolve(new Blob(["image"]));
+  await tick();
+  assert.equal(saves, 0);
   assert.equal(ui.images.length, 0);
 });

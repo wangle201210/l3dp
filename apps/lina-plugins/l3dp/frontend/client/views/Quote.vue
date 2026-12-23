@@ -74,7 +74,13 @@ import {
   account,
   ShopBindingError,
 } from "../client";
-import { forgetPreview, localPreview, rememberPreview } from "../preview-cache";
+import {
+  forgetPreview,
+  localPreview,
+  rememberPreview,
+  readThumbnail,
+  saveThumbnail,
+} from "../preview-cache";
 import ModelPreview from "../../shared/ModelPreview.vue";
 import ModelThumbnail from "../../shared/ModelThumbnail.vue";
 import {
@@ -658,7 +664,47 @@ function openPreview(model: Model) {
     name: modelName(model),
   };
 }
-async function loadPreview(id: number, signal: AbortSignal) {
+function thumbnailCache(model: Model) {
+  const owner = customerOwner();
+  if (!owner || model.status !== "ready" || !model.fileId) return;
+  const { id, version, fileId, extension, sizeBytes } = model;
+  const key = JSON.stringify([
+    owner,
+    id,
+    fileId,
+    version,
+    extension,
+    sizeBytes,
+  ]);
+  return {
+    key,
+    read: () => readThumbnail(owner, id, key),
+    save: (blob: Blob) => {
+      if (
+        alive &&
+        owner === customerOwner() &&
+        models.value.some(
+          (m) =>
+            m.id === id &&
+            m.version === version &&
+            m.fileId === fileId &&
+            m.status === "ready",
+        )
+      )
+        return saveThumbnail(owner, id, key, blob);
+    },
+  };
+}
+function loadPreview(
+  id: number,
+  signal: AbortSignal,
+): Promise<ReturnType<typeof previewFile>>;
+function loadPreview(
+  id: number,
+  signal: AbortSignal,
+  localOnly?: boolean,
+): Promise<ReturnType<typeof previewFile> | undefined>;
+async function loadPreview(id: number, signal: AbortSignal, localOnly = false) {
   const owner = customerOwner();
   const revision = account.revision;
   function checkActive() {
@@ -667,6 +713,7 @@ async function loadPreview(id: number, signal: AbortSignal) {
       throw new DOMException("Aborted", "AbortError");
   }
   const local = await localPreview(owner, id, signal);
+  if (localOnly && !local) return;
   checkActive();
   const response = await request<Response>(
     path(`customer/models/${id}/preview`),
@@ -1595,6 +1642,7 @@ onUnmounted(() => {
               <ModelThumbnail
                 :model="m"
                 :load="loadPreview"
+                :cache="thumbnailCache(m)"
                 :enabled="!previewModel"
                 @preview="openPreview(m)"
               />

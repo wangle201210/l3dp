@@ -20,7 +20,7 @@ export interface PreviewModel {
 }
 // Only a deliberate preview may fetch an entire large source on mobile data.
 export const maxThumbnailBytes = 32 * 1024 * 1024;
-// Above this size skip automatic thumbnails and render binary STL without CPU normals.
+// Larger binary STL renders without CPU normals. Its thumbnail requires a local copy.
 export const maxThumbnailTriangles = 500_000;
 export const maxPreviewBytes = 100 * 1024 * 1024;
 export const maxPreviewMiB = maxPreviewBytes / 1024 / 1024;

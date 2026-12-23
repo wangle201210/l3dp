@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Avatar, Spin, Typography } from "ant-design-vue";
 import { FileOutlined } from "@ant-design/icons-vue";
 import {
+  maxPreviewBytes,
   maxThumbnailBytes,
   maxThumbnailTriangles,
   type PreviewFile,
@@ -20,7 +21,16 @@ const props = withDefaults(
       filename?: string;
       name?: string;
     };
-    load: (id: number, signal: AbortSignal) => Promise<PreviewFile>;
+    load: (
+      id: number,
+      signal: AbortSignal,
+      localOnly?: boolean,
+    ) => Promise<PreviewFile | undefined>;
+    cache?: {
+      key: string;
+      read: () => Promise<Blob | undefined>;
+      save: (blob: Blob) => Promise<unknown> | void;
+    };
     enabled?: boolean;
   }>(),
   { enabled: true },
@@ -55,7 +65,11 @@ function clear() {
   failed = false;
 }
 async function update() {
-  const model = props.model;
+  const { model, cache } = props;
+  const large =
+    model.sizeBytes > maxThumbnailBytes ||
+    (model.extension === "stl" &&
+      (model.metrics?.triangles ?? 0) > maxThumbnailTriangles);
   if (!props.enabled || !visible.value || !foreground.value) {
     cancel();
     return;
@@ -65,9 +79,8 @@ async function update() {
     failed ||
     loading.value ||
     model.status !== "ready" ||
-    model.sizeBytes > maxThumbnailBytes ||
-    (model.extension === "stl" &&
-      (model.metrics?.triangles ?? 0) > maxThumbnailTriangles) ||
+    model.sizeBytes > maxPreviewBytes ||
+    (large && !cache) ||
     !["stl", "stp", "step"].includes(model.extension)
   )
     return;
@@ -76,19 +89,29 @@ async function update() {
   controller = abort;
   loading.value = true;
   try {
-    const blob = await runThumbnail(async () => {
-      const [parser, renderer] = await Promise.all([
-        import("./model-preview-parser"),
-        import("./model-preview"),
-      ]);
-      abort.signal.throwIfAborted();
-      const file = await props.load(model.id, abort.signal);
-      abort.signal.throwIfAborted();
-      const geometry = await parser.parsePreview(file, abort.signal);
-      abort.signal.throwIfAborted();
-      return renderer.renderPreviewThumbnail(geometry);
-    }, abort.signal);
-    if (current === generation && !abort.signal.aborted)
+    // Cached rows need neither a queue slot nor the heavy 3D modules.
+    const cached = await cache?.read();
+    abort.signal.throwIfAborted();
+    const blob =
+      cached ??
+      (await runThumbnail(async () => {
+        const file = await props.load(model.id, abort.signal, large);
+        abort.signal.throwIfAborted();
+        // Missing large files wait for a deliberate preview to populate local storage.
+        if (!file) return;
+        const [parser, renderer] = await Promise.all([
+          import("./model-preview-parser"),
+          import("./model-preview"),
+        ]);
+        abort.signal.throwIfAborted();
+        const geometry = await parser.parsePreview(file, abort.signal);
+        abort.signal.throwIfAborted();
+        const result = await renderer.renderPreviewThumbnail(geometry);
+        abort.signal.throwIfAborted();
+        if (cache) void cache.save(result);
+        return result;
+      }, abort.signal));
+    if (blob && current === generation && !abort.signal.aborted)
       image.value = URL.createObjectURL(blob);
   } catch {
     if (current === generation && !abort.signal.aborted) failed = true;
@@ -105,6 +128,7 @@ function visibility() {
 watch(
   () =>
     [
+      props.cache?.key,
       props.model.id,
       props.model.status,
       props.model.sizeBytes,
