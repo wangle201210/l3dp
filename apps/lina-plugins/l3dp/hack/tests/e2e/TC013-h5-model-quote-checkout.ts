@@ -1,4 +1,5 @@
 import { test, expect } from "@host-tests/fixtures/auth";
+import { L3dpNavigationPage } from "../pages/L3dpNavigationPage";
 import { L3dpClientPage } from "../pages/l3dp-client";
 import {
   ClientFixture,
@@ -896,3 +897,132 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
     }
   });
 });
+
+// Use the real upload and authorized preview stream. The optional local file exercises
+// phone-sized rendering with customer-provided large models without committing originals.
+test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择", async ({
+  page,
+  adminPage,
+}) => {
+  test.setTimeout(180000);
+  const fixture = await ClientFixture.create();
+  const ui = new L3dpClientPage(page);
+  try {
+    const actor = await fixture.actor("largePreview");
+    const { customerId } = await fixture.register(actor);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ui.goto();
+    await ui.login(actor.username, actor.password);
+    await ui.nav("quote");
+    await ui.tourAction("跳过");
+    const registered = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === clientPath("customer/models") &&
+        r.request().method() === "POST",
+      { timeout: 90000 },
+    );
+    const file = process.env.L3DP_PREVIEW_SAMPLE;
+    let downloads = 0;
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname.endsWith("/preview")) downloads++;
+    });
+    if (file) {
+      await ui
+        .item("model-input")
+        .locator('input[type="file"]')
+        .setInputFiles(file, { timeout: 90000 });
+    } else {
+      // A closed cube tiled with 256 x 256 cells per face exceeds both former limits.
+      await ui.upload("large-cube.stl", largePreviewCube());
+    }
+    const { id, sizeBytes } = await clientSuccess<{
+      id: number;
+      sizeBytes: number;
+    }>(registered);
+    await expect(ui.item(`model-status-${id}`)).toContainText("解析完成", {
+      timeout: 95000,
+    });
+    const selection = ui.item(`model-${id}`).getByRole("checkbox");
+    await expect(selection).toBeChecked();
+    if (sizeBytes > 32 * 1024 * 1024) expect(downloads).toBe(0);
+    const stream = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname ===
+        clientPath(`customer/models/${id}/preview`),
+      { timeout: 30000 },
+    );
+    await ui.item(`preview-${id}`).click();
+    const response = await stream;
+    expect(response.status()).toBe(200);
+    expect(Number(response.headers()["content-length"])).toBe(sizeBytes);
+    const stage = page.getByTestId("l3dp-model-preview-stage");
+    const canvas = stage.locator("canvas").first();
+    await expect(canvas).toBeVisible({ timeout: 75000 });
+    await page.getByRole("button", { name: "放大", exact: true }).click();
+    await page.getByRole("button", { name: "回到原点", exact: true }).click();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await ui.capture(fixture.image("large-preview"));
+    await page
+      .locator(".ant-drawer-content")
+      .filter({ has: stage })
+      .locator(".ant-drawer-close")
+      .click();
+    await expect(canvas).toHaveCount(0);
+    await expect(selection).toBeChecked();
+    await ui.bounds();
+
+    await new L3dpNavigationPage(adminPage).goto("customers");
+    const actions = adminPage
+      .getByTestId(`l3dp-customer-account-${customerId}`)
+      .locator("xpath=ancestor::td[1]");
+    await actions.getByRole("button", { name: /模\s*型/ }).click();
+    const adminStream = adminPage.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname ===
+        clientPath(`platform/models/${id}/preview`),
+      { timeout: 30000 },
+    );
+    await adminPage.getByTestId(`l3dp-platform-preview-${id}`).click();
+    expect((await adminStream).status()).toBe(200);
+    await expect(
+      adminPage
+        .getByTestId("l3dp-model-preview-stage")
+        .locator("canvas")
+        .first(),
+    ).toBeVisible({ timeout: 75000 });
+    await expect(
+      adminPage.getByRole("button", { name: "放大", exact: true }),
+    ).toBeEnabled();
+    await adminPage.screenshot({ path: fixture.image("admin-large-preview") });
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+function largePreviewCube() {
+  const n = 256;
+  const data = Buffer.alloc(84 + 12 * n * n * 50);
+  data.writeUInt32LE(12 * n * n, 80);
+  let offset = 84;
+  for (let axis = 0; axis < 3; axis++)
+    for (const side of [0, 1]) {
+      for (let x = 0; x < n; x++)
+        for (let y = 0; y < n; y++) {
+          const order = side ? [0, 1, 3, 0, 3, 2] : [0, 3, 1, 0, 2, 3];
+          for (let i = 0; i < 6; i++) {
+            const k = order[i]!;
+            const base = offset + 12 + (i % 3) * 12;
+            data.writeFloatLE(side * 16, base + axis * 4);
+            data.writeFloatLE((x + (k & 1)) / 16, base + ((axis + 1) % 3) * 4);
+            data.writeFloatLE((y + (k >> 1)) / 16, base + ((axis + 2) % 3) * 4);
+            if (i % 3 === 2) offset += 50;
+          }
+        }
+    }
+  return data;
+}

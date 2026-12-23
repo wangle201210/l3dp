@@ -147,6 +147,67 @@ func TestPreviewGateBudgets(t *testing.T) {
 	}
 }
 
+// largePreviewSource supplies a lazily generated archive without allocating a 100 MiB fixture.
+type largePreviewSource struct {
+	storagecap.Service
+	read int64
+}
+
+func (s *largePreviewSource) Read(p []byte) (int, error) {
+	clear(p)
+	s.read += int64(len(p))
+	return len(p), nil
+}
+
+func (s *largePreviewSource) Get(context.Context, storagecap.GetInput) (*storagecap.GetOutput, error) {
+	return &storagecap.GetOutput{Found: true, Body: io.NopCloser(io.LimitReader(s, MaxUploadBytes))}, nil
+}
+
+// TestLargePreviewStreaming checks both inclusive boundaries and avoids reading the source before delivery.
+func TestLargePreviewStreaming(t *testing.T) {
+	for _, tc := range []struct {
+		extension string
+		size      int64
+		faces     int
+		platform  bool
+	}{
+		{"stl", 84 + 50*2_000_000, 2_000_000, false},
+		{"step", 100 * 1024 * 1024, 2_000_001, true},
+		{"stp", 100 * 1024 * 1024, 2_000_001, false},
+	} {
+		t.Run(tc.extension, func(t *testing.T) {
+			withRecoveryModel(t, "large."+tc.extension, []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+				service := svc.(*serviceImpl)
+				source := &largePreviewSource{}
+				storage.Service = source
+				if tc.platform {
+					service.access = platformModelAccess{Service: service.access}
+					ctx = platformModelContext(ctx, "l3dp:customers:read")
+				}
+				encoded, err := json.Marshal(Metrics{Triangles: tc.faces})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = dao.Model.Ctx(ctx).Where(do.Model{Id: model.ID}).Data(do.Model{ParseStatus: domain.Ready, SizeBytes: tc.size, BaseMetrics: string(encoded)}).Update(); err != nil {
+					t.Fatal(err)
+				}
+				preview, err := svc.OpenPreview(ctx, model.ID, tc.platform)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if source.read != 0 || preview.SizeBytes != tc.size || preview.Format != tc.extension {
+					t.Fatalf("unexpected preview or eager read: %+v, read=%d", preview, source.read)
+				}
+				n, readErr := io.Copy(io.Discard, preview.Body)
+				closeErr := preview.Body.Close()
+				if readErr != nil || closeErr != nil || n != tc.size || source.read != tc.size || service.previewGate.total != 0 {
+					t.Fatalf("incorrect streaming or release: delivered=%d read=%d streams=%d err=%v close=%v", n, source.read, service.previewGate.total, readErr, closeErr)
+				}
+			})
+		})
+	}
+}
+
 // TestModelPreviewRefusesNonReadyAndBudgets verifies metadata gates precede source reads and never affect quotation eligibility.
 func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 	for _, scenario := range []string{"pending", "processing", "failed", "source-size", "triangles", "missing"} {
@@ -160,10 +221,10 @@ func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 				case "pending", "processing", "failed":
 					update.ParseStatus = domain.Status(scenario)
 				case "source-size":
-					update.SizeBytes = maxPreviewSourceBytes + 1
+					update.SizeBytes = 100*1024*1024 + 1
 					expected = domain.CodePreviewTooLarge
 				case "triangles":
-					encoded, err := json.Marshal(Metrics{Triangles: maxPreviewTriangles + 1})
+					encoded, err := json.Marshal(Metrics{Triangles: 2_000_001})
 					if err != nil {
 						t.Fatal(err)
 					}

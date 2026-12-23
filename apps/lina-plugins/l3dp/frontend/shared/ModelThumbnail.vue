@@ -2,7 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Avatar, Spin, Typography } from "ant-design-vue";
 import { FileOutlined } from "@ant-design/icons-vue";
-import { maxPreviewBytes, type PreviewFile } from "./model-preview-file";
+import {
+  maxThumbnailBytes,
+  maxThumbnailTriangles,
+  type PreviewFile,
+} from "./model-preview-file";
 import { runThumbnail } from "./model-thumbnail-queue";
 
 const props = withDefaults(
@@ -12,6 +16,7 @@ const props = withDefaults(
       extension: string;
       status: string;
       sizeBytes: number;
+      metrics?: { triangles?: number };
       filename?: string;
       name?: string;
     };
@@ -60,7 +65,9 @@ async function update() {
     failed ||
     loading.value ||
     model.status !== "ready" ||
-    model.sizeBytes > maxPreviewBytes ||
+    model.sizeBytes > maxThumbnailBytes ||
+    (model.extension === "stl" &&
+      (model.metrics?.triangles ?? 0) > maxThumbnailTriangles) ||
     !["stl", "stp", "step"].includes(model.extension)
   )
     return;
@@ -101,6 +108,7 @@ watch(
       props.model.id,
       props.model.status,
       props.model.sizeBytes,
+      props.model.metrics?.triangles,
       props.model.extension,
     ].join(":"),
   () => {

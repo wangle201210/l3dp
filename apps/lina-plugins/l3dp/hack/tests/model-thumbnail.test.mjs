@@ -182,7 +182,10 @@ function component(
           },
         };
       if (name === "./model-preview-file")
-        return { maxPreviewBytes: 32 * 1024 * 1024 };
+        return {
+          maxThumbnailBytes: 32 * 1024 * 1024,
+          maxThumbnailTriangles: 500_000,
+        };
       if (name === "./model-thumbnail-queue") return queueModule();
       if (name === "./model-preview-parser") return { parsePreview: parse };
       if (name === "./model-preview") return { renderPreviewThumbnail: render };
@@ -323,7 +326,16 @@ test("failed, oversized and nonready thumbnails degrade without retry loops or m
   ui.props.model = {
     ...ui.props.model,
     id: 3,
+    sizeBytes: 25_000_134,
+    metrics: { triangles: 500_001 },
+  };
+  await ui.flush();
+  assert.equal(count, 1);
+  ui.props.model = {
+    ...ui.props.model,
+    id: 4,
     sizeBytes: 100,
+    metrics: undefined,
     status: "processing",
   };
   await ui.flush();

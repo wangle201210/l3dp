@@ -2,6 +2,7 @@ import type { PreviewFormat } from "./model-preview-file";
 
 export interface PreviewMesh {
   positions: Float32Array;
+  flatShading?: boolean;
   indices?: Uint32Array;
   normals?: Float32Array;
   color?: [number, number, number];
@@ -9,9 +10,9 @@ export interface PreviewMesh {
 export interface PreviewGeometry {
   meshes: PreviewMesh[];
 }
-export const maxSTLTriangles = 500000;
-export const maxCADTriangles = 200000;
-export const maxPreviewGroups = 2048;
+export const maxSTLTriangles = 2_000_000;
+export const maxCADTriangles = 1_000_000;
+export const maxPreviewGroups = 4096;
 export const previewComplexityMessage =
   "模型过于复杂，暂不支持网页预览；原文件和报价不受影响。";
 const invalidGeometry = "模型预览数据不完整，请联系平台检查原件。";

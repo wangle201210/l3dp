@@ -1,7 +1,12 @@
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
-import { previewFile, type PreviewFile } from "./model-preview-file";
+import {
+  maxThumbnailTriangles,
+  previewFile,
+  type PreviewFile,
+} from "./model-preview-file";
 import {
   maxPreviewGroups,
+  type PreviewGeometry,
   maxSTLTriangles,
   packPreviewMeshes,
   previewComplexityMessage,
@@ -29,6 +34,23 @@ export interface CADModule {
   };
 }
 
+// Larger binary STL files already contain one complete triangle per 50-byte
+// record. Transfer just the positions and let Three shade each original facet.
+// At two million faces this avoids three extra 72 MB position/normal buffers.
+function largeSTL(view: DataView, faces: number): PreviewGeometry {
+  const positions = new Float32Array(faces * 9);
+  for (let face = 0; face < faces; face++) {
+    const offset = 84 + face * 50 + 12;
+    for (let i = 0; i < 9; i++) {
+      const value = view.getFloat32(offset + i * 4, true);
+      if (!Number.isFinite(value))
+        throw new Error("模型预览数据不完整，请联系平台检查原件。");
+      positions[face * 9 + i] = value;
+    }
+  }
+  return { meshes: [{ positions, flatShading: true }] };
+}
+
 // Runs only inside a disposable Worker. Tests supply the same unmodified npm WASM through its public factory.
 export async function decodePreview(
   file: PreviewFile,
@@ -36,10 +58,19 @@ export async function decodePreview(
 ) {
   previewFile(file.data, file.format);
   if (file.format === "stl") {
-    if (file.data.byteLength >= 84) {
-      const faces = new DataView(file.data).getUint32(80, true);
-      if (84 + faces * 50 === file.data.byteLength && faces > maxSTLTriangles)
-        throw new Error(previewComplexityMessage);
+    if (file.data.byteLength < 84)
+      throw new Error("模型预览数据不完整，请联系平台检查原件。");
+    const view = new DataView(file.data);
+    const faces = view.getUint32(80, true);
+    if (84 + faces * 50 === file.data.byteLength) {
+      if (faces > maxSTLTriangles) throw new Error(previewComplexityMessage);
+      if (faces > maxThumbnailTriangles) return largeSTL(view, faces);
+    } else {
+      // Reject broken binary counts before STLLoader can allocate from
+      // an untrusted header. Accept its ASCII "solid" prefix, including BOM.
+      const prefix = new TextDecoder().decode(new Uint8Array(file.data, 0, 9));
+      if (!prefix.includes("solid"))
+        throw new Error("模型预览数据不完整，请联系平台检查原件。");
     }
     const geometry = new STLLoader().parse(file.data);
     try {

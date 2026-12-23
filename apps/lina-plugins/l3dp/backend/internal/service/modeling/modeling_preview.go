@@ -20,13 +20,12 @@ import (
 	"lina-plugin-l3dp/backend/internal/service/modeling/internal/geometry"
 )
 
-// Interactive preview budgets protect browsers independently from the 100 MiB upload and 500 MiB order ceilings.
+// Interactive previews share the upload byte ceiling. Only STL has a source triangle budget.
 // Stream admission bounds open storage connections per node; the per-viewer share keeps one account from starving others.
 const (
-	maxPreviewSourceBytes = 32 * 1024 * 1024
-	maxPreviewTriangles   = 500_000
-	maxPreviewStreams     = 64
-	maxViewerStreams      = 2
+	maxPreviewTriangles = 2_000_000
+	maxPreviewStreams   = 64
+	maxViewerStreams    = 2
 )
 
 // previewGate is a per-node admission counter for open preview streams; it never caches geometry or authorization.
@@ -114,7 +113,7 @@ func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) 
 	if row.ParseStatus != string(domain.Ready) || row.ArchiveStoragePath == "" {
 		return nil, domain.Conflict()
 	}
-	if row.SizeBytes > maxPreviewSourceBytes {
+	if row.SizeBytes > MaxUploadBytes {
 		return nil, bizerr.NewCode(domain.CodePreviewTooLarge)
 	}
 	format := geometry.Format(row.Extension)

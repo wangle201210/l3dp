@@ -82,8 +82,10 @@ export function createPreviewObject(source: PreviewGeometry): Object3D {
       // use Three's ordinary fallback only when no usable source normals exist.
       if (mesh.normals?.some((value) => value !== 0))
         geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
-      else geometry.computeVertexNormals();
-      const key = mesh.color?.join(",") || "neutral";
+      else if (!mesh.flatShading) geometry.computeVertexNormals();
+      const key = mesh.flatShading
+        ? "flat"
+        : mesh.color?.join(",") || "neutral";
       let material = materials.get(key);
       if (!material) {
         const color = mesh.color
@@ -91,6 +93,7 @@ export function createPreviewObject(source: PreviewGeometry): Object3D {
           : new Color("#e6e6e2");
         material = new MeshStandardMaterial({
           color,
+          flatShading: mesh.flatShading === true,
           roughness: 0.85,
           metalness: 0,
           side: DoubleSide,
@@ -232,9 +235,10 @@ export function createPreviewViewer(
   geometry: PreviewGeometry,
 ): PreviewViewer {
   const { scene, size, radius } = createPreviewScene(geometry);
+  const dense = geometry.meshes.some((mesh) => mesh.flatShading);
   let renderer: WebGLRenderer;
   try {
-    renderer = new WebGLRenderer({ antialias: true });
+    renderer = new WebGLRenderer({ antialias: !dense });
   } catch {
     disposeObject(scene);
     throw new Error("当前浏览器暂不支持3D预览，请更换浏览器后重试。");
@@ -251,7 +255,9 @@ export function createPreviewViewer(
   controls.enablePan = false;
   controls.minZoom = 0.1;
   controls.maxZoom = 20;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(
+    Math.min(window.devicePixelRatio || 1, dense ? 1.5 : 2),
+  );
   renderer.setClearColor(0xe3e7e7, 1);
   renderer.domElement.setAttribute(
     "aria-label",

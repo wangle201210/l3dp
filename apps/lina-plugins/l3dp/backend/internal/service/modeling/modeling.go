@@ -149,7 +149,7 @@ type Service interface {
 	Get(ctx context.Context, id int64) (Model, error)
 	// OpenPreview authorizes a ready model by customer ownership or platform customer-read scope and returns a streamed read-only body:
 	// all supported source archives are streamed unchanged for client-side rendering. Each node admits at most 64 open streams and 2 per viewer
-	// (CodePreviewBusy beyond that); sources over 32 MiB or STL meshes over 500k measured faces return CodePreviewTooLarge. Metrics and retry state never change.
+	// (CodePreviewBusy beyond that); sources over 100 MiB or STL meshes over 2,000,000 measured faces return CodePreviewTooLarge. Metrics and retry state never change.
 	OpenPreview(ctx context.Context, id int64, platform bool) (*Preview, error)
 	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error

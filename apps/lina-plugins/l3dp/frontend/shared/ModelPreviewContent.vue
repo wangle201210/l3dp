@@ -232,7 +232,8 @@ onBeforeUnmount(dispose);
               <Flex vertical gap="small" class="model-preview-help">
                 <Typography.Text>拖动旋转 · 滚轮或双指缩放</Typography.Text>
                 <Typography.Text type="secondary">
-                  网页预览支持单文件{{ maxPreviewMiB }}MiB以内，仅供核对外形。
+                  单文件最大 {{ maxPreviewMiB }} MiB，STL 最多 200 万面，STP /
+                  STEP 最多 100 万个显示面。
                 </Typography.Text>
                 <Typography.Text type="secondary">
                   打印文件、模型指标与报价不受预览影响。

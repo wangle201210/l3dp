@@ -705,6 +705,68 @@ test("preview Worker transfers normal buffers alongside original positions and i
   ]);
 });
 
+test("full-size interactive STL uses only the original positions and rejects invalid data", async (t) => {
+  const renderer = await rendering(t);
+  assert.equal(renderer.maxPreviewBytes, 100 * 1024 * 1024);
+  assert.equal(renderer.maxSTLTriangles, 2_000_000);
+  const data = new ArrayBuffer(84 + 50 * renderer.maxSTLTriangles);
+  const view = new DataView(data);
+  view.setUint32(80, renderer.maxSTLTriangles, true);
+  const last = data.byteLength - 50 + 12;
+  view.setFloat32(96, -5, true);
+  view.setFloat32(last, 7, true);
+  view.setFloat32(last + 16, 11, true);
+  view.setFloat32(last + 32, 13, true);
+  const decode = () =>
+    renderer.decodePreview({ format: "stl", data }, () => {
+      throw new Error("unexpected CAD load");
+    });
+  const geometry = await decode();
+  const [mesh] = geometry.meshes;
+  assert.equal(mesh.positions.length, 2_000_000 * 9);
+  assert.equal(mesh.positions[0], -5);
+  assert.deepEqual(
+    Array.from(mesh.positions.slice(-9)),
+    [7, 0, 0, 0, 11, 0, 0, 0, 13],
+  );
+  assert.equal(mesh.normals, undefined);
+  const object = renderer.createPreviewObject(geometry);
+  const surface = object.children[0];
+  assert.equal(surface.material.flatShading, true);
+  assert.equal(surface.geometry.getAttribute("normal"), undefined);
+  assert.equal(surface.geometry.getAttribute("position").array, mesh.positions);
+  assert.equal(surface.children.length, 0);
+  renderer.disposeObject(object);
+  view.setFloat32(last, Infinity, true);
+  await assert.rejects(decode(), /不完整/);
+  const malformed = tetraSTL();
+  new DataView(malformed).setUint32(80, 0xffffffff, true);
+  await assert.rejects(
+    renderer.decodePreview({ format: "stl", data: malformed }, () => {}),
+    /不完整/,
+  );
+});
+
+test("CAD accepts a million display faces without weakening its upper bound", async (t) => {
+  const renderer = await rendering(t);
+  const data = new ArrayBuffer(100 * 1024 * 1024);
+  assert.equal(renderer.previewFile(data, "step").data, data);
+  const mesh = {
+    positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+    indices: new Uint32Array(3_000_000),
+  };
+  for (let i = 0; i < mesh.indices.length; i++) mesh.indices[i] = i % 3;
+  assert.equal(
+    renderer.packPreviewMeshes([mesh], "stp").meshes[0].indices.length,
+    3_000_000,
+  );
+  assert.throws(
+    () =>
+      renderer.packPreviewMeshes([mesh, { positions: mesh.positions }], "step"),
+    /复杂/,
+  );
+});
+
 test("display meshes enforce triangle, group, coordinate and index budgets before transferable allocation", async (t) => {
   const renderer = await rendering(t);
   const triangle = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0] };

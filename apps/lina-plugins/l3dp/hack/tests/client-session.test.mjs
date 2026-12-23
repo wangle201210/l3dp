@@ -75,7 +75,7 @@ test("preview resource errors remain structured Chinese errors even on a success
     client.request("/preview", { responseReturn: "response" }),
     (error) => {
       assert.equal(error.errorCode, "L3DP_PREVIEW_TOO_LARGE");
-      assert.match(error.message, /32MiB/);
+      assert.match(error.message, /100MiB/);
       return true;
     },
   );

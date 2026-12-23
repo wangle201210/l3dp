@@ -165,7 +165,12 @@ export async function loadCustomerModelPreview(
   try {
     response = await requestClient.download(
       printingApi(`platform/models/${id}/preview`),
-      { responseReturn: "raw", signal, silentErrorMessage: true },
+      {
+        responseReturn: "raw",
+        signal,
+        timeout: 15 * 60_000,
+        silentErrorMessage: true,
+      },
     );
   } catch (cause) {
     throw await previewError(
