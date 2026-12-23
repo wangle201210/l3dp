@@ -1,6 +1,6 @@
 // WeChat verifies the document URL without the hash. iOS may retain the original
 // document URL after the login or shop query is removed via replaceState.
-import { api, path, request, wechat } from "./client";
+import { account, api, path, request, session, wechat } from "./client";
 import type { Address } from "./types";
 
 type Contact = Omit<Address, "id" | "digest" | "isDefault">;
@@ -11,26 +11,73 @@ type Signature = {
   signature: string;
 };
 type ShareCard = { title: string; link: string; imgUrl: string; desc?: string };
+type SDKFailure = { errMsg?: string };
 type WechatSDK = {
   updateAppMessageShareData?(card: ShareCard): void;
   updateTimelineShareData?(card: ShareCard): void;
   config(options: Signature & { debug: false; jsApiList: string[] }): void;
   ready(callback: () => void): void;
-  error(callback: () => void): void;
+  error(callback: (error?: SDKFailure) => void): void;
+  checkJsApi?(options: {
+    jsApiList: string[];
+    complete: (
+      result: SDKFailure & { checkResult?: { openAddress?: boolean } },
+    ) => void;
+  }): void;
   openAddress(options: {
     success: (value: Record<string, unknown>) => void;
     cancel: () => void;
-    fail: () => void;
+    fail: (error?: SDKFailure) => void;
   }): void;
 };
 
 const entry = location.href.split("#")[0];
 const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 let loading: Promise<WechatSDK> | undefined;
+let lastSDK: WechatSDK | undefined;
+let sdkConfigPromise: Promise<WechatSDK> | undefined;
 let configured:
-  | { pageUrl: string; address: boolean; result: Promise<WechatSDK> }
+  | {
+      pageUrl: string;
+      address: boolean;
+      revision: number;
+      result: Promise<WechatSDK>;
+    }
   | undefined;
 const shareAPIs = ["updateAppMessageShareData", "updateTimelineShareData"];
+
+// Only fixed messages reach the editor. Never display raw SDK errors or signed URLs.
+export class WechatAddressError extends Error {}
+function addressFailure(error?: SDKFailure, configuring = false) {
+  const reason = String(error?.errMsg || "")
+    .toLowerCase()
+    .replace(/_/g, " ");
+  if (reason.includes("invalid url domain"))
+    return new WechatAddressError(
+      "微信未授权当前网页域名，请手动填写地址并联系客服。",
+    );
+  if (reason.includes("invalid signature"))
+    return new WechatAddressError(
+      "微信网页签名验证失败，请重新打开页面或手动填写地址。",
+    );
+  if (
+    /permission denied|access denied|no permission|unauthorized|auth error/.test(
+      reason,
+    )
+  )
+    return new WechatAddressError(
+      "微信未授权使用收货地址，请手动填写或联系客服。",
+    );
+  if (/not support|unsupported|function not exist/.test(reason))
+    return new WechatAddressError(
+      "当前微信版本不支持导入收货地址，请手动填写。",
+    );
+  return new WechatAddressError(
+    configuring
+      ? "微信网页验证未完成，请重新打开页面或手动填写地址。"
+      : "暂时无法导入微信地址，请手动填写或重试。",
+  );
+}
 
 // Share the public entry only. Never forward handoff codes, payment data, private routes or a previous tab's shop.
 function setShareCard(wx: WechatSDK) {
@@ -64,7 +111,11 @@ function sdk() {
     function fail() {
       window.clearTimeout(timer);
       script.remove();
-      reject(new Error("微信组件未加载"));
+      reject(
+        new WechatAddressError(
+          "微信组件加载失败，请检查网络后重试或手动填写地址。",
+        ),
+      );
     }
     script.referrerPolicy = "no-referrer";
     script.src = "https://res.wx.qq.com/open/js/jweixin-1.6.0.js";
@@ -84,7 +135,7 @@ function sdk() {
   return pending;
 }
 
-async function initialize(pageUrl: string, address: boolean) {
+async function initialize(pageUrl: string, address: boolean, revision: number) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 10000);
   try {
@@ -93,18 +144,24 @@ async function initialize(pageUrl: string, address: boolean) {
       body: { pageUrl },
       signal: controller.signal,
     };
-    const signature = await (address
-      ? api<Signature>("customer/wechat/address-signatures", options)
-      : request<Signature>(
-          path("auth/wechat/share-signatures"),
-          options,
-          false,
-        ));
+    const signature = await (
+      address
+        ? api<Signature>("customer/wechat/address-signatures", options)
+        : request<Signature>(
+            path("auth/wechat/share-signatures"),
+            options,
+            false,
+          )
+    ).catch(() => {
+      throw new WechatAddressError(
+        "未能获取微信网页签名，请重试或手动填写地址。",
+      );
+    });
     const wx = await sdk();
+    if (revision !== account.revision) throw new Error("Session changed");
     await new Promise<void>((resolve, reject) => {
-      const fail = () => reject(new Error("微信地址授权未完成"));
-      controller.signal.addEventListener("abort", fail, { once: true });
-      if (controller.signal.aborted) return fail();
+      const fail = (error?: SDKFailure) => reject(addressFailure(error, true));
+      lastSDK = wx;
       wx.error(fail);
       wx.config({
         ...signature,
@@ -114,11 +171,10 @@ async function initialize(pageUrl: string, address: boolean) {
       });
       wx.ready(resolve);
     });
+    if (revision !== account.revision) throw new Error("Session changed");
     try {
       setShareCard(wx);
-    } catch {
-      // Unsupported sharing must not prevent a customer from using the address picker.
-    }
+    } catch {}
     return wx;
   } finally {
     window.clearTimeout(timeout);
@@ -128,13 +184,34 @@ async function initialize(pageUrl: string, address: boolean) {
 // Serialize wx.config calls. A public share signature cannot replace customer authentication.
 function configure(address: boolean) {
   const pageUrl = ios ? entry : location.href.split("#")[0];
-  if (configured?.pageUrl === pageUrl && (!address || configured.address))
+  const revision = account.revision;
+  if (
+    configured?.pageUrl === pageUrl &&
+    configured.revision === revision &&
+    (!address || configured.address)
+  )
     return configured.result;
-  const previous = configured?.result;
-  const result = previous
-    ? previous.catch(() => undefined).then(() => initialize(pageUrl, address))
-    : initialize(pageUrl, address);
-  configured = { pageUrl, address, result };
+  if (
+    configured?.pageUrl === pageUrl &&
+    configured.revision === revision &&
+    !address
+  )
+    return configured.result;
+  if (sdkConfigPromise) {
+    const result = sdkConfigPromise.then(() =>
+      initialize(pageUrl, address, revision),
+    );
+    configured = { pageUrl, address, revision, result };
+    return result;
+  }
+  const result = initialize(pageUrl, address, revision);
+  sdkConfigPromise = result;
+  configured = { pageUrl, address, revision, result };
+  result
+    .finally(() => {
+      if (sdkConfigPromise === result) sdkConfigPromise = undefined;
+    })
+    .catch(() => {});
   result.catch(() => {
     if (configured?.result === result) configured = undefined;
   });
@@ -143,18 +220,40 @@ function configure(address: boolean) {
 
 export function prepareWechatShare() {
   if (!wechat || location.pathname !== "/x/l3dp/h5") return;
-  // Sharing is optional. No login prompt, page error or automatic address selection.
-  void configure(false).catch(() => undefined);
+  // JS-SDK 1.6 keeps its ready flag after the first config. Configure both
+  // capabilities together for a customer, before the address button is used.
+  // Guests only ever request the public share signature.
+  const revision = account.revision;
+  const customer = !!session.value && !!account.profile;
+  void configure(customer).catch(() => {
+    if (customer && revision === account.revision && !configured)
+      void configure(false).catch(() => undefined);
+  });
 }
 
 // Only the selected address is returned to the active editor. No API write or local persistence.
 export async function chooseWechatAddress(
   signal: AbortSignal,
 ): Promise<Contact | null> {
-  const wx = await configure(true);
   if (signal.aborted) return null;
+  if (!wechat || !session.value || !account.profile)
+    throw new WechatAddressError("请在微信内重新登录后导入地址。");
+  const revision = account.revision;
+  const wx = await configure(true);
+  if (
+    signal.aborted ||
+    revision !== account.revision ||
+    !session.value ||
+    !account.profile
+  )
+    return null;
+  if (typeof wx.openAddress !== "function")
+    throw addressFailure({ errMsg: "unsupported" });
   return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(fail, 120000);
+    const timer = window.setTimeout(() => {
+      clear();
+      reject(new WechatAddressError("微信地址选择超时，请重试或手动填写。"));
+    }, 120000);
     function clear() {
       window.clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
@@ -163,9 +262,14 @@ export async function chooseWechatAddress(
       clear();
       resolve(null);
     }
-    function fail() {
+    function fail(error?: SDKFailure) {
+      if (
+        configured?.revision === revision &&
+        /invalid signature|auth error|auth_error/i.test(error?.errMsg || "")
+      )
+        configured = undefined;
       clear();
-      reject(new Error("未能使用微信地址"));
+      reject(addressFailure(error));
     }
     signal.addEventListener("abort", cancel, { once: true });
     try {
@@ -173,7 +277,7 @@ export async function chooseWechatAddress(
         cancel,
         fail,
         success(data) {
-          if (signal.aborted) return cancel();
+          if (signal.aborted || revision !== account.revision) return cancel();
           const text = (key: string) =>
             typeof data?.[key] === "string" ? data[key].trim() : "";
           const phone = text("telNumber")
@@ -193,8 +297,14 @@ export async function chooseWechatAddress(
             !contact.province ||
             !contact.city ||
             !contact.address
-          )
-            return fail();
+          ) {
+            clear();
+            return reject(
+              new WechatAddressError(
+                "微信返回的地址信息不完整，请检查微信收货地址或手动填写。",
+              ),
+            );
+          }
           clear();
           resolve(contact);
         },

@@ -580,17 +580,22 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
         route.fulfill({
           contentType: "application/javascript",
           body: `
-      let n=0;
+      let n=0,verified=false,ready;
       window.wx={
         config(c){
           if(!c.jsApiList.includes("updateAppMessageShareData")||!c.jsApiList.includes("updateTimelineShareData")||c.timestamp!==1234567890)throw Error("bad config");
-          this.address=c.jsApiList.includes("openAddress");
+          window.configCount=(window.configCount||0)+1;
+          setTimeout(()=>{
+            this.address=c.jsApiList.includes("openAddress");
+            verified=true;
+            ready?.();
+          },40);
         },
-        ready(cb){cb()}, error(){},
+        ready(cb){if(verified)cb();else ready=cb}, error(){},
         openAddress(o){
           if(!this.address)throw Error("address not enabled");
           if(++n===1)return o.cancel();
-          if(n===2)return o.fail();
+          if(n===2)return o.fail({errMsg:"openAddress:permission denied private-data"});
           if(n===3){window.finishPicker=()=>o.success({userName:"旧请求",telNumber:"13800000000",provinceName:"A",cityName:"B",detailInfo:"C"});return;}
           o.success({userName:"张先生",telNumber:"+86 138-0000-0001",provinceName:"四川省",cityName:"成都市",countryName:"青羊区",detailInfo:"青羊街1号",postalCode:"610000"});
         }
@@ -609,8 +614,9 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
         p.endsWith("/customer/wechat/address-signatures") ||
         p.endsWith("/auth/wechat/share-signatures")
       ) {
-        if (p.endsWith("/customer/wechat/address-signatures"))
-          signed.push(req.postDataJSON().pageUrl);
+        expect(p).toBe(clientPath("customer/wechat/address-signatures"));
+        expect(req.headers().authorization).toBe("Bearer mock");
+        signed.push(req.postDataJSON().pageUrl);
         data = {
           appId: "wx-mock",
           signature: "mock",
@@ -633,13 +639,24 @@ test.describe("TC-12 H5普通账号、注册确认与个人资料", () => {
     );
     await ui.item("address-add").click();
     const choose = ui.item("address-wechat");
+    await page.waitForFunction(
+      () =>
+        (window as Window & { wx?: { address?: boolean } }).wx?.address ===
+        true,
+    );
     await ui.item("address-name").fill("手填草稿");
     await choose.click();
     await expect.poll(() => signed.length).toBe(1);
     await expect(choose).not.toHaveClass(/loading/);
     await expect(ui.item("address-name")).toHaveValue("手填草稿");
     await choose.click();
-    await expect(page.getByText(/暂时无法导入微信地址/)).toBeVisible();
+    await expect(page.getByText(/微信未授权使用收货地址/)).toBeVisible();
+    await expect(page.getByText(/private-data/)).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => (window as Window & { configCount?: number }).configCount,
+      ),
+    ).toBe(1);
     await expect(ui.item("address-name")).toHaveValue("手填草稿");
     await ui.capture(
       path.join(output, Date.now() + "-wechat-address-failure.png"),

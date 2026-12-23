@@ -26,7 +26,7 @@ import {
   WechatOutlined,
 } from "@ant-design/icons-vue";
 import { api, errorText, wechat } from "../client";
-import { chooseWechatAddress } from "../wechat-address";
+import { chooseWechatAddress, WechatAddressError } from "../wechat-address";
 import type { Address } from "../types";
 import { shippingAddressIssue } from "../../shared/shipping-address";
 const screens = Grid.useBreakpoint();
@@ -82,9 +82,12 @@ async function importAddress() {
     }
     Object.assign(form, contact);
     imported.value = true;
-  } catch {
+  } catch (error) {
     if (picker === request)
-      formError.value = "暂时无法导入微信地址，请手动填写或重试。";
+      formError.value =
+        error instanceof WechatAddressError
+          ? error.message
+          : "暂时无法导入微信地址，请手动填写或重试。";
   } finally {
     if (picker === request) stopPicker();
   }
@@ -233,7 +236,11 @@ onMounted(load);
       v-model:open="open"
       centered
       :title="
-        form.id ? '编辑收货地址' : imported ? '请核对微信收货地址' : '新增收货地址'
+        form.id
+          ? '编辑收货地址'
+          : imported
+            ? '请核对微信收货地址'
+            : '新增收货地址'
       "
       :footer="null"
       ><Flex vertical gap="middle">
