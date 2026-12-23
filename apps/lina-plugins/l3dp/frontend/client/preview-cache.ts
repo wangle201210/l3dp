@@ -3,8 +3,8 @@ import { maxPreviewBytes } from "../shared/model-preview-file";
 
 const database = "l3dp.h5.preview";
 const store = "sources";
-const capacity = 500 * 1024 * 1024;
-const lifetime = 30 * 24 * 60 * 60 * 1000;
+const capacity = 1024 * 1024 * 1024;
+const lifetime = 100 * 24 * 60 * 60 * 1000;
 type Entry = {
   owner: string;
   id: number;

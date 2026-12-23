@@ -89,7 +89,9 @@ test("private preview degrades to one reusable Blob if browser storage is blocke
   cache.forgetPreview("17:9");
   assert.equal(await read(), undefined);
   save();
-  now += 30 * 24 * 60 * 60 * 1000;
+  now += 100 * 24 * 60 * 60 * 1000 - 1;
+  assert.equal((await read()).tag, first.tag);
+  now += 1;
   assert.equal(await read(), undefined);
   cache.rememberPreview("17:9", 1, {
     size: 5,
