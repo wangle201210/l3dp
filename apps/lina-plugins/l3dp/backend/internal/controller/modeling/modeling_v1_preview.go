@@ -4,12 +4,19 @@ package modeling
 
 import (
 	"context"
+
+	"github.com/gogf/gf/v2/frame/g"
 	v1 "lina-plugin-l3dp/backend/api/modeling/v1"
+	"lina-plugin-l3dp/backend/internal/domain"
 )
 
 // Preview streams only a verified ready model representation after scope and resource checks.
 func (c *ControllerV1) Preview(ctx context.Context, req *v1.PreviewReq) (*v1.PreviewRes, error) {
-	file, err := c.service.OpenPreview(ctx, req.ID, false)
+	r := g.RequestFromCtx(ctx)
+	if r == nil {
+		return nil, domain.Invalid()
+	}
+	file, err := c.service.OpenPreview(ctx, req.ID, false, r.Header.Values("If-None-Match")...)
 	if err != nil {
 		return nil, err
 	}

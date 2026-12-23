@@ -28,8 +28,23 @@ func previewWriteDeadline(size int64) time.Duration {
 	return max(previewWriteTimeout, time.Duration(size/previewMinBytesPerSecond+1)*time.Second)
 }
 
-// writePreview prevents path exposure, content sniffing and persistent caching of customer-owned mesh data.
+// previewHeaders allow explicit revalidation by the H5 viewer without caching a protected response in proxies.
+func previewHeaders(header http.Header, file *service.Preview) {
+	header.Set("Cache-Control", "private, no-store")
+	header.Set("X-L3dp-Preview-Format", file.Format)
+	if file.ETag != "" {
+		header.Set("Etag", file.ETag)
+	}
+}
+
+// writePreview never opens a stream or emits a body when the customer's copy was validated.
 func writePreview(ctx context.Context, file *service.Preview) error {
+	r := g.RequestFromCtx(ctx)
+	if file != nil && file.NotModified && file.ETag != "" && r != nil {
+		previewHeaders(r.Response.Header(), file)
+		r.Response.Status = http.StatusNotModified
+		return nil
+	}
 	if file == nil || file.Body == nil {
 		return domain.Invalid()
 	}
@@ -38,7 +53,6 @@ func writePreview(ctx context.Context, file *service.Preview) error {
 			logger.Warningf(ctx, "l3dp close model preview failed: %v", err)
 		}
 	}()
-	r := g.RequestFromCtx(ctx)
 	if r == nil {
 		return domain.Invalid()
 	}
@@ -57,11 +71,10 @@ func writePreview(ctx context.Context, file *service.Preview) error {
 	r.Response.Header().Set("Content-Type", file.ContentType)
 	r.Response.Header().Set("Content-Length", strconv.FormatInt(file.SizeBytes, 10))
 	r.Response.Header().Set("Content-Disposition", "inline; filename="+file.Filename)
-	r.Response.Header().Set("Cache-Control", "private, no-store")
+	previewHeaders(r.Response.Header(), file)
 	r.Response.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	r.Response.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	r.Response.Header().Set("X-Content-Type-Options", "nosniff")
-	r.Response.Header().Set("X-L3DP-Preview-Format", file.Format)
 	if _, err := io.Copy(r.Response.RawWriter(), file.Body); err != nil {
 		logger.Warningf(ctx, "l3dp model preview write interrupted: %v", err)
 	}

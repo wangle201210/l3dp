@@ -163,8 +163,16 @@ function component(path, names, dependencies = {}) {
       listFactories: async () => ({ items: [] }),
     },
     dayjs,
+    "../preview-cache": { forgetPreview() {}, rememberPreview() {} },
     ...dependencies,
   };
+  if (path === "client/views/Quote.vue") {
+    mocks["../client"] = {
+      account: { revision: 0 },
+      customerOwner: () => "17:9",
+      ...mocks["../client"],
+    };
+  }
   const source = readFileSync(
     new URL(`../../frontend/${path}`, import.meta.url),
     "utf8",
@@ -1065,7 +1073,12 @@ test("H5 without session storage displays a validated QR and queries the active 
   const modules = (name) => {
     const context = {
       exports: {},
-      require: (key) => (key === "vue" ? clientRequire("vue") : {}),
+      require: (key) =>
+        key === "vue"
+          ? clientRequire("vue")
+          : key === "./preview-cache"
+            ? { forgetPreview() {} }
+            : {},
       URL,
       URLSearchParams,
       location: { href: "https://client.example/x/l3dp/h5" },

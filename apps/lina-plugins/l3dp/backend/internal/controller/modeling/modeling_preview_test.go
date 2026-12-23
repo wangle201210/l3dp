@@ -19,6 +19,9 @@ import (
 	service "lina-plugin-l3dp/backend/internal/service/modeling"
 )
 
+// routeETag is the single customer validator accepted by the test owner.
+const routeETag = `"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
+
 // previewRouteOwner records the trusted route scope and closes a finite source representation supplied by the test.
 type previewRouteOwner struct {
 	service.Service
@@ -55,7 +58,7 @@ func (writer *previewDeadlineRecorder) Write(data []byte) (int, error) {
 	return writer.ResponseRecorder.Write(data)
 }
 
-func (owner *previewRouteOwner) OpenPreview(_ context.Context, id int64, platform bool) (*service.Preview, error) {
+func (owner *previewRouteOwner) OpenPreview(_ context.Context, id int64, platform bool, ifNoneMatch ...string) (*service.Preview, error) {
 	owner.id, owner.platform, owner.closed = id, platform, false
 	if owner.failure != nil {
 		return nil, owner.failure
@@ -68,7 +71,14 @@ func (owner *previewRouteOwner) OpenPreview(_ context.Context, id int64, platfor
 	if format != "stl" {
 		contentType = "model/step"
 	}
-	return &service.Preview{Body: previewRouteBody{Reader: bytes.NewReader([]byte{0, 1, 2, 3, 4}), owner: owner}, SizeBytes: 5, Format: format, Filename: "model-31." + format, ContentType: contentType}, nil
+	var etag string
+	if !platform {
+		etag = routeETag
+		if len(ifNoneMatch) == 1 && ifNoneMatch[0] == etag {
+			return &service.Preview{Format: format, ETag: etag, NotModified: true}, nil
+		}
+	}
+	return &service.Preview{ETag: etag, Body: previewRouteBody{Reader: bytes.NewReader([]byte{0, 1, 2, 3, 4}), owner: owner}, SizeBytes: 5, Format: format, Filename: "model-31." + format, ContentType: contentType}, nil
 }
 
 // TestModelPreviewRouteBinding verifies raw body framing and dedicated platform permission metadata without embedding authentication tokens in URLs.
@@ -144,21 +154,39 @@ func TestModelPreviewRouteBinding(t *testing.T) {
 	}
 	// A real GoFrame/net-http writer supports the same deadline contract, not only the test recorder.
 	actualServer := httptest.NewServer(server)
-	responseHTTP, err := actualServer.Client().Get(actualServer.URL + "/x/customer/models/31/preview")
+	defer actualServer.Close()
+	url := actualServer.URL + "/x/customer/models/31/preview"
+	responseHTTP, err := actualServer.Client().Get(url)
 	if err != nil {
-		actualServer.Close()
 		t.Fatal(err)
 	}
 	actualData, readErr := io.ReadAll(responseHTTP.Body)
 	closeErr := responseHTTP.Body.Close()
-	actualServer.Close()
-	if readErr != nil || closeErr != nil || responseHTTP.StatusCode != http.StatusOK || !bytes.Equal(actualData, []byte{0, 1, 2, 3, 4}) || !owner.closed {
+	if readErr != nil || closeErr != nil || responseHTTP.Header.Get("ETag") != routeETag || responseHTTP.StatusCode != http.StatusOK || !bytes.Equal(actualData, []byte{0, 1, 2, 3, 4}) || !owner.closed {
 		t.Fatalf("real framework RawWriter does not support bounded preview writes: status=%d bytes=%v read=%v close=%v", responseHTTP.StatusCode, actualData, readErr, closeErr)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("If-None-Match", responseHTTP.Header.Get("ETag"))
+	hit, err := actualServer.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(hit.Body)
+	closeErr = hit.Body.Close()
+	if readErr != nil || closeErr != nil || hit.StatusCode != http.StatusNotModified || len(body) != 0 ||
+		hit.Header.Get("ETag") != routeETag || hit.Header.Get("X-L3DP-Preview-Format") != "stl" ||
+		hit.Header.Get("Cache-Control") != "private, no-store" || hit.Header.Get("Content-Length") != "" {
+		t.Fatalf("unexpected revalidation: status=%d headers=%v bytes=%d read=%v close=%v", hit.StatusCode, hit.Header, len(body), readErr, closeErr)
 	}
 	owner.failure = domain.NotFound()
 	response := httptest.NewRecorder()
-	server.ServeHTTP(response, httptest.NewRequest("GET", "/x/customer/models/31/preview", nil).WithContext(t.Context()))
-	if response.Header().Get("X-L3DP-Preview-Format") != "" || !bytes.Contains(response.Body.Bytes(), []byte("error")) {
+	denied := httptest.NewRequest("GET", "/x/customer/models/31/preview", nil).WithContext(t.Context())
+	denied.Header.Set("If-None-Match", routeETag)
+	server.ServeHTTP(response, denied)
+	if response.Code == http.StatusNotModified || response.Header().Get("ETag") != "" || response.Header().Get("X-L3DP-Preview-Format") != "" || !bytes.Contains(response.Body.Bytes(), []byte("error")) {
 		t.Fatal("rejected preview was framed as mesh data")
 	}
 	if reflect.TypeOf(v1.PlatformPreviewReq{}).Field(0).Tag.Get("permission") != "l3dp:customers:read" {

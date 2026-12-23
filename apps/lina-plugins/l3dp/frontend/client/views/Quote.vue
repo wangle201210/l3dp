@@ -67,12 +67,14 @@ import {
   paintingImageIssue,
   query,
   rememberCheckout,
+  customerOwner,
   request,
   resumeCheckout,
   path,
   account,
   ShopBindingError,
 } from "../client";
+import { forgetPreview, localPreview, rememberPreview } from "../preview-cache";
 import ModelPreview from "../../shared/ModelPreview.vue";
 import ModelThumbnail from "../../shared/ModelThumbnail.vue";
 import {
@@ -622,11 +624,13 @@ async function deleteModel() {
   const target = deleteTarget.value;
   if (!target || deleting.value || uploading.value) return;
   const revision = account.revision;
+  const owner = customerOwner();
   deleting.value = true;
   try {
     await api(`customer/models/${target.id}?version=${target.version}`, {
       method: "DELETE",
     });
+    forgetPreview(owner, target.id);
     if (!alive || revision !== account.revision) return;
     // Discard any refresh or poll that started before the archive was removed.
     ++modelRequest;
@@ -655,16 +659,38 @@ function openPreview(model: Model) {
   };
 }
 async function loadPreview(id: number, signal: AbortSignal) {
+  const owner = customerOwner();
+  const revision = account.revision;
+  function checkActive() {
+    signal.throwIfAborted();
+    if (!alive || revision !== account.revision || owner !== customerOwner())
+      throw new DOMException("Aborted", "AbortError");
+  }
+  const local = await localPreview(owner, id, signal);
+  checkActive();
   const response = await request<Response>(
     path(`customer/models/${id}/preview`),
-    { signal, responseReturn: "response" },
+    {
+      signal,
+      responseReturn: "response",
+      cache: "no-store",
+      headers: local ? { "If-None-Match": local.tag } : undefined,
+    },
   );
+  checkActive();
   if (!(response instanceof Response))
     throw new Error("暂未收到有效模型预览，请刷新后重试。");
-  return previewFile(
-    await response.arrayBuffer(),
-    response.headers.get("X-L3DP-Preview-Format"),
-  );
+  const format = response.headers.get("X-L3DP-Preview-Format");
+  if (response.status === 304) {
+    if (!local || response.headers.get("ETag") !== local.tag)
+      throw new Error("暂未收到有效模型预览，请刷新后重试。");
+    return previewFile(local.data, format);
+  }
+  const blob = await response.blob();
+  const file = previewFile(await blob.arrayBuffer(), format);
+  checkActive();
+  rememberPreview(owner, id, blob);
+  return file;
 }
 const chosen = computed(() =>
   selected.value
@@ -879,6 +905,8 @@ async function upload(file: File) {
   uploadPercent.value = 0;
   uploadName.value = file.name;
   const controller = new AbortController();
+  const owner = customerOwner();
+  const revision = account.revision;
   uploadController = controller;
   try {
     const form = new FormData();
@@ -891,14 +919,22 @@ async function upload(file: File) {
         if (alive && !controller.signal.aborted) uploadPercent.value = percent;
       },
     });
-    if (!alive || controller.signal.aborted) return false;
+    if (!alive || controller.signal.aborted || revision !== account.revision)
+      return false;
     uploadPercent.value = 100;
     const model = await api<Model>("customer/models", {
       method: "POST",
       body: { fileId: uploaded.fileId },
       signal: controller.signal,
     });
-    if (!alive || controller.signal.aborted) return false;
+    if (!alive || controller.signal.aborted || revision !== account.revision)
+      return false;
+    if (
+      model.status !== "failed" &&
+      file.size === model.sizeBytes &&
+      owner === customerOwner()
+    )
+      rememberPreview(owner, model.id, file);
     names[model.id] = file.name;
     latestUpload = model.id;
     // Apply the default once, before a customer can change the newly displayed row.
@@ -918,7 +954,8 @@ async function upload(file: File) {
     }
     polls = 0;
     await loadModels(model);
-    if (!alive || controller.signal.aborted) return false;
+    if (!alive || controller.signal.aborted || revision !== account.revision)
+      return false;
     const latest = models.value.find((item) => item.id === model.id) || model;
     if (latest.status === "failed")
       message.warning("模型解析失败，请查看原因后重新上传");
@@ -2206,7 +2243,8 @@ onUnmounted(() => {
                     }}</strong>
                   </div>
                   <div class="fee-row">
-                    <span>制作加急费</span><strong data-testid="l3dp-h5-quote-rush">{{
+                    <span>制作加急费</span
+                    ><strong data-testid="l3dp-h5-quote-rush">{{
                       money(quotation.rushAmountFen)
                     }}</strong>
                   </div>

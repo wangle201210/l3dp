@@ -122,8 +122,10 @@ type PlatformPage struct {
 	Total int             `json:"total" dc:"该客户模型总数" eg:"1"`
 }
 
-// Preview is one authenticated, bounded streamed representation; callers must close Body to release its stream admission.
+// Preview holds an authorized representation. NotModified omits Body, otherwise the caller must close it.
 type Preview struct {
+	ETag        string
+	NotModified bool
 	Body        io.ReadCloser
 	SizeBytes   int64
 	Format      string
@@ -148,9 +150,10 @@ type Service interface {
 	// Get returns an owned model or a uniform not-found error for absent/out-of-scope IDs.
 	Get(ctx context.Context, id int64) (Model, error)
 	// OpenPreview authorizes a ready model by customer ownership or platform customer-read scope and returns a streamed read-only body:
-	// all supported source archives are streamed unchanged for client-side rendering. Each node admits at most 64 open streams and 2 per viewer
+	// only one exact customer validator in ifNoneMatch permits a bodyless result. Empty or stale validators stream unchanged bytes.
+	// Each node admits at most 64 open streams and 2 per viewer
 	// (CodePreviewBusy beyond that); sources over 100 MiB or STL meshes over 2,000,000 measured faces return CodePreviewTooLarge. Metrics and retry state never change.
-	OpenPreview(ctx context.Context, id int64, platform bool) (*Preview, error)
+	OpenPreview(ctx context.Context, id int64, platform bool, ifNoneMatch ...string) (*Preview, error)
 	// Process serializes trusted immediate/recovery work and claims one persisted model; no client metrics or caller-provided object paths are accepted.
 	Process(ctx context.Context, id int64) error
 	// ProcessPending processes at most 50 records within four minutes; only file failures exhaust the budget, while platform outages keep backing off.

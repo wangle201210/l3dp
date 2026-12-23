@@ -1,3 +1,4 @@
+import { forgetPreview } from "./preview-cache";
 import { reactive, ref } from "vue";
 import { previewTooLargeMessage } from "../shared/model-preview-file";
 import type { CheckoutRequest, Profile, Registration, Session } from "./types";
@@ -119,7 +120,7 @@ let pendingCheckout:
   | null
   | undefined;
 
-function checkoutOwner() {
+export function customerOwner() {
   const user = account.profile?.id,
     customer = account.registration?.customerId;
   return session.value && user && customer && account.registration?.registeredAt
@@ -141,14 +142,14 @@ export function paintingImageIssue(
 }
 
 export function rememberCheckout(body: CheckoutRequest) {
-  const owner = checkoutOwner();
+  const owner = customerOwner();
   if (!owner) throw new ShopBindingError("请重新登录确认下单账号。");
   pendingCheckout = { owner, body };
   writeTabItem(checkoutStorageKey, JSON.stringify(pendingCheckout));
 }
 
 export function resumeCheckout(): CheckoutRequest | null {
-  const owner = checkoutOwner();
+  const owner = customerOwner();
   if (!owner) return null;
   try {
     if (pendingCheckout === undefined) {
@@ -180,14 +181,14 @@ export function forgetCheckout(key?: string) {
 const paymentNumbers = new Map<number, string>();
 export function rememberPaymentNumber(orderId: number, number: string) {
   paymentNumbers.set(orderId, number);
-  const owner = checkoutOwner();
+  const owner = customerOwner();
   if (owner) writeTabItem(`l3dp.h5.payment.${owner}.${orderId}`, number);
 }
 
 export function paymentNumber(orderId: number) {
   const active = paymentNumbers.get(orderId);
   if (active) return active;
-  const owner = checkoutOwner();
+  const owner = customerOwner();
   const stored = owner && readTabItem(`l3dp.h5.payment.${owner}.${orderId}`);
   if (stored) paymentNumbers.set(orderId, stored);
   return stored;
@@ -242,6 +243,7 @@ const invalidShopCodeNotice =
 export const path = (part: string) => `/x/l3dp/api/v1/${part}`;
 export function saveSession(value: Session | null) {
   // Explicit login, logout and expiry start a new identity. Token renewal keeps the same login.
+  forgetPreview(customerOwner());
   forgetCheckout();
   paymentNumbers.clear();
   // Leave verified retries with their owner. A pre-login scan still belongs to this login flow.
@@ -501,7 +503,8 @@ export async function request<T>(
   }
   if (
     responseReturn === "response" &&
-    response.ok &&
+    (response.ok ||
+      (response.status === 304 && headers.has("If-None-Match"))) &&
     !response.headers.get("Content-Type")?.includes("json")
   )
     return response as T;

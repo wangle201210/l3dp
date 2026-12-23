@@ -39,6 +39,70 @@ const originalSession = {
   refreshToken: "original-refresh",
 };
 
+test("private preview degrades to one reusable Blob if browser storage is blocked", async () => {
+  const cache = {};
+  let now = 1;
+  vm.runInNewContext(
+    ts.transpileModule(
+      readFileSync(
+        new URL("../../frontend/client/preview-cache.ts", import.meta.url),
+        "utf8",
+      ),
+      {
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.CommonJS,
+        },
+      },
+    ).outputText,
+    {
+      exports: cache,
+      require: () => previewMessages,
+      crypto,
+      setTimeout,
+      clearTimeout,
+      Date: { now: () => now },
+      get indexedDB() {
+        throw new DOMException("denied", "SecurityError");
+      },
+    },
+  );
+  const signal = new AbortController().signal;
+  const read = (owner = "17:9", id = 1) =>
+    cache.localPreview(owner, id, signal);
+  const save = () => cache.rememberPreview("17:9", 1, new Blob(["abc"]));
+  save();
+  assert.equal(await read("18:9"), undefined);
+  assert.equal(await read("17:10"), undefined);
+  assert.equal(await read("17:9", 2), undefined);
+  const first = await read();
+  assert.equal(
+    first.tag,
+    '"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"',
+  );
+  structuredClone(first.data, { transfer: [first.data] });
+  assert.equal(first.data.byteLength, 0);
+  assert.equal((await read()).data.byteLength, 3);
+  cache.forgetPreview("17:9", 1);
+  assert.equal(await read(), undefined);
+  save();
+  cache.forgetPreview("17:9");
+  assert.equal(await read(), undefined);
+  save();
+  now += 30 * 24 * 60 * 60 * 1000;
+  assert.equal(await read(), undefined);
+  cache.rememberPreview("17:9", 1, {
+    size: 5,
+    slice: () => ({
+      size: 5,
+      arrayBuffer: async () => {
+        throw new Error("gone");
+      },
+    }),
+  });
+  assert.equal(await read(), undefined);
+});
+
 test("binary preview reuses refresh authentication and preserves server format headers", async () => {
   const calls = [];
   const { client } = createClient(async (url, options) => {
@@ -65,6 +129,28 @@ test("binary preview reuses refresh authentication and preserves server format h
   assert.equal(result.headers.get("X-L3DP-Preview-Format"), "stl");
   assert.equal((await result.arrayBuffer()).byteLength, 3);
   assert.deepEqual(calls, ["/preview", "/api/v1/auth/refresh", "/preview"]);
+});
+
+test("a conditional preview preserves its validator across login renewal and returns the empty 304", async () => {
+  const tag = '"' + "a".repeat(64) + '"';
+  let calls = 0;
+  const { client } = createClient(async (url, options) => {
+    if (url === "/api/v1/auth/refresh")
+      return response({ ...originalSession, accessToken: "refreshed" });
+    assert.equal(new Headers(options.headers).get("If-None-Match"), tag);
+    if (!calls++) return response(null, 401);
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: tag, "X-L3DP-Preview-Format": "step" },
+    });
+  });
+  const result = await client.request("/preview", {
+    responseReturn: "response",
+    headers: { "If-None-Match": tag },
+  });
+  assert.equal(result.status, 304);
+  assert.equal(result.headers.get("ETag"), tag);
+  assert.equal(calls, 2);
 });
 
 test("preview resource errors remain structured Chinese errors even on a successful HTTP response", async () => {
@@ -112,6 +198,7 @@ function createClient(
       exports,
       require(name) {
         if (name === "../shared/model-preview-file") return previewMessages;
+        if (name === "./preview-cache") return { forgetPreview() {} };
         assert.equal(name, "vue");
         return { reactive: (value) => value, ref: (value) => ({ value }) };
       },

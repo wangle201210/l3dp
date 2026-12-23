@@ -110,7 +110,7 @@ function login(tab = new Map(), accountId = 17, customerId = 9) {
       new URL("../../frontend/client/client.ts", import.meta.url),
       "utf8",
     ),
-    { vue: requireClient("vue") },
+    { vue: requireClient("vue"), "./preview-cache": { forgetPreview() {} } },
     {
       location: { href: "https://client.example/x/l3dp/h5" },
       navigator: { userAgent: "H5" },

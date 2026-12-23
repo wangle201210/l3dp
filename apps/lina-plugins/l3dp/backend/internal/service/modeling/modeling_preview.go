@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"sync"
 
 	"lina-core/pkg/bizerr"
@@ -82,8 +83,11 @@ func (body *previewBody) Close() error {
 	return err
 }
 
-// OpenPreview authorizes a ready model, reserves one stream and returns a body that the caller must close.
-func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) (*Preview, error) {
+// sourceDigest accepts only canonical SHA-256 archive fingerprints for HTTP validators.
+var sourceDigest = regexp.MustCompile("^[0-9a-f]{64}$")
+
+// OpenPreview checks authorization and limits before allowing reuse of an exact customer-side copy.
+func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool, ifNoneMatch ...string) (*Preview, error) {
 	m := dao.Model.Ctx(ctx).Where(do.Model{Id: id})
 	var viewer string
 	if platform {
@@ -110,7 +114,7 @@ func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) 
 	if row == nil {
 		return nil, domain.NotFound()
 	}
-	if row.ParseStatus != string(domain.Ready) || row.ArchiveStoragePath == "" {
+	if row.ParseStatus != string(domain.Ready) || row.ArchivedAt == nil || row.ArchiveStoragePath == "" {
 		return nil, domain.Conflict()
 	}
 	if row.SizeBytes > MaxUploadBytes {
@@ -131,6 +135,14 @@ func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) 
 			return nil, bizerr.NewCode(domain.CodePreviewTooLarge)
 		}
 	}
+	// All nodes consult the authoritative row on every request. A hit needs neither a stream slot nor storage IO.
+	var etag string
+	if !platform && sourceDigest.MatchString(row.Sha256) {
+		etag = `"` + row.Sha256 + `"`
+		if len(ifNoneMatch) == 1 && ifNoneMatch[0] == etag {
+			return &Preview{ETag: etag, Format: row.Extension, NotModified: true}, nil
+		}
+	}
 	release, ok := s.previewGate.acquire(viewer)
 	if !ok {
 		return nil, bizerr.NewCode(domain.CodePreviewBusy)
@@ -140,6 +152,7 @@ func (s *serviceImpl) OpenPreview(ctx context.Context, id int64, platform bool) 
 		release()
 		return nil, err
 	}
+	preview.ETag = etag
 	return preview, nil
 }
 

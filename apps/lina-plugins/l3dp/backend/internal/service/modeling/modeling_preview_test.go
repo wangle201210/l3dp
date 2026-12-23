@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,29 @@ func readPreview(t *testing.T, preview *Preview) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestModelPreviewRevalidation covers stale and malformed validators as well as a matching private copy.
+func TestModelPreviewRevalidation(t *testing.T) {
+	withRecoveryModel(t, "cube.stl", []byte(cubeSTL), Config{}, func(t *testing.T, ctx context.Context, svc Service, storage *recoveryModelStorage, model Model) {
+		makePreviewReady(t, ctx, model.ID)
+		row := recoveryModelRow(t, ctx, model.ID)
+		etag := strconv.Quote(row.Sha256)
+		for _, headers := range [][]string{nil, {"*"}, {row.Sha256}, {"W/" + etag}, {etag, etag}, {strconv.Quote(strings.Repeat("0", 64))}} {
+			file, err := svc.OpenPreview(ctx, model.ID, false, headers...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if file.NotModified || file.ETag != etag || file.Body == nil || !bytes.Equal(readPreview(t, file), []byte(cubeSTL)) {
+				t.Fatalf("invalid or stale validator unexpectedly matched: %q", headers)
+			}
+		}
+		reads := storage.reads
+		file, err := svc.OpenPreview(ctx, model.ID, false, etag)
+		if err != nil || !file.NotModified || file.ETag != etag || file.Format != "stl" || file.Body != nil || storage.reads != reads || svc.(*serviceImpl).previewGate.total != 0 {
+			t.Fatalf("matched preview leaked a stream or lost the validator: %+v err=%v", file, err)
+		}
+	})
 }
 
 // TestModelPreviewOwnershipAndLifetime streams the original bytes and admits several concurrent viewers while bounding each viewer.
@@ -105,12 +129,12 @@ func TestModelPreviewOwnershipAndLifetime(t *testing.T) {
 			t.Fatal(err)
 		}
 		other := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: otherID})
-		if _, err := svc.OpenPreview(other, model.ID, false); !bizerr.Is(err, domain.CodeNotFound) {
+		if _, err := svc.OpenPreview(other, model.ID, false, first.ETag); !bizerr.Is(err, domain.CodeNotFound) {
 			t.Fatalf("another registered customer read private preview bytes: %v", err)
 		}
 		newUser := current.UserID + 2
 		unregistered := bizctxcap.WithCurrentContext(ctx, bizctxcap.CurrentContext{UserID: newUser})
-		if _, err := svc.OpenPreview(unregistered, model.ID, false); !bizerr.Is(err, domain.CodeRegistrationRequired) {
+		if _, err := svc.OpenPreview(unregistered, model.ID, false, first.ETag); !bizerr.Is(err, domain.CodeRegistrationRequired) {
 			t.Fatalf("unregistered user entered model preview: %v", err)
 		}
 		count, err := dao.Customer.Ctx(ctx).Where(do.Customer{HostUserId: strconv.Itoa(newUser)}).Count()
@@ -240,7 +264,11 @@ func TestModelPreviewRefusesNonReadyAndBudgets(t *testing.T) {
 					}
 				}
 				before := recoveryModelRow(t, ctx, model.ID)
-				if _, err := svc.OpenPreview(ctx, model.ID, false); !bizerr.Is(err, expected) {
+				tag := strconv.Quote(before.Sha256)
+				if scenario == "missing" {
+					tag = ""
+				}
+				if _, err := svc.OpenPreview(ctx, model.ID, false, tag); !bizerr.Is(err, expected) {
 					t.Fatalf("preview boundary %s not enforced: %v", scenario, err)
 				}
 				if service.previewGate.total != 0 || !reflect.DeepEqual(before, recoveryModelRow(t, ctx, model.ID)) {

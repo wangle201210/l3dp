@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "@host-tests/fixtures/auth";
 import { L3dpNavigationPage } from "../pages/L3dpNavigationPage";
 import { L3dpClientPage } from "../pages/l3dp-client";
@@ -731,6 +732,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item(`model-status-${id}`)).toContainText("解析完成", {
         timeout: 100000,
       });
+      await expect.poll(() => cachedSources(page)).toBe(1);
       // Simulate a fresh browser with no local marker but an existing model.
       await page.evaluate(
         (id) => localStorage.removeItem(`l3dp.h5.uploadTour.${id}`),
@@ -758,6 +760,7 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
       await expect(ui.item("tour-progress")).toHaveCount(0);
       await expect(ui.item("quote-next")).toBeDisabled();
       await clientDenied(actor.api.get(url));
+      await expect.poll(() => cachedSources(page)).toBe(0);
       await ui.capture(fixture.image("delete-removed"));
     } finally {
       await fixture.dispose();
@@ -898,6 +901,32 @@ test.describe("TC-13 H5真实模型三步报价下单", () => {
   });
 });
 
+// Only inspect the entry count in this test's isolated browser context.
+async function cachedSources(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open("l3dp.h5.preview");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains("sources")) {
+            db.close();
+            reject(new Error("Missing preview store"));
+            return;
+          }
+          const count = db
+            .transaction("sources")
+            .objectStore("sources")
+            .count();
+          count.onsuccess = () => resolve(count.result);
+          count.onerror = () => reject(count.error);
+          db.close();
+        };
+      }),
+  );
+}
+
 // Use the real upload and authorized preview stream. The optional local file exercises
 // phone-sized rendering with customer-provided large models without committing originals.
 test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择", async ({
@@ -945,16 +974,18 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
     const selection = ui.item(`model-${id}`).getByRole("checkbox");
     await expect(selection).toBeChecked();
     if (sizeBytes > 32 * 1024 * 1024) expect(downloads).toBe(0);
-    const stream = page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname ===
-        clientPath(`customer/models/${id}/preview`),
-      { timeout: 30000 },
-    );
+    const previewPath = clientPath(`customer/models/${id}/preview`);
+    const nextPreview = () =>
+      page.waitForResponse((r) => new URL(r.url()).pathname === previewPath, {
+        timeout: 30000,
+      });
+    const stream = nextPreview();
     await ui.item(`preview-${id}`).click();
     const response = await stream;
-    expect(response.status()).toBe(200);
-    expect(Number(response.headers()["content-length"])).toBe(sizeBytes);
+    const tag = response.request().headers()["if-none-match"];
+    expect(tag).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(response.status()).toBe(304);
+    expect(response.headers()["etag"]).toBe(tag);
     const stage = page.getByTestId("l3dp-model-preview-stage");
     const canvas = stage.locator("canvas").first();
     await expect(canvas).toBeVisible({ timeout: 75000 });
@@ -976,6 +1007,43 @@ test("TC-13j: 大模型仅在点击后预览，打开和关闭保留打印选择
     await expect(selection).toBeChecked();
     await ui.bounds();
 
+    if (sizeBytes > 32 * 1024 * 1024) {
+      // Reload destroys the in-memory Blob. A miss must download once and refill IndexedDB.
+      const reopen = async (status: 200 | 304) => {
+        await ui.reloadPage("quote");
+        await expect(ui.item(`model-status-${id}`)).toContainText("解析完成");
+        const next = nextPreview();
+        await ui.item(`preview-${id}`).click();
+        const response = await next;
+        expect(response.status()).toBe(status);
+        expect(response.headers()["etag"]).toBe(tag);
+        if (status === 200) {
+          expect(response.request().headers()["if-none-match"]).toBeUndefined();
+          expect(Number(response.headers()["content-length"])).toBe(sizeBytes);
+        } else expect(response.request().headers()["if-none-match"]).toBe(tag);
+        await expect(canvas).toBeVisible({ timeout: 75000 });
+        await page
+          .locator(".ant-drawer-content")
+          .filter({ has: stage })
+          .locator(".ant-drawer-close")
+          .click();
+        await expect(canvas).toHaveCount(0);
+      };
+      await reopen(304);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            const drop = indexedDB.deleteDatabase("l3dp.h5.preview");
+            drop.onsuccess = () => resolve();
+            drop.onerror = () => reject(drop.error);
+          }),
+      );
+      await reopen(200);
+      await reopen(304);
+      await ui.nav("mine");
+      await ui.logout();
+      await expect.poll(() => cachedSources(page)).toBe(0);
+    }
     await new L3dpNavigationPage(adminPage).goto("customers");
     const actions = adminPage
       .getByTestId(`l3dp-customer-account-${customerId}`)
